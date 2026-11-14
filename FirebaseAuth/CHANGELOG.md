@@ -1,3 +1,10 @@
+# Unreleased
+- [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
+  import `GTMSessionFetcher` directly must declare it as a dependency.
+- [changed] When an Auth request redirects to a different origin, credentials
+  such as the App Check token are only sent to the redirect target if it's a
+  `googleapis.com` or `google.com` host.
+
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
   initializer, `Auth.setAPNSToken(_:type:)`, `Auth.apnsToken`, and
