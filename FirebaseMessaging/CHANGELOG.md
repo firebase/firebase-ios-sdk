@@ -1,4 +1,7 @@
 # Unreleased
+- [fixed] Synchronized in-memory keychain cache access in
+  `FIRMessagingAuthKeychain` to prevent crashes from concurrent reads and
+  writes.
 - [fixed] Fixed potential crashes when `nil` completion handlers are passed to
   token APIs or when `FirebaseMessaging` is torn down while topic updates or
   token deletions are in flight. (#17122)

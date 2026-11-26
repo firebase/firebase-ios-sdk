@@ -27,7 +27,9 @@ typedef NS_ENUM(int, FIRMessagingKeychainErrorType) {
 
 NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
 
-@interface FIRMessagingAuthKeychain ()
+@interface FIRMessagingAuthKeychain () {
+  NSObject *_cacheLock;
+}
 
 @property(nonatomic, copy) NSString *generic;
 // cachedKeychainData is keyed by service and account, the value is an array of NSData.
@@ -46,6 +48,7 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
   if (self) {
     _generic = [identifier copy];
     _cachedKeychainData = [[NSMutableDictionary alloc] init];
+    _cacheLock = [[NSObject alloc] init];
   }
   return self;
 }
@@ -77,18 +80,18 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
   return [[self class] keychainQueryForService:service account:account generic:self.generic];
 }
 
-- (NSArray<NSData *> *)itemsMatchingService:(NSString *)service account:(NSString *)account {
-  // If query wildcard service, it asks for all the results, which always query from keychain.
-  if (![service isEqualToString:kFIRMessagingKeychainWildcardIdentifier] &&
-      ![account isEqualToString:kFIRMessagingKeychainWildcardIdentifier] &&
-      _cachedKeychainData[service][account]) {
-    // As long as service, account array exist, even it's empty, it means we've queried it before,
-    // returns the cache value.
-    return _cachedKeychainData[service][account];
+// Must be called while holding `@synchronized(_cacheLock)`.
+- (void)setCacheValueLocked:(NSArray<NSData *> *)value
+                 forService:(NSString *)service
+                    account:(NSString *)account {
+  if (!_cachedKeychainData[service]) {
+    _cachedKeychainData[service] = [[NSMutableDictionary alloc] init];
   }
+  _cachedKeychainData[service][account] = value;
+}
 
+- (NSArray<NSData *> *)queryKeychainForService:(NSString *)service account:(NSString *)account {
   NSMutableDictionary *keychainQuery = [self keychainQueryForService:service account:account];
-  NSMutableArray<NSData *> *results;
   keychainQuery[(__bridge id)kSecReturnData] = (__bridge id)kCFBooleanTrue;
 #if TARGET_OS_OSX || TARGET_OS_WATCH
   keychainQuery[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
@@ -103,44 +106,42 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
 #endif  // TARGET_OS_OSX || TARGET_OS_WATCH
 
   if (!passwordInfos) {
-    // Nothing was found, simply return from this sync block.
-    // Make sure to label the cache entry empty, signaling that we've queried this entry.
-    if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier] ||
-        [account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-      // Do not update cache if it's wildcard query.
-      return @[];
-    } else if (_cachedKeychainData[service]) {
-      [_cachedKeychainData[service] setObject:@[] forKey:account];
-    } else {
-      [_cachedKeychainData setObject:[@{account : @[]} mutableCopy] forKey:service];
-    }
     return @[];
   }
-  results = [[NSMutableArray alloc] init];
+  NSMutableArray<NSData *> *results = [[NSMutableArray alloc] init];
 #if TARGET_OS_OSX || TARGET_OS_WATCH
   [results addObject:passwordInfos];
 #else   // TARGET_OS_OSX || TARGET_OS_WATCH
-  NSInteger numPasswords = passwordInfos.count;
+  NSUInteger numPasswords = passwordInfos.count;
   for (NSUInteger i = 0; i < numPasswords; i++) {
-    NSDictionary *passwordInfo = [passwordInfos objectAtIndex:i];
+    NSDictionary *passwordInfo = passwordInfos[i];
     if (passwordInfo[(__bridge id)kSecValueData]) {
       [results addObject:passwordInfo[(__bridge id)kSecValueData]];
     }
   }
 #endif  // TARGET_OS_OSX || TARGET_OS_WATCH
-  // We query the keychain because it didn't exist in cache, now query is done, update the result in
-  // the cache.
+  return [results copy];
+}
+
+- (NSArray<NSData *> *)itemsMatchingService:(NSString *)service account:(NSString *)account {
+  // If querying wildcard service or account, bypass the cache and always query from keychain.
   if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier] ||
       [account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-    // Do not update cache if it's wildcard query.
-    return [results copy];
-  } else if (_cachedKeychainData[service]) {
-    [_cachedKeychainData[service] setObject:[results copy] forKey:account];
-  } else {
-    NSMutableDictionary *entry = [@{account : [results copy]} mutableCopy];
-    [_cachedKeychainData setObject:entry forKey:service];
+    return [self queryKeychainForService:service account:account];
   }
-  return [results copy];
+
+  @synchronized(_cacheLock) {
+    // As long as service, account array exist, even if empty, it means we've queried it before,
+    // so return the cached value.
+    NSArray<NSData *> *cachedItems = _cachedKeychainData[service][account];
+    if (cachedItems) {
+      return cachedItems;
+    }
+
+    NSArray<NSData *> *results = [self queryKeychainForService:service account:account];
+    [self setCacheValueLocked:results forService:service account:account];
+    return results;
+  }
 }
 
 - (NSData *)dataForService:(NSString *)service account:(NSString *)account {
@@ -152,23 +153,24 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
 - (void)removeItemsMatchingService:(NSString *)service
                            account:(NSString *)account
                            handler:(void (^)(NSError *error))handler {
-  if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-    // Delete all keychain items.
-    _cachedKeychainData = [[NSMutableDictionary alloc] init];
-  } else if ([account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-    // Delete all entries under service,
-    if (_cachedKeychainData[service]) {
-      _cachedKeychainData[service] = [[NSMutableDictionary alloc] init];
-    }
-  } else if (_cachedKeychainData[service]) {
-    // We should keep the service/account entry instead of nil so we know
-    // it's "empty entry" instead of "not query from keychain yet".
-    [_cachedKeychainData[service] setObject:@[] forKey:account];
-  } else {
-    [_cachedKeychainData setObject:[@{account : @[]} mutableCopy] forKey:service];
-  }
   NSMutableDictionary *keychainQuery = [self keychainQueryForService:service account:account];
-  [[FIRMessagingKeychain sharedInstance] removeItemWithQuery:keychainQuery handler:handler];
+  @synchronized(_cacheLock) {
+    if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
+      // Delete all keychain items.
+      _cachedKeychainData = [[NSMutableDictionary alloc] init];
+    } else if ([account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
+      // Delete all entries under service.
+      if (_cachedKeychainData[service]) {
+        _cachedKeychainData[service] = [[NSMutableDictionary alloc] init];
+      }
+    } else {
+      // Keep an empty entry instead of nil so we know it's empty rather than unqueried.
+      [self setCacheValueLocked:@[] forService:service account:account];
+    }
+    // Enqueue the delete while holding `_cacheLock` so any subsequent cache miss is ordered
+    // strictly after this delete on FIRMessagingKeychain's serial operation queue.
+    [[FIRMessagingKeychain sharedInstance] removeItemWithQuery:keychainQuery handler:handler];
+  }
 }
 
 - (void)setData:(NSData *)data
@@ -184,48 +186,42 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
     }
     return;
   }
-  [self removeItemsMatchingService:service
-                           account:account
-                           handler:^(NSError *error) {
-                             if (error) {
-                               if (handler) {
-                                 handler(error);
+  @synchronized(_cacheLock) {
+    [self removeItemsMatchingService:service
+                             account:account
+                             handler:^(NSError *error) {
+                               if (error) {
+                                 if (handler) {
+                                   handler(error);
+                                 }
+                                 return;
                                }
-                               return;
-                             }
-                             if (data.length > 0) {
-                               NSMutableDictionary *keychainQuery =
-                                   [self keychainQueryForService:service account:account];
-                               keychainQuery[(__bridge id)kSecValueData] = data;
+                               if (data.length > 0) {
+                                 NSMutableDictionary *keychainQuery =
+                                     [self keychainQueryForService:service account:account];
+                                 keychainQuery[(__bridge id)kSecValueData] = data;
 
-                               keychainQuery[(__bridge id)kSecAttrAccessible] =
-                                   (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-                               [[FIRMessagingKeychain sharedInstance] addItemWithQuery:keychainQuery
-                                                                               handler:handler];
-                             }
-                           }];
-  // Set the cache value. This must happen after removeItemsMatchingService:account:handler was
-  // called, so the cache value was reset before setting a new value.
-  if (_cachedKeychainData[service]) {
-    if (_cachedKeychainData[service][account]) {
-      _cachedKeychainData[service][account] = @[ data ];
-    } else {
-      [_cachedKeychainData[service] setObject:@[ data ] forKey:account];
+                                 keychainQuery[(__bridge id)kSecAttrAccessible] =
+                                     (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+                                 [[FIRMessagingKeychain sharedInstance]
+                                     addItemWithQuery:keychainQuery
+                                              handler:handler];
+                               }
+                             }];
+    // Set the cache value while holding `_cacheLock` so concurrent readers do not observe the
+    // transient empty array written by `removeItemsMatchingService:account:handler:`.
+    if (data.length > 0) {
+      [self setCacheValueLocked:@[ data ] forService:service account:account];
     }
-  } else {
-    [_cachedKeychainData setObject:[@{account : @[ data ]} mutableCopy] forKey:service];
   }
 }
 
 - (void)setCacheData:(NSData *)data forService:(NSString *)service account:(NSString *)account {
-  if (_cachedKeychainData[service]) {
-    if (_cachedKeychainData[service][account]) {
-      _cachedKeychainData[service][account] = @[ data ];
-    } else {
-      [_cachedKeychainData[service] setObject:@[ data ] forKey:account];
-    }
-  } else {
-    [_cachedKeychainData setObject:[@{account : @[ data ]} mutableCopy] forKey:service];
+  if (data.length == 0) {
+    return;
+  }
+  @synchronized(_cacheLock) {
+    [self setCacheValueLocked:@[ data ] forService:service account:account];
   }
 }
 
