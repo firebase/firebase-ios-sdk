@@ -269,6 +269,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseAILogicUnit",
       dependencies: [
         "FirebaseAILogic",
+        "FirebaseCoreExtension",
         "FirebaseStorage",
       ],
       path: "FirebaseAI/Tests/Unit",
@@ -312,6 +313,7 @@ func packageTargets() -> [Target] {
       name: "CoreUnit",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -358,7 +360,7 @@ func packageTargets() -> [Target] {
 
     .target(
       name: "FirebaseABTesting",
-      dependencies: ["FirebaseCore"],
+      dependencies: ["FirebaseCore", "FirebaseCoreExtension"],
       path: "FirebaseABTesting/Sources",
       resources: [.process("Resources/PrivacyInfo.xcprivacy")],
       publicHeadersPath: "Public",
@@ -368,7 +370,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "ABTestingUnit",
-      dependencies: ["FirebaseABTesting", .product(name: "OCMock", package: "ocmock")],
+      dependencies: [
+        "FirebaseABTesting",
+        "FirebaseCoreExtension",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
       path: "FirebaseABTesting/Tests/Unit",
       resources: [.process("Resources")],
       cSettings: [
@@ -394,6 +400,8 @@ func packageTargets() -> [Target] {
                  package: "GoogleAppMeasurement",
                  condition: .when(platforms: [.iOS, .macCatalyst, .macOS, .tvOS])),
         "FirebaseCore",
+        // The binary uses FirebaseCore's internal logger constants.
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULMethodSwizzler", package: "GoogleUtilities"),
@@ -442,6 +450,8 @@ func packageTargets() -> [Target] {
                  package: "GoogleAppMeasurement",
                  condition: .when(platforms: [.iOS, .macCatalyst, .macOS, .tvOS])),
         "FirebaseCore",
+        // The binary uses FirebaseCore's internal logger constants.
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULMethodSwizzler", package: "GoogleUtilities"),
@@ -469,6 +479,8 @@ func packageTargets() -> [Target] {
                  package: "GoogleAppMeasurement",
                  condition: .when(platforms: [.iOS, .macCatalyst, .macOS, .tvOS])),
         "FirebaseCore",
+        // The binary uses FirebaseCore's internal logger constants.
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULMethodSwizzler", package: "GoogleUtilities"),
@@ -494,6 +506,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseAppDistribution",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULUserDefaults", package: "GoogleUtilities"),
@@ -506,7 +519,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "AppDistributionUnit",
-      dependencies: ["FirebaseAppDistribution", .product(name: "OCMock", package: "ocmock")],
+      dependencies: [
+        "FirebaseAppDistribution",
+        "FirebaseCoreExtension",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
       path: "FirebaseAppDistribution/Tests/Unit",
       exclude: ["Swift/"],
       resources: [.process("Resources")],
@@ -581,6 +598,7 @@ func packageTargets() -> [Target] {
       name: "AuthUnit",
       dependencies: [
         "FirebaseAuth",
+        "FirebaseCoreExtension",
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
@@ -631,7 +649,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "FirebaseCrashlyticsUnit",
-      dependencies: ["FirebaseCrashlytics", .product(name: "OCMock", package: "ocmock")],
+      dependencies: [
+        "FirebaseCrashlytics",
+        "FirebaseCoreExtension",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
       path: "Crashlytics/UnitTests",
       resources: [
         .copy("FIRCLSMachO/machO_data"),
@@ -655,6 +677,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAppCheckInterop",
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "leveldb",
         .product(name: "GULUserDefaults", package: "GoogleUtilities"),
       ],
@@ -680,6 +703,7 @@ func packageTargets() -> [Target] {
       name: "DatabaseUnit",
       dependencies: [
         "FirebaseDatabase",
+        "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -767,8 +791,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "FirebaseFunctionsObjCIntegration",
-      dependencies: ["FirebaseFunctions",
-                     "SharedTestUtilities"],
+      dependencies: [
+        "FirebaseFunctions",
+        "FirebaseCoreExtension",
+        "SharedTestUtilities",
+      ],
       path: "FirebaseFunctions/Tests/ObjCIntegration",
       // See https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730
       exclude: [
@@ -807,6 +834,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseInAppMessagingInternal",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         "FirebaseABTesting",
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
@@ -847,6 +875,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseInstallations",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         .product(name: "FBLPromises", package: "Promises"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
         .product(name: "GULUserDefaults", package: "GoogleUtilities"),
@@ -866,6 +895,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseMessaging",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
@@ -900,6 +930,7 @@ func packageTargets() -> [Target] {
       name: "MessagingUnit",
       dependencies: [
         "FirebaseMessaging",
+        "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -919,6 +950,7 @@ func packageTargets() -> [Target] {
       name: "FirebasePerformance",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "FirebaseInstallations",
         // Performance depends on the Obj-C target of FirebaseRemoteConfig to
         // avoid including Swift code from the `FirebaseRemoteConfig` target
@@ -949,6 +981,7 @@ func packageTargets() -> [Target] {
       name: "PerformanceUnit",
       dependencies: [
         "FirebasePerformanceTarget",
+        "FirebaseCoreExtension",
         "SharedTestUtilities",
         "GCDWebServer",
         .product(name: "OCMock", package: "ocmock"),
@@ -989,6 +1022,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseRemoteConfigInternal",
       dependencies: [
         "FirebaseCore",
+        "FirebaseCoreExtension",
         "FirebaseABTesting",
         "FirebaseInstallations",
         "FirebaseRemoteConfigInterop",
@@ -1003,7 +1037,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "RemoteConfigUnit",
-      dependencies: ["FirebaseRemoteConfigInternal", .product(name: "OCMock", package: "ocmock")],
+      dependencies: [
+        "FirebaseRemoteConfigInternal",
+        "FirebaseCoreExtension",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
       path: "FirebaseRemoteConfig/Tests/Unit",
       exclude: [
         // Need to be evaluated/ported to RC V2.
@@ -1296,6 +1334,7 @@ func packageTargets() -> [Target] {
             dependencies: [
               "FirebaseAppCheckInterop",
               "FirebaseCore",
+              "FirebaseCoreExtension",
               .product(name: "AppCheckCore", package: "app-check"),
               .product(name: "AppCheckRecaptchaProvider", package: "app-check"),
               .product(name: "GULEnvironment", package: "GoogleUtilities"),
@@ -1328,6 +1367,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseAppCheckUnit",
       dependencies: [
         "FirebaseAppCheck",
+        "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -1426,6 +1466,7 @@ func firebaseCrashlyticsTarget() -> Target {
     name: "FirebaseCrashlytics",
     dependencies: [
       "FirebaseCore",
+      "FirebaseCoreExtension",
       "FirebaseInstallations",
       "FirebaseSessions",
       "FirebaseRemoteConfigInterop",
@@ -1550,6 +1591,7 @@ func firestoreTargets() -> [Target] {
         dependencies: [
           "FirebaseAppCheckInterop",
           "FirebaseCore",
+          "FirebaseCoreExtension",
           "leveldb",
           .product(name: "nanopb", package: "nanopb"),
           .product(name: "abseil", package: "abseil-cpp-SwiftPM",
@@ -1721,12 +1763,17 @@ func firestoreTargets() -> [Target] {
     ),
     .target(
       name: "FirebaseFirestoreInternalWrapper",
-      dependencies: [.target(
-        name: "FirebaseFirestoreInternal",
-        condition: firestoreTraitDependencyCondition(platforms: [
-          .iOS, .macCatalyst, .tvOS, .macOS,
-        ])
-      )],
+      dependencies: [
+        .target(
+          name: "FirebaseFirestoreInternal",
+          condition: firestoreTraitDependencyCondition(platforms: [
+            .iOS, .macCatalyst, .tvOS, .macOS,
+          ])
+        ),
+        // The binary uses FirebaseCore's internal logger functions and
+        // notification constants.
+        "FirebaseCoreExtension",
+      ],
       path: "FirebaseFirestoreInternal",
       publicHeadersPath: "."
     ),

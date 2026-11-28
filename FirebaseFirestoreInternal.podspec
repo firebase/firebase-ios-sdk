@@ -98,6 +98,7 @@ Google Cloud Firestore is a NoSQL document database built for automatic scaling,
 
   s.dependency 'FirebaseAppCheckInterop', '~> 13.3.0'
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
 
   abseil_version = '~> 1.20250512.2'
   s.dependency 'abseil/algorithm', abseil_version

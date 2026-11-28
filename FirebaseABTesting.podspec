@@ -53,6 +53,7 @@ Firebase Cloud Messaging and Firebase Remote Config in your app.
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseABTesting'
   }
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
 
   s.test_spec 'unit' do |unit_tests|
     unit_tests.scheme = { :code_coverage => true }
