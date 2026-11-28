@@ -68,14 +68,21 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-usingOptionsFromDefaultPlist", @"-setUsingOptionsFromDefaultPlist:"
     ],
     // Used by FirebaseCore's Swift unit tests through FirebaseCoreTestHooks.
-    @"FIRBundleUtil" : @[ @"+relevantBundles" ],
+    @"FIRBundleUtil" : @[
+      @"+relevantBundles", @"+relevantURLSchemes",
+      @"+optionsDictionaryPathWithResourceName:andFileType:inBundles:",
+      @"+hasBundleIdentifierPrefix:inBundles:", @"+isAppExtension",
+      @"+setIsAppExtensionForTesting:"
+    ],
     @"FIRConfiguration" : @[
       @"+sharedInstance", @"-setLoggerLevel:", @"-loggerLevel", @"-analyticsConfiguration",
       @"-setAnalyticsConfiguration:"
     ],
-    // Found by name by GoogleAppMeasurement.
-    @"FIRAnalyticsConfiguration" :
-        @[ @"+sharedInstance", @"-setAnalyticsCollectionEnabled:persistSetting:" ],
+    // Found by name by GoogleAppMeasurement. The test seam is used by FirebaseCoreTestHooks.
+    @"FIRAnalyticsConfiguration" : @[
+      @"+sharedInstance",
+      @"-setAnalyticsCollectionEnabled:persistSetting:", @"+setUserDefaultsForTesting:"
+    ],
     @"FIRTimestamp" : @[
       @"+timestamp", @"+timestampWithDate:", @"+timestampWithSeconds:nanoseconds:",
       @"-initWithSeconds:nanoseconds:", @"-dateValue", @"-compare:", @"-seconds", @"-nanoseconds",

@@ -24,6 +24,9 @@
 static NSArray<NSBundle *> *sRelevantBundlesForTesting;
 #endif  // DEBUG
 
+/// Overrides `isAppExtension` in tests. Set only by tests, through `+setIsAppExtensionForTesting:`.
+static NSNumber *sIsAppExtensionForTesting;
+
 + (NSArray *)relevantBundles {
 #ifdef DEBUG
   @synchronized(self) {
@@ -42,6 +45,20 @@ static NSArray<NSBundle *> *sRelevantBundlesForTesting;
   }
 }
 #endif  // DEBUG
+
++ (BOOL)isAppExtension {
+  NSNumber *isAppExtension;
+  @synchronized(self) {
+    isAppExtension = sIsAppExtensionForTesting;
+  }
+  return isAppExtension != nil ? isAppExtension.boolValue : [GULAppEnvironmentUtil isAppExtension];
+}
+
++ (void)setIsAppExtensionForTesting:(NSNumber *)isAppExtension {
+  @synchronized(self) {
+    sIsAppExtensionForTesting = [isAppExtension copy];
+  }
+}
 
 + (NSString *)optionsDictionaryPathWithResourceName:(NSString *)resourceName
                                         andFileType:(NSString *)fileType
@@ -74,7 +91,7 @@ static NSArray<NSBundle *> *sRelevantBundlesForTesting;
       return YES;
     }
 
-    if ([GULAppEnvironmentUtil isAppExtension]) {
+    if ([self isAppExtension]) {
       // A developer could be using the same `FIROptions` for both their app and extension. Since
       // extensions have a suffix added to the bundleID, we consider a matching prefix as valid.
       NSString *appBundleIDFromExtension =
