@@ -1,3 +1,26 @@
+# Unreleased
+
+- [fixed] Fixed a Clang linker error (`undefined symbol: ...
+  AppendBytes<false>`) when building Firestore's C++ core on Linux. (#17105)
+- [changed] On Linux, Firestore now verifies gRPC TLS server certificates
+  against the system CA store and honors distro distrust lists instead of an
+  embedded root certificate bundle. `SSL_CERT_FILE`/`SSL_CERT_DIR` override
+  the system store, and if no CA certificates are found, RPCs fail with
+  `UNAVAILABLE` rather than falling back to an embedded bundle.
+- [changed] On Apple platforms, Firestore now verifies gRPC TLS server
+  certificates using `Security.framework` (`SecTrust`) instead of an embedded
+  root certificate bundle, enabling automatic OS root store, enterprise MDM,
+  and Over-The-Air (`trustd`) CA revocation updates while reducing binary size.
+  Certificates are evaluated asynchronously so verification never blocks gRPC
+  threads, and missing intermediate certificates are never fetched over the
+  network on behalf of the server.
+- [changed] On Apple platforms and Linux, a custom `host` that is an IP
+  address must be written in canonical form (for IPv6, as RFC 5952 and
+  `inet_ntop` print it), and internationalized host names must be
+  Punycode-encoded.
+- [fixed] Security Update: Removed untrusted eMudhra root certificate
+  (`emSign Root CA - G1`) from embedded trust store.
+
 # 13.2.0
 - [feature] Pipeline Search is now Generally Available (GA). (#16945)
 - [feature] Added support for window functions in Pipelines, with the `addWindowFields`

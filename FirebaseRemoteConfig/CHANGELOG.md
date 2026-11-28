@@ -3,6 +3,9 @@
   after the app returns from a short time in the background. The real-time
   stream now opens a new connection instead of reusing one that iOS closed
   while the app was suspended. (#17023)
+- [fixed] Fixed an issue where Remote Config returns empty data after device
+  restore if the app was opened with an SDK version older than 12.6.0 before
+  upgrading. (#15764)
 
 # 13.2.0
 - [fixed] Fixed a crash when copying a `RemoteConfigValue` (`FIRRemoteConfigValue`).
