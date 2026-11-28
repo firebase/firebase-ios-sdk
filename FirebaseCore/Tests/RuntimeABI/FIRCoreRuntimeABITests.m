@@ -130,8 +130,9 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
   ]];
   contract[@"FIRAnalyticsConfiguration"] = [contract[@"FIRAnalyticsConfiguration"]
       arrayByAddingObjectsFromArray:@[ @"+setUserDefaultsForTesting:" ]];
-  contract[@"FIRConfiguration"] = [contract[@"FIRConfiguration"]
-      arrayByAddingObject:@"+resetLoggerForTestingWithUserDefaults:launchArguments:"];
+  contract[@"FIRConfiguration"] = [contract[@"FIRConfiguration"] arrayByAddingObjectsFromArray:@[
+    @"+resetLoggerForTestingWithUserDefaults:launchArguments:", @"+setLogHandlerForTesting:"
+  ]];
 #endif
   return contract;
 }
