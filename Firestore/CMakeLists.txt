@@ -12,13 +12,43 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Provide a mechanism for firebase-cpp-sdk to avoid unnecessarily building
-# the Objective-C APIs and Tests, which it doesn't use.
-option(FIRESTORE_INCLUDE_OBJC "Build the Firestore Objective-C layer" ON)
+# The CMake build doesn't build FirebaseCore. On Apple platforms, Firestore uses
+# the same portable implementations as on Linux: log_stdio, the empty
+# credentials providers and the no-op Firebase metadata provider. The code that
+# needs FirebaseCore (the Objective-C layer, log_apple.mm, and the Auth, App
+# Check and Firebase metadata providers for Apple platforms) is built and tested
+# by the Xcode and Swift Package Manager builds. See CMAKE.md.
+#
+# These two options remain so that existing builds that set them to OFF, such as
+# firebase-cpp-sdk's, keep working. ON isn't supported.
+option(
+  FIRESTORE_USE_FIREBASE_CORE
+  "Build the parts of Firestore that need FirebaseCore (not supported)"
+  OFF
+)
+if(FIRESTORE_USE_FIREBASE_CORE)
+  message(
+    FATAL_ERROR
+    "FIRESTORE_USE_FIREBASE_CORE isn't supported: the CMake build doesn't "
+    "build FirebaseCore. Use the Xcode or Swift Package Manager builds for the "
+    "parts of Firestore that need FirebaseCore."
+  )
+endif()
+
+option(
+  FIRESTORE_INCLUDE_OBJC
+  "Build the Firestore Objective-C layer (not supported)"
+  OFF
+)
+if(FIRESTORE_INCLUDE_OBJC)
+  message(
+    FATAL_ERROR
+    "FIRESTORE_INCLUDE_OBJC isn't supported: the Objective-C layer needs "
+    "FirebaseCore, which the CMake build doesn't build. Use the Xcode or Swift "
+    "Package Manager builds for the Objective-C layer."
+  )
+endif()
 
 add_subdirectory(Protos)
-add_subdirectory(Source)
 add_subdirectory(core)
 add_subdirectory(fuzzing)
-
-add_subdirectory(Example)

@@ -16,10 +16,9 @@ if(NOT FIREBASE_IOS_BUILD_TESTS)
   return()
 endif()
 
+# app_testing creates FIRApp instances, so it needs FirebaseCore, which the
+# CMake build doesn't build.
 firebase_ios_glob(sources *.cc *.h EXCLUDE app_testing.h)
-if(APPLE)
-  firebase_ios_glob(sources APPEND app_testing.*)
-endif()
 
 firebase_ios_add_library(firestore_testutil EXCLUDE_FROM_ALL ${sources})
 
@@ -37,6 +36,5 @@ if(APPLE)
   target_link_libraries(
     firestore_testutil
     ${XCTest_LIBRARIES}
-    FirebaseCore
   )
 endif()

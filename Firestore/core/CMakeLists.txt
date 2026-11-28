@@ -78,16 +78,10 @@ firebase_ios_glob(
   util_sources EXCLUDE src/util/log_*
 )
 
-# TODO(wilhuff): Can this be if(APPLE)?
-if(IOS)
-  firebase_ios_glob(
-    util_sources APPEND src/util/log_apple.mm
-  )
-else()
-  firebase_ios_glob(
-    util_sources APPEND src/util/log_stdio.cc
-  )
-endif()
+# log_apple.mm logs through FirebaseCore, which the CMake build doesn't build.
+firebase_ios_glob(
+  util_sources APPEND src/util/log_stdio.cc
+)
 
 
 # Choose SecureRandom implementation
@@ -159,7 +153,6 @@ if(APPLE)
     firestore_util PUBLIC
     "-framework CoreFoundation"
     "-framework Foundation"
-    FirebaseCore
   )
 endif()
 
@@ -225,12 +218,13 @@ firebase_ios_glob(
 )
 
 if(APPLE)
+  # The Auth and App Check credentials providers and the Firebase metadata
+  # provider for Apple platforms need FirebaseCore, which the CMake build doesn't
+  # build. As on Linux, Firestore uses the empty credentials providers and the
+  # no-op metadata provider instead.
   firebase_ios_glob(
     core_sources APPEND
-    src/credentials/firebase_app_check_credentials_provider_apple.*
-    src/credentials/firebase_auth_credentials_provider_apple.*
     src/remote/connectivity_monitor_apple.mm
-    src/remote/firebase_metadata_provider_apple.mm
     src/remote/grpc_tls_credentials_provider_apple.*
   )
 elseif(WIN32)
@@ -298,9 +292,6 @@ if(APPLE)
     "-framework SystemConfiguration"
     "-framework Network"
     "-framework Security"
-    FirebaseAppCheckInterop
-    FirebaseAuthInterop
-    FirebaseCore
   )
 elseif(NOT WIN32)
   # grpc_tls_credentials_provider_linux.cc parses and verifies certificates
