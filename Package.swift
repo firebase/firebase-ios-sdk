@@ -791,9 +791,11 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "FirebaseFunctionsObjCIntegration",
-      dependencies: ["FirebaseFunctions",
-                     "FirebaseCoreExtension",
-                     "SharedTestUtilities"],
+      dependencies: [
+        "FirebaseFunctions",
+        "FirebaseCoreExtension",
+        "SharedTestUtilities",
+      ],
       path: "FirebaseFunctions/Tests/ObjCIntegration",
       // See https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730
       exclude: [
