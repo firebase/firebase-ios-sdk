@@ -141,13 +141,10 @@ are built and tested by the Xcode and Swift Package Manager builds instead:
   * the Auth and App Check credentials providers and the Firebase metadata
     provider for Apple platforms, and their tests.
 
-Two options remain for compatibility, and only accept `OFF`, their default:
-
-  * `FIRESTORE_USE_FIREBASE_CORE` -- build the parts of Firestore that need
-    FirebaseCore.
-  * `FIRESTORE_INCLUDE_OBJC` -- build the Objective-C layer.
-    [firebase-cpp-sdk](https://github.com/firebase/firebase-cpp-sdk) sets it to
-    `OFF`.
+`FIRESTORE_INCLUDE_OBJC`, which used to build the Objective-C layer, is no
+longer an option. Setting it to `OFF`, as
+[firebase-cpp-sdk](https://github.com/firebase/firebase-cpp-sdk) does, still
+works, and setting it to `ON` is an error.
 
 For example:
 
