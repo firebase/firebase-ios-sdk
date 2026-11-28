@@ -60,6 +60,7 @@ Firebase Performance library to measure performance of Mobile and Web Apps.
   s.framework = 'QuartzCore'
   s.framework = 'SystemConfiguration'
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
   s.dependency 'FirebaseInstallations', '~> 13.3.0'
   s.dependency 'FirebaseRemoteConfig', '~> 13.3.0'
   s.dependency 'FirebaseSessions', '~> 13.3.0'
