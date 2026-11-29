@@ -128,6 +128,24 @@ Firebase-specific goodies:
   * `-DWITH_TSAN=ON` -- enable the thread sanitizer (Clang, GCC)
   * `-DWITH_UBSAN=ON` -- enable the undefined behavior sanitizer (Clang, GCC)
 
+### What the CMake build covers
+
+The CMake build covers Firestore's portable C++ core and its tests. It doesn't
+build FirebaseCore, so on Apple platforms it uses the same implementations as on
+Linux: logging to stdout and stderr, the empty credentials providers and the
+no-op Firebase metadata provider. The parts of Firestore that need FirebaseCore
+are built and tested by the Xcode and Swift Package Manager builds instead:
+
+  * the Objective-C and Swift layers and their tests,
+  * the Apple logger (`log_apple.mm`),
+  * the Auth and App Check credentials providers and the Firebase metadata
+    provider for Apple platforms, and their tests.
+
+`FIRESTORE_INCLUDE_OBJC`, which used to build the Objective-C layer, is no
+longer an option. Setting it to `OFF`, as
+[firebase-cpp-sdk](https://github.com/firebase/firebase-cpp-sdk) does, still
+works, and setting it to `ON` is an error.
+
 For example:
 
 On Mac or Linux:

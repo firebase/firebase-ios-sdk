@@ -24,15 +24,6 @@ target_link_libraries(
   firestore_core
 )
 
-if(APPLE)
-  target_sources(
-    firestore_credentials_test PRIVATE
-    firebase_app_check_credentials_provider_test.mm
-    firebase_auth_credentials_provider_test.mm
-  )
-
-  target_link_libraries(
-    firestore_credentials_test PRIVATE
-    firestore_testutil
-  )
-endif()
+# The tests of the Auth and App Check credentials providers for Apple platforms
+# (*.mm) need FirebaseCore, which the CMake build doesn't build. The Xcode and
+# Swift Package Manager builds run them.

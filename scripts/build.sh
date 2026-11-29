@@ -487,9 +487,8 @@ case "$product-$platform-$method" in
       ;;
 
   Firestore-macOS-cmake | Firestore-Linux-cmake)
-    "${firestore_emulator}" start
-    trap '"${firestore_emulator}" stop' ERR EXIT
-
+    # The CMake build has no integration tests, so it doesn't need the
+    # Firestore emulator.
     (
       test -d build || mkdir build
       cd build

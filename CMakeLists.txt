@@ -293,7 +293,4 @@ if(FIREBASE_IOS_BUILD_TESTS)
   enable_testing()
 endif()
 
-add_subdirectory(FirebaseAppCheck/Interop)
-add_subdirectory(FirebaseCore)
 add_subdirectory(Firestore)
-add_subdirectory(FirebaseAuth/Interop)
