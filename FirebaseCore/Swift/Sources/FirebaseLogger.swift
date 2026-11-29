@@ -277,34 +277,68 @@ public enum FirebaseLogger {
 // MARK: - Objective-C & C runtime entry points
 
 #if _runtime(_ObjC)
-  /// Internal bridge called by `FirebaseCoreExtension/FIRLogger.m` (and transitional ObjC files)
-  /// to forward formatted log messages into the Swift logger core.
-  @usableFromInline
-  @objc(FIRLoggerCore)
-  final class _FirebaseLoggerCore: NSObject {
-    @objc(logWithLevel:service:code:message:)
-    class func log(level rawLevel: Int,
-                   service: String?,
-                   code: String?,
-                   message: String?) {
-      guard let level = FirebaseLoggerLevel(rawValue: rawLevel) else {
-        return
-      }
-      FirebaseLogger.log(
-        level: level,
-        service: service ?? "",
-        code: code ?? "",
-        message: message ?? ""
-      )
+  // Objective-C `BOOL` is `signed char` (`ObjCBool`) on x86_64 macOS / Mac Catalyst and `bool`
+  // (`Bool`) on all other Apple targets. Matching the exact C type in `@_cdecl` signatures keeps
+  // ABI parity and avoids SILFunction type mismatches on Xcode 26.2 when Swift callers also import
+  // `FirebaseCoreExtension/FIRLogger.h`.
+  #if arch(x86_64) && (os(macOS) || targetEnvironment(macCatalyst))
+    @usableFromInline
+    typealias _FIRLoggerCBool = ObjCBool
+
+    @inline(__always)
+    private func _fromCLoggerBool(_ value: _FIRLoggerCBool) -> Bool {
+      value.boolValue
     }
 
-    @objc(isLoggableLevel:analyticsComponent:)
-    class func isLoggable(level rawLevel: Int,
-                          analyticsComponent: Bool) -> Bool {
-      guard let level = FirebaseLoggerLevel(rawValue: rawLevel) else {
-        return false
+    @inline(__always)
+    private func _toCLoggerBool(_ value: Bool) -> _FIRLoggerCBool {
+      ObjCBool(value)
+    }
+  #else
+    @usableFromInline
+    typealias _FIRLoggerCBool = Bool
+
+    @inline(__always)
+    private func _fromCLoggerBool(_ value: _FIRLoggerCBool) -> Bool {
+      value
+    }
+
+    @inline(__always)
+    private func _toCLoggerBool(_ value: Bool) -> _FIRLoggerCBool {
+      value
+    }
+  #endif
+
+  extension _FirebaseCoreObjCImpl {
+    /// Internal bridge called by `FirebaseCoreExtension/FIRLogger.m` (and transitional ObjC files)
+    /// to forward formatted log messages into the Swift logger core.
+    @usableFromInline
+    @objc(FIRLoggerCore)
+    final class _FirebaseLoggerCore: NSObject {
+      @objc(logWithLevel:service:code:message:)
+      class func log(level rawLevel: Int,
+                     service: String?,
+                     code: String?,
+                     message: String?) {
+        guard let level = FirebaseLoggerLevel(rawValue: rawLevel) else {
+          return
+        }
+        FirebaseLogger.log(
+          level: level,
+          service: service ?? "",
+          code: code ?? "",
+          message: message ?? ""
+        )
       }
-      return FirebaseLogger.isLoggable(level, analyticsComponent: analyticsComponent)
+
+      @objc(isLoggableLevel:analyticsComponent:)
+      class func isLoggable(level rawLevel: Int,
+                            analyticsComponent: Bool) -> Bool {
+        guard let level = FirebaseLoggerLevel(rawValue: rawLevel) else {
+          return false
+        }
+        return FirebaseLogger.isLoggable(level, analyticsComponent: analyticsComponent)
+      }
     }
   }
 
@@ -316,8 +350,8 @@ public enum FirebaseLogger {
 
   @usableFromInline
   @_cdecl("FIRSetAnalyticsDebugMode")
-  func _FIRSetAnalyticsDebugMode(_ analyticsDebugMode: Bool) {
-    FirebaseLogger.setAnalyticsDebugMode(analyticsDebugMode)
+  func _FIRSetAnalyticsDebugMode(_ analyticsDebugMode: _FIRLoggerCBool) {
+    FirebaseLogger.setAnalyticsDebugMode(_fromCLoggerBool(analyticsDebugMode))
   }
 
   @usableFromInline
@@ -360,35 +394,38 @@ public enum FirebaseLogger {
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevel")
-  func _FIRIsLoggableLevel(_ loggerLevel: FirebaseLoggerLevel, _ analyticsComponent: Bool) -> Bool {
+  func _FIRIsLoggableLevel(_ loggerLevel: FirebaseLoggerLevel,
+                           _ analyticsComponent: _FIRLoggerCBool) -> _FIRLoggerCBool {
     guard let level = FirebaseLoggerLevel(rawValue: loggerLevel.rawValue) else {
-      return false
+      return _toCLoggerBool(false)
     }
-    return FirebaseLogger.isLoggable(level, analyticsComponent: analyticsComponent)
+    return _toCLoggerBool(
+      FirebaseLogger.isLoggable(level, analyticsComponent: _fromCLoggerBool(analyticsComponent))
+    )
   }
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevelNotice")
-  func _FIRIsLoggableLevelNotice() -> Bool {
-    return FirebaseLogger.isLoggable(.notice, analyticsComponent: false)
+  func _FIRIsLoggableLevelNotice() -> _FIRLoggerCBool {
+    return _toCLoggerBool(FirebaseLogger.isLoggable(.notice, analyticsComponent: false))
   }
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevelWarning")
-  func _FIRIsLoggableLevelWarning() -> Bool {
-    return FirebaseLogger.isLoggable(.warning, analyticsComponent: false)
+  func _FIRIsLoggableLevelWarning() -> _FIRLoggerCBool {
+    return _toCLoggerBool(FirebaseLogger.isLoggable(.warning, analyticsComponent: false))
   }
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevelError")
-  func _FIRIsLoggableLevelError() -> Bool {
-    return FirebaseLogger.isLoggable(.error, analyticsComponent: false)
+  func _FIRIsLoggableLevelError() -> _FIRLoggerCBool {
+    return _toCLoggerBool(FirebaseLogger.isLoggable(.error, analyticsComponent: false))
   }
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevelDebug")
-  func _FIRIsLoggableLevelDebug() -> Bool {
-    return FirebaseLogger.isLoggable(.debug, analyticsComponent: false)
+  func _FIRIsLoggableLevelDebug() -> _FIRLoggerCBool {
+    return _toCLoggerBool(FirebaseLogger.isLoggable(.debug, analyticsComponent: false))
   }
 
   #if DEBUG

@@ -46,75 +46,79 @@ struct SwiftComponent {
   typealias ObjCComponentCreationBlock =
     @convention(block) (FirebaseComponentContainer, UnsafeMutablePointer<ObjCBool>) -> AnyObject?
 
-  /// Runtime Objective-C protocol definition for `FIRLibrary` (declared in
-  /// `FirebaseCore/Extension/FIRLibrary.h`).
-  @objc(FIRLibrary)
-  protocol _CoreLibrary {
-    @objc(componentsToRegister)
-    static func componentsToRegister() -> [FirebaseComponent]
-  }
+  typealias FirebaseComponent = _FirebaseCoreObjCImpl.FirebaseComponent
+  typealias FirebaseComponentType = _FirebaseCoreObjCImpl.FirebaseComponentType
 
-  /// Runtime Objective-C protocol definition for `FIRComponentLifecycleMaintainer` (declared in
-  /// `FirebaseCore/Extension/FIRComponent.h`).
-  @objc(FIRComponentLifecycleMaintainer)
-  protocol _CoreComponentLifecycleMaintainer {
-    @objc(appWillBeDeleted:)
-    func appWillBeDeleted(_ app: FirebaseApp)
-  }
+  extension _FirebaseCoreObjCImpl {
+    /// A component that can be registered with `FirebaseComponentContainer` from Firebase SDKs.
+    @usableFromInline
+    @objc(FIRComponent)
+    final class FirebaseComponent: NSObject, @unchecked Sendable {
+      /// The protocol describing functionality provided from the component.
+      @objc(protocol)
+      let `protocol`: Protocol
 
-  /// A component that can be registered with `FirebaseComponentContainer` from Firebase SDKs.
-  @usableFromInline
-  @objc(FIRComponent)
-  final class FirebaseComponent: NSObject, @unchecked Sendable {
-    /// The protocol describing functionality provided from the component.
-    @objc(protocol)
-    let `protocol`: Protocol
+      /// The timing of instantiation (`FIRInstantiationTiming` raw value).
+      @objc(instantiationTiming)
+      let instantiationTiming: Int
 
-    /// The timing of instantiation (`FIRInstantiationTiming` raw value).
-    @objc(instantiationTiming)
-    let instantiationTiming: Int
+      /// A block to instantiate an instance of the component with the appropriate dependencies.
+      @objc(creationBlock)
+      let creationBlock: ObjCComponentCreationBlock
 
-    /// A block to instantiate an instance of the component with the appropriate dependencies.
-    @objc(creationBlock)
-    let creationBlock: ObjCComponentCreationBlock
+      private init(protocol: Protocol,
+                   instantiationTiming: Int,
+                   creationBlock: @escaping ObjCComponentCreationBlock) {
+        self.protocol = `protocol`
+        self.instantiationTiming = instantiationTiming
+        self.creationBlock = creationBlock
+        super.init()
+      }
 
-    private init(protocol: Protocol,
-                 instantiationTiming: Int,
-                 creationBlock: @escaping ObjCComponentCreationBlock) {
-      self.protocol = `protocol`
-      self.instantiationTiming = instantiationTiming
-      self.creationBlock = creationBlock
-      super.init()
+      @available(*, unavailable)
+      override init() {
+        fatalError("init() is unavailable")
+      }
+
+      /// Creates a component that will be lazily initialized.
+      @objc(componentWithProtocol:creationBlock:)
+      dynamic class func component(with protocol: Protocol,
+                                   creationBlock: @escaping ObjCComponentCreationBlock)
+        -> FirebaseComponent {
+        return FirebaseComponent(
+          protocol: `protocol`,
+          instantiationTiming: ComponentInstantiationTiming.lazy.rawValue,
+          creationBlock: creationBlock
+        )
+      }
+
+      /// Creates a component with explicit instantiation timing.
+      @objc(componentWithProtocol:instantiationTiming:creationBlock:)
+      dynamic class func component(with protocol: Protocol,
+                                   instantiationTiming: Int,
+                                   creationBlock: @escaping ObjCComponentCreationBlock)
+        -> FirebaseComponent {
+        return FirebaseComponent(
+          protocol: `protocol`,
+          instantiationTiming: instantiationTiming,
+          creationBlock: creationBlock
+        )
+      }
     }
 
-    @available(*, unavailable)
-    override init() {
-      fatalError("init() is unavailable")
-    }
-
-    /// Creates a component that will be lazily initialized.
-    @objc(componentWithProtocol:creationBlock:)
-    dynamic class func component(with protocol: Protocol,
-                                 creationBlock: @escaping ObjCComponentCreationBlock)
-      -> FirebaseComponent {
-      return FirebaseComponent(
-        protocol: `protocol`,
-        instantiationTiming: ComponentInstantiationTiming.lazy.rawValue,
-        creationBlock: creationBlock
-      )
-    }
-
-    /// Creates a component with explicit instantiation timing.
-    @objc(componentWithProtocol:instantiationTiming:creationBlock:)
-    dynamic class func component(with protocol: Protocol,
-                                 instantiationTiming: Int,
-                                 creationBlock: @escaping ObjCComponentCreationBlock)
-      -> FirebaseComponent {
-      return FirebaseComponent(
-        protocol: `protocol`,
-        instantiationTiming: instantiationTiming,
-        creationBlock: creationBlock
-      )
+    /// Forwarding helper used by the `FIR_COMPONENT` macro and Swift interop accessors.
+    @usableFromInline
+    @objc(FIRComponentType)
+    final class FirebaseComponentType: NSObject {
+      @objc(instanceForProtocol:inContainer:)
+      dynamic class func instance(for protocol: Protocol,
+                                  in container: AnyObject?) -> AnyObject? {
+        guard let container else {
+          return nil
+        }
+        let proxy = unsafeBitCast(container, to: _CoreComponentContainerProxy.self)
+        return proxy.instance(for: `protocol`)
+      }
     }
   }
 
@@ -123,20 +127,5 @@ struct SwiftComponent {
   @objc private protocol _CoreComponentContainerProxy {
     @objc(instanceForProtocol:)
     func instance(for protocol: Protocol) -> AnyObject?
-  }
-
-  /// Forwarding helper used by the `FIR_COMPONENT` macro and Swift interop accessors.
-  @usableFromInline
-  @objc(FIRComponentType)
-  final class FirebaseComponentType: NSObject {
-    @objc(instanceForProtocol:inContainer:)
-    dynamic class func instance(for protocol: Protocol,
-                                in container: AnyObject?) -> AnyObject? {
-      guard let container else {
-        return nil
-      }
-      let proxy = unsafeBitCast(container, to: _CoreComponentContainerProxy.self)
-      return proxy.instance(for: `protocol`)
-    }
   }
 #endif

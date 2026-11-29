@@ -36,109 +36,111 @@
     @objc var isKeyWindow: Bool { get }
   }
 
-  /// Internal implementation of `FIRSceneFinder` (declared in
-  /// `FirebaseCoreExtension/FIRSceneFinder.h`).
-  @usableFromInline
-  @objc(FIRSceneFinder)
-  final class _SceneFinder: NSObject {
-    @available(*, unavailable)
-    override init() {
-      fatalError("FIRSceneFinder cannot be instantiated.")
-    }
+  extension _FirebaseCoreObjCImpl {
+    /// Internal implementation of `FIRSceneFinder` (declared in
+    /// `FirebaseCoreExtension/FIRSceneFinder.h`).
+    @usableFromInline
+    @objc(FIRSceneFinder)
+    final class _SceneFinder: NSObject {
+      @available(*, unavailable)
+      override init() {
+        fatalError("FIRSceneFinder cannot be instantiated.")
+      }
 
-    private static func sceneHasKeyWindow(_ scene: AnyObject) -> Bool {
-      let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
-      if objcScene.isKind(of: UIWindowScene.self) {
-        let windowScene = unsafeBitCast(scene, to: _CoreWindowSceneProxy.self)
-        for rawWindow in windowScene.windows {
-          let window = unsafeBitCast(rawWindow as AnyObject, to: _CoreWindowProxy.self)
-          if window.isKeyWindow {
-            return true
+      private static func sceneHasKeyWindow(_ scene: AnyObject) -> Bool {
+        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
+        if objcScene.isKind(of: UIWindowScene.self) {
+          let windowScene = unsafeBitCast(scene, to: _CoreWindowSceneProxy.self)
+          for rawWindow in windowScene.windows {
+            let window = unsafeBitCast(rawWindow as AnyObject, to: _CoreWindowProxy.self)
+            if window.isKeyWindow {
+              return true
+            }
           }
         }
-      }
-      return false
-    }
-
-    @objc(findForegroundSceneForApplication:matchingPredicate:)
-    class func _findForegroundScene(for application: AnyObject?,
-                                    matchingPredicate predicate: ((AnyObject) -> Bool)?)
-      -> AnyObject? {
-      assert(
-        Thread.isMainThread,
-        "FIRSceneFinder findForegroundSceneForApplication:matchingPredicate: must be " +
-          "called on the main thread."
-      )
-
-      guard let application, let predicate else {
-        return nil
+        return false
       }
 
-      var activeWithoutKeyWindow: AnyObject?
-      var inactiveWithKeyWindow: AnyObject?
-      var inactiveWithoutKeyWindow: AnyObject?
+      @objc(findForegroundSceneForApplication:matchingPredicate:)
+      class func _findForegroundScene(for application: AnyObject?,
+                                      matchingPredicate predicate: ((AnyObject) -> Bool)?)
+        -> AnyObject? {
+        assert(
+          Thread.isMainThread,
+          "FIRSceneFinder findForegroundSceneForApplication:matchingPredicate: must be " +
+            "called on the main thread."
+        )
 
-      let objcApplication = unsafeBitCast(application, to: _CoreSceneApplicationProxy.self)
-      for rawScene in objcApplication.connectedScenes {
-        let scene = rawScene as AnyObject
-        if !predicate(scene) {
-          continue
+        guard let application, let predicate else {
+          return nil
         }
 
-        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
-        let state = objcScene.activationState
-        if state != .foregroundActive && state != .foregroundInactive {
-          continue
-        }
+        var activeWithoutKeyWindow: AnyObject?
+        var inactiveWithKeyWindow: AnyObject?
+        var inactiveWithoutKeyWindow: AnyObject?
 
-        let isKey = sceneHasKeyWindow(scene)
-
-        if state == .foregroundActive {
-          if isKey {
-            // Active foreground scene with the key window; best case, so return early.
-            return scene
-          } else if activeWithoutKeyWindow == nil {
-            activeWithoutKeyWindow = scene
+        let objcApplication = unsafeBitCast(application, to: _CoreSceneApplicationProxy.self)
+        for rawScene in objcApplication.connectedScenes {
+          let scene = rawScene as AnyObject
+          if !predicate(scene) {
+            continue
           }
-        } else if state == .foregroundInactive {
-          if isKey && inactiveWithKeyWindow == nil {
-            inactiveWithKeyWindow = scene
-          } else if inactiveWithoutKeyWindow == nil {
-            inactiveWithoutKeyWindow = scene
+
+          let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
+          let state = objcScene.activationState
+          if state != .foregroundActive && state != .foregroundInactive {
+            continue
+          }
+
+          let isKey = sceneHasKeyWindow(scene)
+
+          if state == .foregroundActive {
+            if isKey {
+              // Active foreground scene with the key window; best case, so return early.
+              return scene
+            } else if activeWithoutKeyWindow == nil {
+              activeWithoutKeyWindow = scene
+            }
+          } else if state == .foregroundInactive {
+            if isKey && inactiveWithKeyWindow == nil {
+              inactiveWithKeyWindow = scene
+            } else if inactiveWithoutKeyWindow == nil {
+              inactiveWithoutKeyWindow = scene
+            }
           }
         }
-      }
 
-      if let activeWithoutKeyWindow {
-        return activeWithoutKeyWindow
-      }
-      if let inactiveWithKeyWindow {
-        return inactiveWithKeyWindow
-      }
-      return inactiveWithoutKeyWindow
-    }
-
-    @objc(findForegroundSceneForApplication:matchingSelector:)
-    class func _findForegroundScene(for application: AnyObject?,
-                                    matchingSelector selector: Selector?) -> AnyObject? {
-      guard let selector else {
-        return nil
-      }
-
-      return _findForegroundScene(for: application) { scene in
-        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
-        guard let sceneDelegate = objcScene.delegate else {
-          return false
+        if let activeWithoutKeyWindow {
+          return activeWithoutKeyWindow
         }
-        return sceneDelegate.responds(to: selector)
+        if let inactiveWithKeyWindow {
+          return inactiveWithKeyWindow
+        }
+        return inactiveWithoutKeyWindow
       }
-    }
 
-    @objc(findForegroundWindowSceneForApplication:)
-    class func _findForegroundWindowScene(for application: AnyObject?) -> AnyObject? {
-      return _findForegroundScene(for: application) { scene in
-        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
-        return objcScene.isKind(of: UIWindowScene.self)
+      @objc(findForegroundSceneForApplication:matchingSelector:)
+      class func _findForegroundScene(for application: AnyObject?,
+                                      matchingSelector selector: Selector?) -> AnyObject? {
+        guard let selector else {
+          return nil
+        }
+
+        return _findForegroundScene(for: application) { scene in
+          let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
+          guard let sceneDelegate = objcScene.delegate else {
+            return false
+          }
+          return sceneDelegate.responds(to: selector)
+        }
+      }
+
+      @objc(findForegroundWindowSceneForApplication:)
+      class func _findForegroundWindowScene(for application: AnyObject?) -> AnyObject? {
+        return _findForegroundScene(for: application) { scene in
+          let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
+          return objcScene.isKind(of: UIWindowScene.self)
+        }
       }
     }
   }

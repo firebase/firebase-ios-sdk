@@ -15,29 +15,34 @@
 #if _runtime(_ObjC)
   import Foundation
 
-  /// A model object representing a payload of heartbeat data intended for sending in network
-  /// requests.
   @usableFromInline
-  @objc(FIRHeartbeatsPayload)
-  final class _ObjC_HeartbeatsPayload: NSObject, HTTPHeaderRepresentable, Sendable {
-    /// The underlying Swift structure.
-    private let heartbeatsPayload: HeartbeatsPayload
+  typealias _ObjC_HeartbeatsPayload = _FirebaseCoreObjCImpl._ObjC_HeartbeatsPayload
 
-    /// Designated initializer.
-    /// - Parameter heartbeatsPayload: A native-Swift heartbeats payload.
-    init(_ heartbeatsPayload: HeartbeatsPayload) {
-      self.heartbeatsPayload = heartbeatsPayload
-    }
+  extension _FirebaseCoreObjCImpl {
+    /// A model object representing a payload of heartbeat data intended for sending in network
+    /// requests.
+    @usableFromInline
+    @objc(FIRHeartbeatsPayload)
+    final class _ObjC_HeartbeatsPayload: NSObject, HTTPHeaderRepresentable, Sendable {
+      /// The underlying Swift structure.
+      private let heartbeatsPayload: HeartbeatsPayload
 
-    /// Returns a processed payload string intended for use in a HTTP header.
-    /// - Returns: A string value from the heartbeats payload.
-    @objc func headerValue() -> String {
-      heartbeatsPayload.headerValue()
-    }
+      /// Designated initializer.
+      /// - Parameter heartbeatsPayload: A native-Swift heartbeats payload.
+      init(_ heartbeatsPayload: HeartbeatsPayload) {
+        self.heartbeatsPayload = heartbeatsPayload
+      }
 
-    /// A Boolean value indicating whether the payload is empty.
-    @objc var isEmpty: Bool {
-      heartbeatsPayload.isEmpty
+      /// Returns a processed payload string intended for use in a HTTP header.
+      /// - Returns: A string value from the heartbeats payload.
+      @objc func headerValue() -> String {
+        heartbeatsPayload.headerValue()
+      }
+
+      /// A Boolean value indicating whether the payload is empty.
+      @objc var isEmpty: Bool {
+        heartbeatsPayload.isEmpty
+      }
     }
   }
 #endif // _runtime(_ObjC)

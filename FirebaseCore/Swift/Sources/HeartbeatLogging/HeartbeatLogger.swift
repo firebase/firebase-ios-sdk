@@ -17,9 +17,10 @@
 
   /// Internal mirror of `FIRHeartbeatLoggerProtocol` (declared in
   /// `FirebaseCore/Extension/FIRHeartbeatLogger.h`). The ObjC runtime unifies both declarations
-  /// into a single `Protocol *` object by name.
+  /// into a single `Protocol *` object by name. Kept `private` so `swiftc -application-extension`
+  /// does not emit a duplicate `@protocol` into `FirebaseCore-Swift.h`.
   @objc(FIRHeartbeatLoggerProtocol)
-  protocol HeartbeatLoggerProtocol: NSObjectProtocol, Sendable {
+  private protocol HeartbeatLoggerProtocol: NSObjectProtocol, Sendable {
     @objc func log()
     @objc func heartbeatCodeForToday() -> Int
     @objc(asyncHeaderValueWithCompletionHandler:)
@@ -38,75 +39,79 @@
     return heartbeatsPayload.headerValue() as NSString
   }
 
-  /// A thread-safe, synchronized object that logs and flushes platform logging info.
-  ///
-  /// Kept non-final with `@objc dynamic` members while Objective-C unit tests still mock it with
-  /// OCMock.
-  @usableFromInline
-  @objc(FIRHeartbeatLogger)
-  class HeartbeatLogger: NSObject, HeartbeatLoggerProtocol, @unchecked Sendable {
-    private let heartbeatController: HeartbeatController
-    private let userAgentProvider: @Sendable () -> String
+  typealias HeartbeatLogger = _FirebaseCoreObjCImpl.HeartbeatLogger
 
-    @objc(initWithAppID:)
-    dynamic convenience init(appID: String) {
-      self.init(appID: appID, userAgentProvider: Self.currentUserAgent)
-    }
+  extension _FirebaseCoreObjCImpl {
+    /// A thread-safe, synchronized object that logs and flushes platform logging info.
+    ///
+    /// Kept non-final with `@objc dynamic` members while Objective-C unit tests still mock it with
+    /// OCMock.
+    @usableFromInline
+    @objc(FIRHeartbeatLogger)
+    class HeartbeatLogger: NSObject, HeartbeatLoggerProtocol, @unchecked Sendable {
+      private let heartbeatController: HeartbeatController
+      private let userAgentProvider: @Sendable () -> String
 
-    @objc(initWithAppID:userAgentProvider:)
-    dynamic init(appID: String, userAgentProvider: @escaping @Sendable () -> String) {
-      heartbeatController = HeartbeatController(id: appID)
-      self.userAgentProvider = userAgentProvider
-      super.init()
-    }
-
-    private static func currentUserAgent() -> String {
-      let selector = NSSelectorFromString("firebaseUserAgent")
-      guard FirebaseApp.responds(to: selector),
-            let unmanaged = FirebaseApp.perform(selector),
-            let userAgent = unmanaged.takeUnretainedValue() as? String else {
-        return ""
+      @objc(initWithAppID:)
+      dynamic convenience init(appID: String) {
+        self.init(appID: appID, userAgentProvider: Self.currentUserAgent)
       }
-      return userAgent
-    }
 
-    @objc
-    dynamic func log() {
-      let userAgent = userAgentProvider()
-      heartbeatController.log(userAgent)
-    }
-
-    @objc
-    dynamic func headerValue() -> String? {
-      let payload = flushHeartbeatsIntoPayload()
-      return payload.isEmpty ? nil : payload.headerValue()
-    }
-
-    @objc(asyncHeaderValueWithCompletionHandler:)
-    dynamic func asyncHeaderValue(completionHandler: @escaping @Sendable (String?) -> Void) {
-      flushHeartbeatsIntoPayload { payload in
-        completionHandler(payload.isEmpty ? nil : payload.headerValue())
+      @objc(initWithAppID:userAgentProvider:)
+      dynamic init(appID: String, userAgentProvider: @escaping @Sendable () -> String) {
+        heartbeatController = HeartbeatController(id: appID)
+        self.userAgentProvider = userAgentProvider
+        super.init()
       }
-    }
 
-    @objc
-    dynamic func flushHeartbeatsIntoPayload() -> _ObjC_HeartbeatsPayload {
-      _ObjC_HeartbeatsPayload(heartbeatController.flush())
-    }
-
-    @objc(flushHeartbeatsIntoPayloadWithCompletionHandler:)
-    dynamic func flushHeartbeatsIntoPayload(completionHandler: @escaping @Sendable (_ObjC_HeartbeatsPayload)
-      -> Void) {
-      heartbeatController.flushAsync { heartbeatsPayload in
-        completionHandler(_ObjC_HeartbeatsPayload(heartbeatsPayload))
+      private static func currentUserAgent() -> String {
+        let selector = NSSelectorFromString("firebaseUserAgent")
+        guard FirebaseApp.responds(to: selector),
+              let unmanaged = FirebaseApp.perform(selector),
+              let userAgent = unmanaged.takeUnretainedValue() as? String else {
+          return ""
+        }
+        return userAgent
       }
-    }
 
-    @objc
-    dynamic func heartbeatCodeForToday() -> Int {
-      let todaysHeartbeatPayload = heartbeatController.flushHeartbeatFromToday()
-      // Matches FIRDailyHeartbeatCodeNone (0) and FIRDailyHeartbeatCodeSome (2).
-      return todaysHeartbeatPayload.isEmpty ? 0 : 2
+      @objc
+      dynamic func log() {
+        let userAgent = userAgentProvider()
+        heartbeatController.log(userAgent)
+      }
+
+      @objc
+      dynamic func headerValue() -> String? {
+        let payload = flushHeartbeatsIntoPayload()
+        return payload.isEmpty ? nil : payload.headerValue()
+      }
+
+      @objc(asyncHeaderValueWithCompletionHandler:)
+      dynamic func asyncHeaderValue(completionHandler: @escaping @Sendable (String?) -> Void) {
+        flushHeartbeatsIntoPayload { payload in
+          completionHandler(payload.isEmpty ? nil : payload.headerValue())
+        }
+      }
+
+      @objc
+      dynamic func flushHeartbeatsIntoPayload() -> _ObjC_HeartbeatsPayload {
+        _ObjC_HeartbeatsPayload(heartbeatController.flush())
+      }
+
+      @objc(flushHeartbeatsIntoPayloadWithCompletionHandler:)
+      dynamic func flushHeartbeatsIntoPayload(completionHandler: @escaping @Sendable (_ObjC_HeartbeatsPayload)
+        -> Void) {
+        heartbeatController.flushAsync { heartbeatsPayload in
+          completionHandler(_ObjC_HeartbeatsPayload(heartbeatsPayload))
+        }
+      }
+
+      @objc
+      dynamic func heartbeatCodeForToday() -> Int {
+        let todaysHeartbeatPayload = heartbeatController.flushHeartbeatFromToday()
+        // Matches FIRDailyHeartbeatCodeNone (0) and FIRDailyHeartbeatCodeSome (2).
+        return todaysHeartbeatPayload.isEmpty ? 0 : 2
+      }
     }
   }
 #endif // _runtime(_ObjC)

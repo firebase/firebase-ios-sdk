@@ -29,7 +29,10 @@ NSString *const kFIREnableDebugModeApplicationArgument = @"-FIRDebugEnabled";
 NSString *const kFIRPersistedDebugModeKey = @"/google/firebase/debug_mode";
 
 /// Internal Swift bridge defined in `FirebaseCore/Swift/Sources/FirebaseLogger.swift`.
-@interface FIRLoggerCore : NSObject
+/// Dispatched via protocol rather than `@interface FIRLoggerCore` so builds where
+/// `FirebaseCore-Swift.h` emits internal `@objc` classes (e.g. `APPLICATION_EXTENSION_API_ONLY=YES`
+/// on Xcode 26) never hit a duplicate `@interface` error.
+@protocol _FIRLoggerCoreBridge <NSObject>
 + (void)logWithLevel:(NSInteger)level
              service:(nullable NSString *)service
                 code:(nullable NSString *)code
@@ -52,7 +55,11 @@ void FIRLogBasic(FIRLoggerLevel level,
     formattedMessage = [[NSString alloc] initWithFormat:message arguments:arguments];
     va_end(arguments);
   }
-  [FIRLoggerCore logWithLevel:level service:category code:messageCode message:formattedMessage];
+  Class loggerCore = NSClassFromString(@"FIRLoggerCore");
+  [(id<_FIRLoggerCoreBridge>)loggerCore logWithLevel:level
+                                             service:category
+                                                code:messageCode
+                                             message:formattedMessage];
 }
 
 #define FIR_LOGGING_FUNCTION_BASIC(level)                                               \
