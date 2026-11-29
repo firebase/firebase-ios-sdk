@@ -16,14 +16,15 @@
 
 #import "FirebaseCore/Sources/FIRAnalyticsConfiguration.h"
 
+#ifdef DEBUG
 #import <os/lock.h>
 
 @interface FIRAnalyticsConfiguration ()
 
-/// For tests only. Replaces `+[NSUserDefaults standardUserDefaults]` for the persisted setting, or
-/// restores it when `userDefaults` is nil. Production code never calls this, and behavior is
-/// unchanged while it's unset. FirebaseCore's Swift unit tests reach it through
-/// FirebaseCoreTestHooks.
+/// For tests only, and only in DEBUG builds. Replaces `+[NSUserDefaults standardUserDefaults]`
+/// for the persisted setting, or restores it when `userDefaults` is nil. Production code never
+/// calls this, and behavior is unchanged while it's unset. FirebaseCore's Swift unit tests reach
+/// it through FirebaseCoreTestHooks.
 + (void)setUserDefaultsForTesting:(nullable NSUserDefaults *)userDefaults;
 
 @end
@@ -33,13 +34,19 @@ static os_unfair_lock sTestOverridesLock = OS_UNFAIR_LOCK_INIT;
 
 /// Set only by tests, through `+setUserDefaultsForTesting:`.
 static NSUserDefaults *sUserDefaultsForTesting;
+#endif  // DEBUG
 
 /// The user defaults that store the persisted setting.
 static NSUserDefaults *FIRAnalyticsConfigurationUserDefaults(void) {
+#ifdef DEBUG
   os_unfair_lock_lock(&sTestOverridesLock);
   NSUserDefaults *userDefaults = sUserDefaultsForTesting;
   os_unfair_lock_unlock(&sTestOverridesLock);
-  return userDefaults ?: [NSUserDefaults standardUserDefaults];
+  if (userDefaults) {
+    return userDefaults;
+  }
+#endif  // DEBUG
+  return [NSUserDefaults standardUserDefaults];
 }
 
 #pragma clang diagnostic push
@@ -47,11 +54,13 @@ static NSUserDefaults *FIRAnalyticsConfigurationUserDefaults(void) {
 @implementation FIRAnalyticsConfiguration
 #pragma clang diagnostic pop
 
+#ifdef DEBUG
 + (void)setUserDefaultsForTesting:(nullable NSUserDefaults *)userDefaults {
   os_unfair_lock_lock(&sTestOverridesLock);
   sUserDefaultsForTesting = userDefaults;
   os_unfair_lock_unlock(&sTestOverridesLock);
 }
+#endif  // DEBUG
 
 + (FIRAnalyticsConfiguration *)sharedInstance {
   static FIRAnalyticsConfiguration *sharedInstance = nil;

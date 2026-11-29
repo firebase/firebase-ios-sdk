@@ -43,11 +43,13 @@ NS_ASSUME_NONNULL_BEGIN
  */
 + (BOOL)isAppExtension;
 
+#ifdef DEBUG
 /**
- * For tests only. Overrides `isAppExtension` with a boolean `NSNumber`, or restores the real
- * environment when `isAppExtension` is nil.
+ * For tests only, and only in DEBUG builds. Overrides `isAppExtension` with a boolean `NSNumber`,
+ * or restores the real environment when `isAppExtension` is nil.
  */
 + (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension;
+#endif  // DEBUG
 
 /**
  * Reads the options dictionary from one of the provided bundles.

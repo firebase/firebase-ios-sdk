@@ -70,17 +70,26 @@ static BOOL FIRCanCallDebugSeam(Class klass, SEL selector, BOOL hasValue) {
                           userDefaults != nil)) {
     [FIRApp setUserDefaultsForTesting:userDefaults];
   }
-  [FIRAnalyticsConfiguration setUserDefaultsForTesting:userDefaults];
+  if (FIRCanCallDebugSeam([FIRAnalyticsConfiguration class], @selector(setUserDefaultsForTesting:),
+                          userDefaults != nil)) {
+    [FIRAnalyticsConfiguration setUserDefaultsForTesting:userDefaults];
+  }
 }
 
 + (void)setIsAppExtension:(nullable NSNumber *)isAppExtension {
   // FIRBundleUtil holds the override for all of FirebaseCore. `+[FIRApp
   // setIsAppExtensionForTesting:]` forwards to it.
-  [FIRBundleUtil setIsAppExtensionForTesting:isAppExtension];
+  if (FIRCanCallDebugSeam([FIRBundleUtil class], @selector(setIsAppExtensionForTesting:),
+                          isAppExtension != nil)) {
+    [FIRBundleUtil setIsAppExtensionForTesting:isAppExtension];
+  }
 }
 
 + (void)setIsAppExtensionThroughFirebaseApp:(nullable NSNumber *)isAppExtension {
-  [FIRApp setIsAppExtensionForTesting:isAppExtension];
+  if (FIRCanCallDebugSeam([FIRApp class], @selector(setIsAppExtensionForTesting:),
+                          isAppExtension != nil)) {
+    [FIRApp setIsAppExtensionForTesting:isAppExtension];
+  }
 }
 
 + (void)setInfoDictionary:(nullable NSDictionary<NSString *, id> *)infoDictionary {

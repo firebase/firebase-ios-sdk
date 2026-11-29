@@ -22,10 +22,10 @@
 /// Bundles that replace `relevantBundles` in tests. Set only by tests, through
 /// `+setRelevantBundlesForTesting:`.
 static NSArray<NSBundle *> *sRelevantBundlesForTesting;
-#endif  // DEBUG
 
 /// Overrides `isAppExtension` in tests. Set only by tests, through `+setIsAppExtensionForTesting:`.
 static NSNumber *sIsAppExtensionForTesting;
+#endif  // DEBUG
 
 + (NSArray *)relevantBundles {
 #ifdef DEBUG
@@ -47,18 +47,25 @@ static NSNumber *sIsAppExtensionForTesting;
 #endif  // DEBUG
 
 + (BOOL)isAppExtension {
+#ifdef DEBUG
   NSNumber *isAppExtension;
   @synchronized(self) {
     isAppExtension = sIsAppExtensionForTesting;
   }
-  return isAppExtension != nil ? isAppExtension.boolValue : [GULAppEnvironmentUtil isAppExtension];
+  if (isAppExtension != nil) {
+    return isAppExtension.boolValue;
+  }
+#endif  // DEBUG
+  return [GULAppEnvironmentUtil isAppExtension];
 }
 
+#ifdef DEBUG
 + (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension {
   @synchronized(self) {
     sIsAppExtensionForTesting = [isAppExtension copy];
   }
 }
+#endif  // DEBUG
 
 + (NSString *)optionsDictionaryPathWithResourceName:(NSString *)resourceName
                                         andFileType:(NSString *)fileType

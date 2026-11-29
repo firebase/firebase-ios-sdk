@@ -71,18 +71,15 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"FIRBundleUtil" : @[
       @"+relevantBundles", @"+relevantURLSchemes",
       @"+optionsDictionaryPathWithResourceName:andFileType:inBundles:",
-      @"+hasBundleIdentifierPrefix:inBundles:", @"+isAppExtension",
-      @"+setIsAppExtensionForTesting:"
+      @"+hasBundleIdentifierPrefix:inBundles:", @"+isAppExtension"
     ],
     @"FIRConfiguration" : @[
       @"+sharedInstance", @"-setLoggerLevel:", @"-loggerLevel", @"-analyticsConfiguration",
       @"-setAnalyticsConfiguration:"
     ],
-    // Found by name by GoogleAppMeasurement. The test seam is used by FirebaseCoreTestHooks.
-    @"FIRAnalyticsConfiguration" : @[
-      @"+sharedInstance",
-      @"-setAnalyticsCollectionEnabled:persistSetting:", @"+setUserDefaultsForTesting:"
-    ],
+    // Found by name by GoogleAppMeasurement.
+    @"FIRAnalyticsConfiguration" :
+        @[ @"+sharedInstance", @"-setAnalyticsCollectionEnabled:persistSetting:" ],
     @"FIRTimestamp" : @[
       @"+timestamp", @"+timestampWithDate:", @"+timestampWithSeconds:nanoseconds:",
       @"-initWithSeconds:nanoseconds:", @"-dateValue", @"-compare:", @"-seconds", @"-nanoseconds",
@@ -122,8 +119,11 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"+setUserDefaultsForTesting:", @"+setIsAppExtensionForTesting:",
     @"+setInfoDictionaryForTesting:", @"+setHeartbeatLoggerFactoryForTesting:"
   ]];
-  contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"]
-      arrayByAddingObjectsFromArray:@[ @"+setRelevantBundlesForTesting:" ]];
+  contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"] arrayByAddingObjectsFromArray:@[
+    @"+setRelevantBundlesForTesting:", @"+setIsAppExtensionForTesting:"
+  ]];
+  contract[@"FIRAnalyticsConfiguration"] = [contract[@"FIRAnalyticsConfiguration"]
+      arrayByAddingObjectsFromArray:@[ @"+setUserDefaultsForTesting:" ]];
 #endif
   return contract;
 }
