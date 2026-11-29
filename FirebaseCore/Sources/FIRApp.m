@@ -273,7 +273,8 @@ static FIRApp *sDefaultApp;
 /// like an extension.
 + (void)appWasConfiguredTwice:(FIRApp *)app usingOptions:(FIROptions *)options {
   // Only extensions should potentially be able to call `configure` more than once.
-  if (![FIRBundleUtil isAppExtension]) {
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  if (![bundleUtilClass isAppExtension]) {
     // Throw an exception since this is now an invalid state.
     if (app.isDefaultApp) {
       [NSException raise:kFirebaseCoreErrorDomain
@@ -464,9 +465,9 @@ static FIRApp *sDefaultApp;
   // The Analytics flag has not been explicitly set, so update with the value being set.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  [[FIRAnalyticsConfiguration sharedInstance]
-      setAnalyticsCollectionEnabled:dataCollectionDefaultEnabled
-                     persistSetting:NO];
+  Class analyticsConfigClass = NSClassFromString(@"FIRAnalyticsConfiguration");
+  [[analyticsConfigClass sharedInstance] setAnalyticsCollectionEnabled:dataCollectionDefaultEnabled
+                                                        persistSetting:NO];
 #pragma clang diagnostic pop
 }
 
@@ -572,7 +573,8 @@ static FIRApp *sDefaultApp;
   static dispatch_once_t onceToken;
   static FIRFirebaseUserAgent *_userAgent;
   dispatch_once(&onceToken, ^{
-    _userAgent = [[FIRFirebaseUserAgent alloc] init];
+    Class userAgentClass = NSClassFromString(@"FIRFirebaseUserAgent");
+    _userAgent = [[userAgentClass alloc] init];
     [_userAgent setValue:FIRFirebaseVersion() forComponent:@"fire-ios"];
   });
   return _userAgent;
@@ -583,12 +585,13 @@ static FIRApp *sDefaultApp;
 }
 
 - (void)checkExpectedBundleID {
-  NSArray *bundles = [FIRBundleUtil relevantBundles];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  NSArray *bundles = [bundleUtilClass relevantBundles];
   NSString *expectedBundleID = [self expectedBundleID];
   // The checking is only done when the bundle ID is provided in the serviceInfo dictionary for
   // backward compatibility.
-  if (expectedBundleID != nil && ![FIRBundleUtil hasBundleIdentifierPrefix:expectedBundleID
-                                                                 inBundles:bundles]) {
+  if (expectedBundleID != nil && ![bundleUtilClass hasBundleIdentifierPrefix:expectedBundleID
+                                                                   inBundles:bundles]) {
     FIRLogError(kFIRLoggerCore, @"I-COR000008",
                 @"The project's Bundle ID is inconsistent with "
                 @"either the Bundle ID in '%@.%@', or the Bundle ID in the options if you are "
@@ -870,7 +873,8 @@ static FIRApp *sDefaultApp;
 }
 
 + (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension {
-  [FIRBundleUtil setIsAppExtensionForTesting:isAppExtension];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  [bundleUtilClass setIsAppExtensionForTesting:isAppExtension];
 }
 
 + (void)setInfoDictionaryForTesting:(nullable NSDictionary<NSString *, id> *)infoDictionary {

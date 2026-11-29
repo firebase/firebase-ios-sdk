@@ -136,11 +136,12 @@ static dispatch_once_t sDefaultOptionsDictionaryOnceToken;
 
 // Returns the path of the plist file with a given file name.
 + (NSString *)plistFilePathWithName:(NSString *)fileName {
-  NSArray *bundles = [FIRBundleUtil relevantBundles];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  NSArray *bundles = [bundleUtilClass relevantBundles];
   NSString *plistFilePath =
-      [FIRBundleUtil optionsDictionaryPathWithResourceName:fileName
-                                               andFileType:kServiceInfoFileType
-                                                 inBundles:bundles];
+      [bundleUtilClass optionsDictionaryPathWithResourceName:fileName
+                                                 andFileType:kServiceInfoFileType
+                                                   inBundles:bundles];
   if (plistFilePath == nil) {
     FIRLogError(kFIRLoggerCore, @"I-COR000012", @"Could not locate configuration file: '%@.%@'.",
                 fileName, kServiceInfoFileType);

@@ -33,7 +33,8 @@ extern FIRLoggerLevel FIRGetLoggerLevel(void);
 - (instancetype)init {
   self = [super init];
   if (self) {
-    _analyticsConfiguration = [FIRAnalyticsConfiguration sharedInstance];
+    Class analyticsConfigClass = NSClassFromString(@"FIRAnalyticsConfiguration");
+    _analyticsConfiguration = (FIRAnalyticsConfiguration *)[analyticsConfigClass sharedInstance];
   }
   return self;
 }

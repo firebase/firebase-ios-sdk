@@ -19,21 +19,21 @@
   /// Private Objective-C protocols so `SceneFinder` sends pure Objective-C messages without
   /// checked Swift bridging/downcasts. This matches the Objective-C implementation and works
   /// identically with real UIKit objects, test fakes, and OCMock proxies.
-  @objc private protocol _FIRSceneApplication {
+  @objc private protocol _CoreSceneApplicationProxy {
     @objc var connectedScenes: NSSet { get }
   }
 
-  @objc private protocol _FIRScene {
+  @objc private protocol _CoreSceneProxy {
     @objc var activationState: UIScene.ActivationState { get }
     @objc var delegate: AnyObject? { get }
     @objc(isKindOfClass:) func isKind(of aClass: AnyClass) -> Bool
   }
 
-  @objc private protocol _FIRWindowScene {
+  @objc private protocol _CoreWindowSceneProxy {
     @objc var windows: NSArray { get }
   }
 
-  @objc private protocol _FIRWindow {
+  @objc private protocol _CoreWindowProxy {
     @objc var isKeyWindow: Bool { get }
   }
 
@@ -48,11 +48,11 @@
     }
 
     private static func sceneHasKeyWindow(_ scene: AnyObject) -> Bool {
-      let objcScene = unsafeBitCast(scene, to: _FIRScene.self)
+      let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
       if objcScene.isKind(of: UIWindowScene.self) {
-        let windowScene = unsafeBitCast(scene, to: _FIRWindowScene.self)
+        let windowScene = unsafeBitCast(scene, to: _CoreWindowSceneProxy.self)
         for rawWindow in windowScene.windows {
-          let window = unsafeBitCast(rawWindow as AnyObject, to: _FIRWindow.self)
+          let window = unsafeBitCast(rawWindow as AnyObject, to: _CoreWindowProxy.self)
           if window.isKeyWindow {
             return true
           }
@@ -79,14 +79,14 @@
       var inactiveWithKeyWindow: AnyObject?
       var inactiveWithoutKeyWindow: AnyObject?
 
-      let objcApplication = unsafeBitCast(application, to: _FIRSceneApplication.self)
+      let objcApplication = unsafeBitCast(application, to: _CoreSceneApplicationProxy.self)
       for rawScene in objcApplication.connectedScenes {
         let scene = rawScene as AnyObject
         if !predicate(scene) {
           continue
         }
 
-        let objcScene = unsafeBitCast(scene, to: _FIRScene.self)
+        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
         let state = objcScene.activationState
         if state != .foregroundActive && state != .foregroundInactive {
           continue
@@ -127,7 +127,7 @@
       }
 
       return _findForegroundScene(for: application) { scene in
-        let objcScene = unsafeBitCast(scene, to: _FIRScene.self)
+        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
         guard let sceneDelegate = objcScene.delegate else {
           return false
         }
@@ -138,7 +138,7 @@
     @objc(findForegroundWindowSceneForApplication:)
     class func _findForegroundWindowScene(for application: AnyObject?) -> AnyObject? {
       return _findForegroundScene(for: application) { scene in
-        let objcScene = unsafeBitCast(scene, to: _FIRScene.self)
+        let objcScene = unsafeBitCast(scene, to: _CoreSceneProxy.self)
         return objcScene.isKind(of: UIWindowScene.self)
       }
     }
