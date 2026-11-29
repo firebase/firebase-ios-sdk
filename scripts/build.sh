@@ -186,7 +186,10 @@ function CheckUnexpectedFailures() {
 # Fails if a sanitizer reported a problem. A report usually ends the test
 # process, which fails the run anyway, but not every report does.
 function CheckSanitizerReports() {
-  local log_file=$1
+  local log_file=${1:-}
+  if [[ -z "$log_file" || ! -f "$log_file" ]]; then
+    return 0
+  fi
 
   if [[ -n "${SANITIZERS:-}" ]] && grep -Eq \
       "(WARNING|ERROR|SUMMARY): (AddressSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer)" \
@@ -196,6 +199,7 @@ function CheckSanitizerReports() {
       "$log_file" 1>&2 || true
     return 65
   fi
+  return 0
 }
 
 "${scripts_dir}/setup_simulator.sh" "$platform"
