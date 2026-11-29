@@ -322,14 +322,14 @@ public enum FirebaseLogger {
 
   @usableFromInline
   @_cdecl("FIRGetLoggerLevel")
-  func _FIRGetLoggerLevel() -> Int {
-    return FirebaseLogger.level.rawValue
+  func _FIRGetLoggerLevel() -> FirebaseLoggerLevel {
+    return FirebaseLogger.level
   }
 
   @usableFromInline
   @_cdecl("FIRSetLoggerLevel")
-  func _FIRSetLoggerLevel(_ loggerLevel: Int) {
-    if let level = FirebaseLoggerLevel(rawValue: loggerLevel) {
+  func _FIRSetLoggerLevel(_ loggerLevel: FirebaseLoggerLevel) {
+    if let level = FirebaseLoggerLevel(rawValue: loggerLevel.rawValue) {
       FirebaseLogger.setLevel(level)
     }
   }
@@ -360,8 +360,8 @@ public enum FirebaseLogger {
 
   @usableFromInline
   @_cdecl("FIRIsLoggableLevel")
-  func _FIRIsLoggableLevel(_ loggerLevel: Int, _ analyticsComponent: Bool) -> Bool {
-    guard let level = FirebaseLoggerLevel(rawValue: loggerLevel) else {
+  func _FIRIsLoggableLevel(_ loggerLevel: FirebaseLoggerLevel, _ analyticsComponent: Bool) -> Bool {
+    guard let level = FirebaseLoggerLevel(rawValue: loggerLevel.rawValue) else {
       return false
     }
     return FirebaseLogger.isLoggable(level, analyticsComponent: analyticsComponent)

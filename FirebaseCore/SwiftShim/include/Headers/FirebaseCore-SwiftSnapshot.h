@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // SNAPSHOT of the generated FirebaseCore-Swift.h. DO NOT EDIT: run scripts/core_api/update_snapshot.sh.
 // SNAPSHOT: used by ObjC++ under Swift Build and transitive ObjC dependents of FirebaseCoreSwiftShim.
 // SNAPSHOT: Apple Swift version 6.2 (swiftlang-6.2.3.3.20 clang-1700.6.3.2)

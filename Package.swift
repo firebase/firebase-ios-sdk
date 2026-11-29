@@ -162,7 +162,7 @@ func packageProducts() -> [Product] {
     ),
     .library(
       name: "FirebaseCore",
-      targets: ["FirebaseCore"]
+      targets: ["FirebaseCoreTarget"]
     ),
     .library(
       name: "FirebaseCrashlytics",
@@ -256,6 +256,10 @@ func packageTargets() -> [Target] {
   var targets: [Target] = [
     .target(
       name: "Firebase",
+      dependencies: [
+        "FirebaseCore",
+        "FirebaseCoreSwiftShim",
+      ],
       path: "CoreOnly/Sources",
       publicHeadersPath: "./"
     ),
@@ -272,7 +276,6 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAILogic",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "FirebaseStorage",
       ],
       path: "FirebaseAI/Tests/Unit",
@@ -292,9 +295,16 @@ func packageTargets() -> [Target] {
     // MARK: - Firebase Core
 
     .target(
+      name: "FirebaseCoreTarget",
+      dependencies: [
+        "FirebaseCore",
+        .target(name: "Firebase", condition: .when(platforms: applePlatforms)),
+      ],
+      path: "SwiftPM-PlatformExclude/FirebaseCoreWrap"
+    ),
+    .target(
       name: "FirebaseCore",
       dependencies: [
-        .target(name: "Firebase", condition: .when(platforms: applePlatforms)),
         .target(name: "FirebaseCoreObjC", condition: .when(platforms: applePlatforms)),
         .product(name: "GULEnvironment", package: "GoogleUtilities",
                  condition: .when(platforms: applePlatforms)),
@@ -324,8 +334,10 @@ func packageTargets() -> [Target] {
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
       ]
     ),
-    // Swift-only Clang module shim so Swift targets importing Clang modules that do
-    // `@import FirebaseCore;` (such as FirebaseCoreExtension) can resolve FirebaseCore.
+    // Clang module shim so Swift targets importing Clang modules that do `@import FirebaseCore;`
+    // (such as `Firebase` and `FirebaseCoreExtension`) can resolve `FirebaseCore`. Attached via
+    // `Firebase` (which `FirebaseCoreExtension` and `FirebaseCoreTarget` depend on) so every
+    // product gets it transitively without `FirebaseCore` depending on its own shim.
     .target(
       name: "FirebaseCoreSwiftShim",
       dependencies: ["FirebaseCoreObjC"],
@@ -387,7 +399,6 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "FirebaseCoreTestHooks",
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
@@ -440,7 +451,7 @@ func packageTargets() -> [Target] {
     // to avoid potential linker issues.
     .target(
       name: "FirebaseCoreExtension",
-      dependencies: ["FirebaseCore"],
+      dependencies: ["FirebaseCore", "Firebase"],
       path: "FirebaseCore/Extension",
       resources: [.process("Resources/PrivacyInfo.xcprivacy")],
       publicHeadersPath: ".",
@@ -653,7 +664,6 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInternal",
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
@@ -702,7 +712,6 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAuth",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
@@ -868,7 +877,6 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "FirebaseMessagingInterop",
         "FirebaseSharedSwift",
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
@@ -1238,7 +1246,6 @@ func packageTargets() -> [Target] {
         "FirebaseCore",
         "FirebaseInstallations",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "FirebaseSessionsObjC",
         // The `FirebaseSessions` target transitively depends on nanopb via the internal
         // `FirebaseSessionsObjC` target. Not explicitly depending on nanopb leads to
@@ -1320,7 +1327,6 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
@@ -1331,9 +1337,7 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "FirebaseStorageUnit",
-      dependencies: ["FirebaseStorage",
-                     "FirebaseCoreSwiftShim",
-                     "SharedTestUtilities"],
+      dependencies: ["FirebaseStorage", "SharedTestUtilities"],
       path: "FirebaseStorage/Tests/Unit",
       cSettings: [
         .headerSearchPath("../../../"),
@@ -1501,7 +1505,6 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAppCheck",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "SharedTestUtilities",
         .product(name: "AppCheckCore", package: "app-check"),
       ],
@@ -1785,7 +1788,6 @@ func firestoreTargets() -> [Target] {
         dependencies: [
           "FirebaseCore",
           "FirebaseCoreExtension",
-          "FirebaseCoreSwiftShim",
           "FirebaseFirestoreInternalWrapper",
           "FirebaseSharedSwift",
         ],
@@ -1862,7 +1864,6 @@ func firestoreTargets() -> [Target] {
         "FirebaseAppCheckInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "FirebaseCoreSwiftShim",
         "leveldb",
         "FirebaseSharedSwift",
       ],
@@ -1939,7 +1940,6 @@ func firebaseAILogicDependencies() -> [Target.Dependency] {
     "FirebaseAuthInterop",
     "FirebaseCore",
     "FirebaseCoreExtension",
-    "FirebaseCoreSwiftShim",
   ]
 
   #if compiler(>=6.4) && canImport(FoundationModels)

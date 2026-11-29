@@ -19,6 +19,12 @@
 // textually (without modules, e.g. ObjC++ in SwiftPM), the generated header's own
 // `@import FirebaseCoreObjC;` is compiled out.
 #import "FirebaseCoreObjC.h"
+#if !__has_feature(modules)
+// Transitional: FirebaseCore-Swift.h / FirebaseCore-SwiftSnapshot.h declares a category on FIRApp
+// for FIRCoreObjCAnchor, so standalone non-modular ObjC++ includes (such as FIRTimestamp.h without
+// FIRApp.h) need FIRApp's interface first.
+#import "FIRApp.h"
+#endif
 
 #if __has_feature(modules)
 // Objective-C (both build systems), ObjC++ with -fcxx-modules, and Swift importers (which resolve

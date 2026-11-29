@@ -20,4 +20,14 @@ class firebaseImportTest: XCTestCase {
     Analytics.logEvent(AnalyticsEventPurchase,
                        parameters: [AnalyticsParameterShipping: 10.0])
   }
+
+  func testFirebaseCoreImported() {
+    let _: FirebaseApp.Type = FirebaseApp.self
+    _ = FirebaseOptions(googleAppID: "1:123:ios:abc", gcmSenderID: "123")
+    _ = FirebaseVersion()
+    _ = FirebaseConfiguration.shared
+    _ = Timestamp(seconds: 1, nanoseconds: 2)
+    let level: FirebaseLoggerLevel = .debug
+    XCTAssertEqual(level, .debug)
+  }
 }
