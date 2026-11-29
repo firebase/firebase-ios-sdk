@@ -12,6 +12,7 @@ keep the public Swift and Objective-C APIs unchanged.
 | `metadata.json` | The toolchain that generated the baselines. |
 | `allowlist.json` | Reviewed, intentional differences. |
 | `coverage.json` | Line coverage of FirebaseCore by the Swift unit tests (`CoreSwiftUnit`), per file and in total. |
+| `binary_link.json` | What the prebuilt Analytics and Firestore binaries use from FirebaseCore. See [the binary link gate](#the-binary-link-gate). |
 
 ## Checking
 
@@ -89,3 +90,75 @@ drop. The per-file differences are printed for reference.
 For comparison, the Objective-C unit tests (`CoreUnit`, without
 `FIRHeartbeatLoggerTests`) covered 77.9% of the lines in `FirebaseCore/Sources`
 when the baseline was recorded. That number isn't gated.
+
+## The binary link gate
+
+The prebuilt `FirebaseAnalytics`, `GoogleAppMeasurement` and
+`FirebaseFirestoreInternal` binaries were compiled against FirebaseCore's
+internal API and can't be rebuilt. Swift Package Manager uses the
+`FirebaseFirestoreInternal` binary unless `FIREBASE_SOURCE_FIRESTORE` is set,
+so the checks need it unset.
+`binary_link.json` records what they use from FirebaseCore:
+
+* `symbols`: the binaries' undefined Firebase symbols, by the product that
+  provides them, such as `_FIRFirebaseVersion`, `_OBJC_CLASS_$_FIRApp` and
+  Firestore's `_FIRLogBasicWarning`.
+* `selectors`: Objective-C selectors that the binaries use and FirebaseCore
+  implements, apart from `NSObject` ones. Each must be covered by the runtime
+  ABI contract in `FirebaseCore/Tests/RuntimeABI/FIRCoreRuntimeABITests.m`.
+* `names`: names that the binaries look up as strings at run time, such as
+  `FIRConfiguration` and `FIRAnalyticsConfigurationSetEnabledNotification`.
+  Names that are FirebaseCore classes or protocols, or strings in its sources,
+  are listed under `FirebaseCore` and must be pinned by a FirebaseCore test.
+
+Two checks use it. `.github/workflows/sdk.core.binary-link.yml` runs both,
+with FirebaseCore linked statically and dynamically, when FirebaseCore, these
+checks or `Package.swift` (which pins the binaries' versions) change, and
+nightly.
+
+* The `CoreAnalyticsLink` test target links FirebaseCore with the real
+  binaries, configures the default app and checks that Analytics registers
+  with FirebaseCore, provides its interop component, starts, and follows the
+  data collection switch.
+* The `CoreFirestoreLink` test target links FirebaseCore with the Firestore
+  binary and checks that Firestore registers with FirebaseCore, that
+  `FIRFirestore` instances come from the app's component container, and that
+  Firestore sets FirebaseCore's log level and logs through it. It never starts
+  a Firestore client.
+* `scripts/core_api/binary_link` runs both tests with FirebaseCore built as
+  dynamic libraries. The tests read the binaries' console messages back from
+  the log, so they don't need the network, but they fail if a sandbox stops the
+  process from reading its own log.
+* `scripts/core_api/check_binary_link.py check` compares the binaries with
+  `binary_link.json`, and checks that the FirebaseCore builds export every
+  symbol the binaries need.
+
+```sh
+scripts/setup_spm_tests.sh  # Puts the schemes in place.
+for scheme in CoreAnalyticsLink CoreFirestoreLink; do
+  xcodebuild test -scheme "$scheme" -destination 'platform=macOS' \
+    -enableCodeCoverage NO -derivedDataPath .build/binary-link-static
+done
+(cd scripts/core_api/binary_link &&
+  xcodebuild test -scheme CoreBinaryLink-Package -destination 'platform=macOS' \
+    -enableCodeCoverage NO -derivedDataPath ../../../.build/binary-link-dynamic)
+scripts/core_api/check_binary_link.py check \
+  --workspace-state .build/binary-link-static/SourcePackages/workspace-state.json \
+  --static .build/binary-link-static/Build/Products/Debug \
+  --dynamic .build/binary-link-dynamic/Build/Products/Debug \
+  --dynamic-client .build/binary-link-dynamic/Build/Products/Debug/CoreAnalyticsLinkDynamic.xctest/Contents/MacOS/CoreAnalyticsLinkDynamic \
+  --dynamic-client .build/binary-link-dynamic/Build/Products/Debug/CoreFirestoreLinkDynamic.xctest/Contents/MacOS/CoreFirestoreLinkDynamic
+```
+
+Code coverage must be off, because the dynamic libraries are linked without
+the profiling runtime. With Xcode 27 or later, `swift build --target
+CoreAnalyticsLink` followed by `xcrun xctest
+.build/out/Products/Debug/CoreAnalyticsLink.xctest` also works, for each test
+target in both packages, and `--static`/`--dynamic` then take the `.build/out/Products/Debug`
+directories.
+
+`scripts/core_api/check_binary_link.py list` prints what each binary uses.
+When the binaries are updated, review what changed and regenerate
+`binary_link.json` with `update` and the same `--static` and `--dynamic`
+options. Don't regenerate it to make a FirebaseCore change pass: a symbol,
+selector or name that the binaries use must stay.
