@@ -18,9 +18,30 @@
 
 @implementation FIRBundleUtil
 
+#ifdef DEBUG
+/// Bundles that replace `relevantBundles` in tests. Set only by tests, through
+/// `+setRelevantBundlesForTesting:`.
+static NSArray<NSBundle *> *sRelevantBundlesForTesting;
+#endif  // DEBUG
+
 + (NSArray *)relevantBundles {
+#ifdef DEBUG
+  @synchronized(self) {
+    if (sRelevantBundlesForTesting) {
+      return sRelevantBundlesForTesting;
+    }
+  }
+#endif  // DEBUG
   return @[ [NSBundle mainBundle], [NSBundle bundleForClass:[self class]] ];
 }
+
+#ifdef DEBUG
++ (void)setRelevantBundlesForTesting:(NSArray<NSBundle *> *)bundles {
+  @synchronized(self) {
+    sRelevantBundlesForTesting = [bundles copy];
+  }
+}
+#endif  // DEBUG
 
 + (NSString *)optionsDictionaryPathWithResourceName:(NSString *)resourceName
                                         andFileType:(NSString *)fileType
