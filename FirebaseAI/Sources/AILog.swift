@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 internal import FirebaseCoreExtension
 import Foundation
 import os.log

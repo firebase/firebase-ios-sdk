@@ -20,6 +20,7 @@
   @_exported import FirebaseFirestoreInternal
 #endif // SWIFT_PACKAGE
 
+@_spi(FirebaseCoreInternal) import FirebaseCore
 internal import FirebaseCoreExtension
 import FirebaseSharedSwift
 

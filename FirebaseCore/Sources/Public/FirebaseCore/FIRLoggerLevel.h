@@ -14,25 +14,9 @@
  * limitations under the License.
  */
 
-// Note that importing GULLoggerLevel.h will lead to a non-modular header
-// import error.
+// Forwarding header: FIRLoggerLevel is implemented in Swift
+// (FirebaseCore/Swift/Sources/FirebaseLoggerLevel.swift). Kept at its legacy path so
+// `#import <FirebaseCore/FIRLoggerLevel.h>` and bare `#import "FIRLoggerLevel.h"` continue to
+// work.
 
-/**
- * The log levels used by internal logging.
- */
-typedef NS_ENUM(NSInteger, FIRLoggerLevel) {
-  /** Error level, matches ASL_LEVEL_ERR. */
-  FIRLoggerLevelError = 3,
-  /** Warning level, matches ASL_LEVEL_WARNING. */
-  FIRLoggerLevelWarning = 4,
-  /** Notice level, matches ASL_LEVEL_NOTICE. */
-  FIRLoggerLevelNotice = 5,
-  /** Info level, matches ASL_LEVEL_INFO. */
-  FIRLoggerLevelInfo = 6,
-  /** Debug level, matches ASL_LEVEL_DEBUG. */
-  FIRLoggerLevelDebug = 7,
-  /** Minimum log level. */
-  FIRLoggerLevelMin = FIRLoggerLevelError,
-  /** Maximum log level. */
-  FIRLoggerLevelMax = FIRLoggerLevelDebug
-} NS_SWIFT_NAME(FirebaseLoggerLevel);
+#import "FirebaseCore-SwiftImport.h"

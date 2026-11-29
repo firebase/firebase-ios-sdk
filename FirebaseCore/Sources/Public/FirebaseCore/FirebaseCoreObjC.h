@@ -19,6 +19,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#ifndef __swift__
+/** Minimum log level. */
+#define FIRLoggerLevelMin FIRLoggerLevelError
+/** Maximum log level. */
+#define FIRLoggerLevelMax FIRLoggerLevelDebug
+#endif  // __swift__
+
 /**
  * Empty anchor protocol. `FirebaseApp` conforms to it in Swift, which forces the generated
  * `FirebaseCore-Swift.h` to `@import FirebaseCoreObjC;`, so a plain `@import FirebaseCore;`

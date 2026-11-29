@@ -31,13 +31,12 @@
 #import "FirebaseCore/Sources/FIRAnalyticsConfiguration.h"
 #import "FirebaseCore/Sources/FIRBundleUtil.h"
 #import "FirebaseCore/Sources/FIRComponentContainerInternal.h"
-#import "FirebaseCore/Sources/FIRConfigurationInternal.h"
+#import "FirebaseCore/Sources/FIRCoreObjCLog.h"
 #import "FirebaseCore/Sources/FIRFirebaseUserAgent.h"
 
 #import "FirebaseCore/Extension/FIRAppInternal.h"
 #import "FirebaseCore/Extension/FIRHeartbeatLogger.h"
 #import "FirebaseCore/Extension/FIRLibrary.h"
-#import "FirebaseCore/Extension/FIRLogger.h"
 #import "FirebaseCore/Sources/FIROptionsInternal.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIROptions.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIRVersion.h"
@@ -422,8 +421,12 @@ static FIRApp *sDefaultApp;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wundeclared-selector"
+        Class configClass = NSClassFromString(@"FIRConfiguration");
+        id sharedConfig = [configClass performSelector:@selector(sharedInstance)];
+        id analyticsConfig = [sharedConfig performSelector:@selector(analyticsConfiguration)];
         [firAnalyticsClass performSelector:startWithConfigurationSelector
-                                withObject:[FIRConfiguration sharedInstance].analyticsConfiguration
+                                withObject:analyticsConfig
                                 withObject:_options];
 #pragma clang diagnostic pop
       }

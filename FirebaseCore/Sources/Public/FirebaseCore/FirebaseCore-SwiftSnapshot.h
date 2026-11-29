@@ -309,6 +309,39 @@ typedef unsigned int swift_uint4  __attribute__((__ext_vector_type__(4)));
 @interface FIRApp (SWIFT_EXTENSION(FirebaseCore)) <FIRCoreObjCAnchor>
 @end
 
+enum FIRLoggerLevel : NSInteger;
+/// This interface provides global level properties that the developer can tweak.
+SWIFT_CLASS_NAMED("FirebaseConfiguration")
+@interface FIRConfiguration : NSObject
+/// Returns the shared configuration object.
+SWIFT_CLASS_PROPERTY(@property (nonatomic, class, readonly, strong) FIRConfiguration * _Nonnull sharedInstance;)
++ (FIRConfiguration * _Nonnull)sharedInstance SWIFT_WARN_UNUSED_RESULT;
+/// Sets the logging level for internal Firebase logging. Firebase will only log messages
+/// that are logged at or below <code>loggerLevel</code>. The messages are logged both to the Xcode
+/// console and to the device’s log. Note that if an app is running from AppStore, it will
+/// never log above <code>.notice</code> even if <code>loggerLevel</code> is set to a higher (more verbose)
+/// setting.
+/// @param loggerLevel The maximum logging level. The default level is set to FIRLoggerLevelNotice.
+- (void)setLoggerLevel:(enum FIRLoggerLevel)loggerLevel;
+/// Returns the logging level for internal Firebase logging.
+- (enum FIRLoggerLevel)loggerLevel SWIFT_WARN_UNUSED_RESULT;
+- (nonnull instancetype)init OBJC_DESIGNATED_INITIALIZER;
+@end
+
+/// The log levels used by internal logging.
+typedef SWIFT_ENUM_NAMED(NSInteger, FIRLoggerLevel, "FirebaseLoggerLevel", closed) {
+/// Error level, matches ASL_LEVEL_ERR.
+  FIRLoggerLevelError = 3,
+/// Warning level, matches ASL_LEVEL_WARNING.
+  FIRLoggerLevelWarning = 4,
+/// Notice level, matches ASL_LEVEL_NOTICE.
+  FIRLoggerLevelNotice = 5,
+/// Info level, matches ASL_LEVEL_INFO.
+  FIRLoggerLevelInfo = 6,
+/// Debug level, matches ASL_LEVEL_DEBUG.
+  FIRLoggerLevelDebug = 7,
+};
+
 @class NSDate;
 @class NSString;
 /// A Timestamp represents a point in time independent of any time zone or calendar, represented as

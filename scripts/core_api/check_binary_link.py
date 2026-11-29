@@ -437,6 +437,15 @@ def dynamic_core(directory):
         binary = os.path.join(candidate, "Versions", "A", name)
       candidate = binary
     paths.append(candidate)
+  # FirebaseCoreExtension is an internal (non-product) ObjC compatibility target
+  # sitting above FirebaseCore; in dynamic SPM builds it links as an object file.
+  ext_obj = os.path.join(directory, "FirebaseCoreExtension.o")
+  if os.path.exists(ext_obj) and not any(
+      os.path.basename(p).startswith(("libFirebaseCoreExtension",
+                                      "FirebaseCoreExtension"))
+      for p in paths
+  ):
+    paths.append(ext_obj)
   return CoreBuild("dynamic", directory, require_core(paths, directory))
 
 
@@ -663,11 +672,13 @@ def check_names(report, usage, entry, cores):
 
 def check_dynamic_client(report, client, symbols, cores):
   """Checks that `client` gets the `symbols` it uses from the dynamic
-  libraries, and doesn't contain a static copy of them."""
+  libraries, and doesn't contain a static copy of them (apart from internal
+  non-product object files like FirebaseCoreExtension.o)."""
   libraries = {
       os.path.splitext(os.path.basename(path))[0]
       for core in cores
       for path in core.paths
+      if not path.endswith(".o")
   }
   if not os.path.exists(client):
     report.fail(
@@ -676,6 +687,11 @@ def check_dynamic_client(report, client, symbols, cores):
     )
     return
   for arch in archs(client):
+    static_ext = set()
+    for core in cores:
+      for path in core.paths:
+        if path.endswith(".o") and arch in archs(path):
+          static_ext |= exported_symbols(path, arch)
     bound = {}
     pattern = re.compile(
         r"^\s+\(undefined\) (?:weak )?external (\S+) \(from (\S+)\)"
@@ -685,7 +701,7 @@ def check_dynamic_client(report, client, symbols, cores):
       if match:
         bound[match.group(1)] = match.group(2)
     defined = nm_names(client, arch, ["-U"])
-    for symbol in sorted(symbols & defined):
+    for symbol in sorted((symbols - static_ext) & defined):
       report.fail(
           "%s (%s) defines %s, so a static copy of FirebaseCore was linked "
           "in." % (client, arch, symbol)

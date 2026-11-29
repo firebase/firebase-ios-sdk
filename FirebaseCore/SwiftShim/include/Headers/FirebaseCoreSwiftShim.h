@@ -31,9 +31,20 @@
                                         generated_declaration)))                         \
   __attribute__((swift_name(SWIFT_NAME)))
 
+FIR_SWIFT_DEFINED("FirebaseConfiguration")
+@interface FIRConfiguration : NSObject
+@end
+
 FIR_SWIFT_DEFINED("Timestamp")
 @interface FIRTimestamp : NSObject
 @end
+
+typedef enum FIRLoggerLevel : NSInteger FIRLoggerLevel FIR_SWIFT_DEFINED("FirebaseLoggerLevel");
+enum __attribute__((enum_extensibility(open))) FIR_SWIFT_DEFINED("FirebaseLoggerLevel")
+    FIRLoggerLevel : NSInteger{
+        FIRLoggerLevelError = 3, FIRLoggerLevelWarning = 4, FIRLoggerLevelNotice = 5,
+        FIRLoggerLevelInfo = 6,  FIRLoggerLevelDebug = 7,
+    };
 
 #undef FIR_SWIFT_DEFINED
 #else

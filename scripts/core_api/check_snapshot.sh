@@ -59,7 +59,11 @@ start = next(
     if re.match(r'^(@class |@protocol |SWIFT_CLASS|SWIFT_PROTOCOL|typedef SWIFT_ENUM|SWIFT_EXTERN |@interface )', l)
 )
 end = max(i for i, l in enumerate(lines) if l in ('@end', '};'))
-print("\n".join(lines[start:end + 1]))
+out = []
+for l in lines[start:end + 1]:
+    l = re.sub(r'^SWIFT_ENUM_FWD_DECL\(([^,]+),\s*([^)]+)\)$', r'enum \2 : \1;', l)
+    out.append(l)
+print("\n".join(out))
 EOF
   fi
 }

@@ -15,7 +15,7 @@
 
 import Foundation
 
-internal import FirebaseCore
+@_spi(FirebaseCoreInternal) internal import FirebaseCore
 internal import FirebaseCoreExtension
 
 ///

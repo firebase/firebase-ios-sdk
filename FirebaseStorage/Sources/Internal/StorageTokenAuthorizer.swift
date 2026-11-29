@@ -16,7 +16,7 @@ import Foundation
 
 import FirebaseAppCheckInterop
 import FirebaseAuthInterop
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 internal import FirebaseCoreExtension
 
 #if COCOAPODS

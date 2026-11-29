@@ -18,7 +18,7 @@
 
 @class FIRAnalyticsConfiguration;
 
-@interface FIRConfiguration ()
+@interface FIRConfiguration (Internal)
 
 /**
  * The configuration class for Firebase Analytics. This should be removed once the logic for

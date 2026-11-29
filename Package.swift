@@ -298,6 +298,8 @@ func packageTargets() -> [Target] {
         .target(name: "FirebaseCoreObjC", condition: .when(platforms: applePlatforms)),
         .product(name: "GULEnvironment", package: "GoogleUtilities",
                  condition: .when(platforms: applePlatforms)),
+        .product(name: "GULLogger", package: "GoogleUtilities",
+                 condition: .when(platforms: applePlatforms)),
         .product(name: "GULNSData", package: "GoogleUtilities",
                  condition: .when(platforms: applePlatforms)),
       ],
