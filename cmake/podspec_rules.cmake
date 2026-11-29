@@ -34,26 +34,6 @@ macro(podspec_version VARIABLE PODSPEC_FILE)
   endif()
 endmacro()
 
-macro(firebase_version VARIABLE PODSPEC_FILE)
-  execute_process(
-    COMMAND
-      sed -n
-        -f ${PROJECT_SOURCE_DIR}/cmake/firebase_version.sed
-        ${PODSPEC_FILE}
-    OUTPUT_VARIABLE ${VARIABLE}
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
-  if(${VARIABLE} STREQUAL "")
-    message(
-      FATAL_ERROR
-      "Running the sed script ${PROJECT_SOURCE_DIR}/cmake/firebase_version.sed \
-      on file ${PODSPEC_FILE} failed; ensure that the `sed` executable is \
-      installed and that its directory is present in the PATH environment \
-      variable."
-    )
-  endif()
-endmacro()
-
 function(podspec_prep_headers FRAMEWORK_NAME)
   file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/Headers/${FRAMEWORK_NAME})
   execute_process(
