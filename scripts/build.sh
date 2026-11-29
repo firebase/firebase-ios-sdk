@@ -144,9 +144,12 @@ function RunXcodebuild() {
   NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$log_filename" | \
     "${xcbeautify_cmd[@]}" \
     && { [[ "$has_retry_flag" == "true" ]] || CheckUnexpectedFailures "$log_filename"; } \
+    && CheckSanitizerReports "$log_filename" \
     || result=$?
 
-  if [[ $result == 65 && "$has_retry_flag" == "false" ]]; then
+  # Don't retry sanitizer runs: a report that doesn't reproduce on the retry
+  # is still a bug.
+  if [[ $result == 65 && "$has_retry_flag" == "false" && -z "${SANITIZERS:-}" ]]; then
     ExportLogs "$@" || echo "Warning: ExportLogs failed" 1>&2
 
     echo "xcodebuild exited with 65, retrying" 1>&2
@@ -176,6 +179,21 @@ function CheckUnexpectedFailures() {
 
   if grep -Eq "[1-9]\d* failures \([1-9]\d* unexpected\)" "$log_file"; then
     echo "xcodebuild failed with unexpected failures." 1>&2
+    return 65
+  fi
+}
+
+# Fails if a sanitizer reported a problem. A report usually ends the test
+# process, which fails the run anyway, but not every report does.
+function CheckSanitizerReports() {
+  local log_file=$1
+
+  if [[ -n "${SANITIZERS:-}" ]] && grep -Eq \
+      "(WARNING|ERROR|SUMMARY): (AddressSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer)" \
+      "$log_file"; then
+    echo "A sanitizer reported a problem:" 1>&2
+    grep -E "SUMMARY: (AddressSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer)" \
+      "$log_file" 1>&2 || true
     return 65
   fi
 }
@@ -484,6 +502,18 @@ case "$product-$platform-$method" in
             "${xcb_flags[@]}" \
             test-without-building
       fi
+      ;;
+
+  # Runs the Objective-C and C++ unit tests (Firestore_Tests_<platform>), which
+  # don't need the Firestore emulator or a backend. The sanitizers-xcode job in
+  # sdk.firestore.yml runs this with SANITIZERS=asan or tsan, to cover the
+  # Objective-C layer and the Apple-specific C++ code with sanitizers.
+  Firestore-*-unit)
+      RunXcodebuild \
+          -workspace 'Firestore/Example/Firestore.xcworkspace' \
+          -scheme "Firestore_Tests_$platform" \
+          "${xcb_flags[@]}" \
+          test
       ;;
 
   Firestore-macOS-cmake | Firestore-Linux-cmake)

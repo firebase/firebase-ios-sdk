@@ -294,6 +294,62 @@ jobs:
         export CCACHE_DIR=${{ runner.temp }}/ccache
         scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
 
+  # Runs the Objective-C and C++ unit tests (Firestore_Tests_macOS) through
+  # Xcode with ASan and TSan. This covers what the CMake sanitizer jobs don't:
+  # the Objective-C layer, the Apple-specific C++ code (log_apple.mm, and the
+  # Auth, App Check and metadata providers), and their tests, built against
+  # the real FirebaseCore.
+  sanitizers-xcode:
+    needs: [changes, check]
+    # Either a scheduled run from public repo, or a pull request with firestore changes.
+    if: |
+      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [asan, tsan]
+
+    env:
+      SANITIZERS: ${{ matrix.sanitizer }}
+
+    steps:
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+
+    - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+
+    - name: Select Xcode
+      run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+
+    - name: Cache Pods
+      uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+      with:
+        path: Firestore/Example/Pods
+        key: ${{ runner.os }}-pods-macOS-${{ hashFiles('Firestore/Example/Podfile.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-pods-macOS-
+
+    - name: Setup build
+      run: scripts/install_prereqs.sh Firestore macOS unit
+
+    # Fail a hung test after 5 minutes instead of hanging until the job timeout.
+    - name: Build and test
+      run: |
+        scripts/build.sh Firestore macOS unit \
+          -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300
+
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      if: ${{ failure() }}
+      with:
+        name: xcresults-sanitizers-${{ matrix.sanitizer }}
+        path: xcresults/*
+        if-no-files-found: warn
+
   cmake-linux-boringssl:
     needs: [changes, check]
     # Either a scheduled run from public repo, or a pull request with firestore changes.
@@ -944,6 +1000,7 @@ jobs:
       - spm-binary
       - sanitizers-mac
       - sanitizers-ubuntu
+      - sanitizers-xcode
       - pod_lib_lint
       - xcodetest_prod
       # TODO(b/577081204): Uncomment when xcodetest_nightly is re-enabled.
