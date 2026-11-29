@@ -14,10 +14,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Runs the FirebaseAnalytics link test (FirebaseCore/Tests/AnalyticsLink) with FirebaseCore linked
-// as a dynamic library, as it is in apps that use dynamic frameworks. The prebuilt
-// FirebaseAnalytics binary is a static framework, so it's linked into the test and must get
-// FirebaseCore's symbols from the dynamic library.
+// Runs the FirebaseAnalytics and Firestore link tests (FirebaseCore/Tests/AnalyticsLink and
+// FirebaseCore/Tests/FirestoreLink) with FirebaseCore linked as a dynamic library, as it is in
+// apps that use dynamic frameworks. The prebuilt FirebaseAnalytics and FirebaseFirestoreInternal
+// binaries are static frameworks, so they're linked into the tests and must get FirebaseCore's
+// symbols from the dynamic library.
 //
 // The root package can't declare a dynamic FirebaseCore product without shipping it to users, so
 // the dynamic library is declared in the CoreDynamic package next to this one. Because the test
@@ -46,6 +47,18 @@ let package = Package(
         // The test imports FirebaseCore's internal headers by repo-relative path. A header search
         // path outside the package needs an unsafe flag, which is allowed because this package is
         // never a dependency.
+        .unsafeFlags(["-I", Context.packageDirectory + "/../../.."]),
+      ]
+    ),
+    // The Firestore link test (FirebaseCore/Tests/FirestoreLink) with FirebaseCore linked
+    // dynamically. The prebuilt FirebaseFirestoreInternal binary is a static framework.
+    .testTarget(
+      name: "CoreFirestoreLinkDynamic",
+      dependencies: [
+        .product(name: "FirebaseCoreDynamic", package: "CoreDynamic"),
+        .product(name: "FirebaseFirestore", package: "Firebase"),
+      ],
+      cSettings: [
         .unsafeFlags(["-I", Context.packageDirectory + "/../../.."]),
       ]
     ),

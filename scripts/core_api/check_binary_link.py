@@ -15,8 +15,10 @@
 
 """Binary link gate for FirebaseCore.
 
-The prebuilt FirebaseAnalytics and GoogleAppMeasurement binaries were compiled
-against FirebaseCore and can't be rebuilt. This tool records what they use
+The prebuilt FirebaseAnalytics, GoogleAppMeasurement and
+FirebaseFirestoreInternal binaries were compiled against FirebaseCore and can't
+be rebuilt. (SwiftPM uses the FirebaseFirestoreInternal binary unless
+FIREBASE_SOURCE_FIRESTORE is set.) This tool records what they use
 from FirebaseCore and checks that a FirebaseCore build still provides it.
 
   symbols    Undefined symbols of the binaries, such as _FIRFirebaseVersion
@@ -43,22 +45,24 @@ Commands:
   check   Compare with FirebaseCore/Tests/APIBaselines/binary_link.json, and
           check the FirebaseCore builds given with --static and --dynamic.
   update  Rewrite binary_link.json. Only do this after reviewing the change,
-          for example after updating the FirebaseAnalytics binary.
+          for example after updating a binary.
 
 The binaries come from a resolved Swift package (--workspace-state, by default
 .build/workspace-state.json). The FirebaseCore builds are Swift Build products
 directories, from `xcodebuild` (DerivedData/Build/Products/Debug) or
 `swift build` (.build/out/Products/Debug). Both options can be repeated.
 
-  --static DIR   Products of the root package's CoreAnalyticsLink test. Uses
+  --static DIR   Products of the root package's CoreAnalyticsLink and
+                 CoreFirestoreLink tests. Uses
                  Firebase.o and FirebaseCore*.o.
   --dynamic DIR  Products of scripts/core_api/binary_link, which builds
                  FirebaseCore as dynamic libraries. Uses the Firebase and
                  FirebaseCore* dylibs or frameworks.
   --dynamic-client FILE
-                 A binary linked against the --dynamic libraries. Checks that
-                 it gets FirebaseCore's symbols from them rather than from a
-                 static copy.
+                 A binary linked against the --dynamic libraries, such as a
+                 dynamic link test. Checks that it gets the FirebaseCore
+                 symbols it uses from them rather than from a static copy. Can
+                 be repeated.
 
 See FirebaseCore/Tests/APIBaselines/README.md.
 """
@@ -90,6 +94,7 @@ CORE_CONTRACT_TEST_DIRS = [
     os.path.join(REPO_ROOT, "FirebaseCore", "Tests", "RuntimeABI"),
     os.path.join(REPO_ROOT, "FirebaseCore", "Tests", "SwiftSuite"),
     os.path.join(REPO_ROOT, "FirebaseCore", "Tests", "AnalyticsLink"),
+    os.path.join(REPO_ROOT, "FirebaseCore", "Tests", "FirestoreLink"),
 ]
 
 CORE = "FirebaseCore"
@@ -98,6 +103,7 @@ BINARIES = [
     "FirebaseAnalytics",
     "GoogleAppMeasurement",
     "GoogleAppMeasurementIdentitySupport",
+    "FirebaseFirestoreInternal",
 ]
 # Symbols that FirebaseAnalytics is known to need. FirebaseCore must always
 # export them, whatever the baseline says.
@@ -271,7 +277,8 @@ def find_xcframeworks(workspace_state):
   missing = [name for name in BINARIES if name not in paths]
   if missing:
     raise GateError(
-        "%s has no artifacts for %s." % (workspace_state, ", ".join(missing))
+        "%s has no artifacts for %s. FIREBASE_SOURCE_FIRESTORE must not be "
+        "set." % (workspace_state, ", ".join(missing))
     )
   return {name: paths[name] for name in BINARIES}
 
@@ -590,7 +597,7 @@ def check_symbols(report, usage, entry, cores):
       for symbol in sorted(needed - exports):
         report.fail(
             "%s (%s) doesn't export %s, which %s needs. Apps that use "
-            "FirebaseAnalytics would fail to link."
+            "it would fail to link."
             % (core, arch, symbol, usage.name)
         )
       # Symbols that FirebaseCore provides, but the baseline attributes to
@@ -652,7 +659,8 @@ def check_names(report, usage, entry, cores):
 
 
 def check_dynamic_client(report, client, symbols, cores):
-  """Checks that `client` gets `symbols` from the dynamic libraries."""
+  """Checks that `client` gets the `symbols` it uses from the dynamic
+  libraries, and doesn't contain a static copy of them."""
   libraries = {
       os.path.splitext(os.path.basename(path))[0]
       for core in cores
@@ -673,18 +681,23 @@ def check_dynamic_client(report, client, symbols, cores):
       match = pattern.match(line)
       if match:
         bound[match.group(1)] = match.group(2)
-    for symbol in sorted(symbols):
-      library = bound.get(symbol)
-      if library is None:
-        report.fail(
-            "%s (%s) doesn't get %s from a FirebaseCore dynamic library. A "
-            "static copy of FirebaseCore was probably linked in."
-            % (client, arch, symbol)
-        )
-      elif library not in libraries:
+    defined = nm_names(client, arch, ["-U"])
+    for symbol in sorted(symbols & defined):
+      report.fail(
+          "%s (%s) defines %s, so a static copy of FirebaseCore was linked "
+          "in." % (client, arch, symbol)
+      )
+    used = sorted(symbol for symbol in symbols if symbol in bound)
+    if not used:
+      report.fail(
+          "%s (%s) doesn't use any of FirebaseCore's symbols from a dynamic "
+          "library." % (client, arch)
+      )
+    for symbol in used:
+      if bound[symbol] not in libraries:
         report.fail(
             "%s (%s) gets %s from %s, which isn't a FirebaseCore library."
-            % (client, arch, symbol, library)
+            % (client, arch, symbol, bound[symbol])
         )
 
 
@@ -756,7 +769,8 @@ def command_check(args):
     if not args.dynamic:
       raise GateError("--dynamic-client needs --dynamic.")
     dynamic = [core for core in cores if core.kind == "dynamic"]
-    check_dynamic_client(report, args.dynamic_client, core_symbols, dynamic)
+    for client in args.dynamic_client:
+      check_dynamic_client(report, client, core_symbols, dynamic)
 
   for core in cores:
     log("Checked %s." % core.description())
@@ -825,7 +839,9 @@ def main():
   )
   parser.add_argument(
       "--dynamic-client",
-      help="A binary that should link FirebaseCore dynamically.",
+      action="append",
+      help="A binary that should link FirebaseCore dynamically. Can be "
+      "repeated.",
   )
   args = parser.parse_args()
   commands = {

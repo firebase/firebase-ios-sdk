@@ -391,6 +391,19 @@ func packageTargets() -> [Target] {
         .headerSearchPath("../../.."),
       ]
     ),
+    // Links FirebaseCore with the prebuilt FirebaseFirestoreInternal binary and checks at run time
+    // that they still work together. See scripts/core_api/check_binary_link.py.
+    .testTarget(
+      name: "CoreFirestoreLink",
+      dependencies: [
+        "FirebaseCore",
+        "FirebaseFirestoreTarget",
+      ],
+      path: "FirebaseCore/Tests/FirestoreLink",
+      cSettings: [
+        .headerSearchPath("../../.."),
+      ]
+    ),
 
     // MARK: - Firebase Core Extension
 

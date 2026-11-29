@@ -32,6 +32,73 @@
       ]
     }
   },
+  "FirebaseFirestoreInternal": {
+    "names": {
+      "FirebaseCore": [
+        "FIRComponentLifecycleMaintainer",
+        "FIRLibrary"
+      ],
+      "other": [
+        "FIRAppCheckInterop",
+        "FIRAuthInterop",
+        "FIRFirestoreErrorDomain",
+        "FIRIllegalStateException",
+        "FIRInvalidArgumentException",
+        "FIRListenerRegistration",
+        "FIRLocalCacheSettings",
+        "FIRMemoryGarbageCollectorSettings",
+        "FIRST"
+      ]
+    },
+    "selectors": [
+      "app",
+      "appWillBeDeleted:",
+      "compare:",
+      "componentWithProtocol:instantiationTiming:creationBlock:",
+      "componentsToRegister",
+      "container",
+      "defaultApp",
+      "firebaseUserAgent",
+      "googleAppID",
+      "heartbeatCodeForToday",
+      "heartbeatLogger",
+      "initWithApp:",
+      "initWithSeconds:nanoseconds:",
+      "instanceForProtocol:inContainer:",
+      "isDefaultApp",
+      "isEmpty",
+      "name",
+      "nanoseconds",
+      "options",
+      "projectID",
+      "registerInternalLibrary:withName:",
+      "seconds",
+      "timestampWithDate:"
+    ],
+    "symbols": {
+      "FirebaseCore": [
+        "_FIRAuthStateDidChangeInternalNotification",
+        "_FIRAuthStateDidChangeInternalNotificationAppKey",
+        "_FIRAuthStateDidChangeInternalNotificationUIDKey",
+        "_FIRIsLoggableLevelDebug",
+        "_FIRIsLoggableLevelError",
+        "_FIRIsLoggableLevelNotice",
+        "_FIRIsLoggableLevelWarning",
+        "_FIRLogBasicDebug",
+        "_FIRLogBasicError",
+        "_FIRLogBasicNotice",
+        "_FIRLogBasicWarning",
+        "_FIRSetLoggerLevelDebug",
+        "_FIRSetLoggerLevelError",
+        "_FIRSetLoggerLevelNotice",
+        "_FIRSetLoggerLevelWarning",
+        "_OBJC_CLASS_$_FIRApp",
+        "_OBJC_CLASS_$_FIRComponent",
+        "_OBJC_CLASS_$_FIRComponentType",
+        "_OBJC_CLASS_$_FIRTimestamp"
+      ]
+    }
+  },
   "GoogleAppMeasurement": {
     "names": {
       "FirebaseCore": [
