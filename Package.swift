@@ -338,7 +338,7 @@ func packageTargets() -> [Target] {
     // Compile-only tests that pin FirebaseCore's public Objective-C API for each import style.
     .testTarget(
       name: "CoreObjCAPI",
-      dependencies: ["FirebaseCore"],
+      dependencies: ["Firebase", "FirebaseCore"],
       path: "FirebaseCore/Tests/ObjCIntegration",
       cSettings: [
         // firebase-cpp-sdk includes FirebaseCore headers by bare name from this directory.

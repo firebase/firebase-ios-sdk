@@ -171,12 +171,11 @@ static NSString *_Nullable FIRCoreMethodEncoding(Class klass, NSString *selector
   for (NSString *className in actual) {
     for (NSString *selectorKey in actual[className]) {
       NSString *expected = golden[className][selectorKey];
-      // Selectors that only exist on some platforms aren't in the golden file.
-      if (!expected) {
-        continue;
+      XCTAssertNotNil(expected, @"Missing golden encoding for %@ %@.", className, selectorKey);
+      if (expected) {
+        XCTAssertEqualObjects(actual[className][selectorKey], expected,
+                              @"Type encoding of %@ %@ changed.", className, selectorKey);
       }
-      XCTAssertEqualObjects(actual[className][selectorKey], expected,
-                            @"Type encoding of %@ %@ changed.", className, selectorKey);
     }
   }
 }

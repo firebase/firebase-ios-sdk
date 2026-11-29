@@ -14,7 +14,9 @@
 
 #import "FirebaseCore/Tests/RuntimeABI/FIRCoreRuntimeABIGolden.h"
 
-// Recorded on macOS from the Objective-C implementation of FirebaseCore (Firebase 13.3.0).
+#import <TargetConditionals.h>
+
+// Recorded from the Objective-C implementation of FirebaseCore (Firebase 13.3.0).
 // See FIRCoreRuntimeABITests.m to regenerate.
 NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntimeABIGolden(void) {
   // clang-format off
@@ -127,6 +129,13 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"-setStorageBucket:" : @"v@:@",
       @"-storageBucket" : @"@@:",
     },
+#if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
+    @"FIRSceneFinder" : @{
+      @"+findForegroundSceneForApplication:matchingPredicate:" : @"@@:@@?",
+      @"+findForegroundSceneForApplication:matchingSelector:" : @"@@:@:",
+      @"+findForegroundWindowSceneForApplication:" : @"@@:@",
+    },
+#endif
     @"FIRTimestamp" : @{
       @"+timestamp" : @"@@:",
       @"+timestampWithDate:" : @"@@:@",

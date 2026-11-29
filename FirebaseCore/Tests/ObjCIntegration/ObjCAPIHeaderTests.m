@@ -12,18 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Objective-C API coverage, imported through the umbrella header and through each public header.
+// Objective-C API coverage, imported through the FirebaseCore umbrella header.
 
 #import <XCTest/XCTest.h>
 
 #import <FirebaseCore/FirebaseCore.h>
-
-#import <FirebaseCore/FIRApp.h>
-#import <FirebaseCore/FIRConfiguration.h>
-#import <FirebaseCore/FIRLoggerLevel.h>
-#import <FirebaseCore/FIROptions.h>
-#import <FirebaseCore/FIRTimestamp.h>
-#import <FirebaseCore/FIRVersion.h>
 
 #include "FIRCoreAPICoverage.h"
 
