@@ -162,6 +162,22 @@ final class ComponentContainerTests: CoreTestCase {
     XCTAssertEqual(container.cachedInstances.count, 0)
   }
 
+  func testNonConformingRegistrantClassIsIgnored() {
+    let app = FirebaseApp(instanceWithName: "fake_app", options: makeAppOptions())
+    hostApp = app
+    let registrants = NSMutableSet(array: [NSObject.self, CoreTestCachedLibrary.self])
+    let container = FirebaseComponentContainer(app: app, registrants: registrants)
+    XCTAssertEqual(container.components.count, 1)
+    XCTAssertNotNil(cachedComponent(in: container))
+  }
+
+  func testNonBlockComponentEntryReturnsNil() {
+    let container = makeContainer(registrants: [])
+    let protocolName = NSStringFromProtocol(CoreTestUncachedComponent.self)
+    container.components[protocolName] = NSObject()
+    XCTAssertNil(uncachedComponent(in: container))
+  }
+
   // MARK: - Helpers
 
   /// Creates a container with the given registrants for a new app, as FIRApp does, including eager

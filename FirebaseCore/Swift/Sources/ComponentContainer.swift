@@ -136,6 +136,7 @@ final class FirebaseComponentContainer: NSObject, @unchecked Sendable {
     private nonisolated(unsafe) static let libraryProtocol: Protocol = _CoreLibrary.self
     private nonisolated(unsafe) static let lifecycleMaintainerProtocol: Protocol =
       _CoreComponentLifecycleMaintainer.self
+    private static let objcBlockClass: AnyClass? = NSClassFromString("NSBlock")
 
     /// Collection of all classes that register to provide components.
     private static let registrantsLock = UnfairLock<Void>(())
@@ -210,8 +211,13 @@ final class FirebaseComponentContainer: NSObject, @unchecked Sendable {
       let appProxy = unsafeBitCast(app, to: _CoreAppProxy.self)
       var cachedIsDefaultApp: Bool?
 
+      let componentsSelector = #selector(_CoreLibraryClassProxy.componentsToRegister)
       for rawClass in classes {
-        let libraryProxy = unsafeBitCast(rawClass as AnyObject, to: _CoreLibraryClassProxy.self)
+        let classObject = rawClass as AnyObject
+        guard classObject.responds(to: componentsSelector) else {
+          continue
+        }
+        let libraryProxy = unsafeBitCast(classObject, to: _CoreLibraryClassProxy.self)
         guard let registeredComponents = libraryProxy.componentsToRegister() else {
           continue
         }
@@ -231,8 +237,10 @@ final class FirebaseComponentContainer: NSObject, @unchecked Sendable {
             continue
           }
 
-          let blockObject = unsafeBitCast(component.creationBlock, to: AnyObject.self)
-          components.setObject(blockObject, forKey: protocolName as NSString)
+          components.setObject(
+            component.creationBlock as AnyObject,
+            forKey: protocolName as NSString
+          )
 
           let timing = component.instantiationTiming
           let shouldInstantiateEager =
@@ -282,7 +290,13 @@ final class FirebaseComponentContainer: NSObject, @unchecked Sendable {
       guard let rawBlock = components.object(forKey: protocolName) else {
         return nil
       }
-      let creationBlock = unsafeBitCast(rawBlock as AnyObject, to: ObjCComponentCreationBlock.self)
+      let blockObject = rawBlock as AnyObject
+      if let blockClass = Self.objcBlockClass, !blockObject.isKind(of: blockClass) {
+        return nil
+      }
+      // Swift cannot dynamically `as?`-cast Objective-C `NSBlock` instances to `@convention(block)`
+      // function types (the runtime cast returns `nil`), so validate `NSBlock` membership above.
+      let creationBlock = unsafeBitCast(blockObject, to: ObjCComponentCreationBlock.self)
       return instantiateInstanceLocked(
         for: `protocol`,
         protocolName: protocolName,

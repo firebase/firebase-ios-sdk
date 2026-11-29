@@ -48,6 +48,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
     valuePointer.deinitialize(count: 1)
     valuePointer.deallocate()
     #if canImport(os)
+      lockPointer.deinitialize(count: 1)
       lockPointer.deallocate()
     #endif
   }

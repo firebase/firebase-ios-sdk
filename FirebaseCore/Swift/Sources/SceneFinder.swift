@@ -23,10 +23,9 @@
     @objc var connectedScenes: NSSet { get }
   }
 
-  @objc private protocol _CoreSceneProxy {
+  @objc private protocol _CoreSceneProxy: NSObjectProtocol {
     @objc var activationState: UIScene.ActivationState { get }
     @objc var delegate: AnyObject? { get }
-    @objc(isKindOfClass:) func isKind(of aClass: AnyClass) -> Bool
   }
 
   @objc private protocol _CoreWindowSceneProxy {
