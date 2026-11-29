@@ -26,8 +26,6 @@
 
 #import <XCTest/XCTest.h>
 
-@import FirebaseCoreInternal;
-
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 
 #import "FBLPromise+Testing.h"

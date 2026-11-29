@@ -17,7 +17,7 @@
 // It is used exclusively for round-trip persistence testing to ensure
 // compatibility with legacy data.
 
-import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) import FirebaseCore
 @testable import FirebaseSessions
 import Foundation
 

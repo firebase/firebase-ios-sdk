@@ -14,7 +14,7 @@
 
 import Foundation
 
-private import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) import FirebaseCore
 
 /// A `HTTPSCallableResult` contains the result of calling a `HTTPSCallable`.
 @objc(FIRHTTPSCallableResult)

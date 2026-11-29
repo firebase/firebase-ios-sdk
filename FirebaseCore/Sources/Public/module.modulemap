@@ -1,0 +1,5 @@
+module FirebaseCoreObjC {
+  umbrella header "FirebaseCore/FirebaseCore.h"
+  header "FirebaseCoreObjC.h"
+  export *
+}

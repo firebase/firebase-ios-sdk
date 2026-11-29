@@ -13,27 +13,40 @@
 // limitations under the License.
 
 import Foundation
-private import os.lock
+#if canImport(os)
+  private import os.lock
+#endif
 
-/// A reference wrapper around `os_unfair_lock`. Replace this class with
-/// `OSAllocatedUnfairLock` once we support only iOS 16+. For an explanation
+/// A reference wrapper around `os_unfair_lock` (falling back to `NSLock` on non-Apple platforms).
+/// Replace this class with `OSAllocatedUnfairLock` once we support only iOS 16+. For an explanation
 /// on why this is necessary, see the docs:
 /// https://developer.apple.com/documentation/os/osallocatedunfairlock
+@_spi(FirebaseCoreInternal)
 public final class UnfairLock<Value>: @unchecked Sendable {
-  private var lockPointer: UnsafeMutablePointer<os_unfair_lock>
+  #if canImport(os)
+    private var lockPointer: UnsafeMutablePointer<os_unfair_lock>
+  #else
+    private let nsLock = NSLock()
+  #endif
   private var _value: Value
 
+  @_spi(FirebaseCoreInternal)
   public init(_ value: consuming sending Value) {
-    lockPointer = UnsafeMutablePointer<os_unfair_lock>
-      .allocate(capacity: 1)
-    lockPointer.initialize(to: os_unfair_lock())
+    #if canImport(os)
+      lockPointer = UnsafeMutablePointer<os_unfair_lock>
+        .allocate(capacity: 1)
+      lockPointer.initialize(to: os_unfair_lock())
+    #endif
     _value = value
   }
 
   deinit {
-    lockPointer.deallocate()
+    #if canImport(os)
+      lockPointer.deallocate()
+    #endif
   }
 
+  @_spi(FirebaseCoreInternal)
   public func value() -> Value {
     lock()
     defer { unlock() }
@@ -41,6 +54,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
   }
 
   @discardableResult
+  @_spi(FirebaseCoreInternal)
   public borrowing func withLock<Result>(_ body: (inout sending Value) throws
     -> sending Result) rethrows -> sending Result {
     lock()
@@ -49,6 +63,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
   }
 
   @discardableResult
+  @_spi(FirebaseCoreInternal)
   public borrowing func withLock<Result>(_ body: (inout sending Value) -> sending Result)
     -> sending Result {
     lock()
@@ -57,10 +72,18 @@ public final class UnfairLock<Value>: @unchecked Sendable {
   }
 
   private func lock() {
-    os_unfair_lock_lock(lockPointer)
+    #if canImport(os)
+      os_unfair_lock_lock(lockPointer)
+    #else
+      nsLock.lock()
+    #endif
   }
 
   private func unlock() {
-    os_unfair_lock_unlock(lockPointer)
+    #if canImport(os)
+      os_unfair_lock_unlock(lockPointer)
+    #else
+      nsLock.unlock()
+    #endif
   }
 }

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-@testable import FirebaseCoreInternal
+@testable import FirebaseCore
 import XCTest
 
 class HeartbeatsBundleTests: XCTestCase {

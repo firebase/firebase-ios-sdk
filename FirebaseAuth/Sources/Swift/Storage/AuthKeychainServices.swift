@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import FirebaseCoreExtension
-import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) import FirebaseCore
 import Foundation
 
 /// The prefix string for keychain item account attribute before the key.

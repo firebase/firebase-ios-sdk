@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-@testable import FirebaseCoreInternal
+@testable import FirebaseCore
 import XCTest
 
 class HeartbeatControllerTests: XCTestCase {
@@ -452,10 +452,10 @@ private final class HeartbeatStorageFake: HeartbeatStorageProtocol, @unchecked S
     return oldHeartbeatsBundle
   }
 
-  func getAndSetAsync(using transform: @escaping (FirebaseCoreInternal.HeartbeatsBundle?)
-    -> FirebaseCoreInternal.HeartbeatsBundle?,
+  func getAndSetAsync(using transform: @escaping (HeartbeatsBundle?)
+    -> HeartbeatsBundle?,
     completion: @escaping (Result<
-      FirebaseCoreInternal.HeartbeatsBundle?,
+      HeartbeatsBundle?,
       any Error
     >) -> Void) {
     let oldHeartbeatsBundle = heartbeatsBundle

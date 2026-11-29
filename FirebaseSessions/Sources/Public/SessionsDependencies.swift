@@ -15,7 +15,7 @@
 
 import Foundation
 
-private import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) private import FirebaseCore
 
 /// Sessions Dependencies determines when a dependent SDK is
 /// installed in the app. The Sessions SDK uses this to figure

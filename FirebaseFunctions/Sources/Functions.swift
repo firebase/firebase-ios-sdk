@@ -14,7 +14,7 @@
 
 import FirebaseAppCheckInterop
 import FirebaseAuthInterop
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 import FirebaseMessagingInterop
 import FirebaseSharedSwift
 import Foundation
@@ -25,7 +25,6 @@ import Foundation
 #endif
 
 internal import FirebaseCoreExtension
-private import FirebaseCoreInternal
 
 /// File specific constants.
 private enum Constants {

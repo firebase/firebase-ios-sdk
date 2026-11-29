@@ -15,7 +15,7 @@
 import Foundation
 
 /// An object that provides API to log and flush heartbeats from a synchronized storage container.
-public final class HeartbeatController: Sendable {
+final class HeartbeatController: Sendable {
   /// Used for standardizing dates for calendar-day comparison.
   private enum DateStandardizer {
     private static let calendar: Calendar = {
@@ -39,9 +39,9 @@ public final class HeartbeatController: Sendable {
   /// Used for standardizing dates for calendar-day comparison.
   private static let dateStandardizer = DateStandardizer.self
 
-  /// Public initializer.
+  /// Initializer.
   /// - Parameter id: The `id` to associate this controller's heartbeat storage with.
-  public convenience init(id: String) {
+  convenience init(id: String) {
     self.init(id: id, dateProvider: { Date() })
   }
 
@@ -71,7 +71,7 @@ public final class HeartbeatController: Sendable {
   /// - Note: This API is thread-safe.
   /// - Parameter agent: The string agent (i.e. Firebase User Agent) to associate the logged
   /// heartbeat with.
-  public func log(_ agent: String) {
+  func log(_ agent: String) {
     let date = dateProvider()
 
     storage.readAndWriteAsync { heartbeatsBundle in
@@ -101,7 +101,7 @@ public final class HeartbeatController: Sendable {
   /// - Note: This API is thread-safe.
   /// - Returns: The flushed heartbeats in the form of `HeartbeatsPayload`.
   @discardableResult
-  public func flush() -> HeartbeatsPayload {
+  func flush() -> HeartbeatsPayload {
     let resetTransform = { (heartbeatsBundle: HeartbeatsBundle?) -> HeartbeatsBundle? in
       guard let oldHeartbeatsBundle = heartbeatsBundle else {
         return nil // Storage was empty.
@@ -126,7 +126,7 @@ public final class HeartbeatController: Sendable {
     }
   }
 
-  public func flushAsync(completionHandler: @escaping @Sendable (HeartbeatsPayload) -> Void) {
+  func flushAsync(completionHandler: @escaping @Sendable (HeartbeatsPayload) -> Void) {
     let resetTransform = { @Sendable (heartbeatsBundle: HeartbeatsBundle?) -> HeartbeatsBundle? in
       guard let oldHeartbeatsBundle = heartbeatsBundle else {
         return nil // Storage was empty.
@@ -161,7 +161,7 @@ public final class HeartbeatController: Sendable {
   /// - Note: This API is thread-safe.
   /// - Returns: A heartbeats payload for the flushed heartbeat.
   @discardableResult
-  public func flushHeartbeatFromToday() -> HeartbeatsPayload {
+  func flushHeartbeatFromToday() -> HeartbeatsPayload {
     let todaysDate = dateProvider()
     var todaysHeartbeat: Heartbeat?
 

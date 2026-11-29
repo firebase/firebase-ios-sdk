@@ -152,7 +152,10 @@ static FIRHeartbeatLogger *FIRAppMakeHeartbeatLogger(NSString *appID) {
     return factory(appID);
   }
 #endif  // DEBUG
-  return [[FIRHeartbeatLogger alloc] initWithAppID:appID];
+  // FIRHeartbeatLogger is implemented in the Swift FirebaseCore target above FirebaseCoreObjC, so
+  // look it up by name while FIRApp is still Objective-C.
+  Class heartbeatLoggerClass = NSClassFromString(@"FIRHeartbeatLogger");
+  return [(FIRHeartbeatLogger *)[heartbeatLoggerClass alloc] initWithAppID:appID];
 }
 
 @implementation FIRApp

@@ -17,65 +17,78 @@
   import Foundation
 
   /// A utility class intended to be used only in testing contexts.
-  @objc(FIRHeartbeatLoggingTestUtils)
-  @objcMembers
-  public class HeartbeatLoggingTestUtils: NSObject {
+  #if _runtime(_ObjC)
+    @usableFromInline
+    @objc(FIRHeartbeatLoggingTestUtils)
+    @objcMembers
+  #endif
+  class HeartbeatLoggingTestUtils: NSObject {
     /// This should mirror the `Constants` enum in the `HeartbeatLogging` module.
     /// See `HeartbeatLogging/Sources/StorageFactory.swift`.
-    public enum Constants {
+    enum Constants {
       /// The name of the file system directory where heartbeat data is stored.
-      public static let heartbeatFileStorageDirectoryPath = "google-heartbeat-storage"
+      static let heartbeatFileStorageDirectoryPath = "google-heartbeat-storage"
       /// The name of the user defaults suite where heartbeat data is stored.
-      public static let heartbeatUserDefaultsSuiteName = "com.google.heartbeat.storage"
+      static let heartbeatUserDefaultsSuiteName = "com.google.heartbeat.storage"
     }
 
-    public static var dateFormatter: DateFormatter {
+    static var dateFormatter: DateFormatter {
       HeartbeatsPayload.dateFormatter
     }
 
-    public static var emptyHeartbeatsPayload: _ObjC_HeartbeatsPayload {
-      let literalData = """
-         {
-           "version": 2,
-           "heartbeats": []
-         }
-      """
-      .data(using: .utf8)!
+    #if _runtime(_ObjC)
+      static var emptyHeartbeatsPayload: _ObjC_HeartbeatsPayload {
+        let literalData = """
+           {
+             "version": 2,
+             "heartbeats": []
+           }
+        """
+        .data(using: .utf8)!
 
-      let decoder = JSONDecoder()
-      decoder.dateDecodingStrategy = .formatted(HeartbeatsPayload.dateFormatter)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .formatted(HeartbeatsPayload.dateFormatter)
 
-      let heartbeatsPayload = try! decoder.decode(HeartbeatsPayload.self, from: literalData)
-      return _ObjC_HeartbeatsPayload(heartbeatsPayload)
-    }
+        let heartbeatsPayload = try! decoder.decode(HeartbeatsPayload.self, from: literalData)
+        return _ObjC_HeartbeatsPayload(heartbeatsPayload)
+      }
 
-    public static var nonEmptyHeartbeatsPayload: _ObjC_HeartbeatsPayload {
-      let literalData = """
-         {
-           "version": 2,
-           "heartbeats": [
-             {
-               "agent": "dummy_agent_1",
-               "dates": ["2021-11-01", "2021-11-02"]
-             },
-             {
-               "agent": "dummy_agent_2",
-               "dates": ["2021-11-03"]
-             }
-           ]
-         }
-      """
-      .data(using: .utf8)!
+      static var nonEmptyHeartbeatsPayload: _ObjC_HeartbeatsPayload {
+        let literalData = """
+           {
+             "version": 2,
+             "heartbeats": [
+               {
+                 "agent": "dummy_agent_1",
+                 "dates": ["2021-11-01", "2021-11-02"]
+               },
+               {
+                 "agent": "dummy_agent_2",
+                 "dates": ["2021-11-03"]
+               }
+             ]
+           }
+        """
+        .data(using: .utf8)!
 
-      let decoder = JSONDecoder()
-      decoder.dateDecodingStrategy = .formatted(HeartbeatsPayload.dateFormatter)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .formatted(HeartbeatsPayload.dateFormatter)
 
-      let heartbeatsPayload = try! decoder.decode(HeartbeatsPayload.self, from: literalData)
-      return _ObjC_HeartbeatsPayload(heartbeatsPayload)
-    }
+        let heartbeatsPayload = try! decoder.decode(HeartbeatsPayload.self, from: literalData)
+        return _ObjC_HeartbeatsPayload(heartbeatsPayload)
+      }
 
-    @objc(assertEncodedPayloadString:isEqualToLiteralString:withError:)
-    public static func assertEqualPayloadStrings(_ encoded: String, _ literal: String) throws {
+      @objc(assertEncodedPayloadString:isEqualToLiteralString:withError:)
+      static func assertEqualPayloadStrings(_ encoded: String, _ literal: String) throws {
+        try assertEqualPayloadStringsImpl(encoded, literal)
+      }
+    #else
+      static func assertEqualPayloadStrings(_ encoded: String, _ literal: String) throws {
+        try assertEqualPayloadStringsImpl(encoded, literal)
+      }
+    #endif
+
+    private static func assertEqualPayloadStringsImpl(_ encoded: String, _ literal: String) throws {
       var encodedData = Data(base64URLEncoded: encoded)!
       if encodedData.count > 0 {
         encodedData = try! encodedData.unzipped()
@@ -114,7 +127,7 @@
 
     /// Removes all underlying storage containers used by the module.
     /// - Throws: An error if the storage container could not be removed.
-    public static func removeUnderlyingHeartbeatStorageContainers() throws {
+    static func removeUnderlyingHeartbeatStorageContainers() throws {
       #if os(tvOS)
         UserDefaults().removePersistentDomain(forName: Constants.heartbeatUserDefaultsSuiteName)
       #else
@@ -137,4 +150,4 @@
     }
   }
 
-#endif // ENABLE_FIREBASE_CORE_INTERNAL_TESTING_UTILS
+#endif // DEBUG

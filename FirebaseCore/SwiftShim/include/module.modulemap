@@ -1,0 +1,4 @@
+framework module FirebaseCore {
+  header "FirebaseCoreSwiftShim.h"
+  export *
+}

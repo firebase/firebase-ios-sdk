@@ -14,14 +14,14 @@
 
 import Foundation
 
-#if SWIFT_PACKAGE
+#if canImport(GoogleUtilities_NSData)
   internal import GoogleUtilities_NSData
-#else
+#elseif canImport(GoogleUtilities)
   internal import GoogleUtilities
-#endif // SWIFT_PACKAGE
+#endif
 
 /// A type that provides a string representation for use in an HTTP header.
-public protocol HTTPHeaderRepresentable {
+protocol HTTPHeaderRepresentable {
   func headerValue() -> String
 }
 
@@ -44,7 +44,7 @@ public protocol HTTPHeaderRepresentable {
 ///       ]
 ///     }
 ///
-public struct HeartbeatsPayload: Codable, Sendable {
+struct HeartbeatsPayload: Codable, Sendable {
   /// The version of the payload. See go/firebase-apple-heartbeats for details regarding current
   /// version.
   static let version: Int = 2
@@ -79,7 +79,7 @@ public struct HeartbeatsPayload: Codable, Sendable {
   }
 
   /// A Boolean value indicating whether the payload is empty.
-  public var isEmpty: Bool {
+  var isEmpty: Bool {
     userAgentPayloads.isEmpty
   }
 }
@@ -89,7 +89,7 @@ public struct HeartbeatsPayload: Codable, Sendable {
 extension HeartbeatsPayload: HTTPHeaderRepresentable {
   /// Returns a processed payload string intended for use in a HTTP header.
   /// - Returns: A string value from the heartbeats payload.
-  public func headerValue() -> String {
+  func headerValue() -> String {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .formatted(Self.dateFormatter)
     #if DEBUG
@@ -119,7 +119,7 @@ extension HeartbeatsPayload {
   static let emptyPayload = HeartbeatsPayload()
 
   /// A default date formatter that uses `yyyy-MM-dd` format.
-  public static let dateFormatter: DateFormatter = {
+  static let dateFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd"
     formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -135,7 +135,7 @@ extension HeartbeatsPayload.UserAgentPayload: Equatable {}
 
 // MARK: - Data
 
-public extension Data {
+extension Data {
   /// Returns a Base-64 URL-safe encoded string.
   ///
   /// - parameter options: The options to use for the encoding. Default value is `[]`.
@@ -169,13 +169,21 @@ public extension Data {
   /// - Returns: The compressed data.
   /// - Throws: An error if compression failed.
   func zipped() throws -> Data {
-    try NSData.gul_data(byGzippingData: self)
+    #if canImport(GoogleUtilities_NSData) || canImport(GoogleUtilities)
+      try NSData.gul_data(byGzippingData: self)
+    #else
+      throw CocoaError(.featureUnsupported)
+    #endif
   }
 
   /// Returns the uncompressed data.
   /// - Returns: The decompressed data.
   /// - Throws: An error if decompression failed.
   func unzipped() throws -> Data {
-    try NSData.gul_data(byInflatingGzippedData: self)
+    #if canImport(GoogleUtilities_NSData) || canImport(GoogleUtilities)
+      try NSData.gul_data(byInflatingGzippedData: self)
+    #else
+      throw CocoaError(.featureUnsupported)
+    #endif
   }
 }

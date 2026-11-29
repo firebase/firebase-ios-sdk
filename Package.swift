@@ -24,6 +24,8 @@ import PackageDescription
 
 let firebaseVersion = "13.3.0"
 
+let applePlatforms: [Platform] = [.iOS, .macCatalyst, .macOS, .tvOS, .watchOS, .visionOS]
+
 /// The name of the "Firestore" package trait.
 let firestoreTraitName = "Firestore"
 
@@ -270,6 +272,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAILogic",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "FirebaseStorage",
       ],
       path: "FirebaseAI/Tests/Unit",
@@ -291,8 +294,16 @@ func packageTargets() -> [Target] {
     .target(
       name: "FirebaseCore",
       dependencies: [
-        "Firebase",
-        "FirebaseCoreInternal",
+        .target(name: "Firebase", condition: .when(platforms: applePlatforms)),
+        .target(name: "FirebaseCoreObjC", condition: .when(platforms: applePlatforms)),
+        .product(name: "GULNSData", package: "GoogleUtilities",
+                 condition: .when(platforms: applePlatforms)),
+      ],
+      path: "FirebaseCore/Swift/Sources"
+    ),
+    .target(
+      name: "FirebaseCoreObjC",
+      dependencies: [
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
         .product(name: "GULLogger", package: "GoogleUtilities"),
       ],
@@ -308,6 +319,14 @@ func packageTargets() -> [Target] {
         .linkedFramework("UIKit", .when(platforms: [.iOS, .macCatalyst, .tvOS])),
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
       ]
+    ),
+    // Swift-only Clang module shim so Swift targets importing Clang modules that do
+    // `@import FirebaseCore;` (such as FirebaseCoreExtension) can resolve FirebaseCore.
+    .target(
+      name: "FirebaseCoreSwiftShim",
+      dependencies: ["FirebaseCoreObjC"],
+      path: "FirebaseCore/SwiftShim",
+      publicHeadersPath: "include"
     ),
     .testTarget(
       name: "CoreUnit",
@@ -364,6 +383,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "FirebaseCoreTestHooks",
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
@@ -416,6 +436,7 @@ func packageTargets() -> [Target] {
     // to avoid potential linker issues.
     .target(
       name: "FirebaseCoreExtension",
+      dependencies: ["FirebaseCore"],
       path: "FirebaseCore/Extension",
       resources: [.process("Resources/PrivacyInfo.xcprivacy")],
       publicHeadersPath: ".",
@@ -424,23 +445,13 @@ func packageTargets() -> [Target] {
       ]
     ),
 
-    // MARK: - Firebase Core Internal
-
-    // Shared collection of APIs for internal FirebaseCore usage.
-    .target(
-      name: "FirebaseCoreInternal",
-      dependencies: [
-        .product(name: "GULNSData", package: "GoogleUtilities"),
-      ],
-      path: "FirebaseCore/Internal/Sources",
-      resources: [.process("Resources/PrivacyInfo.xcprivacy")]
-    ),
+    // Heartbeat logging tests (consolidated from FirebaseCoreInternal into FirebaseCore).
     .testTarget(
       name: "FirebaseCoreInternalTests",
       dependencies: [
-        "FirebaseCoreInternal",
+        "FirebaseCore",
       ],
-      path: "FirebaseCore/Internal/Tests"
+      path: "FirebaseCore/Tests/HeartbeatUnit"
     ),
 
     .target(
@@ -457,6 +468,7 @@ func packageTargets() -> [Target] {
       name: "ABTestingUnit",
       dependencies: [
         "FirebaseABTesting",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -606,6 +618,7 @@ func packageTargets() -> [Target] {
       name: "AppDistributionUnit",
       dependencies: [
         "FirebaseAppDistribution",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -636,6 +649,7 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInternal",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
@@ -684,6 +698,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAuth",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
@@ -736,6 +751,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseCrashlyticsUnit",
       dependencies: [
         "FirebaseCrashlytics",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -788,6 +804,7 @@ func packageTargets() -> [Target] {
       name: "DatabaseUnit",
       dependencies: [
         "FirebaseDatabase",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
@@ -847,6 +864,7 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "FirebaseMessagingInterop",
         "FirebaseSharedSwift",
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
@@ -878,6 +896,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseFunctionsObjCIntegration",
       dependencies: [
         "FirebaseFunctions",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         "SharedTestUtilities",
       ],
@@ -1015,6 +1034,7 @@ func packageTargets() -> [Target] {
       name: "MessagingUnit",
       dependencies: [
         "FirebaseMessaging",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
@@ -1066,6 +1086,7 @@ func packageTargets() -> [Target] {
       name: "PerformanceUnit",
       dependencies: [
         "FirebasePerformanceTarget",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         "SharedTestUtilities",
         "GCDWebServer",
@@ -1124,6 +1145,7 @@ func packageTargets() -> [Target] {
       name: "RemoteConfigUnit",
       dependencies: [
         "FirebaseRemoteConfigInternal",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         .product(name: "OCMock", package: "ocmock"),
       ],
@@ -1212,6 +1234,7 @@ func packageTargets() -> [Target] {
         "FirebaseCore",
         "FirebaseInstallations",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "FirebaseSessionsObjC",
         // The `FirebaseSessions` target transitively depends on nanopb via the internal
         // `FirebaseSessionsObjC` target. Not explicitly depending on nanopb leads to
@@ -1293,6 +1316,7 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
@@ -1304,6 +1328,7 @@ func packageTargets() -> [Target] {
     .testTarget(
       name: "FirebaseStorageUnit",
       dependencies: ["FirebaseStorage",
+                     "FirebaseCoreSwiftShim",
                      "SharedTestUtilities"],
       path: "FirebaseStorage/Tests/Unit",
       cSettings: [
@@ -1452,6 +1477,7 @@ func packageTargets() -> [Target] {
       name: "FirebaseAppCheckUnit",
       dependencies: [
         "FirebaseAppCheck",
+        "FirebaseCore",
         "FirebaseCoreExtension",
         "SharedTestUtilities",
         .product(name: "OCMock", package: "ocmock"),
@@ -1471,6 +1497,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseAppCheck",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "SharedTestUtilities",
         .product(name: "AppCheckCore", package: "app-check"),
       ],
@@ -1754,6 +1781,7 @@ func firestoreTargets() -> [Target] {
         dependencies: [
           "FirebaseCore",
           "FirebaseCoreExtension",
+          "FirebaseCoreSwiftShim",
           "FirebaseFirestoreInternalWrapper",
           "FirebaseSharedSwift",
         ],
@@ -1830,6 +1858,7 @@ func firestoreTargets() -> [Target] {
         "FirebaseAppCheckInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreSwiftShim",
         "leveldb",
         "FirebaseSharedSwift",
       ],
@@ -1855,6 +1884,7 @@ func firestoreTargets() -> [Target] {
             .iOS, .macCatalyst, .tvOS, .macOS,
           ])
         ),
+        "FirebaseCore",
         // The binary uses FirebaseCore's internal logger functions and
         // notification constants.
         "FirebaseCoreExtension",
@@ -1905,6 +1935,7 @@ func firebaseAILogicDependencies() -> [Target.Dependency] {
     "FirebaseAuthInterop",
     "FirebaseCore",
     "FirebaseCoreExtension",
+    "FirebaseCoreSwiftShim",
   ]
 
   #if compiler(>=6.4) && canImport(FoundationModels)
