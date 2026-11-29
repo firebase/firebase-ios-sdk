@@ -64,8 +64,8 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-analyticsOptionsDictionaryWithInfoDictionary:", @"-isMeasurementEnabled",
       @"-usingOptionsFromDefaultPlist", @"-setUsingOptionsFromDefaultPlist:"
     ],
-    // Test seam used by FirebaseCoreTestHooks.
-    @"FIRBundleUtil" : @[ @"+relevantBundles", @"+setRelevantBundlesForTesting:" ],
+    // Used by FirebaseCore's Swift unit tests through FirebaseCoreTestHooks.
+    @"FIRBundleUtil" : @[ @"+relevantBundles" ],
     @"FIRConfiguration" : @[
       @"+sharedInstance", @"-setLoggerLevel:", @"-loggerLevel", @"-analyticsConfiguration",
       @"-setAnalyticsConfiguration:"
@@ -103,6 +103,11 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"+findForegroundSceneForApplication:matchingSelector:",
     @"+findForegroundWindowSceneForApplication:"
   ];
+#endif
+#ifdef DEBUG
+  // Test seams used by FirebaseCoreTestHooks. They only exist in DEBUG builds.
+  contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"]
+      arrayByAddingObjectsFromArray:@[ @"+setRelevantBundlesForTesting:" ]];
 #endif
   return contract;
 }

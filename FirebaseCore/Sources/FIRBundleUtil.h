@@ -26,11 +26,13 @@
  */
 + (NSArray *)relevantBundles;
 
+#ifdef DEBUG
 /**
- * For tests only. Replaces the bundles returned by `relevantBundles`, or restores the default
- * bundles when `bundles` is nil.
+ * For tests only, and only in DEBUG builds. Replaces the bundles returned by `relevantBundles`, or
+ * restores the default bundles when `bundles` is nil.
  */
 + (void)setRelevantBundlesForTesting:(NSArray<NSBundle *> *)bundles;
+#endif  // DEBUG
 
 /**
  * Reads the options dictionary from one of the provided bundles.
