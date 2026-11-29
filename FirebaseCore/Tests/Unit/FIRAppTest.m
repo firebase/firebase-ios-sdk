@@ -27,7 +27,6 @@
 #import "FirebaseCore/Tests/Unit/FIRTestCase.h"
 #import "FirebaseCore/Tests/Unit/FIRTestComponents.h"
 
-#import <GoogleUtilities/GULAppEnvironmentUtil.h>
 #import "FirebaseCore/Extension/FIRAppInternal.h"
 #import "FirebaseCore/Extension/FIRComponentType.h"
 #import "FirebaseCore/Extension/FIRHeartbeatLogger.h"
@@ -59,6 +58,10 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 + (nullable NSNumber *)readDataCollectionSwitchFromPlist;
 + (nullable NSNumber *)readDataCollectionSwitchFromUserDefaultsForApp:(FIRApp *)app;
 
+#ifdef DEBUG
++ (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension;
+#endif  // DEBUG
+
 @end
 
 @interface FIRAppTest : FIRTestCase
@@ -88,6 +91,12 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 
   [FIROptionsMock mockFIROptions];
 
+#ifdef DEBUG
+  // `+[GULAppEnvironmentUtil isAppExtension]` doesn't return a value on visionOS, so don't depend
+  // on it.
+  [FIRApp setIsAppExtensionForTesting:@NO];
+#endif  // DEBUG
+
   self.assertNoLogCoreTelemetry = NO;
 
   // TODO: Remove all usages of defaultCenter in Core, then we can instantiate an instance here to
@@ -102,6 +111,9 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
   }
 
+#ifdef DEBUG
+  [FIRApp setIsAppExtensionForTesting:nil];
+#endif  // DEBUG
   [_appClassMock stopMocking];
   _appClassMock = nil;
   _notificationCenter = nil;
@@ -275,8 +287,10 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 }
 
 - (void)testConfigureDefaultAppInExtension {
-  id environmentMock = OCMClassMock([GULAppEnvironmentUtil class]);
-  OCMStub([environmentMock isAppExtension]).andReturn(YES);
+#ifndef DEBUG
+  XCTSkip(@"Requires DEBUG build for +[FIRApp setIsAppExtensionForTesting:].");
+#else
+  [FIRApp setIsAppExtensionForTesting:@YES];
 
   // Set up the default app like a standard app.
   FIROptions *options = [[FIROptions alloc] initWithGoogleAppID:kGoogleAppID
@@ -297,15 +311,14 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
                                                              GCMSenderID:kGCMSenderID];
   XCTAssertThrows([FIRApp configureWithOptions:differentOptions]);
   XCTAssertEqual([FIRApp allApps].count, 1);
-
-  // Explicitly stop the environmentMock.
-  [environmentMock stopMocking];
-  environmentMock = nil;
+#endif  // DEBUG
 }
 
 - (void)testConfigureCustomAppInExtension {
-  id environmentMock = OCMClassMock([GULAppEnvironmentUtil class]);
-  OCMStub([environmentMock isAppExtension]).andReturn(YES);
+#ifndef DEBUG
+  XCTSkip(@"Requires DEBUG build for +[FIRApp setIsAppExtensionForTesting:].");
+#else
+  [FIRApp setIsAppExtensionForTesting:@YES];
 
   // Set up a custom named app like a standard app.
   FIROptions *options = [[FIROptions alloc] initWithGoogleAppID:kGoogleAppID
@@ -326,10 +339,7 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
                                                              GCMSenderID:kGCMSenderID];
   XCTAssertThrows([FIRApp configureWithName:kFIRTestAppName1 options:differentOptions]);
   XCTAssertEqual([FIRApp allApps].count, 1);
-
-  // Explicitly stop the environmentMock.
-  [environmentMock stopMocking];
-  environmentMock = nil;
+#endif  // DEBUG
 }
 
 - (void)testValidName {
