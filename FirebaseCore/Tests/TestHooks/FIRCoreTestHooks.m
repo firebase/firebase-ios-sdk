@@ -18,8 +18,13 @@
 
 // Internal FirebaseCore classes and test seams. Declared here so the hooks don't depend on
 // FirebaseCore's private headers, which go away when FirebaseCore is implemented in Swift.
-@interface FIRBundleUtil : NSObject
+@interface FIRBundleUtil (CoreTestSeams)
 + (void)setRelevantBundlesForTesting:(nullable NSArray<NSBundle *> *)bundles;
++ (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension;
+@end
+
+@interface FIRAnalyticsConfiguration (CoreTestSeams)
++ (void)setUserDefaultsForTesting:(nullable NSUserDefaults *)userDefaults;
 @end
 
 @interface FIRHeartbeatLogger : NSObject
@@ -65,9 +70,22 @@ static BOOL FIRCanCallDebugSeam(Class klass, SEL selector, BOOL hasValue) {
                           userDefaults != nil)) {
     [FIRApp setUserDefaultsForTesting:userDefaults];
   }
+  if (FIRCanCallDebugSeam([FIRAnalyticsConfiguration class], @selector(setUserDefaultsForTesting:),
+                          userDefaults != nil)) {
+    [FIRAnalyticsConfiguration setUserDefaultsForTesting:userDefaults];
+  }
 }
 
 + (void)setIsAppExtension:(nullable NSNumber *)isAppExtension {
+  // FIRBundleUtil holds the override for all of FirebaseCore. `+[FIRApp
+  // setIsAppExtensionForTesting:]` forwards to it.
+  if (FIRCanCallDebugSeam([FIRBundleUtil class], @selector(setIsAppExtensionForTesting:),
+                          isAppExtension != nil)) {
+    [FIRBundleUtil setIsAppExtensionForTesting:isAppExtension];
+  }
+}
+
++ (void)setIsAppExtensionThroughFirebaseApp:(nullable NSNumber *)isAppExtension {
   if (FIRCanCallDebugSeam([FIRApp class], @selector(setIsAppExtensionForTesting:),
                           isAppExtension != nil)) {
     [FIRApp setIsAppExtensionForTesting:isAppExtension];

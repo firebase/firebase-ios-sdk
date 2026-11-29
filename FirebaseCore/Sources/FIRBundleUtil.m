@@ -22,6 +22,9 @@
 /// Bundles that replace `relevantBundles` in tests. Set only by tests, through
 /// `+setRelevantBundlesForTesting:`.
 static NSArray<NSBundle *> *sRelevantBundlesForTesting;
+
+/// Overrides `isAppExtension` in tests. Set only by tests, through `+setIsAppExtensionForTesting:`.
+static NSNumber *sIsAppExtensionForTesting;
 #endif  // DEBUG
 
 + (NSArray *)relevantBundles {
@@ -36,9 +39,30 @@ static NSArray<NSBundle *> *sRelevantBundlesForTesting;
 }
 
 #ifdef DEBUG
-+ (void)setRelevantBundlesForTesting:(NSArray<NSBundle *> *)bundles {
++ (void)setRelevantBundlesForTesting:(nullable NSArray<NSBundle *> *)bundles {
   @synchronized(self) {
     sRelevantBundlesForTesting = [bundles copy];
+  }
+}
+#endif  // DEBUG
+
++ (BOOL)isAppExtension {
+#ifdef DEBUG
+  NSNumber *isAppExtension;
+  @synchronized(self) {
+    isAppExtension = sIsAppExtensionForTesting;
+  }
+  if (isAppExtension != nil) {
+    return isAppExtension.boolValue;
+  }
+#endif  // DEBUG
+  return [GULAppEnvironmentUtil isAppExtension];
+}
+
+#ifdef DEBUG
++ (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension {
+  @synchronized(self) {
+    sIsAppExtensionForTesting = [isAppExtension copy];
   }
 }
 #endif  // DEBUG
@@ -74,7 +98,7 @@ static NSArray<NSBundle *> *sRelevantBundlesForTesting;
       return YES;
     }
 
-    if ([GULAppEnvironmentUtil isAppExtension]) {
+    if ([self isAppExtension]) {
       // A developer could be using the same `FIROptions` for both their app and extension. Since
       // extensions have a suffix added to the bundleID, we consider a matching prefix as valid.
       NSString *appBundleIDFromExtension =

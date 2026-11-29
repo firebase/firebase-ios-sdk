@@ -68,7 +68,11 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-usingOptionsFromDefaultPlist", @"-setUsingOptionsFromDefaultPlist:"
     ],
     // Used by FirebaseCore's Swift unit tests through FirebaseCoreTestHooks.
-    @"FIRBundleUtil" : @[ @"+relevantBundles" ],
+    @"FIRBundleUtil" : @[
+      @"+relevantBundles", @"+relevantURLSchemes",
+      @"+optionsDictionaryPathWithResourceName:andFileType:inBundles:",
+      @"+hasBundleIdentifierPrefix:inBundles:", @"+isAppExtension"
+    ],
     @"FIRConfiguration" : @[
       @"+sharedInstance", @"-setLoggerLevel:", @"-loggerLevel", @"-analyticsConfiguration",
       @"-setAnalyticsConfiguration:"
@@ -115,8 +119,11 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"+setUserDefaultsForTesting:", @"+setIsAppExtensionForTesting:",
     @"+setInfoDictionaryForTesting:", @"+setHeartbeatLoggerFactoryForTesting:"
   ]];
-  contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"]
-      arrayByAddingObjectsFromArray:@[ @"+setRelevantBundlesForTesting:" ]];
+  contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"] arrayByAddingObjectsFromArray:@[
+    @"+setRelevantBundlesForTesting:", @"+setIsAppExtensionForTesting:"
+  ]];
+  contract[@"FIRAnalyticsConfiguration"] = [contract[@"FIRAnalyticsConfiguration"]
+      arrayByAddingObjectsFromArray:@[ @"+setUserDefaultsForTesting:" ]];
 #endif
   return contract;
 }
