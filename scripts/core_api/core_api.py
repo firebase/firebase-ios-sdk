@@ -57,11 +57,16 @@ import tempfile
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BASELINE_DIR = os.path.join(REPO_ROOT, "FirebaseCore", "Tests", "APIBaselines")
-PUBLIC_HEADERS_DIR = os.path.join(
-    REPO_ROOT, "FirebaseCore", "Sources", "Public", "FirebaseCore"
-)
+PUBLIC_DIR = os.path.join(REPO_ROOT, "FirebaseCore", "Sources", "Public")
+PUBLIC_HEADERS_DIR = os.path.join(PUBLIC_DIR, "FirebaseCore")
+SWIFT_SOURCES_DIR = os.path.join(REPO_ROOT, "FirebaseCore", "Swift", "Sources")
 UMBRELLA_HEADER = os.path.join(PUBLIC_HEADERS_DIR, "FirebaseCore.h")
 MODULE = "FirebaseCore"
+OBJC_SUBMODULE = "FirebaseCoreObjC"
+INTERNAL_PUBLIC_HEADERS = {
+    "FirebaseCore-SwiftImport.h",
+    "FirebaseCore-SwiftSnapshot.h",
+}
 
 # name -> (xcrun sdk, target triple)
 PLATFORMS = {
@@ -84,6 +89,10 @@ NOISE_PATTERNS = [
     # Swift dumps omit implicit ObjC names. Selectors are checked by the
     # Objective-C gate and the runtime ABI test instead.
     re.compile(r"has ObjC name change from \S+ to\s*$"),
+    # Clang NS_SWIFT_SENDABLE adds a synthetic Sendable declAttribute in
+    # addition to Sendable conformance; Swift expresses it only as a
+    # conformance, which swift-api-digester still checks separately.
+    re.compile(r"is now without @Sendable$"),
 ]
 SECTION_HEADER = re.compile(r"^/\* .* \*/$")
 
@@ -168,9 +177,64 @@ def normalize_digester(node):
   return node
 
 
-def search_args(platform, args, work_dir):
+def swift_source_files():
+  if not os.path.isdir(SWIFT_SOURCES_DIR):
+    return []
+  files = []
+  for root, _, names in os.walk(SWIFT_SOURCES_DIR):
+    for name in names:
+      if name.endswith(".swift"):
+        files.append(os.path.join(root, name))
+  return sorted(files)
+
+
+def has_objc_submodule():
+  modulemap = os.path.join(PUBLIC_DIR, "module.modulemap")
+  if not os.path.exists(modulemap):
+    return False
+  with open(modulemap, encoding="utf-8") as f:
+    return ("module " + OBJC_SUBMODULE) in f.read()
+
+
+def platform_extra_args(platform, sdk_dir):
+  if platform != "catalyst":
+    return []
+  ios_support = os.path.join(sdk_dir, "System", "iOSSupport")
+  return [
+      "-F", os.path.join(ios_support, "System", "Library", "Frameworks"),
+      "-I", os.path.join(ios_support, "usr", "include"),
+  ]
+
+
+def build_swift_module(platform, work_dir):
+  """Builds FirebaseCore.swiftmodule and FirebaseCore-Swift.h for a platform."""
+  sdk, target = PLATFORMS[platform]
+  sdk_dir = sdk_path(sdk)
+  out_dir = os.path.join(work_dir, "modules", platform)
+  os.makedirs(out_dir, exist_ok=True)
+  cmd = [
+      "xcrun", "--sdk", sdk, "swiftc",
+      "-emit-module",
+      "-emit-module-path", os.path.join(out_dir, MODULE + ".swiftmodule"),
+      "-module-name", MODULE,
+      "-parse-as-library",
+      "-swift-version", "6",
+      "-Onone",
+      "-target", target,
+      "-sdk", sdk_dir,
+      "-module-cache-path", os.path.join(work_dir, "mcache-" + platform),
+      "-I", PUBLIC_DIR,
+      "-emit-objc-header-path", os.path.join(out_dir, MODULE + "-Swift.h"),
+  ] + platform_extra_args(platform, sdk_dir) + swift_source_files()
+  run(cmd)
+  return out_dir
+
+
+def search_args(platform, args, work_dir, built_modules):
   if args.swift_module_path:
     paths = [p.replace("{platform}", platform) for p in args.swift_module_path]
+  elif platform in built_modules:
+    paths = [built_modules[platform], PUBLIC_DIR]
   else:
     paths = [header_module_dir(work_dir, args.umbrella_header)]
   result = []
@@ -179,16 +243,25 @@ def search_args(platform, args, work_dir):
   return result
 
 
-def dump_swift(out_dir, args, work_dir):
+def dump_swift(out_dir, args, work_dir, built_modules):
+  modules = [MODULE]
+  if (args.swift_module_path or built_modules) and has_objc_submodule():
+    modules.append(OBJC_SUBMODULE)
+
   for platform, (sdk, target) in sorted(PLATFORMS.items()):
     log("Dumping Swift API for %s" % platform)
+    sdk_dir = sdk_path(sdk)
     raw = os.path.join(work_dir, "%s.raw.json" % platform)
-    cmd = [
-        "xcrun", "swift-api-digester", "-dump-sdk", "-module", MODULE,
-        "-sdk", sdk_path(sdk), "-target", target,
+    cmd = ["xcrun", "swift-api-digester", "-dump-sdk"]
+    for mod in modules:
+      cmd += ["-module", mod]
+    cmd += [
+        "-sdk", sdk_dir, "-target", target,
         "-module-cache-path", os.path.join(work_dir, "mcache-" + platform),
         "-o", raw,
-    ] + search_args(platform, args, work_dir)
+    ] + platform_extra_args(platform, sdk_dir) + search_args(
+        platform, args, work_dir, built_modules
+    )
     run(cmd)
     write_json(
         os.path.join(out_dir, "swift", platform + ".json"),
@@ -196,19 +269,23 @@ def dump_swift(out_dir, args, work_dir):
     )
 
   sdk, target = PLATFORMS[INTERFACE_PLATFORM]
+  sdk_dir = sdk_path(sdk)
   interface = os.path.join(out_dir, "swift", MODULE + ".swiftinterface")
   cmd = [
       "xcrun", "swift-synthesize-interface", "-module-name", MODULE,
-      "-sdk", sdk_path(sdk), "-target", target,
-      "-module-cache-path", os.path.join(work_dir, "mcache-interface"),
+      "-sdk", sdk_dir, "-target", target,
+      "-module-cache-path",
+      os.path.join(work_dir, "mcache-" + INTERFACE_PLATFORM),
       "-o", interface,
-  ] + search_args(INTERFACE_PLATFORM, args, work_dir)
+  ] + search_args(INTERFACE_PLATFORM, args, work_dir, built_modules)
   run(cmd)
 
 
 def surface_decls(node, path=()):
-  """Yields (declKind, qualified printed name) for every declaration."""
+  """Yields (declKind, qualified printed name) for every public declaration."""
   if not isinstance(node, dict):
+    return
+  if node.get("spi_group_names"):
     return
   decl_kind = node.get("declKind")
   if decl_kind and decl_kind != "Import":
@@ -258,8 +335,9 @@ NULLABILITY_TOKENS = {"nullable", "_Nullable", "__nullable", "nonnull",
                       "_Nonnull", "__nonnull", "null_unspecified",
                       "_Null_unspecified", "null_resettable"}
 # Property attributes that are defaults, so their presence doesn't change the
-# API.
-DEFAULT_PROPERTY_ATTRIBUTES = {"readwrite", "atomic"}
+# API. `strong` (for objects) and `assign` (for scalars) are also defaults and
+# differ between hand-written Objective-C headers and Swift-generated headers.
+DEFAULT_PROPERTY_ATTRIBUTES = {"readwrite", "atomic", "strong", "assign"}
 
 
 def normalize_property_attributes(declaration):
@@ -276,6 +354,27 @@ def normalize_property_attributes(declaration):
   return "@property (%s)%s" % (", ".join(attributes), match.group(2))
 
 
+def normalize_objc_declaration(declaration):
+  """Normalizes Objective-C declarations across Clang and Swift headers."""
+  declaration = normalize_property_attributes(declaration)
+  # Swift-generated headers write `enum FIRLoggerLevel` and
+  # `enum NSComparisonResult` in method signatures where ObjC writes typedefs.
+  if not declaration.startswith("enum "):
+    declaration = re.sub(r"\benum ((?:FIR|NS)\w+)\b", r"\1", declaration)
+  return declaration
+
+
+def normalize_objc_usr(usr):
+  """Strips Swift's external_source_symbol module tag from Objective-C USRs."""
+  prefix = "c:@M@%s@" % MODULE
+  if not usr.startswith(prefix):
+    return usr
+  rest = usr[len(prefix):]
+  if rest.startswith("objc("):
+    return "c:" + rest
+  return "c:@" + rest
+
+
 def normalize_objc_symbol(symbol):
   # `clang -extract-api` drops nullability from method signatures, so
   # nullability is not compared here. It's covered by the Swift gate: the
@@ -289,7 +388,7 @@ def normalize_objc_symbol(symbol):
     tokens.append(text)
   declaration = re.sub(r"\s+", " ", "".join(tokens)).strip()
   declaration = re.sub(r"\s*\*\s*", " *", declaration)
-  declaration = normalize_property_attributes(declaration)
+  declaration = normalize_objc_declaration(declaration)
   deprecated = any(
       item.get("isUnconditionallyDeprecated") or "deprecated" in item
       for item in symbol.get("availability", [])
@@ -302,29 +401,49 @@ def normalize_objc_symbol(symbol):
   }
 
 
-def dump_objc(out_dir, args, work_dir):
+def dump_objc(out_dir, args, work_dir, built_modules):
   log("Extracting Objective-C API")
   sdk, target = PLATFORMS[INTERFACE_PLATFORM]
   raw = os.path.join(work_dir, "objc.raw.json")
-  headers = args.objc_header or sorted(
-      os.path.join(PUBLIC_HEADERS_DIR, name)
-      for name in os.listdir(PUBLIC_HEADERS_DIR) if name.endswith(".h")
-  )
+  swift_header = None
+  if INTERFACE_PLATFORM in built_modules:
+    swift_header = os.path.join(
+        built_modules[INTERFACE_PLATFORM], MODULE + "-Swift.h"
+    )
+  if args.objc_header:
+    headers = list(args.objc_header)
+  else:
+    headers = sorted(
+        os.path.join(PUBLIC_HEADERS_DIR, name)
+        for name in os.listdir(PUBLIC_HEADERS_DIR)
+        if name.endswith(".h") and name not in INTERNAL_PUBLIC_HEADERS
+    )
+    if swift_header and os.path.exists(swift_header):
+      headers.append(swift_header)
   cmd = [
       "xcrun", "clang", "-extract-api", "--product-name=" + MODULE,
       "-x", "objective-c-header", "-isysroot", sdk_path(sdk), "-target", target,
-      "-I", os.path.dirname(PUBLIC_HEADERS_DIR),
-      "-fmodules",
-      "-fmodules-cache-path=" + os.path.join(work_dir, "mcache-objc"),
+      "-I", PUBLIC_DIR,
       "-o", raw,
   ]
+  if swift_header and os.path.exists(swift_header):
+    cmd += ["-I", os.path.dirname(swift_header)]
+  else:
+    cmd += [
+        "-fmodules",
+        "-fmodules-cache-path=" + os.path.join(work_dir, "mcache-objc"),
+    ]
   for include in args.objc_include or []:
     cmd += ["-I", include]
   run(cmd + headers)
   graph = read_json(raw)
   symbols = {}
+  swift_preamble_prefix = "c:%s-Swift.h@" % MODULE
   for symbol in graph.get("symbols", []):
-    symbols[symbol["identifier"]["precise"]] = normalize_objc_symbol(symbol)
+    usr = symbol["identifier"]["precise"]
+    if usr.startswith(swift_preamble_prefix):
+      continue
+    symbols[normalize_objc_usr(usr)] = normalize_objc_symbol(symbol)
   write_json(os.path.join(out_dir, "objc", MODULE + ".symbols.json"), symbols)
 
 
@@ -339,10 +458,15 @@ def check_objc(baseline_dir, current_dir, allow):
     problems.append("objc: %s has been added" % usr)
   for usr in sorted(set(base) & set(current)):
     for key in ("kind", "declaration", "deprecated"):
-      if base[usr][key] != current[usr][key]:
+      base_val = base[usr][key]
+      curr_val = current[usr][key]
+      if key == "declaration":
+        base_val = normalize_objc_declaration(base_val)
+        curr_val = normalize_objc_declaration(curr_val)
+      if base_val != curr_val:
         problems.append(
             "objc: %s %s changed from %r to %r"
-            % (usr, key, base[usr][key], current[usr][key])
+            % (usr, key, base_val, curr_val)
         )
   return [p for p in problems if not allowed(p, allow.get("objc", []))]
 
@@ -368,8 +492,13 @@ def load_allowlist():
 def dump(out_dir, args):
   work_dir = tempfile.mkdtemp(prefix="core_api_")
   try:
-    dump_swift(out_dir, args, work_dir)
-    dump_objc(out_dir, args, work_dir)
+    built_modules = {}
+    if not args.swift_module_path and swift_source_files():
+      for platform in sorted(PLATFORMS):
+        log("Building Swift module for %s" % platform)
+        built_modules[platform] = build_swift_module(platform, work_dir)
+    dump_swift(out_dir, args, work_dir, built_modules)
+    dump_objc(out_dir, args, work_dir, built_modules)
   finally:
     shutil.rmtree(work_dir, ignore_errors=True)
   write_json(

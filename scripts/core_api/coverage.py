@@ -58,7 +58,8 @@ DEFAULT_DERIVED_DATA = os.path.join(REPO_ROOT, ".build", "core-coverage")
 # Swift implementation's directories here when it lands.
 SOURCE_DIRS = [
     "FirebaseCore/Sources",
-    "FirebaseCore/Internal/Sources",
+    "FirebaseCore/Swift/Sources",
+    "FirebaseCore/Extension",
 ]
 SOURCE_EXTENSIONS = (".m", ".mm", ".c", ".swift")
 # Test utilities that ship in the sources, but aren't product code.
