@@ -397,11 +397,13 @@ func packageTargets() -> [Target] {
       name: "CoreFirestoreLink",
       dependencies: [
         "FirebaseCore",
-        "FirebaseFirestoreTarget",
+        .target(name: "FirebaseFirestoreTarget",
+                condition: firestoreTraitDependencyCondition()),
       ],
       path: "FirebaseCore/Tests/FirestoreLink",
       cSettings: [
         .headerSearchPath("../../.."),
+        .define("FIRESTORE_TRAIT_ENABLED", firestoreTraitBuildSettingCondition()),
       ]
     ),
 

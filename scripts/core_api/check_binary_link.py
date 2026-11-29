@@ -463,7 +463,8 @@ def quoted_in(directories, name):
       for file_name in files:
         if os.path.splitext(file_name)[1] not in (".h", ".m", ".mm", ".swift"):
           continue
-        with open(os.path.join(root, file_name), encoding="utf-8") as f:
+        path = os.path.join(root, file_name)
+        with open(path, encoding="utf-8", errors="replace") as f:
           if needle in f.read():
             return True
   return False

@@ -59,6 +59,7 @@ let package = Package(
         .product(name: "FirebaseFirestore", package: "Firebase"),
       ],
       cSettings: [
+        .define("FIRESTORE_TRAIT_ENABLED"),
         .unsafeFlags(["-I", Context.packageDirectory + "/../../.."]),
       ]
     ),

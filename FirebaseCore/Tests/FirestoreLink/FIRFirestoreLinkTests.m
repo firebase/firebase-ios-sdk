@@ -28,7 +28,7 @@
 // Firestore client, so it doesn't use the network or the disk.
 
 #import <TargetConditionals.h>
-#if TARGET_OS_IOS || TARGET_OS_OSX || TARGET_OS_TV
+#if (TARGET_OS_IOS || TARGET_OS_OSX || TARGET_OS_TV) && defined(FIRESTORE_TRAIT_ENABLED)
 
 #import <XCTest/XCTest.h>
 
@@ -164,4 +164,4 @@ static NSString *const kFIRFirestoreLinkService = @"[FirebaseFirestore]";
 
 NS_ASSUME_NONNULL_END
 
-#endif  // TARGET_OS_IOS || TARGET_OS_OSX || TARGET_OS_TV
+#endif  // (TARGET_OS_IOS || TARGET_OS_OSX || TARGET_OS_TV) && defined(FIRESTORE_TRAIT_ENABLED)
