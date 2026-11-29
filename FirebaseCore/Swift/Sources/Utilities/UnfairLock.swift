@@ -24,11 +24,14 @@ import Foundation
 @_spi(FirebaseCoreInternal)
 public final class UnfairLock<Value>: @unchecked Sendable {
   #if canImport(os)
-    private var lockPointer: UnsafeMutablePointer<os_unfair_lock>
+    private let lockPointer: UnsafeMutablePointer<os_unfair_lock>
   #else
     private let nsLock = NSLock()
   #endif
-  private var _value: Value
+  // Stored out-of-line so zero-sized `Value` types (like `Void`) cannot alias offset 0 (`isa`)
+  // of `self` and trigger Swift exclusivity / TSan races with concurrent callers entering
+  // `withLock` before acquiring the lock.
+  private let valuePointer: UnsafeMutablePointer<Value>
 
   @_spi(FirebaseCoreInternal)
   public init(_ value: consuming sending Value) {
@@ -37,10 +40,13 @@ public final class UnfairLock<Value>: @unchecked Sendable {
         .allocate(capacity: 1)
       lockPointer.initialize(to: os_unfair_lock())
     #endif
-    _value = value
+    valuePointer = UnsafeMutablePointer<Value>.allocate(capacity: 1)
+    valuePointer.initialize(to: value)
   }
 
   deinit {
+    valuePointer.deinitialize(count: 1)
+    valuePointer.deallocate()
     #if canImport(os)
       lockPointer.deallocate()
     #endif
@@ -50,7 +56,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
   public func value() -> Value {
     lock()
     defer { unlock() }
-    return _value
+    return valuePointer.pointee
   }
 
   @discardableResult
@@ -59,7 +65,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
     -> sending Result) rethrows -> sending Result {
     lock()
     defer { unlock() }
-    return try body(&_value)
+    return try body(&valuePointer.pointee)
   }
 
   @discardableResult
@@ -68,7 +74,7 @@ public final class UnfairLock<Value>: @unchecked Sendable {
     -> sending Result {
     lock()
     defer { unlock() }
-    return body(&_value)
+    return body(&valuePointer.pointee)
   }
 
   private func lock() {
