@@ -60,4 +60,6 @@ extension CodableTimestamp {
 
 /** Extends Timestamp to conform to Codable. */
 extension FirebaseCore.Timestamp: FirebaseFirestore.CodableTimestamp {}
-extension FirebaseCore.Timestamp: @retroactive Codable {}
+#if !SWIFT_PACKAGE
+  extension FirebaseCore.Timestamp: @retroactive Codable {}
+#endif

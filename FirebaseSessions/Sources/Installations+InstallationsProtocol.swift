@@ -16,7 +16,7 @@
 import Foundation
 
 internal import FirebaseInstallations
-internal import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) internal import FirebaseCore
 
 protocol InstallationsProtocol: Sendable {
   var installationsWaitTimeInSecond: Int { get }

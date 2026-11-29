@@ -14,8 +14,6 @@
 
 #import <XCTest/XCTest.h>
 
-@import FirebaseCoreInternal;
-
 #import "FirebaseCore/Extension/FIRHeartbeatLogger.h"
 
 @interface FIRHeartbeatLogger (Internal)

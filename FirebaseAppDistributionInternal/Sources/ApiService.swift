@@ -17,8 +17,6 @@ import FirebaseInstallations
 import Foundation
 import UIKit
 
-internal import FirebaseCoreInternal
-
 enum Strings {
   static let errorDomain = "com.firebase.appdistribution.api"
   static let errorDetailsKey = "details"

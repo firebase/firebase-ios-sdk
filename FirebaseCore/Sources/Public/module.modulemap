@@ -1,0 +1,15 @@
+module FirebaseCoreObjC {
+  header "FirebaseCore/FirebaseCoreObjC.h"
+  header "FirebaseCore/FIRApp.h"
+  header "FirebaseCore/FIROptions.h"
+  header "FirebaseCore/FIRVersion.h"
+  // Forwarding headers and the umbrella header import FirebaseCore (which re-exports
+  // FirebaseCoreObjC), so they must be excluded from this module to avoid a module cycle.
+  exclude header "FirebaseCore/FirebaseCore.h"
+  exclude header "FirebaseCore/FIRConfiguration.h"
+  exclude header "FirebaseCore/FIRLoggerLevel.h"
+  exclude header "FirebaseCore/FIRTimestamp.h"
+  exclude header "FirebaseCore/FirebaseCore-SwiftImport.h"
+  exclude header "FirebaseCore/FirebaseCore-SwiftSnapshot.h"
+  export *
+}

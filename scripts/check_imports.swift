@@ -43,6 +43,8 @@ let skipDirPatterns = ["/Sample/", "/Pods/",
     // The zip builder's test package imports headers the way a SwiftPM package does, through its
     // targets' include directories, because that's what the tests check.
     "scripts/zip_builder/Fixtures/",
+    // SwiftPM-only Clang module shim for Swift FirebaseCore.
+    "FirebaseCore/SwiftShim/",
   ] +
 
   // The following are temporary skips pending working through a first pass of the repo:

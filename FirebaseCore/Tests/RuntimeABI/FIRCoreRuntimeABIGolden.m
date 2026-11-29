@@ -173,9 +173,11 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"+timestampWithSeconds:nanoseconds:" : @"@@:qi",
       @"-ISO8601String" : @"@@:",
       @"-compare:" : @"q@:@",
-      @"-copyWithZone:" : @"@@:^{_NSZone=}",
+      // Swift imports NSZone as OpaquePointer (void *) and NSObject.hash as Int (long); both are
+      // ABI-identical to struct _NSZone * and NSUInteger on 64-bit Apple platforms.
+      @"-copyWithZone:" : @"@@:^v",
       @"-dateValue" : @"@@:",
-      @"-hash" : @"Q@:",
+      @"-hash" : @"q@:",
       @"-initWithSeconds:nanoseconds:" : @"@@:qi",
       @"-isEqual:" : @"B@:@",
       @"-nanoseconds" : @"i@:",

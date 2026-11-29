@@ -20,7 +20,39 @@
 NS_ASSUME_NONNULL_BEGIN
 
 #ifndef FIREBASE_BUILD_CMAKE
-@class FIRHeartbeatsPayload;
+/// A model object representing a payload of heartbeat data intended for sending in network
+/// requests.
+NS_SWIFT_SENDABLE
+@interface FIRHeartbeatsPayload : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+
+/// Returns a processed payload string intended for use in a HTTP header.
+- (NSString *)headerValue;
+
+/// A Boolean value indicating whether the payload is empty.
+@property(nonatomic, readonly) BOOL isEmpty;
+
+@end
+
+#ifdef DEBUG
+/// A utility class intended to be used only in testing contexts.
+NS_SWIFT_NAME(HeartbeatLoggingTestUtils)
+@interface FIRHeartbeatLoggingTestUtils : NSObject
+
+@property(class, nonatomic, readonly) NSDateFormatter *dateFormatter;
+@property(class, nonatomic, readonly) FIRHeartbeatsPayload *emptyHeartbeatsPayload;
+@property(class, nonatomic, readonly) FIRHeartbeatsPayload *nonEmptyHeartbeatsPayload;
+
++ (BOOL)assertEncodedPayloadString:(NSString *)encoded
+            isEqualToLiteralString:(NSString *)literal
+                         withError:(NSError *_Nullable *_Nullable)error;
+
++ (BOOL)removeUnderlyingHeartbeatStorageContainersAndReturnError:
+    (NSError *_Nullable *_Nullable)error;
+
+@end
+#endif  // DEBUG
 #endif  // FIREBASE_BUILD_CMAKE
 
 /// Enum representing different daily heartbeat codes.

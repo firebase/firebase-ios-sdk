@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 internal import FirebaseCoreExtension
 import FirebaseCoreTestHooks
 import Foundation
@@ -157,13 +157,35 @@ final class LoggerTests: LoggerTestCase {
     for level in [FirebaseLoggerLevel.error, .warning, .notice, .info, .debug] {
       assertNoException("level \(level.rawValue)") {
         FirebaseLogger.log(level: level, service: kFIRLoggerCore, code: messageCode,
-                           message: "Message.")
+                           message: "Message with literal 100% %s %@.")
       }
     }
-    // The C logging function, as the Objective-C macros and functions call it, with arguments.
+    // The C logging functions, as Objective-C macros and binaries call them, with arguments.
     assertNoException {
       withVaList(["blah"]) { arguments in
         FIRLogBasic(.error, kFIRLoggerCore, messageCode, "Configure %@.", arguments)
+      }
+      withVaList(["error"]) { arguments in
+        FIRLogBasicError(kFIRLoggerCore, messageCode, "Error %@.", arguments)
+      }
+      withVaList(["warning"]) { arguments in
+        FIRLogBasicWarning(kFIRLoggerCore, messageCode, "Warning %@.", arguments)
+      }
+      withVaList(["notice"]) { arguments in
+        FIRLogBasicNotice(kFIRLoggerCore, messageCode, "Notice %@.", arguments)
+      }
+      withVaList(["info"]) { arguments in
+        FIRLogBasicInfo(kFIRLoggerCore, messageCode, "Info %@.", arguments)
+      }
+      withVaList(["debug"]) { arguments in
+        FIRLogBasicDebug(kFIRLoggerCore, messageCode, "Debug %@.", arguments)
+      }
+    }
+    // FIRLogBasic short-circuits before formatting when the level isn't loggable.
+    FIRSetLoggerLevel(.error)
+    assertNoException {
+      withVaList([]) { arguments in
+        FIRLogBasic(.debug, kFIRLoggerCore, "invalid", "Filtered debug.", arguments)
       }
     }
   }

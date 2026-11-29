@@ -22,7 +22,7 @@ import Foundation
   @preconcurrency internal import GoogleUtilities
 #endif // SWIFT_PACKAGE
 
-internal import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) internal import FirebaseCore
 
 /// CacheKey is like a "key" to a "safe". It provides necessary metadata about the current cache to
 /// know if it should be expired.

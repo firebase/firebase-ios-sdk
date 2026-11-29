@@ -53,6 +53,7 @@ app update.
   s.dependency 'FirebaseABTesting', '~> 13.3.0'
   s.dependency 'FirebaseSharedSwift', '~> 13.3.0'
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
   s.dependency 'FirebaseInstallations', '~> 13.3.0'
   s.dependency 'GoogleUtilities/Environment', '>= 8.1.3', '< 9.0'
   s.dependency 'GoogleUtilities/NSData+zlib', '>= 8.1.3', '< 9.0'

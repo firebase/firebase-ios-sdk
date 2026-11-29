@@ -18,8 +18,6 @@
 
 #import <OCMock/OCMock.h>
 
-@import FirebaseCoreInternal;
-
 #import "FBLPromise+Testing.h"
 #import "FirebaseInstallations/Source/Tests/Utils/FIRInstallationsItem+Tests.h"
 

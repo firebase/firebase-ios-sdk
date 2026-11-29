@@ -31,13 +31,12 @@
 #import "FirebaseCore/Sources/FIRAnalyticsConfiguration.h"
 #import "FirebaseCore/Sources/FIRBundleUtil.h"
 #import "FirebaseCore/Sources/FIRComponentContainerInternal.h"
-#import "FirebaseCore/Sources/FIRConfigurationInternal.h"
+#import "FirebaseCore/Sources/FIRCoreObjCLog.h"
 #import "FirebaseCore/Sources/FIRFirebaseUserAgent.h"
 
 #import "FirebaseCore/Extension/FIRAppInternal.h"
 #import "FirebaseCore/Extension/FIRHeartbeatLogger.h"
 #import "FirebaseCore/Extension/FIRLibrary.h"
-#import "FirebaseCore/Extension/FIRLogger.h"
 #import "FirebaseCore/Sources/FIROptionsInternal.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIROptions.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIRVersion.h"
@@ -152,7 +151,10 @@ static FIRHeartbeatLogger *FIRAppMakeHeartbeatLogger(NSString *appID) {
     return factory(appID);
   }
 #endif  // DEBUG
-  return [[FIRHeartbeatLogger alloc] initWithAppID:appID];
+  // FIRHeartbeatLogger is implemented in the Swift FirebaseCore target above FirebaseCoreObjC, so
+  // look it up by name while FIRApp is still Objective-C.
+  Class heartbeatLoggerClass = NSClassFromString(@"FIRHeartbeatLogger");
+  return [(FIRHeartbeatLogger *)[heartbeatLoggerClass alloc] initWithAppID:appID];
 }
 
 @implementation FIRApp
@@ -270,7 +272,8 @@ static FIRApp *sDefaultApp;
 /// like an extension.
 + (void)appWasConfiguredTwice:(FIRApp *)app usingOptions:(FIROptions *)options {
   // Only extensions should potentially be able to call `configure` more than once.
-  if (![FIRBundleUtil isAppExtension]) {
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  if (![bundleUtilClass isAppExtension]) {
     // Throw an exception since this is now an invalid state.
     if (app.isDefaultApp) {
       [NSException raise:kFirebaseCoreErrorDomain
@@ -389,7 +392,8 @@ static FIRApp *sDefaultApp;
     _options = [options copy];
     _options.editingLocked = YES;
     _isDefaultApp = [name isEqualToString:kFIRDefaultAppName];
-    _container = [[FIRComponentContainer alloc] initWithApp:self];
+    Class containerClass = NSClassFromString(@"FIRComponentContainer");
+    _container = (FIRComponentContainer *)[[containerClass alloc] initWithApp:self];
     _heartbeatLogger = FIRAppMakeHeartbeatLogger(self.options.googleAppID);
   }
   return self;
@@ -418,8 +422,12 @@ static FIRApp *sDefaultApp;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wundeclared-selector"
+        Class configClass = NSClassFromString(@"FIRConfiguration");
+        id sharedConfig = [configClass performSelector:@selector(sharedInstance)];
+        id analyticsConfig = [sharedConfig performSelector:@selector(analyticsConfiguration)];
         [firAnalyticsClass performSelector:startWithConfigurationSelector
-                                withObject:[FIRConfiguration sharedInstance].analyticsConfiguration
+                                withObject:analyticsConfig
                                 withObject:_options];
 #pragma clang diagnostic pop
       }
@@ -461,9 +469,9 @@ static FIRApp *sDefaultApp;
   // The Analytics flag has not been explicitly set, so update with the value being set.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  [[FIRAnalyticsConfiguration sharedInstance]
-      setAnalyticsCollectionEnabled:dataCollectionDefaultEnabled
-                     persistSetting:NO];
+  Class analyticsConfigClass = NSClassFromString(@"FIRAnalyticsConfiguration");
+  [[analyticsConfigClass sharedInstance] setAnalyticsCollectionEnabled:dataCollectionDefaultEnabled
+                                                        persistSetting:NO];
 #pragma clang diagnostic pop
 }
 
@@ -561,7 +569,8 @@ static FIRApp *sDefaultApp;
                        library];
   }
 
-  [FIRComponentContainer registerAsComponentRegistrant:library];
+  Class containerClass = NSClassFromString(@"FIRComponentContainer");
+  [containerClass registerAsComponentRegistrant:library];
   [self registerLibrary:name withVersion:version];
 }
 
@@ -569,7 +578,8 @@ static FIRApp *sDefaultApp;
   static dispatch_once_t onceToken;
   static FIRFirebaseUserAgent *_userAgent;
   dispatch_once(&onceToken, ^{
-    _userAgent = [[FIRFirebaseUserAgent alloc] init];
+    Class userAgentClass = NSClassFromString(@"FIRFirebaseUserAgent");
+    _userAgent = [[userAgentClass alloc] init];
     [_userAgent setValue:FIRFirebaseVersion() forComponent:@"fire-ios"];
   });
   return _userAgent;
@@ -580,12 +590,13 @@ static FIRApp *sDefaultApp;
 }
 
 - (void)checkExpectedBundleID {
-  NSArray *bundles = [FIRBundleUtil relevantBundles];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  NSArray *bundles = [bundleUtilClass relevantBundles];
   NSString *expectedBundleID = [self expectedBundleID];
   // The checking is only done when the bundle ID is provided in the serviceInfo dictionary for
   // backward compatibility.
-  if (expectedBundleID != nil && ![FIRBundleUtil hasBundleIdentifierPrefix:expectedBundleID
-                                                                 inBundles:bundles]) {
+  if (expectedBundleID != nil && ![bundleUtilClass hasBundleIdentifierPrefix:expectedBundleID
+                                                                   inBundles:bundles]) {
     FIRLogError(kFIRLoggerCore, @"I-COR000008",
                 @"The project's Bundle ID is inconsistent with "
                 @"either the Bundle ID in '%@.%@', or the Bundle ID in the options if you are "
@@ -867,7 +878,8 @@ static FIRApp *sDefaultApp;
 }
 
 + (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension {
-  [FIRBundleUtil setIsAppExtensionForTesting:isAppExtension];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  [bundleUtilClass setIsAppExtensionForTesting:isAppExtension];
 }
 
 + (void)setInfoDictionaryForTesting:(nullable NSDictionary<NSString *, id> *)infoDictionary {

@@ -166,6 +166,7 @@ s%^./%%
 \%\.pb(objc|rpc)\.% d
 \%\.pb\.% d
 \%\.nanopb\.% d
+\%FirebaseCore-SwiftSnapshot\.h$% d
 
 # GeminiLanguageModel sources
 \%^GeminiLanguageModel% d

@@ -15,7 +15,15 @@
 #ifndef FIREBASECORE_FIREBASECOREINTERNAL_H
 #define FIREBASECORE_FIREBASECOREINTERNAL_H
 
+#import <Foundation/Foundation.h>
+
+#if __has_feature(modules)
 @import FirebaseCore;
+#elif __has_include(<FirebaseCore/FirebaseCore.h>)
+#import <FirebaseCore/FirebaseCore.h>
+#else
+#import "FirebaseCore/Sources/Public/FirebaseCore/FirebaseCore.h"
+#endif
 
 #import "FIRAppInternal.h"
 #import "FIRComponent.h"

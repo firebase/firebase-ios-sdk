@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Foundation
-private import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) import FirebaseCore
 
 /// Async API for interacting with web sockets.
 ///

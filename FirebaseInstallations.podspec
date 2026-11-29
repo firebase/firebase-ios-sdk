@@ -46,6 +46,7 @@ Pod::Spec.new do |s|
 
   s.framework = 'Security'
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
   s.dependency 'PromisesObjC', '>= 2.4.1', '< 3.0'
   s.dependency 'GoogleUtilities/Environment', '>= 8.1.3', '< 9.0'
   s.dependency 'GoogleUtilities/UserDefaults', '>= 8.1.3', '< 9.0'

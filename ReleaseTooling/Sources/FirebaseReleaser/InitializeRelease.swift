@@ -154,8 +154,11 @@ enum InitializeRelease {
   }
 
   private static func updateSwiftPackageVersion(path: URL, version: String) {
-    // Match strings like `let firebaseVersion = "7.7.0"` and update the version.
-    Shell.executeCommand("sed -i.bak -e \"s/\\(let firebaseVersion.*=[[:space:]]*\\).*/\\1" +
-      "\\\"\(version)\\\"/\" Package.swift", workingDir: path)
+    // Match strings like `let firebaseVersion = "7.7.0"` and update the version. FirebaseCore's
+    // Swift source declares the version the same way, so update it with the same command.
+    for file in ["Package.swift", "FirebaseCore/Swift/Sources/FirebaseVersion.swift"] {
+      Shell.executeCommand("sed -i.bak -e \"s/\\(let firebaseVersion.*=[[:space:]]*\\).*/\\1" +
+        "\\\"\(version)\\\"/\" \(file) && rm -f \(file).bak", workingDir: path)
+    }
   }
 }

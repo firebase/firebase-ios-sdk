@@ -13,8 +13,8 @@
 // limitations under the License.
 
 #import "FirebaseCore/Extension/FIRAppInternal.h"
-#import "FirebaseCore/Extension/FIRLogger.h"
 #import "FirebaseCore/Sources/FIRBundleUtil.h"
+#import "FirebaseCore/Sources/FIRCoreObjCLog.h"
 #import "FirebaseCore/Sources/FIROptionsInternal.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIRVersion.h"
 
@@ -136,11 +136,12 @@ static dispatch_once_t sDefaultOptionsDictionaryOnceToken;
 
 // Returns the path of the plist file with a given file name.
 + (NSString *)plistFilePathWithName:(NSString *)fileName {
-  NSArray *bundles = [FIRBundleUtil relevantBundles];
+  Class bundleUtilClass = NSClassFromString(@"FIRBundleUtil");
+  NSArray *bundles = [bundleUtilClass relevantBundles];
   NSString *plistFilePath =
-      [FIRBundleUtil optionsDictionaryPathWithResourceName:fileName
-                                               andFileType:kServiceInfoFileType
-                                                 inBundles:bundles];
+      [bundleUtilClass optionsDictionaryPathWithResourceName:fileName
+                                                 andFileType:kServiceInfoFileType
+                                                   inBundles:bundles];
   if (plistFilePath == nil) {
     FIRLogError(kFIRLoggerCore, @"I-COR000012", @"Could not locate configuration file: '%@.%@'.",
                 fileName, kServiceInfoFileType);

@@ -87,6 +87,7 @@ RUNTIME_ABI_TEST = os.path.join(
 # Where FirebaseCore's implementation and internal headers live.
 CORE_SOURCE_DIRS = [
     os.path.join(REPO_ROOT, "FirebaseCore", "Sources"),
+    os.path.join(REPO_ROOT, "FirebaseCore", "Swift", "Sources"),
     os.path.join(REPO_ROOT, "FirebaseCore", "Extension"),
 ]
 # FirebaseCore tests that pin names other code depends on.
@@ -195,7 +196,9 @@ def nm_names(path, arch, flags):
 def exported_symbols(path, arch):
   """Defined symbols that other images and object files can link against."""
   names = set()
-  pattern = re.compile(r"^[0-9a-f]+ \([^)]*\) (?:weak )?external (\S+)")
+  pattern = re.compile(
+      r"^[0-9a-f]+ \([^)]*\) (?:weak )?external(?: \[[^\]]+\])* (\S+)"
+  )
   for line in run(["xcrun", "nm", "-arch", arch, "-m", path]).splitlines():
     match = pattern.match(line)
     if match:
@@ -390,7 +393,14 @@ class CoreBuild:
     """Names of the Objective-C classes and protocols in the files."""
     if self._objc_names is None:
       self._objc_names = set()
-      pattern = re.compile(r"^_+OBJC_(?:CLASS|PROTOCOL)_\$_(\w+)$")
+      # Clang emits _OBJC_CLASS_$_Name and __OBJC_PROTOCOL_$_Name; Swift emits
+      # _OBJC_CLASS_$_Name and __PROTOCOL_Name (plus auxiliary __PROTOCOL_*_).
+      pattern = re.compile(
+          r"^(?:_+OBJC_(?:CLASS|PROTOCOL)_\$_|"
+          r"__PROTOCOL_(?!(?:CLASS_METHODS|INSTANCE_METHODS|METHOD_TYPES|"
+          r"OPT_CLASS_METHODS|OPT_INSTANCE_METHODS|PROPERTIES|PROTOCOLS)_))"
+          r"(\w+)$"
+      )
       for path in self.paths:
         for symbol in nm_names(path, archs(path)[0], ["-U"]):
           match = pattern.match(symbol)
@@ -435,6 +445,16 @@ def dynamic_core(directory):
         binary = os.path.join(candidate, "Versions", "A", name)
       candidate = binary
     paths.append(candidate)
+  # FirebaseCoreExtension is an internal (non-product) ObjC compatibility target
+  # sitting above FirebaseCore; in dynamic SPM builds it links as an object
+  # file.
+  ext_obj = os.path.join(directory, "FirebaseCoreExtension.o")
+  if os.path.exists(ext_obj) and not any(
+      os.path.basename(p).startswith(("libFirebaseCoreExtension",
+                                      "FirebaseCoreExtension"))
+      for p in paths
+  ):
+    paths.append(ext_obj)
   return CoreBuild("dynamic", directory, require_core(paths, directory))
 
 
@@ -661,11 +681,13 @@ def check_names(report, usage, entry, cores):
 
 def check_dynamic_client(report, client, symbols, cores):
   """Checks that `client` gets the `symbols` it uses from the dynamic
-  libraries, and doesn't contain a static copy of them."""
+  libraries, and doesn't contain a static copy of them (apart from internal
+  non-product object files like FirebaseCoreExtension.o)."""
   libraries = {
       os.path.splitext(os.path.basename(path))[0]
       for core in cores
       for path in core.paths
+      if not path.endswith(".o")
   }
   if not os.path.exists(client):
     report.fail(
@@ -674,6 +696,11 @@ def check_dynamic_client(report, client, symbols, cores):
     )
     return
   for arch in archs(client):
+    static_ext = set()
+    for core in cores:
+      for path in core.paths:
+        if path.endswith(".o") and arch in archs(path):
+          static_ext |= exported_symbols(path, arch)
     bound = {}
     pattern = re.compile(
         r"^\s+\(undefined\) (?:weak )?external (\S+) \(from (\S+)\)"
@@ -683,7 +710,7 @@ def check_dynamic_client(report, client, symbols, cores):
       if match:
         bound[match.group(1)] = match.group(2)
     defined = nm_names(client, arch, ["-U"])
-    for symbol in sorted(symbols & defined):
+    for symbol in sorted((symbols - static_ext) & defined):
       report.fail(
           "%s (%s) defines %s, so a static copy of FirebaseCore was linked "
           "in." % (client, arch, symbol)

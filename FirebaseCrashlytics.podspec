@@ -60,6 +60,7 @@ Pod::Spec.new do |s|
   PREPARE_COMMAND_END
 
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
   s.dependency 'FirebaseInstallations', '~> 13.3.0'
   s.dependency 'FirebaseSessions', '~> 13.3.0'
   s.dependency 'FirebaseRemoteConfigInterop', '~> 13.3.0'

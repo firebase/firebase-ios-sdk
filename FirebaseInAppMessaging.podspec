@@ -82,6 +82,7 @@ See more product details at https://firebase.google.com/products/in-app-messagin
   s.framework = 'UIKit'
 
   s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
   s.dependency 'FirebaseInstallations', '~> 13.3.0'
   s.dependency 'FirebaseABTesting', '~> 13.3.0'
   s.dependency 'GoogleUtilities/Environment', '>= 8.1.3', '< 9.0'

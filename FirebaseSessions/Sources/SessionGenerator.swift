@@ -15,7 +15,7 @@
 
 import Foundation
 
-private import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) private import FirebaseCore
 internal import FirebaseInstallations
 
 struct SessionInfo: Sendable {

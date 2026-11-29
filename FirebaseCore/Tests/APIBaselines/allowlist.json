@@ -1,5 +1,47 @@
 {
   "_comment": "Reviewed, intentional differences from the FirebaseCore API baselines. Each entry's `pattern` is a regular expression matched against a line reported by `scripts/core_api/core_api.py check`. Every entry needs a `reason`, ideally linking the approval and the CHANGELOG entry.",
-  "objc": [],
-  "swift": []
+  "objc": [
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRTimestamp\\(im\\)init has been added$",
+      "reason": "Swift Timestamp.init() is now exposed to Objective-C as -[FIRTimestamp init] (returning current time); +[FIRTimestamp timestamp] remains."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRConfiguration\\(im\\)init has been added$",
+      "reason": "Swift-generated header explicitly redeclares inherited -[NSObject init] on FIRConfiguration."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRTimestamp\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)(?:description|hash)) has been added$",
+      "reason": "Swift-generated header explicitly redeclares inherited NSObject/NSCopying overrides on FIRTimestamp."
+    },
+    {
+      "pattern": "^objc: c:@E@FIRLoggerLevel@FIRLoggerLevel(?:Min|Max) has been removed$",
+      "reason": "Swift @objc enums do not support duplicate raw values; FIRLoggerLevelMin and FIRLoggerLevelMax are provided as Objective-C compatibility macros."
+    },
+    {
+      "pattern": "^objc: c:FirebaseCoreObjC\\.h@\\d+@macro@FIRLoggerLevel(?:Min|Max) has been added$",
+      "reason": "Objective-C compatibility macros replacing duplicate raw-value enum cases FIRLoggerLevelMin and FIRLoggerLevelMax."
+    },
+    {
+      "pattern": "^objc: c:objc\\(pl\\)FIRCoreObjCAnchor has been added$",
+      "reason": "Transitional W1 Swift-to-ObjC module anchor while FirebaseCoreObjC remains in Phase 2-3; removed in Phase 4."
+    }
+  ],
+  "swift": [
+    {
+      "pattern": "^swift\\[\\w+\\]: Constructor Timestamp\\.init\\(\\) has ObjC name change from timestamp to init$",
+      "reason": "Swift Timestamp.init() maps to -[FIRTimestamp init] in Objective-C; +[FIRTimestamp timestamp] remains as an ObjC-only factory."
+    },
+    {
+      "pattern": "^swift\\[\\w+\\]: Enum FirebaseLoggerLevel is now with @nonexhaustive$",
+      "reason": "@nonexhaustive on Swift 6.3+ preserves NS_ENUM switch exhaustiveness (@unknown default) for FirebaseLoggerLevel."
+    },
+    {
+      "pattern": "^swift\\[\\w+\\]: (?:Func Timestamp\\.(?:copy\\(with:\\)|isEqual\\(_:\\))|Var Timestamp\\.(?:description|hash)) has been added$",
+      "reason": "Swift surfaces explicit NSObject/NSCopying overrides on Timestamp that Clang inherited implicitly."
+    },
+    {
+      "pattern": "^swift\\[\\w+\\]: Protocol _FirebaseCoreObjCAnchor has been added$",
+      "reason": "Transitional W1 Swift-to-ObjC module anchor while FirebaseCoreObjC remains in Phase 2-3; removed in Phase 4."
+    }
+  ]
 }

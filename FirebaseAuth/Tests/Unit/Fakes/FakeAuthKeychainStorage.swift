@@ -13,7 +13,7 @@
 // limitations under the License.
 
 @testable import FirebaseAuth
-import FirebaseCoreInternal
+@_spi(FirebaseCoreInternal) import FirebaseCore
 import Foundation
 import XCTest
 

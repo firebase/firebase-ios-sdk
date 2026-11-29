@@ -19,7 +19,13 @@
 
 #import <Foundation/Foundation.h>
 
-typedef NS_ENUM(NSInteger, FIRLoggerLevel);
+#if __has_feature(modules)
+@import FirebaseCore;
+#elif __has_include(<FirebaseCore/FirebaseCore.h>)
+#import <FirebaseCore/FirebaseCore.h>
+#else
+#import "FirebaseCore/Sources/Public/FirebaseCore/FirebaseCore.h"
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -172,26 +178,6 @@ extern void FIRLogBasicDebug(NSString *category,
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
-
-NS_SWIFT_NAME(FirebaseLogger)
-@interface FIRLoggerWrapper : NSObject
-
-/// Logs a given message at a given log level.
-///
-/// - Parameters:
-///   - level: The log level to use (defined by `FirebaseLoggerLevel` enum values).
-///   - category: The service name of type `FirebaseLoggerService`.
-///   - code: The message code. Starting with "I-" which means iOS, followed by a capitalized
-///   three-character service identifier and a six digit integer message ID that is unique within
-///   the service. An example of the message code is @"I-COR000001".
-///   - message: Formatted string to be used as the log's message.
-+ (void)logWithLevel:(FIRLoggerLevel)level
-             service:(NSString *)category
-                code:(NSString *)code
-             message:(NSString *)message
-    __attribute__((__swift_name__("log(level:service:code:message:)")));
-
-@end
 
 NS_ASSUME_NONNULL_END
 

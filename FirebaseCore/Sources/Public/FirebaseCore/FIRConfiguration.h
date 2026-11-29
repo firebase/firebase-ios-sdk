@@ -14,35 +14,9 @@
  * limitations under the License.
  */
 
-#import <Foundation/Foundation.h>
+// Forwarding header: FIRConfiguration is implemented in Swift
+// (FirebaseCore/Swift/Sources/FirebaseConfiguration.swift). Kept at its legacy path so
+// `#import <FirebaseCore/FIRConfiguration.h>` and bare `#import "FIRConfiguration.h"` continue to
+// work.
 
-#import "FIRLoggerLevel.h"
-
-NS_ASSUME_NONNULL_BEGIN
-
-/**
- * This interface provides global level properties that the developer can tweak.
- */
-NS_SWIFT_NAME(FirebaseConfiguration)
-@interface FIRConfiguration : NSObject
-
-/** Returns the shared configuration object. */
-@property(class, nonatomic, readonly) FIRConfiguration *sharedInstance NS_SWIFT_NAME(shared);
-
-/**
- * Sets the logging level for internal Firebase logging. Firebase will only log messages
- * that are logged at or below `loggerLevel`. The messages are logged both to the Xcode
- * console and to the device's log. Note that if an app is running from AppStore, it will
- * never log above `.notice` even if `loggerLevel` is set to a higher (more verbose)
- * setting.
- *
- * @param loggerLevel The maximum logging level. The default level is set to FIRLoggerLevelNotice.
- */
-- (void)setLoggerLevel:(FIRLoggerLevel)loggerLevel;
-
-/// Returns the logging level for internal Firebase logging.
-- (FIRLoggerLevel)loggerLevel;
-
-@end
-
-NS_ASSUME_NONNULL_END
+#import "FirebaseCore-SwiftImport.h"

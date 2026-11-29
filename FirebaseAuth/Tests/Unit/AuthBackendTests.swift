@@ -18,11 +18,6 @@ import XCTest
 @testable import FirebaseAuth
 import FirebaseCoreExtension
 
-#if COCOAPODS || SWIFT_PACKAGE
-  // Heartbeats are not supported in the internal build system.
-  import FirebaseCoreInternal
-#endif
-
 private let kFakeAPIKey = "kTestAPIKey"
 private let kFakeAppID = "kTestFirebaseAppID"
 
@@ -637,7 +632,7 @@ class AuthBackendTests: RPCBaseTests {
         return payload.headerValue()
       }
 
-      var onFlushHeartbeatsIntoPayloadHandler: (() -> _ObjC_HeartbeatsPayload)?
+      var onFlushHeartbeatsIntoPayloadHandler: (() -> FIRHeartbeatsPayload)?
 
       func log() {
         // This API should not be used by the below tests because the Auth
@@ -645,7 +640,7 @@ class AuthBackendTests: RPCBaseTests {
         fatalError("FakeHeartbeatLogger log should not be used in tests.")
       }
 
-      func flushHeartbeatsIntoPayload() -> FirebaseCoreInternal._ObjC_HeartbeatsPayload {
+      func flushHeartbeatsIntoPayload() -> FIRHeartbeatsPayload {
         guard let handler = onFlushHeartbeatsIntoPayloadHandler else {
           fatalError("Missing Handler")
         }

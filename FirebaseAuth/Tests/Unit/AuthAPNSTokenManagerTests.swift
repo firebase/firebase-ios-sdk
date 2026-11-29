@@ -17,7 +17,7 @@
   import XCTest
 
   @testable import FirebaseAuth
-  import FirebaseCoreInternal
+  @_spi(FirebaseCoreInternal) import FirebaseCore
 
   class AuthAPNSTokenManagerTests: XCTestCase {
     private var fakeApplication: FakeApplication?
