@@ -58,6 +58,10 @@ static NSString *const kFIRAnalyticsLinkService = @"[FirebaseAnalytics]";
 static NSString *const kFIRAnalyticsLinkDataCollectionKey =
     @"/google/firebase/global_data_collection_enabled:__FIRAPP_DEFAULT";
 
+/// The user defaults key of Analytics' persisted collection state (`FIRAnalyticsConfiguration`).
+static NSString *const kFIRAnalyticsLinkMeasurementEnabledKey =
+    @"/google/measurement/measurement_enabled_state";
+
 /// When the default app was configured.
 static NSDate *sConfigureDate;
 
@@ -73,8 +77,11 @@ static NSDate *sConfigureDate;
   // -ObjC); this does the same.
   (void)[FIRAnalytics class];
 
-  // Start from the default data collection setting, in case an earlier run was interrupted.
-  [[NSUserDefaults standardUserDefaults] removeObjectForKey:kFIRAnalyticsLinkDataCollectionKey];
+  // Start from the default data collection setting, in case an earlier test or interrupted run
+  // persisted a disabled state in the shared xctest user defaults.
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  [defaults removeObjectForKey:kFIRAnalyticsLinkDataCollectionKey];
+  [defaults removeObjectForKey:kFIRAnalyticsLinkMeasurementEnabledKey];
 
   // Options built in code, as an app without a GoogleService-Info.plist would do. Analytics starts
   // FirebaseInstallations, which checks the format of the API key.
@@ -91,7 +98,9 @@ static NSDate *sConfigureDate;
 }
 
 + (void)tearDown {
-  [[NSUserDefaults standardUserDefaults] removeObjectForKey:kFIRAnalyticsLinkDataCollectionKey];
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  [defaults removeObjectForKey:kFIRAnalyticsLinkDataCollectionKey];
+  [defaults removeObjectForKey:kFIRAnalyticsLinkMeasurementEnabledKey];
   [super tearDown];
 }
 
