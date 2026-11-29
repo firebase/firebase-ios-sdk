@@ -47,8 +47,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// How long to wait for a message from Analytics. Analytics starts asynchronously.
-static const NSTimeInterval kFIRAnalyticsLinkTimeout = 60;
+/// How long to wait for a message from Analytics. Analytics starts asynchronously and can take
+/// tens of seconds on a cold CI iOS Simulator.
+static const NSTimeInterval kFIRAnalyticsLinkTimeout = 120;
+
+/// Pause between OSLogStore queries so simulator logd isn't saturated.
+static const NSTimeInterval kFIRAnalyticsLinkPollInterval = 0.5;
 
 /// The service name that Analytics logs with. It's the value of kFIRLoggerAnalytics, written out
 /// because the value is part of the contract.
@@ -214,35 +218,89 @@ static NSDate *sConfigureDate;
                                         timeout:(NSTimeInterval)timeout
                                        messages:(NSArray<NSString *> *_Nullable *_Nullable)messages
     API_AVAILABLE(ios(15), macos(12), tvos(15)) {
-  NSError *error;
-  OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier error:&error];
-  if (!store) {
-    XCTFail(@"Can't open the log: %@", error);
-    return nil;
-  }
-  NSPredicate *predicate =
-      [NSPredicate predicateWithFormat:@"composedMessage CONTAINS %@", service];
+  // Run OSLogStore enumeration off the main thread so the main queue stays free for Analytics and
+  // StoreKit startup while waiting, and pace polls so simulator logd isn't saturated.
+  static dispatch_queue_t logQueue;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    logQueue =
+        dispatch_queue_create("com.google.firebase.core.analyticslink.log", DISPATCH_QUEUE_SERIAL);
+  });
+
+  NSString *targetText = [text copy];
+  NSString *targetService = [service copy];
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-  NSMutableArray<NSString *> *found = [NSMutableArray array];
-  do {
-    [found removeAllObjects];
-    OSLogEnumerator *entries = [store entriesEnumeratorWithOptions:0
-                                                          position:[store positionWithDate:date]
-                                                         predicate:predicate
-                                                             error:&error];
-    if (!entries) {
-      XCTFail(@"Can't read the log: %@", error);
-      return nil;
-    }
-    for (OSLogEntry *entry in entries) {
-      [found addObject:entry.composedMessage];
-      if ([entry.composedMessage containsString:text]) {
-        return entry.composedMessage;
-      }
+
+  // Accessed only on the main thread.
+  __block NSDate *nextPollDate = [NSDate date];
+  __block BOOL finished = NO;
+  __block BOOL scanInFlight = NO;
+  __block NSString *matched = nil;
+  __block NSArray<NSString *> *found = @[];
+  __block NSError *scanError = nil;
+  __block NSString *errorContext = nil;
+
+  while (!matched && !errorContext && [deadline timeIntervalSinceNow] > 0) {
+    if (!scanInFlight && [nextPollDate timeIntervalSinceNow] <= 0) {
+      scanInFlight = YES;
+      dispatch_async(logQueue, ^{
+        NSError *error = nil;
+        NSString *context = nil;
+        NSString *hit = nil;
+        NSMutableArray<NSString *> *seen = [NSMutableArray array];
+        OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier
+                                                 error:&error];
+        if (!store) {
+          context = @"Can't open the log";
+        } else {
+          NSPredicate *predicate =
+              [NSPredicate predicateWithFormat:@"composedMessage CONTAINS %@", targetService];
+          OSLogEnumerator *entries =
+              [store entriesEnumeratorWithOptions:0
+                                         position:[store positionWithDate:date]
+                                        predicate:predicate
+                                            error:&error];
+          if (!entries) {
+            context = @"Can't read the log";
+          } else {
+            for (OSLogEntry *entry in entries) {
+              NSString *message = entry.composedMessage;
+              [seen addObject:message];
+              if ([message containsString:targetText]) {
+                hit = message;
+                break;
+              }
+            }
+          }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+          scanInFlight = NO;
+          if (finished) {
+            return;
+          }
+          if (context) {
+            scanError = error;
+            errorContext = context;
+          } else {
+            found = seen;
+            matched = hit;
+            nextPollDate = [NSDate dateWithTimeIntervalSinceNow:kFIRAnalyticsLinkPollInterval];
+          }
+        });
+      });
     }
     // Analytics may need the main queue.
-    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
-  } while ([deadline timeIntervalSinceNow] > 0);
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  }
+  finished = YES;
+
+  if (errorContext) {
+    XCTFail(@"%@: %@", errorContext, scanError);
+    return nil;
+  }
+  if (matched) {
+    return matched;
+  }
   if (messages) {
     *messages = found;
   }

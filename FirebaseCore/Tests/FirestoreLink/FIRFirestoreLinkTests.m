@@ -123,34 +123,87 @@ static NSString *const kFIRFirestoreLinkService = @"[FirebaseFirestore]";
 /// logged at or after `date`. Fails the test if there's none.
 - (void)waitForFirestoreMessage:(NSString *)text since:(NSDate *)date {
   if (@available(iOS 15, macOS 12, tvOS 15, *)) {
-    NSError *error;
-    OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier error:&error];
-    if (!store) {
-      XCTFail(@"Can't open the log: %@", error);
+    // Run OSLogStore enumeration off the main thread so the main queue stays free while waiting,
+    // and pace polls so simulator logd isn't saturated.
+    static dispatch_queue_t logQueue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+      logQueue = dispatch_queue_create("com.google.firebase.core.firestorelink.log",
+                                       DISPATCH_QUEUE_SERIAL);
+    });
+
+    NSString *targetText = [text copy];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
+
+    // Accessed only on the main thread.
+    __block NSDate *nextPollDate = [NSDate date];
+    __block BOOL finished = NO;
+    __block BOOL scanInFlight = NO;
+    __block BOOL matched = NO;
+    __block NSArray<NSString *> *messages = @[];
+    __block NSError *scanError = nil;
+    __block NSString *errorContext = nil;
+
+    while (!matched && !errorContext && [deadline timeIntervalSinceNow] > 0) {
+      if (!scanInFlight && [nextPollDate timeIntervalSinceNow] <= 0) {
+        scanInFlight = YES;
+        dispatch_async(logQueue, ^{
+          NSError *error = nil;
+          NSString *context = nil;
+          BOOL hit = NO;
+          NSMutableArray<NSString *> *seen = [NSMutableArray array];
+          OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier
+                                                   error:&error];
+          if (!store) {
+            context = @"Can't open the log";
+          } else {
+            NSPredicate *predicate = [NSPredicate
+                predicateWithFormat:@"composedMessage CONTAINS %@", kFIRFirestoreLinkService];
+            OSLogEnumerator *entries =
+                [store entriesEnumeratorWithOptions:0
+                                           position:[store positionWithDate:date]
+                                          predicate:predicate
+                                              error:&error];
+            if (!entries) {
+              context = @"Can't read the log";
+            } else {
+              for (OSLogEntry *entry in entries) {
+                NSString *message = entry.composedMessage;
+                [seen addObject:message];
+                if ([message containsString:targetText]) {
+                  hit = YES;
+                  break;
+                }
+              }
+            }
+          }
+          dispatch_async(dispatch_get_main_queue(), ^{
+            scanInFlight = NO;
+            if (finished) {
+              return;
+            }
+            if (context) {
+              scanError = error;
+              errorContext = context;
+            } else {
+              messages = seen;
+              matched = hit;
+              nextPollDate = [NSDate dateWithTimeIntervalSinceNow:0.5];
+            }
+          });
+        });
+      }
+      [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    }
+    finished = YES;
+
+    if (errorContext) {
+      XCTFail(@"%@: %@", errorContext, scanError);
       return;
     }
-    NSPredicate *predicate =
-        [NSPredicate predicateWithFormat:@"composedMessage CONTAINS %@", kFIRFirestoreLinkService];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
-    NSMutableArray<NSString *> *messages = [NSMutableArray array];
-    do {
-      [messages removeAllObjects];
-      OSLogEnumerator *entries = [store entriesEnumeratorWithOptions:0
-                                                            position:[store positionWithDate:date]
-                                                           predicate:predicate
-                                                               error:&error];
-      if (!entries) {
-        XCTFail(@"Can't read the log: %@", error);
-        return;
-      }
-      for (OSLogEntry *entry in entries) {
-        [messages addObject:entry.composedMessage];
-        if ([entry.composedMessage containsString:text]) {
-          return;
-        }
-      }
-      [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
-    } while ([deadline timeIntervalSinceNow] > 0);
+    if (matched) {
+      return;
+    }
     XCTFail(@"FirebaseFirestore didn't log \"%@\" through FirebaseCore within 60 seconds. If no "
             @"message from this process can be read, a sandbox may be blocking access to the "
             @"log. Its messages since %@:\n%@",
