@@ -89,7 +89,8 @@ static NSString *const kPlistURL = @"https://console.firebase.google.com/";
 @interface FIRApp ()
 
 #ifdef DEBUG
-@property(nonatomic) BOOL alreadyOutputDataCollectionFlag;
+// Atomic because the data collection flag can be read and set from any thread.
+@property(atomic) BOOL alreadyOutputDataCollectionFlag;
 
 #pragma mark - Test seams
 
