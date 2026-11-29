@@ -47,10 +47,7 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-container", @"-setContainer:", @"-heartbeatLogger",
       // Used by FirebaseCore's Swift unit tests through FirebaseCoreTestHooks.
       @"+validateAppID:", @"+validateAppIDFormat:withVersion:",
-      @"+validateBundleIDHashWithinAppID:forVersion:", @"-isAppIDValid",
-      // Test seams used by FirebaseCoreTestHooks.
-      @"+setUserDefaultsForTesting:", @"+setIsAppExtensionForTesting:",
-      @"+setInfoDictionaryForTesting:", @"+setHeartbeatLoggerFactoryForTesting:"
+      @"+validateBundleIDHashWithinAppID:forVersion:", @"-isAppIDValid"
     ],
     @"FIROptions" : @[
       // Public.
@@ -114,6 +111,10 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
 #endif
 #ifdef DEBUG
   // Test seams used by FirebaseCoreTestHooks. They only exist in DEBUG builds.
+  contract[@"FIRApp"] = [contract[@"FIRApp"] arrayByAddingObjectsFromArray:@[
+    @"+setUserDefaultsForTesting:", @"+setIsAppExtensionForTesting:",
+    @"+setInfoDictionaryForTesting:", @"+setHeartbeatLoggerFactoryForTesting:"
+  ]];
   contract[@"FIRBundleUtil"] = [contract[@"FIRBundleUtil"]
       arrayByAddingObjectsFromArray:@[ @"+setRelevantBundlesForTesting:" ]];
 #endif

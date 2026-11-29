@@ -58,7 +58,9 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 + (nullable NSNumber *)readDataCollectionSwitchFromPlist;
 + (nullable NSNumber *)readDataCollectionSwitchFromUserDefaultsForApp:(FIRApp *)app;
 
+#ifdef DEBUG
 + (void)setIsAppExtensionForTesting:(nullable NSNumber *)isAppExtension;
+#endif  // DEBUG
 
 @end
 
@@ -89,9 +91,11 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 
   [FIROptionsMock mockFIROptions];
 
+#ifdef DEBUG
   // `+[GULAppEnvironmentUtil isAppExtension]` doesn't return a value on visionOS, so don't depend
   // on it.
   [FIRApp setIsAppExtensionForTesting:@NO];
+#endif  // DEBUG
 
   self.assertNoLogCoreTelemetry = NO;
 
@@ -107,7 +111,9 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
   }
 
+#ifdef DEBUG
   [FIRApp setIsAppExtensionForTesting:nil];
+#endif  // DEBUG
   [_appClassMock stopMocking];
   _appClassMock = nil;
   _notificationCenter = nil;
@@ -281,6 +287,9 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
 }
 
 - (void)testConfigureDefaultAppInExtension {
+#ifndef DEBUG
+  XCTSkip(@"Requires DEBUG build for +[FIRApp setIsAppExtensionForTesting:].");
+#else
   [FIRApp setIsAppExtensionForTesting:@YES];
 
   // Set up the default app like a standard app.
@@ -302,9 +311,13 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
                                                              GCMSenderID:kGCMSenderID];
   XCTAssertThrows([FIRApp configureWithOptions:differentOptions]);
   XCTAssertEqual([FIRApp allApps].count, 1);
+#endif  // DEBUG
 }
 
 - (void)testConfigureCustomAppInExtension {
+#ifndef DEBUG
+  XCTSkip(@"Requires DEBUG build for +[FIRApp setIsAppExtensionForTesting:].");
+#else
   [FIRApp setIsAppExtensionForTesting:@YES];
 
   // Set up a custom named app like a standard app.
@@ -326,6 +339,7 @@ NSString *const kFIRTestAppName2 = @"test-app-name-2";
                                                              GCMSenderID:kGCMSenderID];
   XCTAssertThrows([FIRApp configureWithName:kFIRTestAppName1 options:differentOptions]);
   XCTAssertEqual([FIRApp allApps].count, 1);
+#endif  // DEBUG
 }
 
 - (void)testValidName {

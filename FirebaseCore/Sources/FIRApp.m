@@ -45,7 +45,9 @@
 #import <GoogleUtilities/GULAppEnvironmentUtil.h>
 
 #import <objc/runtime.h>
+#ifdef DEBUG
 #import <os/lock.h>
+#endif  // DEBUG
 
 NSString *const kFIRDefaultAppName = @"__FIRAPP_DEFAULT";
 NSString *const kFIRAppReadyToConfigureSDKNotification = @"FIRAppReadyToConfigureSDKNotification";
@@ -90,12 +92,12 @@ static NSString *const kPlistURL = @"https://console.firebase.google.com/";
 
 #ifdef DEBUG
 @property(nonatomic) BOOL alreadyOutputDataCollectionFlag;
-#endif  // DEBUG
 
 #pragma mark - Test seams
 
-// For tests only. Production code never calls these, and behavior is unchanged while they're
-// unset. FirebaseCore's Swift unit tests reach them through FirebaseCoreTestHooks.
+// For tests only, and only in DEBUG builds. Production code never calls these, and behavior is
+// unchanged while they're unset. FirebaseCore's Swift unit tests reach them through
+// FirebaseCoreTestHooks.
 
 /// Replaces `+[NSUserDefaults standardUserDefaults]` for the data collection flag, or restores it
 /// when `userDefaults` is nil.
@@ -113,9 +115,11 @@ static NSString *const kPlistURL = @"https://console.firebase.google.com/";
 /// `-[FIRHeartbeatLogger initWithAppID:]`. Pass nil to restore the default.
 + (void)setHeartbeatLoggerFactoryForTesting:
     (nullable FIRHeartbeatLogger *_Nonnull (^)(NSString *_Nonnull appID))factory;
+#endif  // DEBUG
 
 @end
 
+#ifdef DEBUG
 /// Guards the test overrides below. A dedicated lock, rather than the class, so that reading them
 /// never waits on `configure`.
 static os_unfair_lock sTestOverridesLock = OS_UNFAIR_LOCK_INIT;
@@ -125,27 +129,43 @@ static NSUserDefaults *sUserDefaultsForTesting;
 static NSNumber *sIsAppExtensionForTesting;
 static NSDictionary<NSString *, id> *sInfoDictionaryForTesting;
 static FIRHeartbeatLogger * (^sHeartbeatLoggerFactoryForTesting)(NSString *);
+#endif  // DEBUG
 
 /// The user defaults that store the data collection flag.
 static NSUserDefaults *FIRAppUserDefaults(void) {
+#ifdef DEBUG
   os_unfair_lock_lock(&sTestOverridesLock);
   NSUserDefaults *userDefaults = sUserDefaultsForTesting;
   os_unfair_lock_unlock(&sTestOverridesLock);
-  return userDefaults ?: [NSUserDefaults standardUserDefaults];
+  if (userDefaults) {
+    return userDefaults;
+  }
+#endif  // DEBUG
+  return [NSUserDefaults standardUserDefaults];
 }
 
 static BOOL FIRAppIsAppExtension(void) {
+#ifdef DEBUG
   os_unfair_lock_lock(&sTestOverridesLock);
   NSNumber *isAppExtension = sIsAppExtensionForTesting;
   os_unfair_lock_unlock(&sTestOverridesLock);
-  return isAppExtension != nil ? isAppExtension.boolValue : [GULAppEnvironmentUtil isAppExtension];
+  if (isAppExtension != nil) {
+    return isAppExtension.boolValue;
+  }
+#endif  // DEBUG
+  return [GULAppEnvironmentUtil isAppExtension];
 }
 
 static FIRHeartbeatLogger *FIRAppMakeHeartbeatLogger(NSString *appID) {
+#ifdef DEBUG
   os_unfair_lock_lock(&sTestOverridesLock);
   FIRHeartbeatLogger * (^factory)(NSString *) = sHeartbeatLoggerFactoryForTesting;
   os_unfair_lock_unlock(&sTestOverridesLock);
-  return factory ? factory(appID) : [[FIRHeartbeatLogger alloc] initWithAppID:appID];
+  if (factory) {
+    return factory(appID);
+  }
+#endif  // DEBUG
+  return [[FIRHeartbeatLogger alloc] initWithAppID:appID];
 }
 
 @implementation FIRApp
@@ -826,6 +846,7 @@ static FIRApp *sDefaultApp;
  * only read once from the plist and return the cached value.
  */
 + (nullable NSNumber *)readDataCollectionSwitchFromPlist {
+#ifdef DEBUG
   os_unfair_lock_lock(&sTestOverridesLock);
   NSDictionary<NSString *, id> *infoDictionaryForTesting = sInfoDictionaryForTesting;
   os_unfair_lock_unlock(&sTestOverridesLock);
@@ -833,6 +854,7 @@ static FIRApp *sDefaultApp;
     id plistValue = infoDictionaryForTesting[kFIRGlobalAppDataCollectionEnabledPlistKey];
     return [plistValue isKindOfClass:[NSNumber class]] ? plistValue : nil;
   }
+#endif  // DEBUG
 
   static NSNumber *collectionEnabledPlistObject;
   static dispatch_once_t onceToken;
@@ -848,6 +870,7 @@ static FIRApp *sDefaultApp;
   return collectionEnabledPlistObject;
 }
 
+#ifdef DEBUG
 #pragma mark - Test seams
 
 + (void)setUserDefaultsForTesting:(nullable NSUserDefaults *)userDefaults {
@@ -874,6 +897,7 @@ static FIRApp *sDefaultApp;
   sHeartbeatLoggerFactoryForTesting = [factory copy];
   os_unfair_lock_unlock(&sTestOverridesLock);
 }
+#endif  // DEBUG
 
 #pragma mark - Swift Components.
 

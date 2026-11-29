@@ -61,15 +61,24 @@ static BOOL FIRCanCallDebugSeam(Class klass, SEL selector, BOOL hasValue) {
 }
 
 + (void)setUserDefaults:(nullable NSUserDefaults *)userDefaults {
-  [FIRApp setUserDefaultsForTesting:userDefaults];
+  if (FIRCanCallDebugSeam([FIRApp class], @selector(setUserDefaultsForTesting:),
+                          userDefaults != nil)) {
+    [FIRApp setUserDefaultsForTesting:userDefaults];
+  }
 }
 
 + (void)setIsAppExtension:(nullable NSNumber *)isAppExtension {
-  [FIRApp setIsAppExtensionForTesting:isAppExtension];
+  if (FIRCanCallDebugSeam([FIRApp class], @selector(setIsAppExtensionForTesting:),
+                          isAppExtension != nil)) {
+    [FIRApp setIsAppExtensionForTesting:isAppExtension];
+  }
 }
 
 + (void)setInfoDictionary:(nullable NSDictionary<NSString *, id> *)infoDictionary {
-  [FIRApp setInfoDictionaryForTesting:infoDictionary];
+  if (FIRCanCallDebugSeam([FIRApp class], @selector(setInfoDictionaryForTesting:),
+                          infoDictionary != nil)) {
+    [FIRApp setInfoDictionaryForTesting:infoDictionary];
+  }
 }
 
 /// The heartbeat loggers created through `+setHeartbeatLogHandler:`, so their stored heartbeats can
@@ -87,6 +96,10 @@ static NSMutableArray<FIRHeartbeatLogger *> *sRecordingHeartbeatLoggers;
     [logger flushHeartbeatsIntoPayload];
   }
 
+  if (!FIRCanCallDebugSeam([FIRApp class], @selector(setHeartbeatLoggerFactoryForTesting:),
+                           handler != nil)) {
+    return;
+  }
   if (!handler) {
     [FIRApp setHeartbeatLoggerFactoryForTesting:nil];
     return;
