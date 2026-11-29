@@ -213,32 +213,41 @@ final class LogCodeTests: CoreTestCase {
   }
 
   func testInventoryMatchesSources() throws {
-    // FirebaseCore/Tests/SwiftSuite/LogCodeTests.swift -> FirebaseCore/Sources.
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .appendingPathComponent("../../Sources").standardizedFileURL
-    try XCTSkipUnless(FileManager.default.fileExists(atPath: sources.path),
-                      "The FirebaseCore sources aren't available at \(sources.path)")
+    // FirebaseCore/Tests/SwiftSuite/LogCodeTests.swift -> FirebaseCore/{Sources,Swift/Sources}.
+    let coreRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../..").standardizedFileURL
+    let sourceDirs = [
+      coreRoot.appendingPathComponent("Sources"),
+      coreRoot.appendingPathComponent("Swift/Sources"),
+    ].filter { FileManager.default.fileExists(atPath: $0.path) }
+    try XCTSkipUnless(!sourceDirs.isEmpty,
+                      "The FirebaseCore sources aren't available under \(coreRoot.path)")
 
     var callSites: [String: Int] = [:]
-    let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: sources,
-                                                                  includingPropertiesForKeys: nil))
-    for case let file as URL in enumerator
-      where ["m", "mm", "c", "h", "swift"].contains(file.pathExtension) {
-      let contents = try String(contentsOf: file, encoding: .utf8)
-      for line in contents.components(separatedBy: .newlines) {
-        // Skip comments, which show example calls.
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("*") || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") {
-          continue
-        }
-        for code in matches(of: "\"I-COR[0-9]{6}\"", in: line) {
-          callSites[code.trimmingCharacters(in: CharacterSet(charactersIn: "\"")), default: 0] += 1
+    for sources in sourceDirs {
+      let enumerator = try XCTUnwrap(FileManager.default.enumerator(
+        at: sources,
+        includingPropertiesForKeys: nil
+      ))
+      for case let file as URL in enumerator
+        where ["m", "mm", "c", "h", "swift"].contains(file.pathExtension) {
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        for line in contents.components(separatedBy: .newlines) {
+          // Skip comments, which show example calls.
+          let trimmed = line.trimmingCharacters(in: .whitespaces)
+          if trimmed.hasPrefix("*") || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") {
+            continue
+          }
+          for code in matches(of: "\"I-COR[0-9]{6}\"", in: line) {
+            callSites[code.trimmingCharacters(in: CharacterSet(charactersIn: "\"")), default: 0] +=
+              1
+          }
         }
       }
     }
 
     XCTAssertEqual(Set(callSites.keys), Set(scenarios.map(\.code)),
-                   "The inventory doesn't match the codes in FirebaseCore/Sources")
+                   "The inventory doesn't match the codes in FirebaseCore sources")
     for (code, count) in callSites.sorted(by: { $0.key < $1.key }) {
       XCTAssertEqual(count, 1, "\(code) is logged in \(count) places")
     }

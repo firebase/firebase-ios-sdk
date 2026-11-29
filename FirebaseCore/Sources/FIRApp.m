@@ -392,7 +392,8 @@ static FIRApp *sDefaultApp;
     _options = [options copy];
     _options.editingLocked = YES;
     _isDefaultApp = [name isEqualToString:kFIRDefaultAppName];
-    _container = [[FIRComponentContainer alloc] initWithApp:self];
+    Class containerClass = NSClassFromString(@"FIRComponentContainer");
+    _container = (FIRComponentContainer *)[[containerClass alloc] initWithApp:self];
     _heartbeatLogger = FIRAppMakeHeartbeatLogger(self.options.googleAppID);
   }
   return self;
@@ -568,7 +569,8 @@ static FIRApp *sDefaultApp;
                        library];
   }
 
-  [FIRComponentContainer registerAsComponentRegistrant:library];
+  Class containerClass = NSClassFromString(@"FIRComponentContainer");
+  [containerClass registerAsComponentRegistrant:library];
   [self registerLibrary:name withVersion:version];
 }
 

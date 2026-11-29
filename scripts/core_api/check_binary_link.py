@@ -87,6 +87,7 @@ RUNTIME_ABI_TEST = os.path.join(
 # Where FirebaseCore's implementation and internal headers live.
 CORE_SOURCE_DIRS = [
     os.path.join(REPO_ROOT, "FirebaseCore", "Sources"),
+    os.path.join(REPO_ROOT, "FirebaseCore", "Swift", "Sources"),
     os.path.join(REPO_ROOT, "FirebaseCore", "Extension"),
 ]
 # FirebaseCore tests that pin names other code depends on.
@@ -392,7 +393,14 @@ class CoreBuild:
     """Names of the Objective-C classes and protocols in the files."""
     if self._objc_names is None:
       self._objc_names = set()
-      pattern = re.compile(r"^_+OBJC_(?:CLASS|PROTOCOL)_\$_(\w+)$")
+      # Clang emits _OBJC_CLASS_$_Name and __OBJC_PROTOCOL_$_Name; Swift emits
+      # _OBJC_CLASS_$_Name and __PROTOCOL_Name (plus auxiliary __PROTOCOL_*_).
+      pattern = re.compile(
+          r"^(?:_+OBJC_(?:CLASS|PROTOCOL)_\$_|"
+          r"__PROTOCOL_(?!(?:CLASS_METHODS|INSTANCE_METHODS|METHOD_TYPES|"
+          r"OPT_CLASS_METHODS|OPT_INSTANCE_METHODS|PROPERTIES|PROTOCOLS)_))"
+          r"(\w+)$"
+      )
       for path in self.paths:
         for symbol in nm_names(path, archs(path)[0], ["-U"]):
           match = pattern.match(symbol)
@@ -438,7 +446,8 @@ def dynamic_core(directory):
       candidate = binary
     paths.append(candidate)
   # FirebaseCoreExtension is an internal (non-product) ObjC compatibility target
-  # sitting above FirebaseCore; in dynamic SPM builds it links as an object file.
+  # sitting above FirebaseCore; in dynamic SPM builds it links as an object
+  # file.
   ext_obj = os.path.join(directory, "FirebaseCoreExtension.o")
   if os.path.exists(ext_obj) and not any(
       os.path.basename(p).startswith(("libFirebaseCoreExtension",
