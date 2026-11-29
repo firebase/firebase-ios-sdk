@@ -15,5 +15,5 @@
 #if canImport(FirebaseCoreObjC)
   @_exported import FirebaseCoreObjC
 
-  extension FirebaseApp: _FirebaseCoreObjCAnchor {}
+  extension FirebaseApp: @retroactive _FirebaseCoreObjCAnchor {}
 #endif

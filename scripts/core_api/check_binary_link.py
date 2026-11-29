@@ -195,7 +195,9 @@ def nm_names(path, arch, flags):
 def exported_symbols(path, arch):
   """Defined symbols that other images and object files can link against."""
   names = set()
-  pattern = re.compile(r"^[0-9a-f]+ \([^)]*\) (?:weak )?external (\S+)")
+  pattern = re.compile(
+      r"^[0-9a-f]+ \([^)]*\) (?:weak )?external(?: \[[^\]]+\])* (\S+)"
+  )
   for line in run(["xcrun", "nm", "-arch", arch, "-m", path]).splitlines():
     match = pattern.match(line)
     if match:

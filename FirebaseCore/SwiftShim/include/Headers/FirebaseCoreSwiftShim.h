@@ -21,3 +21,21 @@
 // Objective-C declarations outside `#ifdef __swift__` as well.
 
 @import FirebaseCoreObjC;
+
+#if defined(__swift__)
+// Mirrors of the Swift-defined @objc types referenced by FirebaseCoreExtension headers and
+// Objective-C SDK headers. `external_source_symbol(defined_in="FirebaseCore")` instructs the
+// Swift ClangImporter to resolve these to the native Swift declarations in FirebaseCore.
+#define FIR_SWIFT_DEFINED(SWIFT_NAME)                                                    \
+  __attribute__((external_source_symbol(language = "Swift", defined_in = "FirebaseCore", \
+                                        generated_declaration)))                         \
+  __attribute__((swift_name(SWIFT_NAME)))
+
+FIR_SWIFT_DEFINED("Timestamp")
+@interface FIRTimestamp : NSObject
+@end
+
+#undef FIR_SWIFT_DEFINED
+#else
+#import "FirebaseCore-SwiftSnapshot.h"
+#endif
