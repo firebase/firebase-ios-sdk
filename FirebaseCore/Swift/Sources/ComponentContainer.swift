@@ -152,7 +152,7 @@ extension _FirebaseCoreObjCImpl {
     #if _runtime(_ObjC)
       /// Retained protocol references so Objective-C runtime metadata for `FIRLibrary` and
       /// `FIRComponentLifecycleMaintainer` is always emitted, even in Release builds.
-      private nonisolated(unsafe) static let libraryProtocol: Protocol = _CoreLibrary.self
+      nonisolated(unsafe) static let libraryProtocol: Protocol = _CoreLibrary.self
       private nonisolated(unsafe) static let lifecycleMaintainerProtocol: Protocol =
         _CoreComponentLifecycleMaintainer.self
       private static let objcBlockClass: AnyClass? = NSClassFromString("NSBlock")

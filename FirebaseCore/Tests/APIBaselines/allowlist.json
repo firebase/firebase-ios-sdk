@@ -10,20 +10,52 @@
       "reason": "Swift-generated header explicitly redeclares inherited -[NSObject init] on FIRConfiguration."
     },
     {
-      "pattern": "^objc: c:objc\\(cs\\)FIRTimestamp\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)(?:description|hash)) has been added$",
-      "reason": "Swift-generated header explicitly redeclares inherited NSObject/NSCopying overrides on FIRTimestamp."
+      "pattern": "^objc: c:objc\\(cs\\)FIR(?:Timestamp|Options)\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)(?:description|hash)) has been added$",
+      "reason": "Swift-generated header explicitly redeclares inherited NSObject/NSCopying overrides on FIRTimestamp and FIROptions."
     },
     {
       "pattern": "^objc: c:@E@FIRLoggerLevel@FIRLoggerLevel(?:Min|Max) has been removed$",
-      "reason": "Swift @objc enums do not support duplicate raw values; FIRLoggerLevelMin and FIRLoggerLevelMax are provided as Objective-C compatibility macros."
+      "reason": "Swift @objc enums do not support duplicate raw values; FIRLoggerLevelMin and FIRLoggerLevelMax are provided as deprecated Objective-C compatibility macros."
     },
     {
       "pattern": "^objc: c:FirebaseCoreObjC\\.h@\\d+@macro@FIRLoggerLevel(?:Min|Max) has been added$",
-      "reason": "Objective-C compatibility macros replacing duplicate raw-value enum cases FIRLoggerLevelMin and FIRLoggerLevelMax."
+      "reason": "Deprecated Objective-C compatibility macros replacing duplicate raw-value enum cases FIRLoggerLevelMin and FIRLoggerLevelMax."
     },
     {
       "pattern": "^objc: c:objc\\(pl\\)FIRCoreObjCAnchor has been added$",
-      "reason": "Transitional W1 Swift-to-ObjC module anchor while FirebaseCoreObjC remains in Phase 2-3; removed in Phase 4."
+      "reason": "S3 Swift-to-ObjC module anchor protocol so generated FirebaseCore-Swift.h emits @import FirebaseCoreObjC; while deprecated FirebaseCoreObjC declarations remain."
+    },
+    {
+      "pattern": "^objc: c:FIRApp\\.h@T@FIRAppVoidBoolCallback has been removed$",
+      "reason": "FIRApp.h is now a forwarding header; deprecated FIRAppVoidBoolCallback moved to FirebaseCoreObjC.h."
+    },
+    {
+      "pattern": "^objc: c:FirebaseCoreObjC\\.h@T@FIRAppVoidBoolCallback has been added$",
+      "reason": "Deprecated FIRAppVoidBoolCallback moved from FIRApp.h to FirebaseCoreObjC.h."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRApp\\(cpy\\)firebaseVersion has been added$",
+      "reason": "Additive Objective-C-only replacement (+[FIRApp firebaseVersion]) for deprecated FIRFirebaseVersion()."
+    },
+    {
+      "pattern": "^objc: c:@F@FIRFirebaseVersion declaration changed from 'NSString \\*FIRFirebaseVersion\\(\\);' to 'extern NSString \\*FIRFirebaseVersion\\(\\);'$",
+      "reason": "FIRVersion.h now uses FOUNDATION_EXPORT so FIRFirebaseVersion() links from Objective-C++."
+    },
+    {
+      "pattern": "^objc: c:@F@FIRFirebaseVersion deprecated changed from False to True$",
+      "reason": "FIRFirebaseVersion() is deprecated in Objective-C in favor of FIRApp.firebaseVersion (Swift FirebaseVersion() is unchanged and not deprecated)."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRApp\\(cpy\\)allApps declaration changed from '@property \\(class, readonly\\) NSDictionary<NSString \\*,FIRApp \\*> \\*allApps;' to '@property \\(class, copy, nonatomic, readonly\\) NSDictionary<NSString \\*,FIRApp \\*> \\*allApps;'$",
+      "reason": "Swift-generated header emits explicit copy/nonatomic attributes for class var allApps; behavior is identical (returns a copy)."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRApp\\(im\\)deleteApp: declaration changed from '- \\(void\\) deleteApp:\\(void \\(\\^\\)\\(BOOL success\\)\\) completion;' to '- \\(void\\) deleteApp:\\(void \\(\\^\\)\\(BOOL \\)\\) completion;'$",
+      "reason": "Swift closure parameter types omit Objective-C parameter names; block signature and ABI are identical."
+    },
+    {
+      "pattern": "^objc: c:objc\\(cs\\)FIRApp\\(py\\)options declaration changed from '@property \\(copy, nonatomic, readonly\\) FIROptions \\*options;' to '@property \\(nonatomic, readonly\\) FIROptions \\*options;'$",
+      "reason": "Accepted D2 difference: Swift cannot express @NSCopying on a read-only computed property; FIRApp.options still returns a copy."
     }
   ],
   "swift": [
@@ -36,12 +68,16 @@
       "reason": "@nonexhaustive on Swift 6.3+ preserves NS_ENUM switch exhaustiveness (@unknown default) for FirebaseLoggerLevel."
     },
     {
-      "pattern": "^swift\\[\\w+\\]: (?:Func Timestamp\\.(?:copy\\(with:\\)|isEqual\\(_:\\))|Var Timestamp\\.(?:description|hash)) has been added$",
-      "reason": "Swift surfaces explicit NSObject/NSCopying overrides on Timestamp that Clang inherited implicitly."
+      "pattern": "^swift\\[\\w+\\]: (?:Func (?:Timestamp|FirebaseOptions)\\.(?:copy\\(with:\\)|isEqual\\(_:\\))|Var (?:Timestamp|FirebaseOptions)\\.(?:description|hash)) has been added$",
+      "reason": "Swift surfaces explicit NSObject/NSCopying overrides on Timestamp and FirebaseOptions that Clang inherited implicitly."
     },
     {
       "pattern": "^swift\\[\\w+\\]: Protocol _FirebaseCoreObjCAnchor has been added$",
-      "reason": "Transitional W1 Swift-to-ObjC module anchor while FirebaseCoreObjC remains in Phase 2-3; removed in Phase 4."
+      "reason": "S3 Swift-to-ObjC module anchor protocol so generated FirebaseCore-Swift.h emits @import FirebaseCoreObjC; while deprecated FirebaseCoreObjC declarations remain."
+    },
+    {
+      "pattern": "^swift\\[\\w+\\]: Class FirebaseApp has new designated initializers that are not visible to clients$",
+      "reason": "FirebaseApp has no public available designated or convenience initializers (init() is unavailable); its private ObjC test/internal initializer does not affect public subclasses."
     }
   ]
 }

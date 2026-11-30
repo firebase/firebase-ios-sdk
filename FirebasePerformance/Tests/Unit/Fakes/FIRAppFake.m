@@ -14,8 +14,6 @@
 
 #import "FirebasePerformance/Tests/Unit/Fakes/FIRAppFake.h"
 
-#import "FirebaseCore/Extension/FirebaseCoreInternal.h"
-
 @implementation FIRAppFake
 
 static dispatch_once_t gDefaultAppToken;
@@ -27,8 +25,7 @@ static dispatch_once_t gDefaultAppToken;
 + (FIRAppFake *)defaultApp {
   static FIRAppFake *defaultApp;
   dispatch_once(&gDefaultAppToken, ^{
-    FIROptions *options = [[FIROptions alloc] initWithGoogleAppID:@"" GCMSenderID:@""];
-    defaultApp = [[FIRAppFake alloc] initInstanceWithName:@"FPRTesting" options:options];
+    defaultApp = [[FIRAppFake alloc] init];
   });
   return defaultApp;
 }

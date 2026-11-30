@@ -16,6 +16,10 @@
 
 #import <Foundation/Foundation.h>
 
+#if defined(__swift__)
+@import FirebaseCore;
+#endif
+
 @class FIRApp;
 
 /// The Firebase Remote Config service default namespace, to be used if the API method does not

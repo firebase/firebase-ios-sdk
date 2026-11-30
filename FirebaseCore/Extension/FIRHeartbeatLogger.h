@@ -90,7 +90,8 @@ NS_SWIFT_SENDABLE
 /// This API returns `nil` when the given heartbeats payload is considered empty.
 ///
 /// @param heartbeatsPayload The heartbeats payload.
-NSString *_Nullable FIRHeaderValueFromHeartbeatsPayload(FIRHeartbeatsPayload *heartbeatsPayload);
+NSString *_Nullable FIRHeaderValueFromHeartbeatsPayload(
+    FIRHeartbeatsPayload *_Nullable heartbeatsPayload);
 #endif  // FIREBASE_BUILD_CMAKE
 
 /// A thread safe, synchronized object that logs and flushes platform logging info.

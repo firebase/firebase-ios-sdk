@@ -320,6 +320,68 @@ typedef unsigned int swift_uint4  __attribute__((__ext_vector_type__(4)));
 
 #if defined(__OBJC__)
 
+@class FIROptions;
+@class NSString;
+/// The entry point of Firebase SDKs.
+/// Initialize and configure <code>FirebaseApp</code> using <code>FirebaseApp.configure()</code>
+/// or other customized ways as shown below.
+/// The logging system has two modes: default mode and debug mode. In default mode, only logs with
+/// log level Notice, Warning and Error will be sent to device. In debug mode, all logs will be sent
+/// to device. The log levels that Firebase uses are consistent with the ASL log levels.
+/// Enable debug mode by passing the <code>-FIRDebugEnabled</code> argument to the application. You can add this
+/// argument in the application’s Xcode scheme. When debug mode is enabled via <code>-FIRDebugEnabled</code>,
+/// further executions of the application will also be in debug mode. In order to return to default
+/// mode, you must explicitly disable the debug mode with the application argument
+/// <code>-FIRDebugDisabled</code>.
+/// It is also possible to change the default logging level in code by calling
+/// <code>FirebaseConfiguration.shared.setLoggerLevel(_:)</code> with the desired level.
+SWIFT_CLASS_NAMED("FirebaseApp")
+@interface FIRApp : NSObject
+/// Configures a default Firebase app. Raises an exception if any configuration step fails. The
+/// default app is named “__FIRAPP_DEFAULT”. This method should be called after the app is launched
+/// and before using Firebase services. This method should be called from the main thread and
+/// contains synchronous file I/O (reading GoogleService-Info.plist from disk).
++ (void)configure;
+/// Configures the default Firebase app with the provided options. The default app is named
+/// “__FIRAPP_DEFAULT”. Raises an exception if any configuration step fails. This method should be
+/// called from the main thread.
+/// @param options The Firebase application options used to configure the service.
++ (void)configureWithOptions:(FIROptions * _Nonnull)options;
+/// Configures a Firebase app with the given name and options. Raises an exception if any
+/// configuration step fails. This method should be called from the main thread.
+/// @param name The application’s name given by the developer. The name should should only contain
+/// Letters, Numbers and Underscore.
+/// @param options The Firebase application options used to configure the services.
++ (void)configureWithName:(NSString * _Nonnull)name options:(FIROptions * _Nonnull)options;
+/// Returns the default app, or <code>nil</code> if the default app does not exist.
++ (FIRApp * _Nullable)defaultApp SWIFT_WARN_UNUSED_RESULT;
+/// Returns a previously created <code>FirebaseApp</code> instance with the given name, or <code>nil</code> if no such
+/// app exists. This method is thread safe.
++ (FIRApp * _Nullable)appNamed:(NSString * _Nonnull)name SWIFT_WARN_UNUSED_RESULT;
+/// Returns the set of all extant <code>FirebaseApp</code> instances, or <code>nil</code> if there are no <code>FirebaseApp</code>
+/// instances. This method is thread safe.
+SWIFT_CLASS_PROPERTY(@property (nonatomic, class, readonly, copy) NSDictionary<NSString *, FIRApp *> * _Nullable allApps;)
++ (NSDictionary<NSString *, FIRApp *> * _Nullable)allApps SWIFT_WARN_UNUSED_RESULT;
+/// Returns the current version of Firebase.
+SWIFT_CLASS_PROPERTY(@property (nonatomic, class, readonly, copy) NSString * _Nonnull firebaseVersion;)
++ (NSString * _Nonnull)firebaseVersion SWIFT_WARN_UNUSED_RESULT;
+/// <code>FirebaseApp</code> instances should not be initialized directly. Call <code>FirebaseApp.configure()</code>,
+/// <code>FirebaseApp.configure(options:)</code>, or <code>FirebaseApp.configure(name:options:)</code> directly.
+- (nonnull instancetype)init OBJC_DESIGNATED_INITIALIZER SWIFT_UNAVAILABLE;
+/// Cleans up the current <code>FirebaseApp</code>, freeing associated data and returning its name to the pool
+/// for future use. This method is thread safe.
+- (void)deleteApp:(void (^ _Nonnull)(BOOL))completion;
+/// Gets the name of this app.
+@property (nonatomic, readonly, copy) NSString * _Nonnull name;
+/// Gets a copy of the options for this app. These are non-modifiable.
+@property (nonatomic, readonly, strong) FIROptions * _Nonnull options;
+/// Gets or sets whether automatic data collection is enabled for all products. Defaults to <code>true</code>
+/// unless <code>FirebaseDataCollectionDefaultEnabled</code> is set to <code>NO</code> in your app’s Info.plist. This
+/// value is persisted across runs of the app so that it can be set once when users have consented
+/// to collection.
+@property (nonatomic, getter=isDataCollectionDefaultEnabled) BOOL dataCollectionDefaultEnabled;
+@end
+
 @interface FIRApp (SWIFT_EXTENSION(FirebaseCore)) <FIRCoreObjCAnchor>
 @end
 
@@ -356,8 +418,63 @@ typedef SWIFT_ENUM_NAMED(NSInteger, FIRLoggerLevel, "FirebaseLoggerLevel", close
   FIRLoggerLevelDebug = 7,
 };
 
+/// This class provides constant fields of Google APIs.
+SWIFT_CLASS_NAMED("FirebaseOptions")
+@interface FIROptions : NSObject <NSCopying>
+/// Returns the default options. The first time this is called it synchronously reads
+/// GoogleService-Info.plist from disk.
++ (FIROptions * _Nullable)defaultOptions SWIFT_WARN_UNUSED_RESULT;
+/// Unavailable. Please use <code>init(contentsOfFile:)</code> or <code>init(googleAppID:gcmSenderID:)</code> instead.
+- (nonnull instancetype)init OBJC_DESIGNATED_INITIALIZER SWIFT_UNAVAILABLE;
+/// Initializes a customized instance of FirebaseOptions from the file at the given plist file path.
+/// This will read the file synchronously from disk.
+/// For example:
+/// \code
+///   if let path = Bundle.main.path(forResource:"GoogleService-Info", ofType:"plist") {
+///       let options = FirebaseOptions(contentsOfFile: path)
+///   }
+///
+/// \endcodeNote that it is not possible to customize <code>FirebaseOptions</code> for Firebase Analytics which expects
+/// a static file named <code>GoogleService-Info.plist</code> -
+/// https://github.com/firebase/firebase-ios-sdk/issues/230.
+/// Returns <code>nil</code> if the plist file does not exist or is invalid.
+- (nullable instancetype)initWithContentsOfFile:(NSString * _Nonnull)plistPath OBJC_DESIGNATED_INITIALIZER;
+/// Initializes a customized instance of <code>FirebaseOptions</code> with required fields. Use the mutable
+/// properties to modify fields for configuring specific services. Note that it is not possible to
+/// customize <code>FirebaseOptions</code> for Firebase Analytics which expects a static file named
+/// <code>GoogleServices-Info.plist</code> - https://github.com/firebase/firebase-ios-sdk/issues/230.
+- (nonnull instancetype)initWithGoogleAppID:(NSString * _Nonnull)googleAppID GCMSenderID:(NSString * _Nonnull)GCMSenderID OBJC_DESIGNATED_INITIALIZER;
+/// An API key used for authenticating requests from your Apple app, e.g.
+/// The key must begin with “A” and contain exactly 39 alphanumeric characters, used to identify your
+/// app to Google servers.
+@property (nonatomic, copy) NSString * _Nullable APIKey;
+/// The bundle ID for the application. Defaults to <code>Bundle.main.bundleIdentifier</code> when not set
+/// manually or in a plist.
+@property (nonatomic, copy) NSString * _Nonnull bundleID;
+/// The OAuth2 client ID for Apple applications used to authenticate Google users, for example
+/// @“12345.apps.googleusercontent.com”, used for signing in with Google.
+@property (nonatomic, copy) NSString * _Nullable clientID;
+/// The Project Number from the Google Developer’s console, for example @“012345678901”, used to
+/// configure Firebase Cloud Messaging.
+@property (nonatomic, copy) NSString * _Nonnull GCMSenderID;
+/// The Project ID from the Firebase console, for example @“abc-xyz-123”.
+@property (nonatomic, copy) NSString * _Nullable projectID;
+/// The Google App ID that is used to uniquely identify an instance of an app.
+@property (nonatomic, copy) NSString * _Nonnull googleAppID;
+/// The database root URL, e.g. @“http://abc-xyz-123.firebaseio.com”.
+@property (nonatomic, copy) NSString * _Nullable databaseURL;
+/// The Google Cloud Storage bucket name, e.g. @“abc-xyz-123.storage.firebase.com”.
+@property (nonatomic, copy) NSString * _Nullable storageBucket;
+/// The App Group identifier to share data between the application and the application extensions.
+/// The App Group must be configured in the application and on the Apple Developer Portal. Default
+/// value <code>nil</code>.
+@property (nonatomic, copy) NSString * _Nullable appGroupID;
+- (id _Nonnull)copyWithZone:(struct _NSZone * _Nullable)zone SWIFT_WARN_UNUSED_RESULT;
+- (BOOL)isEqual:(id _Nullable)object SWIFT_WARN_UNUSED_RESULT;
+@property (nonatomic, readonly) NSUInteger hash;
+@end
+
 @class NSDate;
-@class NSString;
 /// A Timestamp represents a point in time independent of any time zone or calendar, represented as
 /// seconds and fractions of seconds at nanosecond resolution in UTC Epoch time. It is encoded using
 /// the Proleptic Gregorian Calendar which extends the Gregorian calendar backwards to year one. It

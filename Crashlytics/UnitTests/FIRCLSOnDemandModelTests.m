@@ -51,7 +51,7 @@
 
 - (void)setUp {
   [super setUp];
-  FIRSetLoggerLevel(FIRLoggerLevelMax);
+  FIRSetLoggerLevel(FIRLoggerLevelDebug);
 
   FIRCLSContextBaseInit();
 

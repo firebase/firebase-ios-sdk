@@ -18,6 +18,10 @@
 
 #import "FIRListenerRegistration.h"
 
+#if defined(__swift__)
+@import FirebaseCore;
+#endif
+
 @class FIRApp;
 @class FIRCollectionReference;
 @class FIRDocumentReference;

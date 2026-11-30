@@ -95,12 +95,8 @@ final class ConcurrencyTests: CoreTestCase {
 
   /// Configures the same app name from many threads at once.
   ///
-  /// This only asserts that at least one call wins, because that's all the Objective-C
-  /// implementation guarantees. `+configureWithName:options:` checks for an existing app in one
-  /// `@synchronized` block and registers the new app in a later one, so two threads can both pass
-  /// the check, and the second app then silently replaces the first. The Swift implementation
-  /// makes the check and the registration atomic; this test should then assert that exactly one
-  /// call wins.
+  /// The Swift implementation makes check-and-register atomic, so exactly one call wins and every
+  /// other call raises FirebaseCore's exception.
   func testConcurrentDuplicateConfigure() throws {
     let options = UncheckedSendable(makeAppOptions())
     let successes = LockedValue(0)
@@ -119,9 +115,9 @@ final class ConcurrencyTests: CoreTestCase {
       }
     }
 
-    // At least one call wins (see above), every other call raises FirebaseCore's exception, and
-    // only one app is registered.
-    XCTAssertGreaterThanOrEqual(successes.value, 1)
+    // Exactly one call wins, every other call raises FirebaseCore's exception, and only one app is
+    // registered.
+    XCTAssertEqual(successes.value, 1)
     XCTAssertEqual(unexpected.value, [])
     XCTAssertEqual(FirebaseApp.allApps?.count, 1)
     XCTAssertNotNil(FirebaseApp.app(name: "duplicate"))

@@ -20,11 +20,23 @@
 NS_ASSUME_NONNULL_BEGIN
 
 #ifndef __swift__
+/// Deprecated enumerators backing `FIRLoggerLevelMin` and `FIRLoggerLevelMax` so Clang emits
+/// deprecation warnings even across modular imports (unlike `#pragma clang deprecated`).
+enum {
+  _FIRLoggerLevelMinDeprecated DEPRECATED_MSG_ATTRIBUTE("Use FIRLoggerLevelError instead.") = 3,
+  _FIRLoggerLevelMaxDeprecated DEPRECATED_MSG_ATTRIBUTE("Use FIRLoggerLevelDebug instead.") = 7,
+};
+
 /** Minimum log level. */
-#define FIRLoggerLevelMin FIRLoggerLevelError
+#define FIRLoggerLevelMin ((FIRLoggerLevel)_FIRLoggerLevelMinDeprecated)
 /** Maximum log level. */
-#define FIRLoggerLevelMax FIRLoggerLevelDebug
+#define FIRLoggerLevelMax ((FIRLoggerLevel)_FIRLoggerLevelMaxDeprecated)
 #endif  // __swift__
+
+/** A block that takes a BOOL and has no return value. */
+typedef void (^FIRAppVoidBoolCallback)(BOOL success)
+    NS_SWIFT_UNAVAILABLE("Use Swift's closure syntax instead.")
+        DEPRECATED_MSG_ATTRIBUTE("Use void (^)(BOOL success) instead.");
 
 /**
  * Empty anchor protocol. `FirebaseApp` conforms to it in Swift, which forces the generated

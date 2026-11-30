@@ -12,15 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The Firebase version, which FirebaseCore reports through `FirebaseVersion()` and
-// `FIRFirebaseVersion()`.
-//
-// This file isn't compiled yet: FirebaseCore is still Objective-C, and reads the version from the
-// `Firebase_VERSION` build setting. When FirebaseCore is implemented in Swift, this literal becomes
-// the version's single source in code, and that build setting goes away.
-//
+import Foundation
+
 // Keep the declaration below in the same form as the one in Package.swift. The release tooling
 // (ReleaseTooling/Sources/FirebaseReleaser/InitializeRelease.swift) updates both with the same
 // command, and SwiftPMTests/version-test checks that they match.
 
 let firebaseVersion = "13.3.0"
+
+/** Returns the current version of Firebase. */
+public func FirebaseVersion() -> String {
+  return firebaseVersion
+}
+
+#if _runtime(_ObjC)
+  /// C ABI entry point backing the deprecated `FIRFirebaseVersion()` declaration in `FIRVersion.h`
+  /// (required by prebuilt `FirebaseAnalytics` and legacy Objective-C callers).
+  @usableFromInline
+  @_cdecl("FIRFirebaseVersion")
+  func _FIRFirebaseVersion() -> NSString {
+    return firebaseVersion as NSString
+  }
+#endif

@@ -19,6 +19,10 @@
 #import "FIRAppCheckAvailability.h"
 #import "FIRAppCheckProvider.h"
 
+#if defined(__swift__)
+@import FirebaseCore;
+#endif
+
 @class FIRApp;
 @protocol FIRDeviceCheckAPIServiceProtocol;
 @protocol FIRDeviceCheckTokenGenerator;

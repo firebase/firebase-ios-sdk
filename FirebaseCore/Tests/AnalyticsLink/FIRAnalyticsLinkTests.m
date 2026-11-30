@@ -144,7 +144,10 @@ static NSDate *sConfigureDate;
 
   NSString *message = [self waitForAnalyticsMessage:@"[I-ACS023007]" since:sConfigureDate];
   // Analytics logs FirebaseCore's version, from FIRFirebaseVersion().
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   NSString *started = [NSString stringWithFormat:@"Analytics v.%@ started", FIRFirebaseVersion()];
+#pragma clang diagnostic pop
   XCTAssertTrue([message containsString:started], @"Expected \"%@\" in: %@", started, message);
 }
 

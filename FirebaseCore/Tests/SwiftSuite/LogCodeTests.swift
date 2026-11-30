@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 internal import FirebaseCoreExtension
 import FirebaseCoreTestHooks
 import Foundation
@@ -330,7 +330,8 @@ final class LogCodeTests: CoreTestCase {
                    file: file, line: line)
     guard let record = records.first else { return }
     XCTAssertEqual(record.level, scenario.level, "\(code) level", file: file, line: line)
-    XCTAssertEqual(record.service, kFIRLoggerCore, "\(code) service", file: file, line: line)
+    XCTAssertEqual(record.service, FirebaseLogger.coreService, "\(code) service", file: file,
+                   line: line)
     for fragment in scenario.fragments {
       XCTAssertTrue(record.message.contains(fragment),
                     "\(code) message \"\(record.message)\" doesn't contain \"\(fragment)\"",

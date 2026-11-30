@@ -317,22 +317,9 @@ func packageTargets() -> [Target] {
     ),
     .target(
       name: "FirebaseCoreObjC",
-      dependencies: [
-        .product(name: "GULEnvironment", package: "GoogleUtilities"),
-        .product(name: "GULLogger", package: "GoogleUtilities"),
-      ],
       path: "FirebaseCore/Sources",
       resources: [.process("Resources/PrivacyInfo.xcprivacy")],
-      publicHeadersPath: "Public",
-      cSettings: [
-        .headerSearchPath("../.."),
-        .define("Firebase_VERSION", to: firebaseVersion),
-        // TODO: - Add support for cflags cSetting so that we can set the -fno-autolink option
-      ],
-      linkerSettings: [
-        .linkedFramework("UIKit", .when(platforms: [.iOS, .macCatalyst, .tvOS])),
-        .linkedFramework("AppKit", .when(platforms: [.macOS])),
-      ]
+      publicHeadersPath: "Public"
     ),
     // Clang module shim so Swift targets importing Clang modules that do `@import FirebaseCore;`
     // (such as `Firebase` and `FirebaseCoreExtension`) can resolve `FirebaseCore`. Attached via
@@ -349,8 +336,7 @@ func packageTargets() -> [Target] {
       dependencies: [
         "FirebaseCore",
         "FirebaseCoreExtension",
-        "SharedTestUtilities",
-        .product(name: "OCMock", package: "ocmock"),
+        .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
       path: "FirebaseCore/Tests/Unit",
       exclude: ["Resources/GoogleService-Info.plist"],

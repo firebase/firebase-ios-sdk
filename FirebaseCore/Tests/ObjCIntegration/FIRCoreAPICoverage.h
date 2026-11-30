@@ -19,10 +19,13 @@
 // Keep this in sync with the public headers in FirebaseCore/Sources/Public/FirebaseCore.
 
 // The log levels must stay compile-time constants.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static const FIRLoggerLevel kFIRCoreAPICoverageLevels[] __attribute__((unused)) = {
     FIRLoggerLevelError, FIRLoggerLevelWarning, FIRLoggerLevelNotice, FIRLoggerLevelInfo,
     FIRLoggerLevelDebug, FIRLoggerLevelMin,     FIRLoggerLevelMax,
 };
+#pragma clang diagnostic pop
 
 static void FIRCoreAPICoverage(void) __attribute__((unused));
 static void FIRCoreAPICoverage(void) {
@@ -36,8 +39,11 @@ static void FIRCoreAPICoverage(void) {
   app = [FIRApp appNamed:@"name"];
   NSDictionary<NSString *, FIRApp *> *_Nullable apps = [FIRApp allApps];
   apps = FIRApp.allApps;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   FIRAppVoidBoolCallback callback = ^(BOOL success) {
   };
+#pragma clang diagnostic pop
   [app deleteApp:callback];
   [app deleteApp:^(BOOL success){
   }];
@@ -101,15 +107,14 @@ static void FIRCoreAPICoverage(void) {
   FIRTimestamp *copiedTimestamp = [timestamp copy];
   id<NSCopying> copyingTimestamp = timestamp;
 
-  // FIRFirebaseVersion
-#ifdef __cplusplus
-  // FIRVersion.h declares FIRFirebaseVersion() without `extern "C"`, so Objective-C++ callers
-  // reference a C++-mangled symbol that doesn't exist and fail to link. Re-enable this when the
-  // declaration gains FOUNDATION_EXPORT.
-  NSString *version = @"";
-#else
-  NSString *version = FIRFirebaseVersion();
-#endif
+  // FIRApp.firebaseVersion and deprecated FIRFirebaseVersion() (must link from both ObjC and
+  // ObjC++).
+  NSString *version = FIRApp.firebaseVersion;
+  version = [FIRApp firebaseVersion];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  version = FIRFirebaseVersion();
+#pragma clang diagnostic pop
 
   (void)apps;
   (void)name;

@@ -15,6 +15,7 @@
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
 
+#import <FirebaseCore/FIRApp.h>
 #import <FirebaseCore/FIRVersion.h>
 
 // The following two macros supply the incantation so that the C
@@ -31,7 +32,11 @@
 
 - (void)testVersion {
   NSString *version = [NSString stringWithUTF8String:(const char *const)STR(FIR_VERSION)];
+  XCTAssertEqualObjects(FIRApp.firebaseVersion, version);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   XCTAssertEqualObjects(FIRFirebaseVersion(), version);
+#pragma clang diagnostic pop
 }
 
 // FirebaseCore/Swift/Sources/FirebaseVersion.swift will replace the `Firebase_VERSION` build

@@ -81,6 +81,18 @@ class importTest: XCTestCase {
     print("System version? Answer: \(GULAppEnvironmentUtil.systemVersion())")
   }
 
+  /// Verifies that Objective-C products whose public headers forward-declare `FIRApp` keep their
+  /// `FirebaseApp`-typed Swift APIs (S7).
+  func testProductCoreTypedAPIs() {
+    let _: (FirebaseApp) -> Database = Database.database(app:)
+    let _: (FirebaseApp) -> RemoteConfig = RemoteConfig.remoteConfig(app:)
+    let _: (FirebaseApp) -> Installations = Installations.installations(app:)
+    let _: (FirebaseApp) -> AppCheck? = AppCheck.appCheck(app:)
+    #if Firestore
+      let _: (FirebaseApp) -> Firestore = Firestore.firestore(app:)
+    #endif
+  }
+
   #if (os(iOS) || os(tvOS)) && !targetEnvironment(macCatalyst)
     func testSwiftUI() {
       if #available(iOS 13, tvOS 13, *) {

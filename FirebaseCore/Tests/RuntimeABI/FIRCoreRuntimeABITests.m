@@ -37,7 +37,7 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"FIRApp" : @[
       // Public.
       @"+configure", @"+configureWithOptions:", @"+configureWithName:options:", @"+defaultApp",
-      @"+appNamed:", @"+allApps", @"-deleteApp:", @"-name", @"-options",
+      @"+appNamed:", @"+allApps", @"+firebaseVersion", @"-deleteApp:", @"-name", @"-options",
       @"-isDataCollectionDefaultEnabled", @"-setDataCollectionDefaultEnabled:",
       // Internal (FIRAppInternal.h). Called by other products, the FirebaseAnalytics binary,
       // firebase-cpp-sdk, react-native-firebase and FlutterFire.

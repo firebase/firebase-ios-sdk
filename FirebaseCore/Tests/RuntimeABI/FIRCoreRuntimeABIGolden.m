@@ -34,6 +34,7 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"+configureWithOptions:" : @"v@:@",
       @"+defaultApp" : @"@@:",
       @"+firebaseUserAgent" : @"@@:",
+      @"+firebaseVersion" : @"@@:",
       @"+isDefaultAppConfigured" : @"B@:",
       @"+registerInternalLibrary:withName:" : @"v@:#@",
       @"+registerInternalLibrary:withName:withVersion:" : @"v@:#@@",
@@ -131,10 +132,12 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"-appGroupID" : @"@@:",
       @"-bundleID" : @"@@:",
       @"-clientID" : @"@@:",
-      @"-copyWithZone:" : @"@@:^{_NSZone=}",
+      // Swift imports NSZone as OpaquePointer (void *) and NSObject.hash as Int (long); both are
+      // ABI-identical to struct _NSZone * and NSUInteger on 64-bit Apple platforms.
+      @"-copyWithZone:" : @"@@:^v",
       @"-databaseURL" : @"@@:",
       @"-googleAppID" : @"@@:",
-      @"-hash" : @"Q@:",
+      @"-hash" : @"q@:",
       @"-initInternalWithOptionsDictionary:" : @"@@:@",
       @"-initWithContentsOfFile:" : @"@@:@",
       @"-initWithGoogleAppID:GCMSenderID:" : @"@@:@@",

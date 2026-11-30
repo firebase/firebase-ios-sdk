@@ -60,6 +60,12 @@ jobs:
       run: scripts/core_api/core_api.py dump --out core_api_current
     - name: Compare with the baselines
       run: scripts/core_api/core_api.py check --current core_api_current
+    - name: Check Swift header snapshot
+      run: scripts/core_api/check_snapshot.sh --decls-only macosx iphoneos
+    - name: Check deprecations
+      run: scripts/core_api/check_deprecations.sh
+    - name: Check S5 @objc dynamic coverage
+      run: scripts/core_api/check_objc_dynamic.py
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ always() }}
       with:

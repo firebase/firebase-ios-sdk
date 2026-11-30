@@ -46,7 +46,7 @@
   if (![FIRApp defaultApp]) {
     [FIRApp configure];
   }
-  [[FIRConfiguration sharedInstance] setLoggerLevel:FIRLoggerLevelMax];
+  [[FIRConfiguration sharedInstance] setLoggerLevel:FIRLoggerLevelDebug];
   // Get a test database.
   _DBPath = [RCNTestUtilities remoteConfigPathForTestDatabase];
   id classMock = OCMClassMock([RCNConfigDBManager class]);

@@ -19,6 +19,14 @@
 
 #import <FirebaseCore/FIRApp.h>
 
+#ifndef FIR_DEPRECATED_INTERNAL
+#ifdef FIR_WARN_INTERNAL_OBJC_DEPRECATIONS
+#define FIR_DEPRECATED_INTERNAL(msg) __attribute__((deprecated(msg)))
+#else
+#define FIR_DEPRECATED_INTERNAL(msg)
+#endif
+#endif
+
 @class FIRComponentContainer;
 @class FIRHeartbeatLogger;
 @protocol FIRLibrary;
@@ -35,45 +43,87 @@ typedef NS_ENUM(NSInteger, FIRConfigType) {
   FIRConfigTypeSDK = 2,
 };
 
-extern NSString *const kFIRDefaultAppName;
-extern NSString *const kFIRAppReadyToConfigureSDKNotification;
-extern NSString *const kFIRAppDeleteNotification;
-extern NSString *const kFIRAppIsDefaultAppKey;
-extern NSString *const kFIRAppNameKey;
-extern NSString *const kFIRGoogleAppIDKey;
-extern NSString *const kFirebaseCoreErrorDomain;
+extern NSString *const kFIRDefaultAppName
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.defaultAppName instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.defaultAppName from Swift.");
+extern NSString *const kFIRAppReadyToConfigureSDKNotification
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.appReadyToConfigureSDKNotification instead.")
+        FIR_DEPRECATED_INTERNAL(
+            "Use FirebaseCoreConstants.appReadyToConfigureSDKNotification from Swift.");
+extern NSString *const kFIRAppDeleteNotification
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.appDeleteNotification instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.appDeleteNotification from Swift.");
+extern NSString *const kFIRAppIsDefaultAppKey
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.appIsDefaultAppKey instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.appIsDefaultAppKey from Swift.");
+extern NSString *const kFIRAppNameKey
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.appNameKey instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.appNameKey from Swift.");
+extern NSString *const kFIRGoogleAppIDKey
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.googleAppIDKey instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.googleAppIDKey from Swift.");
+extern NSString *const kFirebaseCoreErrorDomain
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.errorDomain instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.errorDomain from Swift.");
 
 /**
  * Keys for the strings in the plist file.
  */
-extern NSString *const kFIRAPIKey;
-extern NSString *const kFIRTrackingID;
-extern NSString *const kFIRGoogleAppID;
-extern NSString *const kFIRClientID;
-extern NSString *const kFIRGCMSenderID;
-extern NSString *const kFIRAndroidClientID;
-extern NSString *const kFIRDatabaseURL;
-extern NSString *const kFIRStorageBucket;
-extern NSString *const kFIRBundleID;
-extern NSString *const kFIRProjectID;
+extern NSString *const kFIRAPIKey NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.apiKey instead.")
+    FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.apiKey from Swift.");
+extern NSString *const kFIRTrackingID NS_SWIFT_UNAVAILABLE("Unused legacy constant.")
+    FIR_DEPRECATED_INTERNAL("Unused legacy constant.");
+extern NSString *const kFIRGoogleAppID
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.googleAppID instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.googleAppID from Swift.");
+extern NSString *const kFIRClientID
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.clientID instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.clientID from Swift.");
+extern NSString *const kFIRGCMSenderID
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.gcmSenderID instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.gcmSenderID from Swift.");
+extern NSString *const kFIRAndroidClientID NS_SWIFT_UNAVAILABLE("Unused legacy constant.")
+    FIR_DEPRECATED_INTERNAL("Unused legacy constant.");
+extern NSString *const kFIRDatabaseURL
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.databaseURL instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.databaseURL from Swift.");
+extern NSString *const kFIRStorageBucket
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.storageBucket instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.storageBucket from Swift.");
+extern NSString *const kFIRBundleID
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.bundleID instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.bundleID from Swift.");
+extern NSString *const kFIRProjectID
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.projectID instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.projectID from Swift.");
 
 /**
  * Keys for the plist file name
  */
-extern NSString *const kServiceInfoFileName;
+extern NSString *const kServiceInfoFileName
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.serviceInfoFileName instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.serviceInfoFileName from Swift.");
 
-extern NSString *const kServiceInfoFileType;
+extern NSString *const kServiceInfoFileType
+    NS_SWIFT_UNAVAILABLE("Use FirebaseCoreConstants.serviceInfoFileType instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseCoreConstants.serviceInfoFileType from Swift.");
 
 /**
  * The format string for the `UserDefaults` key used for storing the data collection enabled flag.
  * This includes formatting to append the `FirebaseApp`'s name.
  */
-extern NSString *const kFIRGlobalAppDataCollectionEnabledDefaultsKeyFormat;
+extern NSString *const kFIRGlobalAppDataCollectionEnabledDefaultsKeyFormat NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.globalAppDataCollectionEnabledDefaultsKeyFormat instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.globalAppDataCollectionEnabledDefaultsKeyFormat from Swift.");
 
 /**
  * The plist key used for storing the data collection enabled flag.
  */
-extern NSString *const kFIRGlobalAppDataCollectionEnabledPlistKey;
+extern NSString *const kFIRGlobalAppDataCollectionEnabledPlistKey NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.globalAppDataCollectionEnabledPlistKey instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.globalAppDataCollectionEnabledPlistKey from Swift.");
 
 /** @var FirebaseAuthStateDidChangeInternalNotification
  @brief The name of the @c NotificationCenter notification which is posted when the auth state
@@ -82,28 +132,40 @@ extern NSString *const kFIRGlobalAppDataCollectionEnabledPlistKey;
  @c FirebaseAuthStateDidChangeInternalNotificationTokenKey (the new access token.) If it does not
  contain this key it indicates a sign-out event took place.
  */
-extern NSString *const FIRAuthStateDidChangeInternalNotification;
+extern NSString *const FIRAuthStateDidChangeInternalNotification NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.authStateDidChangeInternalNotification instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.authStateDidChangeInternalNotification from Swift.");
 
 /** @var FirebaseAuthStateDidChangeInternalNotificationTokenKey
  @brief A key present in the dictionary object parameter of the
  @c FirebaseAuthStateDidChangeInternalNotification notification. The value associated with this
  key will contain the new access token.
  */
-extern NSString *const FIRAuthStateDidChangeInternalNotificationTokenKey;
+extern NSString *const FIRAuthStateDidChangeInternalNotificationTokenKey NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationTokenKey instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationTokenKey from Swift.");
 
 /** @var FirebaseAuthStateDidChangeInternalNotificationAppKey
  @brief A key present in the dictionary object parameter of the
  @c FirebaseAuthStateDidChangeInternalNotification notification. The value associated with this
  key will contain the FirebaseApp associated with the auth instance.
  */
-extern NSString *const FIRAuthStateDidChangeInternalNotificationAppKey;
+extern NSString *const FIRAuthStateDidChangeInternalNotificationAppKey NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationAppKey instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationAppKey from Swift.");
 
 /** @var FirebaseAuthStateDidChangeInternalNotificationUIDKey
  @brief A key present in the dictionary object parameter of the
  @c FirebaseAuthStateDidChangeInternalNotification notification. The value associated with this
  key will contain the new user's UID (or nil if there is no longer a user signed in).
  */
-extern NSString *const FIRAuthStateDidChangeInternalNotificationUIDKey;
+extern NSString *const FIRAuthStateDidChangeInternalNotificationUIDKey NS_SWIFT_UNAVAILABLE(
+    "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationUIDKey instead.")
+    FIR_DEPRECATED_INTERNAL(
+        "Use FirebaseCoreConstants.authStateDidChangeInternalNotificationUIDKey from Swift.");
 
 @interface FIRApp ()
 
