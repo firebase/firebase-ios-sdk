@@ -46,6 +46,6 @@
 - (BOOL)moveItemAtPath:(NSString *)path toDirectory:(NSString *)destDir;
 
 // Overrides createReportDirectories if set
-@property(nonatomic, nullable) NSNumber *createReportDirectoriesResult;
+@property(nonatomic) NSNumber *createReportDirectoriesResult;
 
 @end
