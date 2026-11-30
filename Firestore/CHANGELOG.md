@@ -1,5 +1,6 @@
 # Unreleased
 
+- [changed] Window functions in Pipelines are now Generally Available (GA).
 - [fixed] Fixed a Clang linker error (`undefined symbol: ...
   AppendBytes<false>`) when building Firestore's C++ core on Linux. (#17105)
 - [changed] On Linux, Firestore now verifies gRPC TLS server certificates

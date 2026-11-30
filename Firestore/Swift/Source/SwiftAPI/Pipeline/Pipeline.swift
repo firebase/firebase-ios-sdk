@@ -232,11 +232,7 @@ public class Pipeline: @unchecked Sendable {
     return Pipeline(stages: stages + [addFieldsStage], db: db)
   }
 
-  /// **[Public Preview]** Adds window function results to the output documents of the pipeline.
-  ///
-  /// > Warning: Window Functions SDK features are in preview until the backend feature
-  /// > launches. Look for the launch announcement at:
-  /// > https://docs.cloud.google.com/firestore/docs/release-notes
+  /// Adds window function results to the output documents of the pipeline.
   ///
   /// - Parameters:
   ///   - window: The window specification defining partition, sort, and frames. Defaults to an
