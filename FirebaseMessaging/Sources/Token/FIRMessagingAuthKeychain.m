@@ -35,6 +35,9 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
 // cachedKeychainData is keyed by service and account, the value is an array of NSData.
 // It is used to cache the tokens per service, per account, as well as checkin data per service,
 // per account inside the keychain.
+// Production code must access `_cachedKeychainData` directly while holding
+// `@synchronized(_cacheLock)`. This property's synthesized accessors are not synchronized and are
+// only used by unit tests.
 @property(nonatomic, strong)
     NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSArray<NSData *> *> *>
         *cachedKeychainData;
