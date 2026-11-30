@@ -349,9 +349,9 @@ def check_swift(baseline_dir, current_dir, allow):
     # The digester doesn't report a declaration losing `@discardableResult`.
     # Swift imports Objective-C methods as `@discardableResult`, so without it
     # callers that ignore the result get new warnings.
-    lost = (set(discardable_decls(base_root)) -
-            set(discardable_decls(current_root)))
-    for name in sorted(lost):
+    base_discardable = set(discardable_decls(base_root))
+    current_discardable = set(discardable_decls(current_root))
+    for name in sorted(base_discardable - current_discardable):
       problems.append(
           "swift[%s]: %s is no longer @discardableResult" % (platform, name))
   return [p for p in problems if not allowed(p, allow.get("swift", []))]
