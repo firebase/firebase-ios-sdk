@@ -93,7 +93,7 @@
       for (NSInteger i = 0; i < 500; i++) {
         NSString *service = [NSString stringWithFormat:@"service-%ld", (long)(i % 4)];
         NSString *account = [NSString stringWithFormat:@"account-%ld", (long)(i % 3)];
-        switch ((t + i) % 5) {
+        switch ((t + i) % 6) {
           case 0:
             [authKeychain setCacheData:payload forService:service account:account];
             break;
@@ -110,6 +110,11 @@
             break;
           case 4:
             [authKeychain setData:payload forService:service account:account handler:nil];
+            break;
+          case 5:
+            [authKeychain removeItemsMatchingService:service
+                                             account:kFIRMessagingKeychainWildcardIdentifier
+                                             handler:nil];
             break;
         }
       }
@@ -131,6 +136,7 @@
 
   dispatch_semaphore_t readerStarted = dispatch_semaphore_create(0);
   dispatch_semaphore_t readerDone = dispatch_semaphore_create(0);
+  __block intptr_t readerStartedResult = -1;
   __block NSData *observedData = nil;
   stubKeychain.onRemoveItem = ^(NSDictionary *query) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -139,12 +145,14 @@
       dispatch_semaphore_signal(readerDone);
     });
     // Wait briefly so the reader contends on the cache lock while setData: is mid-overwrite.
-    dispatch_semaphore_wait(readerStarted, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    readerStartedResult =
+        dispatch_semaphore_wait(readerStarted, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
     usleep(10000);
   };
 
   [authKeychain setData:newData forService:@"service" account:@"account" handler:nil];
 
+  XCTAssertEqual(readerStartedResult, 0);
   XCTAssertEqual(
       dispatch_semaphore_wait(readerDone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
   XCTAssertEqualObjects(observedData, newData);
@@ -160,6 +168,7 @@
 
   dispatch_semaphore_t readerStarted = dispatch_semaphore_create(0);
   dispatch_semaphore_t readerDone = dispatch_semaphore_create(0);
+  __block intptr_t readerStartedResult = -1;
   __block NSData *observedData = nil;
 
   FIRMessagingAuthKeychain *authKeychain =
@@ -181,7 +190,8 @@
       observedData = [authKeychain dataForService:@"service" account:@"account"];
       dispatch_semaphore_signal(readerDone);
     });
-    dispatch_semaphore_wait(readerStarted, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    readerStartedResult =
+        dispatch_semaphore_wait(readerStarted, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
     usleep(10000);
     dispatch_async(fakeKeychainQueue, ^{
       backingData = nil;
@@ -192,6 +202,7 @@
                                    account:kFIRMessagingKeychainWildcardIdentifier
                                    handler:nil];
 
+  XCTAssertEqual(readerStartedResult, 0);
   XCTAssertEqual(
       dispatch_semaphore_wait(readerDone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
   XCTAssertNil(observedData);
@@ -225,17 +236,54 @@
   XCTAssertEqualObjects(secondResults, @[ secondData ]);
 }
 
-- (void)testSetNilDataDoesNotCrash {
-  [self installStubKeychain];
+- (void)testSetDataWithNilOrEmptyDataClearsCachedValue {
+  FIRMessagingStubKeychain *stubKeychain = [self installStubKeychain];
+  __block NSInteger queryCount = 0;
+  stubKeychain.onItemWithQuery = ^id(NSDictionary *query) {
+    queryCount++;
+    return nil;
+  };
 
   FIRMessagingAuthKeychain *authKeychain =
       [[FIRMessagingAuthKeychain alloc] initWithIdentifier:@"com.google.iid-nil-data-test"];
+  NSData *existingData = [@"existing-token" dataUsingEncoding:NSUTF8StringEncoding];
+
+  [authKeychain setCacheData:existingData forService:@"service" account:@"account"];
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnonnull"
   [authKeychain setData:nil forService:@"service" account:@"account" handler:nil];
-  [authKeychain setCacheData:nil forService:@"service" account:@"account"];
 #pragma clang diagnostic pop
   XCTAssertNil([authKeychain dataForService:@"service" account:@"account"]);
+
+  [authKeychain setCacheData:existingData forService:@"service" account:@"account"];
+  [authKeychain setData:[NSData data] forService:@"service" account:@"account" handler:nil];
+  XCTAssertNil([authKeychain dataForService:@"service" account:@"account"]);
+
+  // The entry is cached as empty, so reads must not fall through to the keychain.
+  XCTAssertEqual(queryCount, 0);
+}
+
+- (void)testSetCacheDataWithNilOrEmptyDataKeepsCachedValue {
+  FIRMessagingStubKeychain *stubKeychain = [self installStubKeychain];
+  __block NSInteger queryCount = 0;
+  stubKeychain.onItemWithQuery = ^id(NSDictionary *query) {
+    queryCount++;
+    return nil;
+  };
+
+  FIRMessagingAuthKeychain *authKeychain =
+      [[FIRMessagingAuthKeychain alloc] initWithIdentifier:@"com.google.iid-nil-cache-data-test"];
+  NSData *existingData = [@"existing-token" dataUsingEncoding:NSUTF8StringEncoding];
+
+  [authKeychain setCacheData:existingData forService:@"service" account:@"account"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonnull"
+  [authKeychain setCacheData:nil forService:@"service" account:@"account"];
+#pragma clang diagnostic pop
+  [authKeychain setCacheData:[NSData data] forService:@"service" account:@"account"];
+
+  XCTAssertEqualObjects([authKeychain dataForService:@"service" account:@"account"], existingData);
+  XCTAssertEqual(queryCount, 0);
 }
 
 @end
