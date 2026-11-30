@@ -70,6 +70,7 @@ open class FirebaseOptions: NSObject, NSCopying {
   #if _runtime(_ObjC)
     @objc(defaultOptions)
   #endif
+  @discardableResult
   open dynamic class func defaultOptions() -> FirebaseOptions? {
     // Check cached state first without holding defaultOptionsLock while calling
     // `_objcDefaultOptionsDictionary()` (which can be stubbed by OCMock or acquire
@@ -413,12 +414,63 @@ open class FirebaseOptions: NSObject, NSCopying {
     @objc(copyWithZone:)
   #endif
   open dynamic func copy(with zone: NSZone? = nil) -> Any {
-    let newOptions = FirebaseOptions(_internalOptionsDictionary: optionsDictionary)
-    newOptions._appGroupID = _appGroupID
+    let newOptions = Self.makeOptions(copying: self, zone: zone)
+    newOptions.appGroupID = appGroupID
     newOptions._isEditingLocked = _isEditingLocked
     newOptions._usingOptionsFromDefaultPlist = _usingOptionsFromDefaultPlist
     return newOptions
   }
+
+  /// Creates the options that `copy(with:)` fills in, of the same class as `original`.
+  private static func makeOptions(copying original: FirebaseOptions,
+                                  zone: NSZone?) -> FirebaseOptions {
+    #if _runtime(_ObjC)
+      // Like `[[[self class] allocWithZone:zone] initInternalWithOptionsDictionary:]` in the
+      // Objective-C implementation, so copies of subclasses (including `FirebaseApp.options`)
+      // keep their class and overrides.
+      if let objcClass = original._objcClass, objcClass != FirebaseOptions.self,
+         let copy = allocInitInternal(objcClass, zone: zone,
+                                      optionsDictionary: original.optionsDictionary) {
+        return copy
+      }
+    #endif
+    return FirebaseOptions(_internalOptionsDictionary: original.optionsDictionary)
+  }
+
+  #if _runtime(_ObjC)
+    /// `-[NSObject class]`. Unlike `type(of:)`, it skips the classes that key-value observing and
+    /// mocking frameworks create at run time, as `[self class]` did in Objective-C.
+    private var _objcClass: AnyClass? {
+      guard let result = perform(NSSelectorFromString("class")) else {
+        return nil
+      }
+      return unsafeBitCast(result.takeUnretainedValue(), to: AnyClass.self)
+    }
+
+    /// `[[cls allocWithZone:zone] initInternalWithOptionsDictionary:optionsDictionary]`.
+    private static func allocInitInternal(_ cls: AnyClass, zone: NSZone?,
+                                          optionsDictionary: NSDictionary) -> FirebaseOptions? {
+      typealias AllocWithZone = @convention(c) (AnyClass, Selector, NSZone?)
+        -> Unmanaged<AnyObject>?
+      typealias InitInternal = @convention(c) (Unmanaged<AnyObject>, Selector, NSDictionary)
+        -> Unmanaged<AnyObject>?
+      let allocSelector = NSSelectorFromString("allocWithZone:")
+      let initSelector = NSSelectorFromString("initInternalWithOptionsDictionary:")
+      guard let metaclass = object_getClass(cls),
+            let allocIMP = class_getMethodImplementation(metaclass, allocSelector),
+            let initIMP = class_getMethodImplementation(cls, initSelector) else {
+        return nil
+      }
+      let alloc = unsafeBitCast(allocIMP, to: AllocWithZone.self)
+      let initialize = unsafeBitCast(initIMP, to: InitInternal.self)
+      // As under ARC in Objective-C: `alloc` returns +1, and `init` consumes it and returns +1.
+      guard let allocated = alloc(cls, allocSelector, zone) else {
+        return nil
+      }
+      return initialize(allocated, initSelector, optionsDictionary)?.takeRetainedValue()
+        as? FirebaseOptions
+    }
+  #endif
 
   override open dynamic func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? FirebaseOptions else {
@@ -431,7 +483,8 @@ open class FirebaseOptions: NSObject, NSCopying {
     if !other.optionsDictionary.isEqual(optionsDictionary) {
       return false
     }
-    if other._appGroupID != _appGroupID {
+    // Compared as NSStrings, like the Objective-C implementation, so equality agrees with `hash`.
+    if (other.appGroupID as NSString?) != (appGroupID as NSString?) {
       return false
     }
     if !other.analyticsOptionsDictionary().isEqual(analyticsOptionsDictionary()) {
@@ -445,7 +498,7 @@ open class FirebaseOptions: NSObject, NSCopying {
   override open dynamic var hash: Int {
     // `analyticsOptionsDictionary` is omitted here since it depends on the main bundle Info.plist
     // and should be identical across instances.
-    let appGroupHash = (_appGroupID as NSString?)?.hash ?? 0
+    let appGroupHash = (appGroupID as NSString?)?.hash ?? 0
     return optionsDictionary.hash ^ appGroupHash
   }
 
@@ -466,6 +519,14 @@ open class FirebaseOptions: NSObject, NSCopying {
   }
 
   private func analyticsOptionsDictionary() -> NSDictionary {
+    // Only convert the main bundle's Info.plist the first time; later calls use the cached result.
+    nonisolated(unsafe) var cached: NSDictionary?
+    analyticsOptionsLock.withLock { _ in
+      cached = cachedAnalyticsOptionsDictionary
+    }
+    if let cached {
+      return cached
+    }
     return computeAnalyticsOptionsDictionary(
       withInfoDictionary: Bundle.main.infoDictionary as NSDictionary?
     )
@@ -549,13 +610,24 @@ open class FirebaseOptions: NSObject, NSCopying {
     #endif
   }
 
+  /// Reads an analytics flag the way the Objective-C implementation did, by sending `-boolValue` to
+  /// the stored object. Info.plist keys that Xcode's plist editor adds as String (for example
+  /// `FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED` = `YES`) therefore count, not only Booleans.
+  /// Other plist types (arrays, dictionaries, data and dates) don't respond to `-boolValue`, so
+  /// they
+  /// count as unset.
   private func boolValue(_ value: Any?) -> Bool? {
     guard let value else { return nil }
     #if _runtime(_ObjC)
-      return (value as? NSNumber)?.boolValue
+      if let number = value as? NSNumber {
+        return number.boolValue
+      }
+      return (value as? NSString)?.boolValue
     #else
       if let bool = value as? Bool { return bool }
-      return (value as? NSNumber)?.boolValue
+      if let number = value as? NSNumber { return number.boolValue }
+      if let string = value as? String { return NSString(string: string).boolValue }
+      return nil
     #endif
   }
 

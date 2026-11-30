@@ -198,6 +198,19 @@ func makeAppOptions(googleAppID: String = TestValues.googleAppID) -> FirebaseOpt
   FirebaseOptions(googleAppID: googleAppID, gcmSenderID: TestValues.gcmSenderID)
 }
 
+/// A Swift subclass of `FirebaseOptions`, which the public API allows. It overrides a property
+/// and adds a stored property with an initial value.
+final class SubclassedOptions: FirebaseOptions {
+  static let overriddenAPIKey = "overridden_api_key"
+
+  var extra = "initial value"
+
+  override var apiKey: String? {
+    get { Self.overriddenAPIKey }
+    set {}
+  }
+}
+
 /// User defaults that FirebaseCore uses instead of the standard user defaults: FirebaseApp for the
 /// data collection flag, and FIRAnalyticsConfiguration for the persisted Analytics flag. This
 /// replaces partial mocks of `NSUserDefaults`.

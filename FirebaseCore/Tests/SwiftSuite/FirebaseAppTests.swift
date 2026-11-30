@@ -159,6 +159,82 @@ final class FirebaseAppTests: CoreTestCase {
     XCTAssertEqual(FirebaseApp.allApps?.count, 2)
   }
 
+  func testOptionsKeepTheirSubclass() throws {
+    let options = SubclassedOptions(googleAppID: TestValues.googleAppID,
+                                    gcmSenderID: TestValues.gcmSenderID)
+    let app = try configureApp(named: appName1, options: options)
+
+    // The app's options are a locked copy, which keeps the subclass and its overrides.
+    let appOptions = try XCTUnwrap(app.options as? SubclassedOptions)
+    XCTAssertFalse(appOptions === options)
+    XCTAssertEqual(appOptions.apiKey, SubclassedOptions.overriddenAPIKey)
+    XCTAssertTrue(appOptions.isEditingLocked)
+  }
+
+  // MARK: - Calling code that FirebaseCore doesn't control
+
+  /// While configuring, FirebaseCore calls code it doesn't control (Analytics, eager components and
+  /// notification observers) without holding its lock on the apps. So that code can wait on other
+  /// threads that read the apps, as with the Objective-C implementation, whose `+defaultApp` and
+  /// `+isDefaultAppConfigured` took no lock.
+  func testObserverCanWaitOnThreadsThatReadTheApps() throws {
+    let name = appName1
+    let observer = NotificationCenter.default.addObserver(
+      forName: Notification.Name(CoreContract.appReadyToConfigureSDKNotification),
+      object: nil,
+      queue: nil
+    ) { _ in
+      let read = DispatchSemaphore(value: 0)
+      DispatchQueue.global().async {
+        XCTAssertNotNil(FirebaseApp.app(name: name))
+        XCTAssertNil(FirebaseApp.app())
+        XCTAssertFalse(FirebaseApp.isDefaultAppConfigured())
+        XCTAssertEqual(FirebaseApp.allApps?.count, 1)
+        read.signal()
+      }
+      XCTAssertEqual(read.wait(timeout: .now() + 10), .success,
+                     "Reading the apps on another thread blocked while configuring")
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    _ = try configureApp(named: name)
+  }
+
+  /// An Objective-C exception from code that FirebaseCore calls while configuring, here a
+  /// notification observer, doesn't leave FirebaseCore's lock on the apps held. firebase-cpp-sdk,
+  /// for example, catches exceptions from `+configureWithOptions:` and keeps running.
+  func testExceptionFromObserverDoesNotBlockOtherThreads() throws {
+    let name = appName1
+    let observer = NotificationCenter.default.addObserver(
+      forName: Notification.Name(CoreContract.appReadyToConfigureSDKNotification),
+      object: nil,
+      queue: nil
+    ) { _ in
+      NSException(name: .internalInconsistencyException, reason: "Observer failed", userInfo: nil)
+        .raise()
+    }
+    let exception = CoreTestHooks.exceptionRaised {
+      FirebaseApp.configure(name: name, options: makeAppOptions())
+    }
+    NotificationCenter.default.removeObserver(observer)
+    XCTAssertEqual(exception?.reason, "Observer failed")
+
+    // As with the Objective-C implementation, the app is configured, and other threads can read
+    // the apps.
+    let read = expectation(description: "Read the apps on another thread")
+    DispatchQueue.global().async {
+      XCTAssertNotNil(FirebaseApp.app(name: name))
+      XCTAssertEqual(FirebaseApp.allApps?.count, 1)
+      read.fulfill()
+    }
+    wait(for: [read], timeout: 10)
+
+    // The exception skipped the release of the app in Swift frames, so the app is never
+    // deallocated. Stop it from observing notifications that later tests post.
+    let app = try XCTUnwrap(FirebaseApp.app(name: name))
+    NotificationCenter.default.removeObserver(app)
+  }
+
   func testConfiguringDefaultAppTwiceInExtension() throws {
     CoreTestHooks.setIsAppExtension(true)
     let options = makeAppOptions()

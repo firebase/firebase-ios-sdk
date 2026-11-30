@@ -70,6 +70,7 @@ open class FirebaseConfiguration: NSObject {
   #if _runtime(_ObjC)
     @objc(loggerLevel)
   #endif
+  @discardableResult
   open dynamic func loggerLevel() -> FirebaseLoggerLevel {
     return lock.withLock { _ in
       FirebaseLogger.level

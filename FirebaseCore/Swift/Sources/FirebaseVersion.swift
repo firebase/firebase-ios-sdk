@@ -21,6 +21,7 @@ import Foundation
 let firebaseVersion = "13.3.0"
 
 /** Returns the current version of Firebase. */
+@discardableResult
 public func FirebaseVersion() -> String {
   return firebaseVersion
 }

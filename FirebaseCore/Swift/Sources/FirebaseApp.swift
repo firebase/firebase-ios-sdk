@@ -64,8 +64,15 @@ open class FirebaseApp: NSObject {
   /// The URL to download plist files.
   private static let plistURL = "https://console.firebase.google.com/"
 
-  /// Recursive lock guarding `allAppsStorage` and `defaultAppStorage` so eager components,
-  /// Analytics startup, and notification observers can re-entrantly query apps on the same thread.
+  /// Guards `allAppsStorage` and `defaultAppStorage`.
+  ///
+  /// It's held only while reading or writing that storage, never while calling into Analytics,
+  /// other SDKs' components, notification observers or other code FirebaseCore doesn't control.
+  /// So that code can wait on threads that read the apps (`+[FIRApp defaultApp]` took no lock in
+  /// the Objective-C implementation), and an Objective-C exception it raises can't leave the lock
+  /// held: unlike `@synchronized`, Swift frames don't release locks when an exception unwinds
+  /// through them. Recursive in case releasing an app while the lock is held runs code that reads
+  /// the apps.
   private static let appsLock = NSRecursiveLock()
   private nonisolated(unsafe) static var allAppsStorage: [String: FirebaseApp]?
   private nonisolated(unsafe) static var defaultAppStorage: FirebaseApp?
@@ -225,12 +232,7 @@ open class FirebaseApp: NSObject {
       _ = registerSwiftComponentsOnce
     #endif
 
-    // Check-and-register atomically under `appsLock`. Never raise an NSException while holding
-    // `appsLock` (or with a `defer` active): always unlock before raising.
-    appsLock.lock()
-    let existingApp: FirebaseApp? = isDefault ? defaultAppStorage : allAppsStorage?[name]
-    if let existingApp {
-      appsLock.unlock()
+    if let existingApp = registeredApp(named: name, isDefault: isDefault) {
       appWasConfiguredTwice(existingApp, usingOptions: options)
       return
     }
@@ -251,10 +253,11 @@ open class FirebaseApp: NSObject {
       )
     }
 
+    // Creating the app's component container calls every registered library's
+    // `componentsToRegister`, so create and validate the app before taking `appsLock`.
     let app = FirebaseApp(_instanceWithName: name, options: options)
     app.checkExpectedBundleID()
     if !app.isAppIDValidValue() {
-      appsLock.unlock()
       raiseCoreException(
         name: FirebaseCoreConstants.errorDomain,
         reason: "Configuration fails. It may be caused by an invalid GOOGLE_APP_ID in " +
@@ -262,24 +265,60 @@ open class FirebaseApp: NSObject {
       )
     }
 
-    if app._isDefaultApp {
-      defaultAppStorage = app
+    // Check and register atomically: when several threads configure the same name, exactly one
+    // succeeds and the others are handled as a duplicate `configure`, as on a single thread.
+    if let existingApp = register(app) {
+      appWasConfiguredTwice(existingApp, usingOptions: options)
+      return
     }
-    if allAppsStorage == nil {
-      allAppsStorage = [:]
-    }
-    allAppsStorage?[app._name] = app
 
+    // The app is registered, so other SDKs are now ready to be instantiated. These calls run code
+    // FirebaseCore doesn't control, so they must run without `appsLock` held.
     app.startAnalyticsIfNeeded()
     app.subscribeForAppDidBecomeActiveNotifications()
-
-    // The FirebaseApp instance is ready to go, `defaultAppStorage` is assigned, other SDKs are
-    // now ready to be instantiated.
     #if _runtime(_ObjC)
       app._container.instantiateEagerComponents()
     #endif
     sendNotificationsToSDKs(app)
+  }
+
+  /// Returns the registered app with the given name, or the default app if `isDefault` is true.
+  private class func registeredApp(named name: String, isDefault: Bool) -> FirebaseApp? {
+    appsLock.lock()
+    let app = isDefault ? defaultAppStorage : allAppsStorage?[name]
     appsLock.unlock()
+    return app
+  }
+
+  /// Registers `app`, unless an app with the same name is already registered. Returns that
+  /// existing app in that case, and `nil` if `app` was registered.
+  private class func register(_ app: FirebaseApp) -> FirebaseApp? {
+    appsLock.lock()
+    let existingApp = app._isDefaultApp ? defaultAppStorage : allAppsStorage?[app._name]
+    if existingApp == nil {
+      if app._isDefaultApp {
+        defaultAppStorage = app
+      }
+      if allAppsStorage == nil {
+        allAppsStorage = [:]
+      }
+      allAppsStorage?[app._name] = app
+    }
+    appsLock.unlock()
+    return existingApp
+  }
+
+  /// Unregisters the app with the given name. Returns the removed app, or `nil` if no app with
+  /// that name was registered. The removed app is released by the caller, after `appsLock` has
+  /// been unlocked.
+  private class func unregisterApp(named name: String) -> FirebaseApp? {
+    appsLock.lock()
+    let removedApp = allAppsStorage?.removeValue(forKey: name)
+    if removedApp != nil, name == FirebaseCoreConstants.defaultAppName {
+      defaultAppStorage = nil
+    }
+    appsLock.unlock()
+    return removedApp
   }
 
   /// Called when `configure` has been called multiple times for the same app. This can either
@@ -328,11 +367,9 @@ open class FirebaseApp: NSObject {
   #if _runtime(_ObjC)
     @objc(defaultApp)
   #endif
+  @discardableResult
   open dynamic class func app() -> FirebaseApp? {
-    appsLock.lock()
-    let app = defaultAppStorage
-    appsLock.unlock()
-    if let app {
+    if let app = registeredApp(named: FirebaseCoreConstants.defaultAppName, isDefault: true) {
       return app
     }
     FirebaseLogger.log(
@@ -355,11 +392,9 @@ open class FirebaseApp: NSObject {
   #if _runtime(_ObjC)
     @objc(appNamed:)
   #endif
+  @discardableResult
   open dynamic class func app(name: String) -> FirebaseApp? {
-    appsLock.lock()
-    let app = allAppsStorage?[name]
-    appsLock.unlock()
-    if let app {
+    if let app = registeredApp(named: name, isDefault: false) {
       return app
     }
     FirebaseLogger.log(
@@ -450,10 +485,11 @@ open class FirebaseApp: NSObject {
     @objc(deleteApp:)
   #endif
   open dynamic func delete(_ completion: @escaping @Sendable (Bool) -> Void) {
-    Self.appsLock.lock()
     let appName = name
-    let exists = Self.allAppsStorage?[appName] != nil
-    if exists {
+    // Like the Objective-C implementation, look the app up by name, and tear down its container
+    // while it can still be found. Run the teardown, which calls `appWillBeDeleted:` on component
+    // instances, and the notification without `appsLock` held.
+    if Self.registeredApp(named: appName, isDefault: false) != nil {
       FirebaseLogger.log(
         level: .debug,
         service: FirebaseLogger.coreService,
@@ -468,29 +504,26 @@ open class FirebaseApp: NSObject {
         _container.removeAllCachedInstances()
       #endif
 
-      Self.allAppsStorage?.removeValue(forKey: appName)
-      clearDataCollectionSwitchFromUserDefaults()
-      if appName == FirebaseCoreConstants.defaultAppName {
-        Self.defaultAppStorage = nil
+      // Another thread may have deleted the app meanwhile, in which case this call fails.
+      if Self.unregisterApp(named: appName) != nil {
+        clearDataCollectionSwitchFromUserDefaults()
+        let appInfoDict: [String: Any] = [FirebaseCoreConstants.appNameKey: appName]
+        NotificationCenter.default.post(
+          name: FirebaseCoreConstants.appDeleteNotification,
+          object: type(of: self),
+          userInfo: appInfoDict
+        )
+        completion(true)
+        return
       }
-      let appInfoDict: [String: Any] = [FirebaseCoreConstants.appNameKey: appName]
-      NotificationCenter.default.post(
-        name: FirebaseCoreConstants.appDeleteNotification,
-        object: type(of: self),
-        userInfo: appInfoDict
-      )
-      Self.appsLock.unlock()
-      completion(true)
-    } else {
-      Self.appsLock.unlock()
-      FirebaseLogger.log(
-        level: .error,
-        service: FirebaseLogger.coreService,
-        code: "I-COR000007",
-        message: "App does not exist."
-      )
-      completion(false)
     }
+    FirebaseLogger.log(
+      level: .error,
+      service: FirebaseLogger.coreService,
+      code: "I-COR000007",
+      message: "App does not exist."
+    )
+    completion(false)
   }
 
   /**
@@ -500,6 +533,7 @@ open class FirebaseApp: NSObject {
   #if _runtime(_ObjC)
     @nonobjc
   #endif
+  @discardableResult
   open func delete() async -> Bool {
     return await withCheckedContinuation { continuation in
       delete { success in
@@ -646,10 +680,7 @@ open class FirebaseApp: NSObject {
   // MARK: - Internal Swift API
 
   static func _isDefaultAppConfigured() -> Bool {
-    appsLock.lock()
-    let configured = defaultAppStorage != nil
-    appsLock.unlock()
-    return configured
+    return registeredApp(named: FirebaseCoreConstants.defaultAppName, isDefault: true) != nil
   }
 
   static func _firebaseUserAgent() -> String {
@@ -658,9 +689,13 @@ open class FirebaseApp: NSObject {
 
   static func _resetApps() {
     appsLock.lock()
+    let removedApps = allAppsStorage
+    let removedDefaultApp = defaultAppStorage
     defaultAppStorage = nil
     allAppsStorage = nil
     appsLock.unlock()
+    // Release the apps, which can run arbitrary deinitializers, after unlocking.
+    withExtendedLifetime((removedApps, removedDefaultApp)) {}
     userAgentInstance.reset()
   }
 
@@ -1089,7 +1124,7 @@ open class FirebaseApp: NSObject {
         raiseCoreException(
           name: NSExceptionName.invalidArgumentException.rawValue,
           reason: "Class \(library) attempted to register components, but it does not conform " +
-            "to `FIRLibrary or provide a `componentsToRegister:` method."
+            "to `FIRLibrary` or provide a `componentsToRegister` method."
         )
       }
       FirebaseComponentContainer.registerAsComponentRegistrant(library)

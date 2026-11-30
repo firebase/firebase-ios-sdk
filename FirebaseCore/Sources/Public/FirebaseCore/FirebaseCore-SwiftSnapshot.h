@@ -354,10 +354,10 @@ SWIFT_CLASS_NAMED("FirebaseApp")
 /// @param options The Firebase application options used to configure the services.
 + (void)configureWithName:(NSString * _Nonnull)name options:(FIROptions * _Nonnull)options;
 /// Returns the default app, or <code>nil</code> if the default app does not exist.
-+ (FIRApp * _Nullable)defaultApp SWIFT_WARN_UNUSED_RESULT;
++ (FIRApp * _Nullable)defaultApp;
 /// Returns a previously created <code>FirebaseApp</code> instance with the given name, or <code>nil</code> if no such
 /// app exists. This method is thread safe.
-+ (FIRApp * _Nullable)appNamed:(NSString * _Nonnull)name SWIFT_WARN_UNUSED_RESULT;
++ (FIRApp * _Nullable)appNamed:(NSString * _Nonnull)name;
 /// Returns the set of all extant <code>FirebaseApp</code> instances, or <code>nil</code> if there are no <code>FirebaseApp</code>
 /// instances. This method is thread safe.
 SWIFT_CLASS_PROPERTY(@property (nonatomic, class, readonly, copy) NSDictionary<NSString *, FIRApp *> * _Nullable allApps;)
@@ -400,7 +400,7 @@ SWIFT_CLASS_PROPERTY(@property (nonatomic, class, readonly, strong) FIRConfigura
 /// @param loggerLevel The maximum logging level. The default level is set to FIRLoggerLevelNotice.
 - (void)setLoggerLevel:(enum FIRLoggerLevel)loggerLevel;
 /// Returns the logging level for internal Firebase logging.
-- (enum FIRLoggerLevel)loggerLevel SWIFT_WARN_UNUSED_RESULT;
+- (enum FIRLoggerLevel)loggerLevel;
 - (nonnull instancetype)init OBJC_DESIGNATED_INITIALIZER;
 @end
 
@@ -423,7 +423,7 @@ SWIFT_CLASS_NAMED("FirebaseOptions")
 @interface FIROptions : NSObject <NSCopying>
 /// Returns the default options. The first time this is called it synchronously reads
 /// GoogleService-Info.plist from disk.
-+ (FIROptions * _Nullable)defaultOptions SWIFT_WARN_UNUSED_RESULT;
++ (FIROptions * _Nullable)defaultOptions;
 /// Unavailable. Please use <code>init(contentsOfFile:)</code> or <code>init(googleAppID:gcmSenderID:)</code> instead.
 - (nonnull instancetype)init OBJC_DESIGNATED_INITIALIZER SWIFT_UNAVAILABLE;
 /// Initializes a customized instance of FirebaseOptions from the file at the given plist file path.
@@ -508,13 +508,13 @@ SWIFT_CLASS_NAMED("Timestamp")
 /// Creates a new timestamp with the current date / time.
 + (nonnull instancetype)timestamp SWIFT_WARN_UNUSED_RESULT;
 /// Returns a new <code>Date</code> corresponding to this timestamp. This may lose precision.
-- (NSDate * _Nonnull)dateValue SWIFT_WARN_UNUSED_RESULT;
+- (NSDate * _Nonnull)dateValue;
 /// Returns the result of comparing the receiver with another timestamp.
 /// @param other the other timestamp to compare.
 /// @return <code>orderedAscending</code> if <code>other</code> is chronologically following self,
 /// <code>orderedDescending</code> if <code>other</code> is chronologically preceding self,
 /// <code>orderedSame</code> otherwise.
-- (enum NSComparisonResult)compare:(FIRTimestamp * _Nonnull)other SWIFT_WARN_UNUSED_RESULT;
+- (enum NSComparisonResult)compare:(FIRTimestamp * _Nonnull)other;
 - (BOOL)isEqual:(id _Nullable)object SWIFT_WARN_UNUSED_RESULT;
 @property (nonatomic, readonly) NSUInteger hash;
 @property (nonatomic, readonly, copy) NSString * _Nonnull description;
