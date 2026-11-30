@@ -1706,6 +1706,16 @@ extension Auth: AuthInterop {
     super.init()
     requestConfiguration.auth = self
 
+    #if os(iOS)
+      // Register for App and Scene Delegate callbacks now, not when phone number auth is set up,
+      // which can be later (see `protectedDataInitialization()`). The callbacks are safe to receive
+      // before then, and an APNs token received early is kept for phone number auth.
+      if !GULAppEnvironmentUtil.isAppExtension() {
+        GULAppDelegateSwizzler.registerAppDelegateInterceptor(self)
+        GULSceneDelegateSwizzler.registerSceneDelegateInterceptor(self)
+      }
+    #endif
+
     protectedDataInitialization()
   }
 
@@ -1787,9 +1797,6 @@ extension Auth: AuthInterop {
         withApplication: application,
         appCredentialManager: appCredentialManager
       )
-
-      GULAppDelegateSwizzler.registerAppDelegateInterceptor(self)
-      GULSceneDelegateSwizzler.registerSceneDelegateInterceptor(self)
     }
 
     /// Returns the shared application, or `nil` if it doesn't exist yet.

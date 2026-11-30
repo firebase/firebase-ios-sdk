@@ -3078,8 +3078,8 @@ class AuthTests: RPCBaseTests {
         XCTAssertNotNil(testAuth.tokenManager)
         XCTAssertNotNil(testAuth.appCredentialManager)
         XCTAssertNotNil(testAuth.notificationManager)
-        XCTAssertEqual(testAuth.tokenManager.token?.data, apnsToken)
-        XCTAssertEqual(testAuth.tokenManager.token?.type, .sandbox)
+        XCTAssertEqual(testAuth.tokenManager?.token?.data, apnsToken)
+        XCTAssertEqual(testAuth.tokenManager?.token?.type, .sandbox)
       }
     }
 
@@ -3092,12 +3092,56 @@ class AuthTests: RPCBaseTests {
       let testAuth = Auth(app: app,
                           keychainStorageProvider: FakeAuthKeychainStorage(),
                           backend: authBackend)
-      waitForAuthGlobalWorkQueueDrain()
+      // Also let the setup's retry on the main queue run. It finds no application.
+      waitForAuthGlobalWorkQueueAndMainQueueDrain()
+      kAuthGlobalWorkQueue.sync {
+        XCTAssertNil(testAuth.tokenManager)
+        XCTAssertNil(testAuth.notificationManager)
+      }
 
       XCTAssertNil(testAuth.apnsToken)
       XCTAssertFalse(testAuth.canHandleNotification(["test": ""]))
       let apnsToken = Data([1, 2, 3])
       testAuth.setAPNSToken(apnsToken, type: .prod)
+      XCTAssertEqual(testAuth.apnsToken, apnsToken)
+      // Swift Package Manager runs these tests without a host application.
+      if let sharedApplication = Auth.sharedApplication() {
+        let error = NSError(domain: "AuthTests", code: -1)
+        testAuth.application(sharedApplication,
+                             didFailToRegisterForRemoteNotificationsWithError: error)
+        XCTAssertEqual(testAuth.apnsToken, apnsToken)
+      }
+    }
+
+    /// Auth receives App Delegate callbacks before phone number auth is set up, so it keeps an APNs
+    /// token that the App Delegate receives before then.
+    func testAppDelegateAPNSTokenBeforePhoneAuthSetUp() throws {
+      // Swift Package Manager runs these tests without a host application.
+      guard let sharedApplication = Auth.sharedApplication() else {
+        throw XCTSkip("Needs a test host application, as in the CocoaPods unit tests.")
+      }
+      Auth.applicationProvider = { nil }
+      defer { Auth.applicationProvider = Auth.sharedApplication }
+
+      let app = try XCTUnwrap(auth.app)
+      let testAuth = Auth(app: app,
+                          keychainStorageProvider: FakeAuthKeychainStorage(),
+                          backend: authBackend)
+      waitForAuthGlobalWorkQueueAndMainQueueDrain()
+      kAuthGlobalWorkQueue.sync {
+        XCTAssertNil(testAuth.tokenManager)
+      }
+
+      // `Auth.init` proxies the test host's App Delegate, which passes the callback on to the
+      // registered interceptors, including `testAuth`.
+      let appDelegate = try XCTUnwrap(sharedApplication.delegate)
+      let didRegister = #selector(
+        UIApplicationDelegate.application(_:didRegisterForRemoteNotificationsWithDeviceToken:)
+      )
+      XCTAssertTrue(appDelegate.responds(to: didRegister), "The App Delegate isn't proxied.")
+      let apnsToken = Data([1, 2, 3])
+      appDelegate.application?(sharedApplication,
+                               didRegisterForRemoteNotificationsWithDeviceToken: apnsToken)
       XCTAssertEqual(testAuth.apnsToken, apnsToken)
     }
 
