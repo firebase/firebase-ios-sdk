@@ -3,6 +3,8 @@
   could be accessed concurrently from multiple queues when data collection is
   disabled, and ensured queued on-demand exceptions re-check consent after
   rate-limiting delays and are cleaned up by `deleteUnsentReports()`. (#16805)
+- [fixed] Fixed two Swift concurrency warnings in Firebase Sessions when
+  building for watchOS with Xcode 27. (#17119)
 
 # 13.2.0
 - [fixed] Fixed an issue where Crashlytics API calls (`log`, `setCustomValue`, `setUserID`,
