@@ -137,6 +137,7 @@ open class Timestamp: NSObject, NSCopying, @unchecked Sendable {
   #if _runtime(_ObjC)
     @objc
   #endif
+  @discardableResult
   open dynamic func dateValue() -> Date {
     let interval = TimeInterval(seconds) + TimeInterval(nanoseconds) / 1e9
     return Date(timeIntervalSince1970: interval)
@@ -152,6 +153,7 @@ open class Timestamp: NSObject, NSCopying, @unchecked Sendable {
   #if _runtime(_ObjC)
     @objc(compare:)
   #endif
+  @discardableResult
   open dynamic func compare(_ other: Timestamp) -> ComparisonResult {
     if seconds < other.seconds {
       return .orderedAscending
@@ -202,7 +204,7 @@ open class Timestamp: NSObject, NSCopying, @unchecked Sendable {
   #if _runtime(_ObjC)
     @objc(ISO8601String)
   #endif
-  func _iso8601String() -> String {
+  private func _iso8601String() -> String {
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
     formatter.timeZone = TimeZone(identifier: "UTC")

@@ -17,6 +17,10 @@
 #import "FIRDatabaseReference.h"
 #import <Foundation/Foundation.h>
 
+#if defined(__swift__)
+@import FirebaseCore;
+#endif
+
 @class FIRApp;
 
 NS_ASSUME_NONNULL_BEGIN

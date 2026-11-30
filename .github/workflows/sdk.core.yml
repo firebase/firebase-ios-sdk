@@ -60,11 +60,37 @@ jobs:
       run: scripts/core_api/core_api.py dump --out core_api_current
     - name: Compare with the baselines
       run: scripts/core_api/core_api.py check --current core_api_current
+    # The remaining checks are independent, so run them even if an earlier one failed.
+    - name: Check Swift header snapshot
+      if: ${{ !cancelled() }}
+      run: scripts/core_api/check_snapshot.sh --decls-only macosx iphoneos
+    - name: Check deprecations
+      if: ${{ !cancelled() }}
+      run: scripts/core_api/check_deprecations.sh
+    - name: Check S5 @objc dynamic coverage
+      if: ${{ !cancelled() }}
+      run: |
+        scripts/core_api/check_objc_dynamic.py --self-test
+        scripts/core_api/check_objc_dynamic.py core_api_current
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ always() }}
       with:
         name: core-api-current
         path: core_api_current
+
+  # Compares the checked-in FirebaseCore-SwiftSnapshot.h files, prologue included, with the header
+  # that the oldest supported Xcode generates. `api-baselines` only compares the declarations, with
+  # a newer Xcode. See scripts/core_api/check_snapshot.sh.
+  snapshot-minimum-xcode:
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+    - name: Xcode
+      run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+    - name: Check Swift header snapshot
+      run: scripts/core_api/check_snapshot.sh macosx iphoneos
 
   # Runs the Swift unit tests with ThreadSanitizer, then checks how much of FirebaseCore they
   # cover against FirebaseCore/Tests/APIBaselines/coverage.json. macOS only. See

@@ -65,13 +65,7 @@
       }
 
       private static func currentUserAgent() -> String {
-        let selector = NSSelectorFromString("firebaseUserAgent")
-        guard FirebaseApp.responds(to: selector),
-              let unmanaged = FirebaseApp.perform(selector),
-              let userAgent = unmanaged.takeUnretainedValue() as? String else {
-          return ""
-        }
-        return userAgent
+        return FirebaseApp._firebaseUserAgent()
       }
 
       @objc

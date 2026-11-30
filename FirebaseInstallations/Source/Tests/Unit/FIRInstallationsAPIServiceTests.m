@@ -817,7 +817,7 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
 }
 
 - (NSString *)SDKVersion {
-  return [NSString stringWithFormat:@"i:%@", FIRFirebaseVersion()];
+  return [NSString stringWithFormat:@"i:%@", FIRApp.firebaseVersion];
 }
 
 @end

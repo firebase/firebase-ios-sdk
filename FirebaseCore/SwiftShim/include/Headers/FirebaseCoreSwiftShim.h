@@ -31,6 +31,14 @@
                                         generated_declaration)))                         \
   __attribute__((swift_name(SWIFT_NAME)))
 
+FIR_SWIFT_DEFINED("FirebaseApp")
+@interface FIRApp : NSObject
+@end
+
+FIR_SWIFT_DEFINED("FirebaseOptions")
+@interface FIROptions : NSObject
+@end
+
 FIR_SWIFT_DEFINED("FirebaseConfiguration")
 @interface FIRConfiguration : NSObject
 @end

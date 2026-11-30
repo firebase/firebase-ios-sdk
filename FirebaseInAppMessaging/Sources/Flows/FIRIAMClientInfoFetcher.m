@@ -129,7 +129,7 @@
 
 - (NSString *)getIAMSDKVersion {
   // FIRInAppMessaging_LIB_VERSION macro comes from pod definition
-  return FIRFirebaseVersion();
+  return FIRApp.firebaseVersion;
 }
 @end
 

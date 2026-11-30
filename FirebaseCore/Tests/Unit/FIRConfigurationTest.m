@@ -36,7 +36,7 @@
 
 - (void)testSetAndGet {
   FIRConfiguration *config = [FIRConfiguration sharedInstance];
-  for (FIRLoggerLevel level = FIRLoggerLevelMin; level <= FIRLoggerLevelMax; level++) {
+  for (FIRLoggerLevel level = FIRLoggerLevelError; level <= FIRLoggerLevelDebug; level++) {
     [config setLoggerLevel:level];
     XCTAssertEqual([config loggerLevel], level);
   }

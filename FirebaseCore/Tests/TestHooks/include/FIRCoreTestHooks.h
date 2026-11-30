@@ -227,8 +227,8 @@ NS_SWIFT_NAME(CoreTestHooks)
 /// app extension. Pass nil to restore the real environment.
 + (void)setIsAppExtension:(nullable NSNumber *)isAppExtension;
 
-/// Sets the same override through `+[FIRApp setIsAppExtensionForTesting:]`, which FIRAppTest.m
-/// uses, to check that FIRApp forwards it to FIRBundleUtil.
+/// Sets the same override through `+[FIRApp setIsAppExtensionForTesting:]`, to check that FIRApp
+/// forwards it to FIRBundleUtil.
 + (void)setIsAppExtensionThroughFirebaseApp:(nullable NSNumber *)isAppExtension;
 
 /// Makes FIRApp read the data collection flag from `infoDictionary` instead of the main bundle's
@@ -277,6 +277,52 @@ NS_SWIFT_NAME(CoreTestHooks)
 
 /// Runs `block` and returns the Objective-C exception it raised, or nil if it raised none.
 + (nullable NSException *)exceptionRaisedBy:(NS_NOESCAPE void (^)(void))block;
+
+/// Objective-C bridge helpers for testing `NS_SWIFT_UNAVAILABLE` C logger shims, constants, and
+/// deprecated Objective-C public APIs from Swift unit tests.
++ (FIRLoggerLevel)objcGetLoggerLevel;
++ (void)objcSetLoggerLevel:(FIRLoggerLevel)level;
++ (void)objcSetLoggerLevelError;
++ (void)objcSetLoggerLevelWarning;
++ (void)objcSetLoggerLevelNotice;
++ (void)objcSetLoggerLevelDebug;
++ (BOOL)objcIsLoggableLevel:(FIRLoggerLevel)level analyticsComponent:(BOOL)analyticsComponent;
++ (BOOL)objcIsLoggableLevelError;
++ (BOOL)objcIsLoggableLevelWarning;
++ (BOOL)objcIsLoggableLevelNotice;
++ (BOOL)objcIsLoggableLevelDebug;
++ (void)objcSetAnalyticsDebugMode:(BOOL)enabled;
++ (void)objcLogBasicLevel:(FIRLoggerLevel)level
+                  service:(NSString *)service
+                     code:(NSString *)code
+                   format:(NSString *)format
+                 argument:(nullable NSString *)argument;
++ (void)objcLogBasicSpecificLevel:(FIRLoggerLevel)level
+                          service:(NSString *)service
+                             code:(NSString *)code
+                           format:(NSString *)format
+                         argument:(nullable NSString *)argument;
++ (void)objcLogVariadicSpecificLevel:(FIRLoggerLevel)level
+                             service:(NSString *)service
+                                code:(NSString *)code
+                              format:(NSString *)format
+                            argument:(nullable NSString *)argument;
+
+/// Returns a dictionary mapping Objective-C constant symbol names in `FirebaseCoreExtension` to
+/// their runtime values for Swift parity verification.
++ (NSDictionary<NSString *, NSString *> *)objcExtensionConstants;
+
+/// Returns `FIRApp.firebaseVersion`.
++ (NSString *)objcAppFirebaseVersion;
+
+/// Returns the deprecated `FIRFirebaseVersion()` C function result.
++ (NSString *)objcDeprecatedFirebaseVersion;
+
+/// Returns the deprecated `FIRLoggerLevelMin` macro value.
++ (FIRLoggerLevel)objcDeprecatedLoggerLevelMin;
+
+/// Returns the deprecated `FIRLoggerLevelMax` macro value.
++ (FIRLoggerLevel)objcDeprecatedLoggerLevelMax;
 
 - (instancetype)init NS_UNAVAILABLE;
 

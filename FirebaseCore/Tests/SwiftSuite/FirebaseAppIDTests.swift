@@ -162,10 +162,24 @@ final class FirebaseAppIDTests: CoreTestCase {
 
   func testConfigureWithInvalidAppIDRaises() {
     // configureCore fails for an invalid GOOGLE_APP_ID, so the app isn't added.
-    assertRaisesCoreException {
+    assertRaisesCoreException(reason: CoreExceptionReason.invalidAppID) {
       FirebaseApp.configure(name: "testInvalidAppID",
                             options: makeAppOptions(googleAppID: "1:1337:android:deadbeef"))
     }
     XCTAssertNil(FirebaseApp.app(name: "testInvalidAppID"))
+  }
+
+  func testConfigureDefaultAppWithInvalidAppIDRaises() {
+    // The Objective-C implementation registered the default app before validating it, so after
+    // this exception the default app existed and couldn't be configured again. Now it isn't added.
+    assertRaisesCoreException(reason: CoreExceptionReason.invalidAppID) {
+      FirebaseApp.configure(options: makeAppOptions(googleAppID: "1:1337:android:deadbeef"))
+    }
+    XCTAssertNil(FirebaseApp.app())
+    XCTAssertFalse(FirebaseApp.isDefaultAppConfigured())
+    XCTAssertNil(FirebaseApp.allApps)
+
+    assertNoException { FirebaseApp.configure(options: makeAppOptions()) }
+    XCTAssertNotNil(FirebaseApp.app())
   }
 }

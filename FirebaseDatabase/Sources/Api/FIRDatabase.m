@@ -97,7 +97,8 @@
 }
 
 + (NSString *)buildVersion {
-    return [NSString stringWithFormat:@"%@_%s", FIRFirebaseVersion(), __DATE__];
+    return
+        [NSString stringWithFormat:@"%@_%s", FIRApp.firebaseVersion, __DATE__];
 }
 
 + (FIRDatabase *)createDatabaseForTests:(FRepoInfo *)repoInfo
@@ -110,7 +111,7 @@
 }
 
 + (NSString *)sdkVersion {
-    return FIRFirebaseVersion();
+    return FIRApp.firebaseVersion;
 }
 
 + (void)setLoggingEnabled:(BOOL)enabled {

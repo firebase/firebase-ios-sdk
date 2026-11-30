@@ -34,8 +34,13 @@ open class FirebaseConfiguration: NSObject {
 
   /// Internal Analytics configuration instance read by `FirebaseApp` and tests.
   #if _runtime(_ObjC)
-    @objc dynamic var analyticsConfiguration: AnalyticsConfiguration =
-      .sharedInstance()
+    var _analyticsConfiguration: AnalyticsConfiguration = .sharedInstance()
+
+    @objc(analyticsConfiguration)
+    private dynamic var _objcAnalyticsConfiguration: AnalyticsConfiguration {
+      get { _analyticsConfiguration }
+      set { _analyticsConfiguration = newValue }
+    }
   #endif
 
   /**
@@ -65,6 +70,7 @@ open class FirebaseConfiguration: NSObject {
   #if _runtime(_ObjC)
     @objc(loggerLevel)
   #endif
+  @discardableResult
   open dynamic func loggerLevel() -> FirebaseLoggerLevel {
     return lock.withLock { _ in
       FirebaseLogger.level
@@ -75,15 +81,15 @@ open class FirebaseConfiguration: NSObject {
     /// For tests only, and only in DEBUG builds. Resets the logger to its launch state with
     /// injected `userDefaults` and `launchArguments`.
     @objc(resetLoggerForTestingWithUserDefaults:launchArguments:)
-    class func _resetLoggerForTesting(userDefaults: UserDefaults?,
-                                      launchArguments: [String]?) {
+    private class func _resetLoggerForTesting(userDefaults: UserDefaults?,
+                                              launchArguments: [String]?) {
       FirebaseLogger.resetForTesting(userDefaults: userDefaults, launchArguments: launchArguments)
     }
 
     /// For tests only, and only in DEBUG builds. Calls `handler` for each message that passes
     /// level filtering before it is logged.
     @objc(setLogHandlerForTesting:)
-    class func _setLogHandlerForTesting(_ handler: (
+    private class func _setLogHandlerForTesting(_ handler: (
       (FirebaseLoggerLevel, String, String, String) -> Void
     )?) {
       FirebaseLogger.setLogHandlerForTesting(handler)

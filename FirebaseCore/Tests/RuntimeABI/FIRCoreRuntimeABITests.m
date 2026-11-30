@@ -37,7 +37,7 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
     @"FIRApp" : @[
       // Public.
       @"+configure", @"+configureWithOptions:", @"+configureWithName:options:", @"+defaultApp",
-      @"+appNamed:", @"+allApps", @"-deleteApp:", @"-name", @"-options",
+      @"+appNamed:", @"+allApps", @"+firebaseVersion", @"-deleteApp:", @"-name", @"-options",
       @"-isDataCollectionDefaultEnabled", @"-setDataCollectionDefaultEnabled:",
       // Internal (FIRAppInternal.h). Called by other products, the FirebaseAnalytics binary,
       // firebase-cpp-sdk, react-native-firebase and FlutterFire.
@@ -111,6 +111,8 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-initWithAppID:userAgentProvider:"
     ],
     @"FIRHeartbeatsPayload" : @[ @"-headerValue", @"-isEmpty" ],
+    // FirebaseCoreExtension's `FIRLog*` functions forward every message to it by class name.
+    @"FIRLoggerCore" : @[ @"+logWithLevel:service:code:message:" ],
   } mutableCopy];
 #if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   contract[@"FIRSceneFinder"] = @[

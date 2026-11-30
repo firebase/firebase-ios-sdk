@@ -22,10 +22,10 @@ import XCTest
 /// is consistent. Run them under ThreadSanitizer (`swift build --sanitize=thread`) to find data
 /// races; CI does. A Swift implementation must stay race free under the same load.
 ///
-/// They only expect what the Objective-C implementation guarantees. In particular, configuring
-/// the same app name from several threads at once isn't guaranteed to raise for all but one call:
-/// `+configureWithName:options:` checks for an existing app and adds the new one under separate
-/// locks. See `testConcurrentDuplicateConfigure`.
+/// The Swift implementation guarantees more than the Objective-C one did. In particular, when
+/// several threads configure the same app name at once, it checks for an existing app and
+/// registers the new one atomically, so exactly one call succeeds and the others raise, as on a
+/// single thread. See `testConcurrentDuplicateConfigure`.
 final class ConcurrencyTests: CoreTestCase {
   private let iterations = 64
   private let heartbeatStorageID = "CoreSwiftUnit-ConcurrencyTests"
@@ -95,12 +95,8 @@ final class ConcurrencyTests: CoreTestCase {
 
   /// Configures the same app name from many threads at once.
   ///
-  /// This only asserts that at least one call wins, because that's all the Objective-C
-  /// implementation guarantees. `+configureWithName:options:` checks for an existing app in one
-  /// `@synchronized` block and registers the new app in a later one, so two threads can both pass
-  /// the check, and the second app then silently replaces the first. The Swift implementation
-  /// makes the check and the registration atomic; this test should then assert that exactly one
-  /// call wins.
+  /// The Swift implementation makes check-and-register atomic, so exactly one call wins and every
+  /// other call raises FirebaseCore's exception.
   func testConcurrentDuplicateConfigure() throws {
     let options = UncheckedSendable(makeAppOptions())
     let successes = LockedValue(0)
@@ -119,9 +115,9 @@ final class ConcurrencyTests: CoreTestCase {
       }
     }
 
-    // At least one call wins (see above), every other call raises FirebaseCore's exception, and
-    // only one app is registered.
-    XCTAssertGreaterThanOrEqual(successes.value, 1)
+    // Exactly one call wins, every other call raises FirebaseCore's exception, and only one app is
+    // registered.
+    XCTAssertEqual(successes.value, 1)
     XCTAssertEqual(unexpected.value, [])
     XCTAssertEqual(FirebaseApp.allApps?.count, 1)
     XCTAssertNotNil(FirebaseApp.app(name: "duplicate"))
@@ -155,15 +151,12 @@ final class ConcurrencyTests: CoreTestCase {
     let objects = UncheckedSendable((app: app, shared: app.options, options: options))
     let mismatches = LockedValue(0)
 
-    // Warm both shared instances before going concurrent. `isEqual(_:)` reads
-    // `analyticsOptionsDictionary` on both sides, which initializes it. That lazy initialization
-    // in `-[FIROptions analyticsOptionsDictionaryWithInfoDictionary:]` is unlocked: when two
-    // threads initialize it together, the second strong store frees the first dictionary while
-    // another thread is still returning it, a use-after-free. TSan can't see it, because
-    // `objc_storeStrong` is in uninstrumented libobjc. It's being fixed separately on main, in
-    // #17150. The Swift port must initialize it once, under a lock.
-    XCTAssertTrue(objects.value.shared.isEqual(options))
-
+    // Don't read the shared instances first, so the threads race to initialize their analytics
+    // options, which `isEqual(_:)` reads on both sides. That lazy initialization must happen once,
+    // under a lock. In `-[FIROptions analyticsOptionsDictionaryWithInfoDictionary:]` it was
+    // unlocked until #17150: when two threads initialized it together, the second strong store
+    // freed the first dictionary while another thread was still returning it, a use-after-free
+    // that TSan can't see, because `objc_storeStrong` is in uninstrumented libobjc.
     DispatchQueue.concurrentPerform(iterations: iterations) { _ in
       let (app, shared, options) = objects.value
       let copy = app.options

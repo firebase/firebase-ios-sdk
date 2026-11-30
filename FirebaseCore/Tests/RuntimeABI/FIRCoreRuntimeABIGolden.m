@@ -16,7 +16,9 @@
 
 #import <TargetConditionals.h>
 
-// Recorded from the Objective-C implementation of FirebaseCore (Firebase 13.3.0).
+// Recorded from the Objective-C implementation of FirebaseCore (Firebase 13.3.0), then updated for
+// the Swift implementation where its type encodings differ only in spelling (`NSZone *` is `^v`,
+// `NSUInteger` is `q`) and for the selectors it added, such as `FIRLoggerCore`'s.
 // See FIRCoreRuntimeABITests.m to regenerate.
 NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntimeABIGolden(void) {
   // clang-format off
@@ -34,6 +36,7 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"+configureWithOptions:" : @"v@:@",
       @"+defaultApp" : @"@@:",
       @"+firebaseUserAgent" : @"@@:",
+      @"+firebaseVersion" : @"@@:",
       @"+isDefaultAppConfigured" : @"B@:",
       @"+registerInternalLibrary:withName:" : @"v@:#@",
       @"+registerInternalLibrary:withName:withVersion:" : @"v@:#@@",
@@ -120,6 +123,9 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"-headerValue" : @"@@:",
       @"-isEmpty" : @"B@:",
     },
+    @"FIRLoggerCore" : @{
+      @"+logWithLevel:service:code:message:" : @"v@:q@@@",
+    },
     @"FIROptions" : @{
       @"+defaultOptions" : @"@@:",
       @"+defaultOptionsDictionary" : @"@@:",
@@ -131,10 +137,12 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
       @"-appGroupID" : @"@@:",
       @"-bundleID" : @"@@:",
       @"-clientID" : @"@@:",
-      @"-copyWithZone:" : @"@@:^{_NSZone=}",
+      // Swift imports NSZone as OpaquePointer (void *) and NSObject.hash as Int (long); both are
+      // ABI-identical to struct _NSZone * and NSUInteger on 64-bit Apple platforms.
+      @"-copyWithZone:" : @"@@:^v",
       @"-databaseURL" : @"@@:",
       @"-googleAppID" : @"@@:",
-      @"-hash" : @"Q@:",
+      @"-hash" : @"q@:",
       @"-initInternalWithOptionsDictionary:" : @"@@:@",
       @"-initWithContentsOfFile:" : @"@@:@",
       @"-initWithGoogleAppID:GCMSenderID:" : @"@@:@@",

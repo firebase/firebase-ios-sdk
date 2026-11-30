@@ -52,5 +52,5 @@ NSString* FIRCLSSDKGeneratorName(void) {
 }
 
 NSString* FIRCLSSDKVersion(void) {
-  return FIRFirebaseVersion();
+  return FIRApp.firebaseVersion;
 }

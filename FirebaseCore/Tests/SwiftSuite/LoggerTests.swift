@@ -38,8 +38,11 @@ final class LoggerTests: LoggerTestCase {
 
   func testLoggerServiceNames() {
     // Other products and the FirebaseAnalytics binary log with these services.
-    XCTAssertEqual(kFIRLoggerAnalytics, "[FirebaseAnalytics]")
-    XCTAssertEqual(kFIRLoggerCore, "[FirebaseCore]")
+    XCTAssertEqual(FirebaseLogger.analyticsService, "[FirebaseAnalytics]")
+    XCTAssertEqual(FirebaseLogger.coreService, "[FirebaseCore]")
+    let objcConstants = CoreTestHooks.objcExtensionConstants()
+    XCTAssertEqual(objcConstants["kFIRLoggerAnalytics"], "[FirebaseAnalytics]")
+    XCTAssertEqual(objcConstants["kFIRLoggerCore"], "[FirebaseCore]")
   }
 
   func testLoggerLevelValues() {
@@ -56,62 +59,63 @@ final class LoggerTests: LoggerTestCase {
   // MARK: - Levels
 
   func testDefaultLoggerLevelIsNotice() {
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
-    XCTAssertTrue(FIRIsLoggableLevel(.notice, false))
-    XCTAssertFalse(FIRIsLoggableLevel(.info, false))
+    XCTAssertEqual(FirebaseLogger.level, .notice)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevel(.notice, analyticsComponent: false))
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevel(.info, analyticsComponent: false))
   }
 
   func testSetLoggerLevel() {
-    FIRSetLoggerLevel(.debug)
-    XCTAssertEqual(FIRGetLoggerLevel(), .debug)
-    XCTAssertTrue(FIRIsLoggableLevel(.debug, false))
+    CoreTestHooks.objcSetLoggerLevel(.debug)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .debug)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: false))
 
-    FIRSetLoggerLevel(.error)
-    XCTAssertEqual(FIRGetLoggerLevel(), .error)
-    XCTAssertTrue(FIRIsLoggableLevel(.error, false))
-    XCTAssertFalse(FIRIsLoggableLevel(.warning, false))
+    CoreTestHooks.objcSetLoggerLevel(.error)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .error)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevel(.error, analyticsComponent: false))
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevel(.warning, analyticsComponent: false))
   }
 
   func testLevelSpecificFunctions() {
     // New: FIRLoggerTest.m didn't cover these.
-    FIRSetLoggerLevelError()
-    XCTAssertEqual(FIRGetLoggerLevel(), .error)
-    XCTAssertTrue(FIRIsLoggableLevelError())
-    XCTAssertFalse(FIRIsLoggableLevelWarning())
+    CoreTestHooks.objcSetLoggerLevelError()
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .error)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevelError())
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevelWarning())
 
-    FIRSetLoggerLevelWarning()
-    XCTAssertEqual(FIRGetLoggerLevel(), .warning)
-    XCTAssertTrue(FIRIsLoggableLevelWarning())
-    XCTAssertFalse(FIRIsLoggableLevelNotice())
+    CoreTestHooks.objcSetLoggerLevelWarning()
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .warning)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevelWarning())
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevelNotice())
 
-    FIRSetLoggerLevelNotice()
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
-    XCTAssertTrue(FIRIsLoggableLevelNotice())
-    XCTAssertFalse(FIRIsLoggableLevelDebug())
+    CoreTestHooks.objcSetLoggerLevelNotice()
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevelNotice())
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevelDebug())
 
-    FIRSetLoggerLevelDebug()
-    XCTAssertEqual(FIRGetLoggerLevel(), .debug)
-    XCTAssertTrue(FIRIsLoggableLevelDebug())
+    CoreTestHooks.objcSetLoggerLevelDebug()
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .debug)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevelDebug())
   }
 
   func testResetRestoresDefaultLoggerLevel() {
-    FIRSetLoggerLevel(.debug)
+    CoreTestHooks.objcSetLoggerLevel(.debug)
     resetLogger(launchArguments: [])
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
   }
 
   // MARK: - Debug mode
 
   func testNoDebugModeByDefault() {
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
     XCTAssertNil(userDefaults.object(forKey: debugModeKey))
   }
 
   func testEnableDebugModeArgument() {
     resetLogger(launchArguments: [enableDebugModeArgument])
 
-    XCTAssertEqual(FIRGetLoggerLevel(), .debug)
-    XCTAssertTrue(FIRIsLoggableLevel(.debug, false))
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .debug)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: false))
     // Debug mode is persisted, so it stays on in later launches without the argument.
     XCTAssertTrue(userDefaults.bool(forKey: debugModeKey))
   }
@@ -120,7 +124,7 @@ final class LoggerTests: LoggerTestCase {
     userDefaults.set(true, forKey: debugModeKey)
     resetLogger(launchArguments: [])
 
-    XCTAssertEqual(FIRGetLoggerLevel(), .debug)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .debug)
     XCTAssertTrue(userDefaults.bool(forKey: debugModeKey))
   }
 
@@ -128,65 +132,57 @@ final class LoggerTests: LoggerTestCase {
     userDefaults.set(true, forKey: debugModeKey)
     resetLogger(launchArguments: [disableDebugModeArgument])
 
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
-    XCTAssertFalse(FIRIsLoggableLevel(.debug, false))
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: false))
     XCTAssertNil(userDefaults.object(forKey: debugModeKey))
   }
 
   func testDisableDebugModeArgumentWins() {
     resetLogger(launchArguments: [enableDebugModeArgument, disableDebugModeArgument])
 
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
+    XCTAssertEqual(CoreTestHooks.objcGetLoggerLevel(), .notice)
     XCTAssertNil(userDefaults.object(forKey: debugModeKey))
   }
 
   func testAnalyticsDebugMode() {
     // New: Analytics debug mode makes only Analytics log verbosely.
-    FIRSetAnalyticsDebugMode(true)
-    XCTAssertTrue(FIRIsLoggableLevel(.debug, true))
-    XCTAssertFalse(FIRIsLoggableLevel(.debug, false))
+    CoreTestHooks.objcSetAnalyticsDebugMode(true)
+    XCTAssertTrue(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: true))
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: false))
 
     resetLogger(launchArguments: [])
-    XCTAssertFalse(FIRIsLoggableLevel(.debug, true))
+    XCTAssertFalse(CoreTestHooks.objcIsLoggableLevel(.debug, analyticsComponent: true))
   }
 
   // MARK: - Logging and message codes
 
   func testLoggingAtEachLevel() {
-    FIRSetLoggerLevel(.debug)
-    for level in [FirebaseLoggerLevel.error, .warning, .notice, .info, .debug] {
+    CoreTestHooks.objcSetLoggerLevel(.debug)
+    let allLevels: [FirebaseLoggerLevel] = [.error, .warning, .notice, .info, .debug]
+    for level in allLevels {
       assertNoException("level \(level.rawValue)") {
-        FirebaseLogger.log(level: level, service: kFIRLoggerCore, code: messageCode,
+        FirebaseLogger.log(level: level, service: FirebaseLogger.coreService, code: messageCode,
                            message: "Message with literal 100% %s %@.")
       }
     }
-    // The C logging functions, as Objective-C macros and binaries call them, with arguments.
+    // The C logging functions (va_list and variadic), as Objective-C code and binaries call them.
     assertNoException {
-      withVaList(["blah"]) { arguments in
-        FIRLogBasic(.error, kFIRLoggerCore, messageCode, "Configure %@.", arguments)
-      }
-      withVaList(["error"]) { arguments in
-        FIRLogBasicError(kFIRLoggerCore, messageCode, "Error %@.", arguments)
-      }
-      withVaList(["warning"]) { arguments in
-        FIRLogBasicWarning(kFIRLoggerCore, messageCode, "Warning %@.", arguments)
-      }
-      withVaList(["notice"]) { arguments in
-        FIRLogBasicNotice(kFIRLoggerCore, messageCode, "Notice %@.", arguments)
-      }
-      withVaList(["info"]) { arguments in
-        FIRLogBasicInfo(kFIRLoggerCore, messageCode, "Info %@.", arguments)
-      }
-      withVaList(["debug"]) { arguments in
-        FIRLogBasicDebug(kFIRLoggerCore, messageCode, "Debug %@.", arguments)
+      CoreTestHooks.objcLogBasicLevel(.error, service: FirebaseLogger.coreService,
+                                      code: messageCode, format: "Configure %@.", argument: "blah")
+      for level in allLevels {
+        CoreTestHooks.objcLogBasicSpecificLevel(level, service: FirebaseLogger.coreService,
+                                                code: messageCode, format: "Level %@.",
+                                                argument: "\(level.rawValue)")
+        CoreTestHooks.objcLogVariadicSpecificLevel(level, service: FirebaseLogger.coreService,
+                                                   code: messageCode, format: "Variadic %@.",
+                                                   argument: "\(level.rawValue)")
       }
     }
     // FIRLogBasic short-circuits before formatting when the level isn't loggable.
-    FIRSetLoggerLevel(.error)
+    CoreTestHooks.objcSetLoggerLevel(.error)
     assertNoException {
-      withVaList([]) { arguments in
-        FIRLogBasic(.debug, kFIRLoggerCore, "invalid", "Filtered debug.", arguments)
-      }
+      CoreTestHooks.objcLogBasicLevel(.debug, service: FirebaseLogger.coreService,
+                                      code: "invalid", format: "Filtered debug.", argument: nil)
     }
   }
 
@@ -214,11 +210,50 @@ final class LoggerTests: LoggerTestCase {
 
   func testMessageCodeIsOnlyCheckedWhenLogging() {
     // New: a message below the logger level isn't logged, so its message code isn't checked.
-    XCTAssertEqual(FIRGetLoggerLevel(), .notice)
+    XCTAssertEqual(FirebaseLogger.level, .notice)
     let exception = CoreTestHooks.exceptionRaised {
-      FirebaseLogger.log(level: .debug, service: kFIRLoggerCore, code: "invalid", message: "M.")
+      FirebaseLogger.log(level: .debug, service: FirebaseLogger.coreService, code: "invalid",
+                         message: "M.")
     }
     XCTAssertNil(exception)
+  }
+
+  func testObjectiveCLoggingFunctionsDeliverMessages() throws {
+    // `FIRLogBasic*` and the variadic `FIRLogError`…`FIRLogDebug` hand each message to the Swift
+    // logger core through `NSClassFromString(@"FIRLoggerCore")`. Check that every call arrives,
+    // formatted and at its level, as Objective-C SDKs and the Firestore binary depend on.
+    let recorder = LogRecorder()
+    guard recorder.install() else {
+      throw XCTSkip("The log handler seam is only available in DEBUG builds.")
+    }
+    defer { recorder.uninstall() }
+    CoreTestHooks.objcSetLoggerLevel(.debug)
+    let service = FirebaseLogger.coreService
+
+    var expected: [String] = []
+    for level in [FirebaseLoggerLevel.error, .warning, .notice, .info, .debug] {
+      let value = "\(level.rawValue)"
+      CoreTestHooks.objcLogBasicSpecificLevel(level, service: service, code: messageCode,
+                                              format: "Basic %@.", argument: value)
+      CoreTestHooks.objcLogVariadicSpecificLevel(level, service: service, code: messageCode,
+                                                 format: "Variadic %@.", argument: value)
+      expected += ["\(value) Basic \(value).", "\(value) Variadic \(value)."]
+    }
+    CoreTestHooks.objcLogBasicLevel(.warning, service: service, code: messageCode,
+                                    format: "Generic %@.", argument: "message")
+    expected.append("\(FirebaseLoggerLevel.warning.rawValue) Generic message.")
+
+    let records = recorder.records(withCode: messageCode)
+    XCTAssertEqual(records.map { "\($0.level.rawValue) \($0.message)" }, expected)
+    XCTAssertEqual(Set(records.map(\.service)), [service])
+  }
+
+  func testObjectiveCLoggingFunctionsCheckMessageCodes() {
+    // The C functions that Objective-C code and binaries call check message codes too.
+    XCTAssertNil(objcMessageCodeException("I-APP000001"))
+    for code in ["I-APP-000001", "IAPP000001", "I-app000001", "", "A-APP000001"] {
+      XCTAssertEqual(objcMessageCodeException(code)?.name, .internalInconsistencyException, code)
+    }
   }
 
   // MARK: - Helpers
@@ -226,7 +261,17 @@ final class LoggerTests: LoggerTestCase {
   /// Logs an error with `code` and returns the exception that the message code check raised.
   private func messageCodeException(_ code: String) -> NSException? {
     CoreTestHooks.exceptionRaised {
-      FirebaseLogger.log(level: .error, service: kFIRLoggerCore, code: code, message: "Message.")
+      FirebaseLogger.log(level: .error, service: FirebaseLogger.coreService, code: code,
+                         message: "Message.")
+    }
+  }
+
+  /// Logs an error with `code` through `FIRLogError` and returns the exception that the message
+  /// code check raised.
+  private func objcMessageCodeException(_ code: String) -> NSException? {
+    CoreTestHooks.exceptionRaised {
+      CoreTestHooks.objcLogVariadicSpecificLevel(.error, service: FirebaseLogger.coreService,
+                                                 code: code, format: "Message.", argument: nil)
     }
   }
 }

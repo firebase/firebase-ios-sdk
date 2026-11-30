@@ -27,27 +27,47 @@
 #import "FirebaseCore/Sources/Public/FirebaseCore/FirebaseCore.h"
 #endif
 
+#ifndef FIR_DEPRECATED_INTERNAL
+#ifdef FIR_WARN_INTERNAL_OBJC_DEPRECATIONS
+#define FIR_DEPRECATED_INTERNAL(msg) __attribute__((deprecated(msg)))
+#else
+#define FIR_DEPRECATED_INTERNAL(msg)
+#endif
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 /**
  * The Firebase services used in Firebase logger.
  */
-typedef NSString *const FIRLoggerService;
+typedef NSString *const FIRLoggerService
+    NS_SWIFT_UNAVAILABLE("Use String with FirebaseLogger instead.")
+        FIR_DEPRECATED_INTERNAL("Use Swift FirebaseLogger instead.");
 
-extern NSString *const kFIRLoggerAnalytics;
-extern NSString *const kFIRLoggerCrash;
-extern NSString *const kFIRLoggerCore;
-extern NSString *const kFIRLoggerRemoteConfig;
+extern NSString *const kFIRLoggerAnalytics
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.analyticsService instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.analyticsService from Swift.");
+extern NSString *const kFIRLoggerCrash
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.crashService instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.crashService from Swift.");
+extern NSString *const kFIRLoggerCore
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.coreService instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.coreService from Swift.");
+extern NSString *const kFIRLoggerRemoteConfig
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.remoteConfigService instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.remoteConfigService from Swift.");
 
 /**
  * The key used to store the logger's error count.
  */
-extern NSString *const kFIRLoggerErrorCountKey;
+extern NSString *const kFIRLoggerErrorCountKey NS_SWIFT_UNAVAILABLE("Unused legacy constant.")
+    FIR_DEPRECATED_INTERNAL("Unused legacy constant.");
 
 /**
  * The key used to store the logger's warning count.
  */
-extern NSString *const kFIRLoggerWarningCountKey;
+extern NSString *const kFIRLoggerWarningCountKey NS_SWIFT_UNAVAILABLE("Unused legacy constant.")
+    FIR_DEPRECATED_INTERNAL("Unused legacy constant.");
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,36 +79,59 @@ extern "C" {
  * Enabling the debug mode has no effect if the app is running from App Store.
  * (required) analytics debug mode flag.
  */
-void FIRSetAnalyticsDebugMode(BOOL analyticsDebugMode);
+void FIRSetAnalyticsDebugMode(BOOL analyticsDebugMode)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setAnalyticsDebugMode(_:) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setAnalyticsDebugMode(_:) from Swift.");
 
 /**
  * Gets the current FIRLoggerLevel.
  */
-FIRLoggerLevel FIRGetLoggerLevel(void);
+FIRLoggerLevel FIRGetLoggerLevel(void) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.level instead.")
+    FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.level from Swift.");
 
 /**
  * Changes the default logging level of FirebaseLoggerLevelNotice to a user-specified level.
  * The default level cannot be set above FirebaseLoggerLevelNotice if the app is running from App
  * Store. (required) log level (one of the FirebaseLoggerLevel enum values).
  */
-void FIRSetLoggerLevel(FIRLoggerLevel loggerLevel);
+void FIRSetLoggerLevel(FIRLoggerLevel loggerLevel)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setLevel(_:) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setLevel(_:) from Swift.");
 
-void FIRSetLoggerLevelNotice(void);
-void FIRSetLoggerLevelWarning(void);
-void FIRSetLoggerLevelError(void);
-void FIRSetLoggerLevelDebug(void);
+void FIRSetLoggerLevelNotice(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setLevel(.notice) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setLevel(.notice) from Swift.");
+void FIRSetLoggerLevelWarning(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setLevel(.warning) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setLevel(.warning) from Swift.");
+void FIRSetLoggerLevelError(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setLevel(.error) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setLevel(.error) from Swift.");
+void FIRSetLoggerLevelDebug(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.setLevel(.debug) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.setLevel(.debug) from Swift.");
 
 /**
  * Checks if the specified logger level is loggable given the current settings.
  * (required) log level (one of the FirebaseLoggerLevel enum values).
  * (required) whether or not this function is called from the Analytics component.
  */
-BOOL FIRIsLoggableLevel(FIRLoggerLevel loggerLevel, BOOL analyticsComponent);
+BOOL FIRIsLoggableLevel(FIRLoggerLevel loggerLevel, BOOL analyticsComponent)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.isLoggable(_:analyticsComponent:) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.isLoggable(_:analyticsComponent:) from Swift.");
 
-BOOL FIRIsLoggableLevelNotice(void);
-BOOL FIRIsLoggableLevelWarning(void);
-BOOL FIRIsLoggableLevelError(void);
-BOOL FIRIsLoggableLevelDebug(void);
+BOOL FIRIsLoggableLevelNotice(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.isLoggable(.notice) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.isLoggable(.notice) from Swift.");
+BOOL FIRIsLoggableLevelWarning(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.isLoggable(.warning) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.isLoggable(.warning) from Swift.");
+BOOL FIRIsLoggableLevelError(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.isLoggable(.error) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.isLoggable(.error) from Swift.");
+BOOL FIRIsLoggableLevelDebug(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.isLoggable(.debug) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.isLoggable(.debug) from Swift.");
 
 /**
  * Logs a message to the Xcode console and the device log. If running from AppStore, will
@@ -114,7 +157,8 @@ extern void FIRLogBasic(FIRLoggerLevel level,
 #else
                         va_list _Nullable args_ptr
 #endif
-);
+                        ) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+    FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 
 /**
  * The following functions accept the following parameters in order:
@@ -130,15 +174,20 @@ extern void FIRLogBasic(FIRLoggerLevel level,
  * FirebaseLogError(kFirebaseLoggerCore, @"I-COR000001", @"Configuration of %@ failed.", app.name);
  */
 extern void FIRLogError(NSString *category, NSString *messageCode, NSString *message, ...)
-    NS_FORMAT_FUNCTION(3, 4);
+    NS_FORMAT_FUNCTION(3, 4) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogWarning(NSString *category, NSString *messageCode, NSString *message, ...)
-    NS_FORMAT_FUNCTION(3, 4);
+    NS_FORMAT_FUNCTION(3, 4) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogNotice(NSString *category, NSString *messageCode, NSString *message, ...)
-    NS_FORMAT_FUNCTION(3, 4);
+    NS_FORMAT_FUNCTION(3, 4) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogInfo(NSString *category, NSString *messageCode, NSString *message, ...)
-    NS_FORMAT_FUNCTION(3, 4);
+    NS_FORMAT_FUNCTION(3, 4) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogDebug(NSString *category, NSString *messageCode, NSString *message, ...)
-    NS_FORMAT_FUNCTION(3, 4);
+    NS_FORMAT_FUNCTION(3, 4) NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 
 /**
  * This function is similar to the one above, except it takes a `va_list` instead of the listed
@@ -157,23 +206,33 @@ extern void FIRLogDebug(NSString *category, NSString *messageCode, NSString *mes
 extern void FIRLogBasicError(NSString *category,
                              NSString *messageCode,
                              NSString *message,
-                             va_list args_ptr);
+                             va_list args_ptr)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogBasicWarning(NSString *category,
                                NSString *messageCode,
                                NSString *message,
-                               va_list args_ptr);
+                               va_list args_ptr)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogBasicNotice(NSString *category,
                               NSString *messageCode,
                               NSString *message,
-                              va_list args_ptr);
+                              va_list args_ptr)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogBasicInfo(NSString *category,
                             NSString *messageCode,
                             NSString *message,
-                            va_list args_ptr);
+                            va_list args_ptr)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 extern void FIRLogBasicDebug(NSString *category,
                              NSString *messageCode,
                              NSString *message,
-                             va_list args_ptr);
+                             va_list args_ptr)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseLogger.log(...) instead.")
+        FIR_DEPRECATED_INTERNAL("Use FirebaseLogger.log(...) from Swift.");
 
 #ifdef __cplusplus
 }  // extern "C"

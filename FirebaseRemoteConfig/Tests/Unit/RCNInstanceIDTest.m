@@ -89,7 +89,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
 @implementation RCNInstallationsTests
 
 - (void)setUpConfigMock {
-  FIRSetLoggerLevel(FIRLoggerLevelMax);
+  FIRSetLoggerLevel(FIRLoggerLevelDebug);
   _expectationTimeout = 5;
   _checkCompletionTimeout = 1.0;
   [FIRApp configureWithOptions:[self firstAppOptions]];

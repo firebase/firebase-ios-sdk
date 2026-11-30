@@ -42,7 +42,7 @@ NSString *FIRRemoteConfigAppBuildVersion(void) {
 }
 
 NSString *FIRRemoteConfigPodVersion(void) {
-  return FIRFirebaseVersion();
+  return FIRApp.firebaseVersion;
 }
 
 RCNDeviceModel FIRRemoteConfigDeviceSubtype(void) {

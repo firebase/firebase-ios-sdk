@@ -18,13 +18,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/** A fake FIRApp subclass, used for testing. */
-@interface FIRAppFake : FIRApp
+/** A fake FIRApp stand-in, used for testing. */
+@interface FIRAppFake : NSObject
 
 /** Is used to override isDataCollectionDefaultEnabled. */
 @property(nonatomic) BOOL fakeIsDataCollectionDefaultEnabled;
 
+@property(nonatomic, readonly, getter=isDataCollectionDefaultEnabled)
+    BOOL dataCollectionDefaultEnabled;
+
 + (nullable FIRAppFake *)defaultApp;
+
++ (BOOL)isDefaultAppConfigured;
 
 /** Resets this class, releasing the current singleton returned by +defaultApp, allowing a new one
  *  to be allocated.

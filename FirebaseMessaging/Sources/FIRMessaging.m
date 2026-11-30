@@ -282,7 +282,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   [self setupTopics];
 
   // Print the library version for logging.
-  NSString *currentLibraryVersion = FIRFirebaseVersion();
+  NSString *currentLibraryVersion = FIRApp.firebaseVersion;
   FIRMessagingLoggerInfo(kFIRMessagingMessageCodeMessagingPrintLibraryVersion,
                          @"FIRMessaging library version %@", currentLibraryVersion);
 
@@ -1335,7 +1335,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 #pragma mark - Utilities used by InstanceID
 
 + (NSString *)FIRMessagingSDKVersion {
-  return FIRFirebaseVersion();
+  return FIRApp.firebaseVersion;
 }
 
 + (NSString *)FIRMessagingSDKCurrentLocale {

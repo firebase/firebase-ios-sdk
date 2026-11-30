@@ -15,6 +15,7 @@
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
 
+#import <FirebaseCore/FIRApp.h>
 #import <FirebaseCore/FIRVersion.h>
 
 // The following two macros supply the incantation so that the C
@@ -31,12 +32,16 @@
 
 - (void)testVersion {
   NSString *version = [NSString stringWithUTF8String:(const char *const)STR(FIR_VERSION)];
+  XCTAssertEqualObjects(FIRApp.firebaseVersion, version);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   XCTAssertEqualObjects(FIRFirebaseVersion(), version);
+#pragma clang diagnostic pop
 }
 
-// FirebaseCore/Swift/Sources/FirebaseVersion.swift will replace the `Firebase_VERSION` build
-// setting as the version's source when FirebaseCore is implemented in Swift. Until then it isn't
-// compiled, so check its literal here against the version in Package.swift.
+// FirebaseCore/Swift/Sources/FirebaseVersion.swift is the source of the version that FirebaseCore
+// reports. The release tooling updates its literal together with the one in Package.swift, so
+// check that they match.
 - (void)testFirebaseVersionSwiftMatchesPackageVersion {
   NSString *version = [NSString stringWithUTF8String:(const char *const)STR(FIR_VERSION)];
   NSString *repoRoot = [[[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent]

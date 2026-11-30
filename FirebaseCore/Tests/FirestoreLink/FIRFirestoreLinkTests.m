@@ -73,7 +73,7 @@ static NSString *const kFIRFirestoreLinkService = @"[FirebaseFirestore]";
   // +[FIRApp registerInternalLibrary:withName:] adds the library to the user agent, with
   // FirebaseCore's version.
   NSString *userAgent = [FIRApp firebaseUserAgent];
-  NSString *expected = [NSString stringWithFormat:@"fire-fst/%@", FIRFirebaseVersion()];
+  NSString *expected = [NSString stringWithFormat:@"fire-fst/%@", FIRApp.firebaseVersion];
   NSArray<NSString *> *components = [userAgent componentsSeparatedByString:@" "];
   XCTAssertTrue([components containsObject:expected],
                 @"FirebaseFirestore didn't register with FirebaseCore. Expected %@ in: %@",

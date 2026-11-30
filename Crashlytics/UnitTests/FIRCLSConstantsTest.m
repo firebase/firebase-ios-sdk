@@ -33,7 +33,7 @@
 }
 
 - (void)testSdkVersion {
-  NSString *expectedSdkVersion = FIRFirebaseVersion();
+  NSString *expectedSdkVersion = FIRApp.firebaseVersion;
   XCTAssertEqualObjects(expectedSdkVersion, FIRCLSSDKVersion());
 }
 

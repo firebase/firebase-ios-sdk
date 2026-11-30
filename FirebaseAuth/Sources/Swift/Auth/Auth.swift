@@ -16,7 +16,7 @@ import Foundation
 
 import FirebaseAppCheckInterop
 import FirebaseAuthInterop
-import FirebaseCore
+@_spi(FirebaseCoreInternal) import FirebaseCore
 import FirebaseCoreExtension
 #if COCOAPODS
   internal import GoogleUtilities
@@ -1914,16 +1914,22 @@ extension Auth: AuthInterop {
     }
     var internalNotificationParameters: [String: Any] = [:]
     if let app = app {
-      internalNotificationParameters[FIRAuthStateDidChangeInternalNotificationAppKey] = app
+      internalNotificationParameters[
+        FirebaseCoreConstants.authStateDidChangeInternalNotificationAppKey
+      ] = app
     }
     if let token, token.count > 0 {
-      internalNotificationParameters[FIRAuthStateDidChangeInternalNotificationTokenKey] = token
+      internalNotificationParameters[
+        FirebaseCoreConstants.authStateDidChangeInternalNotificationTokenKey
+      ] = token
     }
-    internalNotificationParameters[FIRAuthStateDidChangeInternalNotificationUIDKey] = _currentUser?
+    internalNotificationParameters[
+      FirebaseCoreConstants.authStateDidChangeInternalNotificationUIDKey
+    ] = _currentUser?
       .uid
     let notifications = NotificationCenter.default
     DispatchQueue.main.async {
-      notifications.post(name: NSNotification.Name.FIRAuthStateDidChangeInternal,
+      notifications.post(name: FirebaseCoreConstants.authStateDidChangeInternalNotification,
                          object: self,
                          userInfo: internalNotificationParameters)
       notifications.post(name: Auth.authStateDidChangeNotification, object: self)

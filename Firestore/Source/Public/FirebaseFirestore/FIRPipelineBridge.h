@@ -22,6 +22,10 @@
 #import "FIRDocumentSnapshot.h"
 #import "FIRSnapshotListenOptions.h"
 
+#if defined(__swift__)
+@import FirebaseCore;
+#endif
+
 @class FIRTimestamp;
 @class FIRVectorValue;
 @class __FIRPipelineBridge;

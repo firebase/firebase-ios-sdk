@@ -33,7 +33,7 @@
       initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"SecondApp-GoogleService-Info"
                                                              ofType:@"plist"]];
   [FIRApp configureWithName:@"secondFIRApp" options:secondAppOptions];
-  [[FIRConfiguration sharedInstance] setLoggerLevel:FIRLoggerLevelMax];
+  [[FIRConfiguration sharedInstance] setLoggerLevel:FIRLoggerLevelDebug];
   return YES;
 }
 

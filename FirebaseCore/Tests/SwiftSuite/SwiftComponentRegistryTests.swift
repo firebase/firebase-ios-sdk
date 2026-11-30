@@ -14,6 +14,7 @@
 
 @testable import FirebaseCore
 internal import FirebaseCoreExtension
+import FirebaseCoreTestHooks
 import Foundation
 import XCTest
 
@@ -162,5 +163,31 @@ final class SwiftComponentRegistryTests: CoreTestCase {
     let app = FirebaseApp(instanceWithName: "ARCoreFIRApp", options: options)
     let container = FirebaseComponentContainer(app: app)
     XCTAssertTrue(container.app === app)
+  }
+
+  func testExceptionFromCreationBlockDoesNotLockTheContainer() throws {
+    // An Objective-C exception from a creation block, which can call other SDKs' Objective-C code,
+    // mustn't leave the container locked for other threads.
+    let container = FirebaseComponentContainer()
+    container.register(SwiftComponent((any SwiftTestUncachedService).self) { _, _ in
+      raiseCoreTestException()
+      return nil
+    })
+    container.register(SwiftComponent((any SwiftTestCachedService).self) { _, isCacheable in
+      isCacheable = true
+      return SwiftTestCachedImpl()
+    })
+    let exception = CoreTestHooks.exceptionRaised {
+      _ = container.instance(for: (any SwiftTestUncachedService).self)
+    }
+    XCTAssertEqual(exception?.reason, coreTestExceptionReason)
+
+    let resolved = expectation(description: "Get a component on another thread")
+    let sendableContainer = UncheckedSendable(container)
+    DispatchQueue.global().async {
+      XCTAssertNotNil(sendableContainer.value.instance(for: (any SwiftTestCachedService).self))
+      resolved.fulfill()
+    }
+    wait(for: [resolved], timeout: 10)
   }
 }

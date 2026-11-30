@@ -297,6 +297,24 @@ def surface_decls(node, path=()):
         yield item
 
 
+def discardable_decls(node, path=()):
+  """Yields the qualified printed name of every public declaration that is
+  `@discardableResult`."""
+  if not isinstance(node, dict):
+    return
+  if node.get("spi_group_names"):
+    return
+  decl_kind = node.get("declKind")
+  if decl_kind and decl_kind != "Import":
+    path = path + (node.get("printedName", node.get("name", "")),)
+    if "DiscardableResult" in node.get("declAttributes", []):
+      yield ".".join(path)
+  for child in node.get("children", []):
+    if isinstance(child, dict) and child.get("declKind"):
+      for item in discardable_decls(child, path):
+        yield item
+
+
 def check_swift(baseline_dir, current_dir, allow):
   problems = []
   for platform in sorted(PLATFORMS):
@@ -320,11 +338,22 @@ def check_swift(baseline_dir, current_dir, allow):
 
     # The digester reports breaking changes only. Additions also change the
     # public API, so report them too.
-    base_decls = set(surface_decls(read_json(base)["ABIRoot"]))
-    current_decls = set(surface_decls(read_json(current)["ABIRoot"]))
+    base_root = read_json(base)["ABIRoot"]
+    current_root = read_json(current)["ABIRoot"]
+    base_decls = set(surface_decls(base_root))
+    current_decls = set(surface_decls(current_root))
     for kind, name in sorted(current_decls - base_decls):
       problems.append(
           "swift[%s]: %s %s has been added" % (platform, kind, name))
+
+    # The digester doesn't report a declaration losing `@discardableResult`.
+    # Swift imports Objective-C methods as `@discardableResult`, so without it
+    # callers that ignore the result get new warnings.
+    base_discardable = set(discardable_decls(base_root))
+    current_discardable = set(discardable_decls(current_root))
+    for name in sorted(base_discardable - current_discardable):
+      problems.append(
+          "swift[%s]: %s is no longer @discardableResult" % (platform, name))
   return [p for p in problems if not allowed(p, allow.get("swift", []))]
 
 

@@ -158,7 +158,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
 @implementation RCNRemoteConfigTest
 - (void)setUp {
   [super setUp];
-  FIRSetLoggerLevel(FIRLoggerLevelMax);
+  FIRSetLoggerLevel(FIRLoggerLevelDebug);
 
   _expectationTimeout = 5;
   _checkCompletionTimeout = 1.0;
@@ -1648,7 +1648,7 @@ static NSString *UTCToLocal(NSString *utcTime) {
   XCTAssertEqual(config, sameConfig);
 
   // Ensure the app name is stored properly.
-  XCTAssertEqual([config valueForKey:@"_appName"], kFIRDefaultAppName);
+  XCTAssertEqualObjects([config valueForKey:@"_appName"], kFIRDefaultAppName);
 }
 
 #pragma mark - Realtime tests

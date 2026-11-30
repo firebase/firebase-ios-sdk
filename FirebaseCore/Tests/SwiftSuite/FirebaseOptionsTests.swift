@@ -118,6 +118,27 @@ final class FirebaseOptionsTests: XCTestCase {
     XCTAssertEqual(FirebaseOptions.defaultOptions()?.projectID, "changed-project")
   }
 
+  func testDefaultOptionsDictionaryIsCalledThroughObjectiveC() throws {
+    // `SharedTestUtilities/FIROptionsMock`, which other products' tests use, stubs
+    // `+[FIROptions defaultOptionsDictionary]` with OCMock. That only works if `defaultOptions()`
+    // calls it through Objective-C message dispatch, so replace its implementation the same way.
+    let selector = NSSelectorFromString("defaultOptionsDictionary")
+    let method = try XCTUnwrap(class_getClassMethod(FirebaseOptions.self, selector))
+    let replacement: @convention(block) (AnyObject) -> NSDictionary = { _ in
+      ["GOOGLE_APP_ID": "1:123:ios:replaced", "GCM_SENDER_ID": "replaced_sender_id"]
+    }
+    let originalIMP = method_setImplementation(method, imp_implementationWithBlock(replacement))
+    defer {
+      method_setImplementation(method, originalIMP)
+      FirebaseOptions.resetDefaultOptions()
+    }
+    FirebaseOptions.resetDefaultOptions()
+
+    let options = try XCTUnwrap(FirebaseOptions.defaultOptions())
+    XCTAssertEqual(options.googleAppID, "1:123:ios:replaced")
+    XCTAssertEqual(options.gcmSenderID, "replaced_sender_id")
+  }
+
   func testDefaultOptionsAreEqual() throws {
     let bundle = try makeServiceInfoBundle()
     try bundle.writeServiceInfo()
@@ -256,6 +277,37 @@ final class FirebaseOptionsTests: XCTestCase {
     XCTAssertTrue(copied.isEditingLocked)
   }
 
+  func testCopyKeepsTheSubclass() throws {
+    let options = SubclassedOptions(googleAppID: TestValues.googleAppID,
+                                    gcmSenderID: TestValues.gcmSenderID)
+    options.projectID = TestValues.projectID
+    options.appGroupID = "customAppGroupID"
+    options.extra = "changed value"
+
+    // Like `[[self class] allocWithZone:]` in the Objective-C implementation, the copy has the
+    // subclass, so its overrides still apply. Its own stored properties get their initial values.
+    let copied = try XCTUnwrap(options.copy() as? SubclassedOptions)
+    XCTAssertFalse(copied === options)
+    XCTAssertEqual(copied.apiKey, SubclassedOptions.overriddenAPIKey)
+    XCTAssertEqual(copied.googleAppID, TestValues.googleAppID)
+    XCTAssertEqual(copied.projectID, TestValues.projectID)
+    XCTAssertEqual(copied.appGroupID, "customAppGroupID")
+    XCTAssertEqual(copied.extra, "initial value")
+    XCTAssertTrue(copied.isEqual(options))
+  }
+
+  func testCopyOfObservedOptionsHasTheirClass() throws {
+    let options = FirebaseOptions(googleAppID: TestValues.googleAppID,
+                                  gcmSenderID: TestValues.gcmSenderID)
+    // Key-value observing replaces the class of the observed object with one it creates.
+    let observation = options.observe(\.projectID) { _, _ in }
+    defer { observation.invalidate() }
+
+    let copied = try XCTUnwrap(options.copy() as? FirebaseOptions)
+    XCTAssertTrue(type(of: copied) == FirebaseOptions.self)
+    XCTAssertTrue(copied.isEqual(options))
+  }
+
   func testModifyingLockedOptionsRaises() {
     let options = FirebaseOptions(googleAppID: TestValues.googleAppID,
                                   gcmSenderID: TestValues.gcmSenderID)
@@ -275,6 +327,7 @@ final class FirebaseOptionsTests: XCTestCase {
     for (name, set) in setters {
       let exception = CoreTestHooks.exceptionRaised(by: set)
       XCTAssertEqual(exception?.name.rawValue, "com.firebase.core", name)
+      XCTAssertEqual(exception?.reason, CoreExceptionReason.lockedOptions, name)
     }
     XCTAssertEqual(options.googleAppID, TestValues.googleAppID)
   }
@@ -402,6 +455,48 @@ final class FirebaseOptionsTests: XCTestCase {
       [AnalyticsKeys.collectionDeactivated: true, AnalyticsKeys.collectionEnabled: true],
       info: [AnalyticsKeys.measurementEnabled: false]
     ))
+  }
+
+  func testAnalyticsFlagsStoredAsStrings() {
+    // Xcode's plist editor adds new Info.plist keys as String. The Objective-C implementation sent
+    // `-boolValue` to the stored object, so string flags count, not only Booleans.
+    func options(_ optionsDictionary: [String: Any] = [:],
+                 info infoDictionary: [String: Any] = [:]) -> FirebaseOptions {
+      let options = FirebaseOptions(internalWithOptionsDictionary: optionsDictionary)
+      // The analytics options are computed, and then cached, on first use.
+      _ = options.analyticsOptionsDictionary(withInfoDictionary: infoDictionary)
+      return options
+    }
+
+    let deactivated = options(info: [AnalyticsKeys.collectionDeactivated: "YES"])
+    XCTAssertTrue(deactivated.isAnalyticsCollectionDeactivated)
+    XCTAssertFalse(deactivated.isAnalyticsCollectionEnabled)
+    XCTAssertFalse(deactivated.isMeasurementEnabled)
+    XCTAssertTrue(deactivated.isAnalyticsCollectionExplicitlySet)
+    XCTAssertFalse(options(info: [AnalyticsKeys.collectionDeactivated: "NO"])
+      .isAnalyticsCollectionDeactivated)
+
+    XCTAssertFalse(options(info: [AnalyticsKeys.collectionEnabled: "NO"])
+      .isAnalyticsCollectionEnabled)
+    XCTAssertTrue(options(info: [AnalyticsKeys.collectionEnabled: "true"])
+      .isAnalyticsCollectionEnabled)
+    XCTAssertFalse(options(info: [AnalyticsKeys.measurementEnabled: "0"]).isMeasurementEnabled)
+    XCTAssertTrue(options(info: [AnalyticsKeys.measurementEnabled: "1"]).isMeasurementEnabled)
+
+    // The same applies to the options dictionary, for example from GoogleService-Info.plist.
+    XCTAssertTrue(options([AnalyticsKeys.collectionDeactivated: "YES"])
+      .isAnalyticsCollectionDeactivated)
+    XCTAssertFalse(options([AnalyticsKeys.collectionEnabled: "NO"]).isAnalyticsCollectionEnabled)
+
+    // As before, only Booleans and numbers explicitly set the collection flags.
+    XCTAssertFalse(options(info: [AnalyticsKeys.collectionEnabled: "NO"])
+      .isAnalyticsCollectionExplicitlySet)
+    XCTAssertFalse(options(info: [AnalyticsKeys.measurementEnabled: "NO"])
+      .isAnalyticsCollectionExplicitlySet)
+
+    // Values of other types are ignored.
+    XCTAssertFalse(options(info: [AnalyticsKeys.collectionDeactivated: ["YES"]])
+      .isAnalyticsCollectionDeactivated)
   }
 
   // MARK: - Library version

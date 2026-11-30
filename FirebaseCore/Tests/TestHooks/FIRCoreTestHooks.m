@@ -246,4 +246,196 @@ static NSMutableArray<FIRHeartbeatLogger *> *sRecordingHeartbeatLoggers;
   return nil;
 }
 
++ (FIRLoggerLevel)objcGetLoggerLevel {
+  return FIRGetLoggerLevel();
+}
+
++ (void)objcSetLoggerLevel:(FIRLoggerLevel)level {
+  FIRSetLoggerLevel(level);
+}
+
++ (void)objcSetLoggerLevelError {
+  FIRSetLoggerLevelError();
+}
+
++ (void)objcSetLoggerLevelWarning {
+  FIRSetLoggerLevelWarning();
+}
+
++ (void)objcSetLoggerLevelNotice {
+  FIRSetLoggerLevelNotice();
+}
+
++ (void)objcSetLoggerLevelDebug {
+  FIRSetLoggerLevelDebug();
+}
+
++ (BOOL)objcIsLoggableLevel:(FIRLoggerLevel)level analyticsComponent:(BOOL)analyticsComponent {
+  return FIRIsLoggableLevel(level, analyticsComponent);
+}
+
++ (BOOL)objcIsLoggableLevelError {
+  return FIRIsLoggableLevelError();
+}
+
++ (BOOL)objcIsLoggableLevelWarning {
+  return FIRIsLoggableLevelWarning();
+}
+
++ (BOOL)objcIsLoggableLevelNotice {
+  return FIRIsLoggableLevelNotice();
+}
+
++ (BOOL)objcIsLoggableLevelDebug {
+  return FIRIsLoggableLevelDebug();
+}
+
++ (void)objcSetAnalyticsDebugMode:(BOOL)enabled {
+  FIRSetAnalyticsDebugMode(enabled);
+}
+
+static void FIRCoreTestHooksCallBasic(FIRLoggerLevel level,
+                                      BOOL useSpecific,
+                                      NSString *service,
+                                      NSString *code,
+                                      NSString *format,
+                                      ...) {
+  va_list args;
+  va_start(args, format);
+  if (!useSpecific) {
+    FIRLogBasic(level, service, code, format, args);
+  } else {
+    switch (level) {
+      case FIRLoggerLevelError:
+        FIRLogBasicError(service, code, format, args);
+        break;
+      case FIRLoggerLevelWarning:
+        FIRLogBasicWarning(service, code, format, args);
+        break;
+      case FIRLoggerLevelNotice:
+        FIRLogBasicNotice(service, code, format, args);
+        break;
+      case FIRLoggerLevelInfo:
+        FIRLogBasicInfo(service, code, format, args);
+        break;
+      case FIRLoggerLevelDebug:
+        FIRLogBasicDebug(service, code, format, args);
+        break;
+    }
+  }
+  va_end(args);
+}
+
++ (void)objcLogBasicLevel:(FIRLoggerLevel)level
+                  service:(NSString *)service
+                     code:(NSString *)code
+                   format:(NSString *)format
+                 argument:(nullable NSString *)argument {
+  if (argument != nil) {
+    FIRCoreTestHooksCallBasic(level, NO, service, code, format, argument);
+  } else {
+    FIRCoreTestHooksCallBasic(level, NO, service, code, format);
+  }
+}
+
++ (void)objcLogBasicSpecificLevel:(FIRLoggerLevel)level
+                          service:(NSString *)service
+                             code:(NSString *)code
+                           format:(NSString *)format
+                         argument:(nullable NSString *)argument {
+  if (argument != nil) {
+    FIRCoreTestHooksCallBasic(level, YES, service, code, format, argument);
+  } else {
+    FIRCoreTestHooksCallBasic(level, YES, service, code, format);
+  }
+}
+
++ (void)objcLogVariadicSpecificLevel:(FIRLoggerLevel)level
+                             service:(NSString *)service
+                                code:(NSString *)code
+                              format:(NSString *)format
+                            argument:(nullable NSString *)argument {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wformat-nonliteral"
+  switch (level) {
+    case FIRLoggerLevelError:
+      FIRLogError(service, code, format, argument);
+      break;
+    case FIRLoggerLevelWarning:
+      FIRLogWarning(service, code, format, argument);
+      break;
+    case FIRLoggerLevelNotice:
+      FIRLogNotice(service, code, format, argument);
+      break;
+    case FIRLoggerLevelInfo:
+      FIRLogInfo(service, code, format, argument);
+      break;
+    case FIRLoggerLevelDebug:
+      FIRLogDebug(service, code, format, argument);
+      break;
+  }
+#pragma clang diagnostic pop
+}
+
++ (NSDictionary<NSString *, NSString *> *)objcExtensionConstants {
+  return @{
+    @"kFIRDefaultAppName" : kFIRDefaultAppName,
+    @"kFIRAppReadyToConfigureSDKNotification" : kFIRAppReadyToConfigureSDKNotification,
+    @"kFIRAppDeleteNotification" : kFIRAppDeleteNotification,
+    @"kFIRAppIsDefaultAppKey" : kFIRAppIsDefaultAppKey,
+    @"kFIRAppNameKey" : kFIRAppNameKey,
+    @"kFIRGoogleAppIDKey" : kFIRGoogleAppIDKey,
+    @"kFirebaseCoreErrorDomain" : kFirebaseCoreErrorDomain,
+    @"kFIRAPIKey" : kFIRAPIKey,
+    @"kFIRGoogleAppID" : kFIRGoogleAppID,
+    @"kFIRClientID" : kFIRClientID,
+    @"kFIRGCMSenderID" : kFIRGCMSenderID,
+    @"kFIRDatabaseURL" : kFIRDatabaseURL,
+    @"kFIRStorageBucket" : kFIRStorageBucket,
+    @"kFIRBundleID" : kFIRBundleID,
+    @"kFIRProjectID" : kFIRProjectID,
+    @"kServiceInfoFileName" : kServiceInfoFileName,
+    @"kServiceInfoFileType" : kServiceInfoFileType,
+    @"kFIRGlobalAppDataCollectionEnabledDefaultsKeyFormat" :
+        kFIRGlobalAppDataCollectionEnabledDefaultsKeyFormat,
+    @"kFIRGlobalAppDataCollectionEnabledPlistKey" : kFIRGlobalAppDataCollectionEnabledPlistKey,
+    @"FIRAuthStateDidChangeInternalNotification" : FIRAuthStateDidChangeInternalNotification,
+    @"FIRAuthStateDidChangeInternalNotificationAppKey" :
+        FIRAuthStateDidChangeInternalNotificationAppKey,
+    @"FIRAuthStateDidChangeInternalNotificationTokenKey" :
+        FIRAuthStateDidChangeInternalNotificationTokenKey,
+    @"FIRAuthStateDidChangeInternalNotificationUIDKey" :
+        FIRAuthStateDidChangeInternalNotificationUIDKey,
+    @"kFIRLoggerCore" : kFIRLoggerCore,
+    @"kFIRLoggerAnalytics" : kFIRLoggerAnalytics,
+    @"kFIRLoggerCrash" : kFIRLoggerCrash,
+    @"kFIRLoggerRemoteConfig" : kFIRLoggerRemoteConfig,
+  };
+}
+
++ (NSString *)objcAppFirebaseVersion {
+  return FIRApp.firebaseVersion;
+}
+
++ (NSString *)objcDeprecatedFirebaseVersion {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  return FIRFirebaseVersion();
+#pragma clang diagnostic pop
+}
+
++ (FIRLoggerLevel)objcDeprecatedLoggerLevelMin {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  return FIRLoggerLevelMin;
+#pragma clang diagnostic pop
+}
+
++ (FIRLoggerLevel)objcDeprecatedLoggerLevelMax {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  return FIRLoggerLevelMax;
+#pragma clang diagnostic pop
+}
+
 @end

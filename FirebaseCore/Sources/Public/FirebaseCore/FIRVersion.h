@@ -19,7 +19,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /** Returns the current version of Firebase. */
-NS_SWIFT_NAME(FirebaseVersion())
-NSString* FIRFirebaseVersion(void);
+FOUNDATION_EXPORT NSString* FIRFirebaseVersion(void)
+    NS_SWIFT_UNAVAILABLE("Use FirebaseVersion() instead.")
+        DEPRECATED_MSG_ATTRIBUTE("Use FIRApp.firebaseVersion instead.");
 
 NS_ASSUME_NONNULL_END
