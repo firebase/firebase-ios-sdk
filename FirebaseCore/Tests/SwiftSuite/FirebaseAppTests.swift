@@ -74,13 +74,15 @@ final class FirebaseAppTests: CoreTestCase {
     let bundle = try makeServiceInfoBundle()
     try bundle.install()
 
-    assertRaisesCoreException { FirebaseApp.configure() }
+    assertRaisesCoreException(reason: CoreExceptionReason.noServiceInfo) { FirebaseApp.configure() }
     XCTAssertNil(FirebaseApp.allApps)
     XCTAssertFalse(FirebaseApp.isDefaultAppConfigured())
   }
 
   func testConfigureWithOptions() throws {
-    assertRaisesCoreException("nil options") { CoreTestHooks.configure(withNullableOptions: nil) }
+    assertRaisesCoreException("nil options", reason: CoreExceptionReason.nilOptions) {
+      CoreTestHooks.configure(withNullableOptions: nil)
+    }
     XCTAssertNil(FirebaseApp.allApps)
 
     let notifications = NotificationRecorder(name: CoreContract.appReadyToConfigureSDKNotification)
@@ -100,13 +102,17 @@ final class FirebaseAppTests: CoreTestCase {
     let options = makeAppOptions()
     options.clientID = TestValues.clientID
 
-    assertRaisesCoreException("nil name") {
+    // Swift receives a nil name as an empty string, so the reason differs from the Objective-C
+    // implementation's "Neither name nor options can be nil.". The exception name is the same.
+    assertRaisesCoreException("nil name", reason: CoreExceptionReason.emptyName) {
       CoreTestHooks.configure(withNullableName: nil, options: options)
     }
-    assertRaisesCoreException("nil options") {
+    assertRaisesCoreException("nil options", reason: CoreExceptionReason.nilNameOrOptions) {
       CoreTestHooks.configure(withNullableName: appName1, options: nil)
     }
-    assertRaisesCoreException("empty name") { FirebaseApp.configure(name: "", options: options) }
+    assertRaisesCoreException("empty name", reason: CoreExceptionReason.emptyName) {
+      FirebaseApp.configure(name: "", options: options)
+    }
     XCTAssertNil(FirebaseApp.allApps)
 
     let notifications = NotificationRecorder(name: CoreContract.appReadyToConfigureSDKNotification)
@@ -149,10 +155,14 @@ final class FirebaseAppTests: CoreTestCase {
     let options = makeAppOptions()
 
     _ = try configureDefaultApp(options: options)
-    assertRaisesCoreException("default app") { FirebaseApp.configure(options: options) }
+    assertRaisesCoreException("default app",
+                              reason: CoreExceptionReason.defaultAppAlreadyConfigured) {
+      FirebaseApp.configure(options: options)
+    }
 
     _ = try configureApp(named: appName1, options: options)
-    assertRaisesCoreException("named app") {
+    assertRaisesCoreException("named app",
+                              reason: CoreExceptionReason.appAlreadyConfigured(appName1)) {
       FirebaseApp.configure(name: appName1, options: options)
     }
 
@@ -248,7 +258,9 @@ final class FirebaseAppTests: CoreTestCase {
     XCTAssertEqual(FirebaseApp.allApps?.count, 1)
 
     // Different options still raise.
-    assertRaisesCoreException {
+    assertRaisesCoreException(
+      reason: CoreExceptionReason.appAlreadyConfigured(CoreContract.defaultAppName)
+    ) {
       FirebaseApp.configure(options: makeAppOptions(googleAppID: "1:789:ios:789XYZ"))
     }
     XCTAssertEqual(FirebaseApp.allApps?.count, 1)
@@ -264,7 +276,7 @@ final class FirebaseAppTests: CoreTestCase {
     XCTAssertNotNil(FirebaseApp.app(name: appName1))
     XCTAssertEqual(FirebaseApp.allApps?.count, 1)
 
-    assertRaisesCoreException {
+    assertRaisesCoreException(reason: CoreExceptionReason.appAlreadyConfigured(appName1)) {
       FirebaseApp.configure(name: appName1,
                             options: makeAppOptions(googleAppID: "1:789:ios:789XYZ"))
     }
@@ -278,7 +290,7 @@ final class FirebaseAppTests: CoreTestCase {
       XCTAssertNotNil(FirebaseApp.app(name: name), name)
     }
     for name in ["aA1%", "aA1?", "aA1!", "a b"] {
-      assertRaisesCoreException(name) {
+      assertRaisesCoreException(name, reason: CoreExceptionReason.invalidAppName) {
         FirebaseApp.configure(name: name, options: makeAppOptions())
       }
       XCTAssertNil(FirebaseApp.app(name: name), name)

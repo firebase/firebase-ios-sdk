@@ -14,6 +14,10 @@
 
 import Foundation
 
+#if canImport(FirebaseCoreObjC)
+  import FirebaseCoreObjC
+#endif
+
 #if _runtime(_ObjC)
   /// Private non-`FIR` proxy protocols for pure Objective-C message dispatch to app objects,
   /// registrant classes, and lifecycle maintainers (supports real `FIRApp`, `FIRFakeApp`, and
@@ -69,7 +73,7 @@ extension _FirebaseCoreObjCImpl {
   final class FirebaseComponentContainer: NSObject, @unchecked Sendable {
     /// Recursive lock so creation blocks and `appWillBeDeleted:` callbacks can resolve dependent
     /// components from this container on the same thread without deadlocking (matching Objective-C
-    /// `@synchronized(self)`).
+    /// `@synchronized(self)`). Taken with `withLockReleasedOnException` around those callbacks.
     private let lock = NSRecursiveLock()
 
     // MARK: - Portable Swift type-keyed registry
@@ -108,9 +112,26 @@ extension _FirebaseCoreObjCImpl {
     /// Resolves a Swift type-keyed component from this container.
     func instance<T>(for type: T.Type) -> T? {
       let identifier = ObjectIdentifier(type)
+      return withLockReleasedOnException {
+        resolveSwiftInstanceLocked(for: identifier) as? T
+      }
+    }
+
+    /// Runs `body` with `lock` held, and unlocks it even when `body` raises an Objective-C
+    /// exception, as `@synchronized` did. `body` runs creation blocks and `appWillBeDeleted:`,
+    /// which are other SDKs' code, and a `defer` doesn't run when an exception unwinds through
+    /// Swift frames. Callers such as firebase-cpp-sdk catch those exceptions and keep running.
+    private func withLockReleasedOnException<T>(_ body: () -> T) -> T {
       lock.lock()
-      defer { lock.unlock() }
-      return resolveSwiftInstanceLocked(for: identifier) as? T
+      #if canImport(FirebaseCoreObjC)
+        var result: T?
+        _firebaseCoreCallWithCleanup({ result = body() }, { self.lock.unlock() })
+        // `body` returned normally, so it set `result`.
+        return result!
+      #else
+        defer { lock.unlock() }
+        return body()
+      #endif
     }
 
     private func resolveSwiftInstanceLocked(for identifier: ObjectIdentifier) -> Any? {
@@ -281,14 +302,14 @@ extension _FirebaseCoreObjCImpl {
       /// Instantiates all components that requested eager instantiation.
       @objc(instantiateEagerComponents)
       dynamic func instantiateEagerComponents() {
-        lock.lock()
-        defer { lock.unlock() }
-        instantiateEagerSwiftComponentsLocked()
-        if let eagerProtocols = eagerProtocolsToInstantiate {
-          for proto in eagerProtocols {
-            _ = instance(for: proto)
+        withLockReleasedOnException {
+          instantiateEagerSwiftComponentsLocked()
+          if let eagerProtocols = eagerProtocolsToInstantiate {
+            for proto in eagerProtocols {
+              _ = instance(for: proto)
+            }
+            eagerProtocolsToInstantiate = nil
           }
-          eagerProtocolsToInstantiate = nil
         }
       }
 
@@ -302,27 +323,27 @@ extension _FirebaseCoreObjCImpl {
       @objc(instanceForProtocol:)
       dynamic func instance(for protocol: Protocol) -> AnyObject? {
         let protocolName = NSStringFromProtocol(`protocol`)
-        lock.lock()
-        defer { lock.unlock() }
-        if let cachedInstance = cachedInstances.object(forKey: protocolName) {
-          return cachedInstance as AnyObject
+        return withLockReleasedOnException { () -> AnyObject? in
+          if let cachedInstance = cachedInstances.object(forKey: protocolName) {
+            return cachedInstance as AnyObject
+          }
+          guard let rawBlock = components.object(forKey: protocolName) else {
+            return nil
+          }
+          let blockObject = rawBlock as AnyObject
+          if let blockClass = Self.objcBlockClass, !blockObject.isKind(of: blockClass) {
+            return nil
+          }
+          // Swift cannot dynamically `as?`-cast Objective-C `NSBlock` instances to
+          // `@convention(block)` function types (the runtime cast returns `nil`), so validate
+          // `NSBlock` membership above.
+          let creationBlock = unsafeBitCast(blockObject, to: ObjCComponentCreationBlock.self)
+          return instantiateInstanceLocked(
+            for: `protocol`,
+            protocolName: protocolName,
+            with: creationBlock
+          )
         }
-        guard let rawBlock = components.object(forKey: protocolName) else {
-          return nil
-        }
-        let blockObject = rawBlock as AnyObject
-        if let blockClass = Self.objcBlockClass, !blockObject.isKind(of: blockClass) {
-          return nil
-        }
-        // Swift cannot dynamically `as?`-cast Objective-C `NSBlock` instances to
-        // `@convention(block)`
-        // function types (the runtime cast returns `nil`), so validate `NSBlock` membership above.
-        let creationBlock = unsafeBitCast(blockObject, to: ObjCComponentCreationBlock.self)
-        return instantiateInstanceLocked(
-          for: `protocol`,
-          protocolName: protocolName,
-          with: creationBlock
-        )
       }
 
       private func instantiateInstanceLocked(for protocol: Protocol,
@@ -355,20 +376,20 @@ extension _FirebaseCoreObjCImpl {
       /// instances via `appWillBeDeleted:`.
       @objc(removeAllCachedInstances)
       dynamic func removeAllCachedInstances() {
-        lock.lock()
-        defer { lock.unlock() }
-        let lifecycleProtocol = Self.lifecycleMaintainerProtocol
-        let deleteSelector = #selector(_CoreComponentLifecycleMaintainer.appWillBeDeleted(_:))
-        for rawInstance in cachedInstances.allValues {
-          let instance = rawInstance as AnyObject
-          if instance.conforms(to: lifecycleProtocol),
-             instance.responds(to: deleteSelector) {
-            let maintainer = unsafeBitCast(instance, to: _CoreLifecycleMaintainerProxy.self)
-            maintainer.appWillBeDeleted(app)
+        withLockReleasedOnException {
+          let lifecycleProtocol = Self.lifecycleMaintainerProtocol
+          let deleteSelector = #selector(_CoreComponentLifecycleMaintainer.appWillBeDeleted(_:))
+          for rawInstance in cachedInstances.allValues {
+            let instance = rawInstance as AnyObject
+            if instance.conforms(to: lifecycleProtocol),
+               instance.responds(to: deleteSelector) {
+              let maintainer = unsafeBitCast(instance, to: _CoreLifecycleMaintainerProxy.self)
+              maintainer.appWillBeDeleted(app)
+            }
           }
+          cachedInstances.removeAllObjects()
+          removeAllSwiftCachedInstancesLocked()
         }
-        cachedInstances.removeAllObjects()
-        removeAllSwiftCachedInstancesLocked()
       }
 
       /// Removes all registered component creation blocks.

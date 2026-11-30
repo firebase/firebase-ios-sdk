@@ -16,7 +16,9 @@
 
 #import <TargetConditionals.h>
 
-// Recorded from the Objective-C implementation of FirebaseCore (Firebase 13.3.0).
+// Recorded from the Objective-C implementation of FirebaseCore (Firebase 13.3.0), then updated for
+// the Swift implementation where its type encodings differ only in spelling (`NSZone *` is `^v`,
+// `NSUInteger` is `q`) and for the selectors it added, such as `FIRLoggerCore`'s.
 // See FIRCoreRuntimeABITests.m to regenerate.
 NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntimeABIGolden(void) {
   // clang-format off
@@ -120,6 +122,9 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *FIRCoreRuntime
     @"FIRHeartbeatsPayload" : @{
       @"-headerValue" : @"@@:",
       @"-isEmpty" : @"B@:",
+    },
+    @"FIRLoggerCore" : @{
+      @"+logWithLevel:service:code:message:" : @"v@:q@@@",
     },
     @"FIROptions" : @{
       @"+defaultOptions" : @"@@:",

@@ -49,8 +49,9 @@ The Swift unit tests in `FirebaseCore/Tests/SwiftSuite` (the `CoreSwiftUnit`
 target) are the oracle for the Swift reimplementation, so they must keep
 covering FirebaseCore at least as well as they cover the Objective-C
 implementation. `coverage.json` records their line coverage on macOS of
-`FirebaseCore/Sources` and `FirebaseCore/Internal/Sources`, per file and in
-total, and the toolchain that measured it.
+`FirebaseCore/Swift/Sources`, `FirebaseCore/Extension` and
+`FirebaseCore/Sources`, per file and in total, and the toolchain that measured
+it.
 
 ```sh
 scripts/core_api/coverage.py check
@@ -74,9 +75,11 @@ artifact. After an approved change, update the baseline with
 `scripts/core_api/coverage.py update`, or replace `coverage.json` with that
 artifact.
 
-The current baseline is the `core-coverage-current` artifact from CI, with the
-Xcode 26.4 that the job selects. It matched the earlier local measurements with
-Xcode 26.5 and 27.2 exactly.
+The current baseline is the `core-coverage-current` artifact from CI for the
+Swift implementation (Phase 4 of the port), with the Xcode 26.4 that the job
+selects: 90.68% in total, up from the 88.53% that the Swift unit tests covered
+of the Objective-C implementation. Local measurements with Xcode 26.5 and 27.2
+are within 0.1 points.
 Coverage can differ slightly between toolchains, and `check` notes when the
 toolchains differ. Measure with heartbeat storage writable,
 as on CI; in a sandbox the heartbeat tests are skipped, so coverage is lower.

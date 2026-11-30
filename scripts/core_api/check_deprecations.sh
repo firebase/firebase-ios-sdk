@@ -82,11 +82,14 @@ fail() {
   exit 1
 }
 
+# Compiles Objective-C(++) `code` with -Werror=deprecated-declarations and expects it to fail
+# because `symbol` is deprecated, not for any other reason.
 expect_objc_deprecated() {
   local label="$1"
   local lang="$2"
   local extra_flags="$3"
-  local code="$4"
+  local symbol="$4"
+  local code="$5"
   local src="$TMP/dep_${label}.${lang}"
   printf '%s\n' "$code" > "$src"
   local out="$TMP/dep_${label}.out"
@@ -97,9 +100,9 @@ expect_objc_deprecated() {
       $extra_flags "$src" >"$out" 2>&1; then
     fail "$label unexpectedly compiled without a deprecation error"
   fi
-  if ! grep -q "deprecated" "$out"; then
+  if ! grep -q -F "'$symbol' is deprecated" "$out"; then
     cat "$out" >&2
-    fail "$label failed, but not with a deprecation diagnostic"
+    fail "$label failed, but not because '$symbol' is deprecated"
   fi
   echo "OK (deprecated as expected): $label"
 }
@@ -119,42 +122,71 @@ expect_objc_clean() {
   echo "OK (clean): $label"
 }
 
-expect_swift_unavailable() {
+# Type-checks Swift `code` and returns swiftc's exit status. Writes its output to `$out`.
+typecheck_swift() {
+  local src="$1"
+  local out="$2"
+  xcrun --sdk "$SDK" swiftc -typecheck -target "$TRIPLE" -sdk "$SDK_PATH" \
+    -swift-version 6 -module-cache-path "$MC" \
+    -I "$SWIFT_DIR" -I "$PUBLIC_DIR" -I "$SHIM_DIR" -I "$EXT_MM_DIR" -I "$ROOT" \
+    "$src" >"$out" 2>&1
+}
+
+# Expects Swift `code` to type-check, so that the checks below fail only because of the symbol
+# they use, not because the modules can't be imported.
+expect_swift_ok() {
   local label="$1"
   local code="$2"
+  local src="$TMP/swiftok_${label}.swift"
+  printf '%s\n' "$code" > "$src"
+  local out="$TMP/swiftok_${label}.out"
+  if ! typecheck_swift "$src" "$out"; then
+    cat "$out" >&2
+    fail "Swift control $label didn't compile"
+  fi
+  echo "OK (compiles in Swift): $label"
+}
+
+# Expects Swift `code` to fail because `symbol` isn't available in Swift.
+expect_swift_unavailable() {
+  local label="$1"
+  local symbol="$2"
+  local code="$3"
   local src="$TMP/swift_${label}.swift"
   printf '%s\n' "$code" > "$src"
   local out="$TMP/swift_${label}.out"
-  if xcrun --sdk "$SDK" swiftc -typecheck -target "$TRIPLE" -sdk "$SDK_PATH" \
-      -swift-version 6 -module-cache-path "$MC" \
-      -I "$SWIFT_DIR" -I "$PUBLIC_DIR" -I "$SHIM_DIR" -I "$EXT_MM_DIR" -I "$ROOT" \
-      "$src" >"$out" 2>&1; then
+  if typecheck_swift "$src" "$out"; then
     fail "Swift $label unexpectedly compiled"
+  fi
+  if ! grep -E "error: .*(is unavailable|cannot find|has no member)" "$out" |
+      grep -q -E "'${symbol}('|\()"; then
+    cat "$out" >&2
+    fail "Swift $label failed, but not because '$symbol' is unavailable"
   fi
   echo "OK (unavailable in Swift): $label"
 }
 
 # 1. Public deprecations under modular ObjC (`@import FirebaseCore;`).
-expect_objc_deprecated "mod_logger_min" "m" "-fmodules" \
+expect_objc_deprecated "mod_logger_min" "m" "-fmodules" "_FIRLoggerLevelMinDeprecated" \
   '@import FirebaseCore; FIRLoggerLevel f(void) { return FIRLoggerLevelMin; }'
-expect_objc_deprecated "mod_logger_max" "m" "-fmodules" \
+expect_objc_deprecated "mod_logger_max" "m" "-fmodules" "_FIRLoggerLevelMaxDeprecated" \
   '@import FirebaseCore; FIRLoggerLevel f(void) { return FIRLoggerLevelMax; }'
-expect_objc_deprecated "mod_version_fn" "m" "-fmodules" \
+expect_objc_deprecated "mod_version_fn" "m" "-fmodules" "FIRFirebaseVersion" \
   '@import FirebaseCore; NSString *f(void) { return FIRFirebaseVersion(); }'
-expect_objc_deprecated "mod_callback_typedef" "m" "-fmodules" \
+expect_objc_deprecated "mod_callback_typedef" "m" "-fmodules" "FIRAppVoidBoolCallback" \
   '@import FirebaseCore; void f(FIRAppVoidBoolCallback cb) { (void)cb; }'
 
 # 2. Public deprecations under non-modular ObjC++ (`#import <FirebaseCore/FirebaseCore.h>`).
-expect_objc_deprecated "objcpp_logger_min" "mm" "" \
+expect_objc_deprecated "objcpp_logger_min" "mm" "" "_FIRLoggerLevelMinDeprecated" \
   '#import <FirebaseCore/FirebaseCore.h>
 FIRLoggerLevel f(void) { return FIRLoggerLevelMin; }'
-expect_objc_deprecated "objcpp_logger_max" "mm" "" \
+expect_objc_deprecated "objcpp_logger_max" "mm" "" "_FIRLoggerLevelMaxDeprecated" \
   '#import <FirebaseCore/FirebaseCore.h>
 FIRLoggerLevel f(void) { return FIRLoggerLevelMax; }'
-expect_objc_deprecated "objcpp_version_fn" "mm" "" \
+expect_objc_deprecated "objcpp_version_fn" "mm" "" "FIRFirebaseVersion" \
   '#import <FirebaseCore/FirebaseCore.h>
 NSString *f(void) { return FIRFirebaseVersion(); }'
-expect_objc_deprecated "objcpp_callback_typedef" "mm" "" \
+expect_objc_deprecated "objcpp_callback_typedef" "mm" "" "FIRAppVoidBoolCallback" \
   '#import <FirebaseCore/FirebaseCore.h>
 void f(FIRAppVoidBoolCallback cb) { (void)cb; }'
 
@@ -187,44 +219,60 @@ void f(FIRApp *app) {
   (void)lo; (void)hi; (void)v;
 }'
 
-# 4. Internal opt-in deprecations (`FIR_DEPRECATED_INTERNAL`).
+# 4. Internal opt-in deprecations (`FIR_DEPRECATED_INTERNAL`). The Extension headers themselves
+# compile cleanly with the opt-in, so the opt-in checks fail only because of the symbols they use.
 expect_objc_clean "internal_default_off" "m" "-fmodules" \
   '#import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 NSString *f(void) { (void)FIRGetLoggerLevel(); return kFIRDefaultAppName; }'
 
-expect_objc_deprecated "internal_opt_in_constant" "m" "-fmodules -DFIR_WARN_INTERNAL_OBJC_DEPRECATIONS" \
+expect_objc_clean "internal_opt_in_unused" "m" "-fmodules -DFIR_WARN_INTERNAL_OBJC_DEPRECATIONS" \
+  '#import "FirebaseCore/Extension/FirebaseCoreInternal.h"
+void f(void) {}'
+
+expect_objc_deprecated "internal_opt_in_constant" "m" \
+  "-fmodules -DFIR_WARN_INTERNAL_OBJC_DEPRECATIONS" "kFIRDefaultAppName" \
   '#import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 NSString *f(void) { return kFIRDefaultAppName; }'
 
-expect_objc_deprecated "internal_opt_in_logger" "m" "-fmodules -DFIR_WARN_INTERNAL_OBJC_DEPRECATIONS" \
+expect_objc_deprecated "internal_opt_in_logger" "m" \
+  "-fmodules -DFIR_WARN_INTERNAL_OBJC_DEPRECATIONS" "FIRGetLoggerLevel" \
   '#import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 FIRLoggerLevel f(void) { return FIRGetLoggerLevel(); }'
 
-# 5. Swift must not see Objective-C-only deprecated or internal duplicates.
-expect_swift_unavailable "FIRFirebaseVersion" \
+# 5. Swift must not see Objective-C-only deprecated or internal duplicates. The controls show that
+# the modules import, so each check below fails only because of its symbol.
+expect_swift_ok "core" \
+  'import FirebaseCore
+let _ = FirebaseVersion()'
+expect_swift_ok "core_and_extension" \
+  'import FirebaseCore
+import FirebaseCoreExtension
+let _ = FirebaseApp.isDefaultAppConfigured()'
+
+expect_swift_unavailable "FIRFirebaseVersion" "FIRFirebaseVersion" \
   'import FirebaseCore
 let _ = FIRFirebaseVersion()'
-expect_swift_unavailable "FIRLoggerLevelMin" \
+expect_swift_unavailable "FIRLoggerLevelMin" "FIRLoggerLevelMin" \
   'import FirebaseCore
 let _ = FIRLoggerLevelMin'
-expect_swift_unavailable "FIRLoggerLevelMax" \
+expect_swift_unavailable "FIRLoggerLevelMax" "FIRLoggerLevelMax" \
   'import FirebaseCore
 let _ = FIRLoggerLevelMax'
-expect_swift_unavailable "FIRAppVoidBoolCallback" \
+expect_swift_unavailable "FIRAppVoidBoolCallback" "FIRAppVoidBoolCallback" \
   'import FirebaseCore
 let _: FIRAppVoidBoolCallback? = nil'
-expect_swift_unavailable "FIRApp_firebaseVersion" \
+expect_swift_unavailable "FIRApp_firebaseVersion" "firebaseVersion" \
   'import FirebaseCore
 let _ = FirebaseApp.firebaseVersion'
-expect_swift_unavailable "kFIRDefaultAppName" \
+expect_swift_unavailable "kFIRDefaultAppName" "kFIRDefaultAppName" \
   'import FirebaseCore
 import FirebaseCoreExtension
 let _ = kFIRDefaultAppName'
-expect_swift_unavailable "FIRLogBasic" \
+expect_swift_unavailable "FIRLogBasic" "FIRLogBasic" \
   'import FirebaseCore
 import FirebaseCoreExtension
 let _ = FIRLogBasic'
-expect_swift_unavailable "FIRGetLoggerLevel" \
+expect_swift_unavailable "FIRGetLoggerLevel" "FIRGetLoggerLevel" \
   'import FirebaseCore
 import FirebaseCoreExtension
 let _ = FIRGetLoggerLevel()'

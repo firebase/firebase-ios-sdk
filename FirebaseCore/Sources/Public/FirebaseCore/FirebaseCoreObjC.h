@@ -47,6 +47,24 @@ NS_SWIFT_NAME(_FirebaseCoreObjCAnchor)
 @protocol FIRCoreObjCAnchor <NSObject>
 @end
 
+/**
+ * Internal to FirebaseCore, not part of its public API.
+ *
+ * Calls `block`, then `cleanup`, also when `block` raises an Objective-C exception, which then
+ * keeps propagating. FirebaseCore's Swift code uses it to release locks that it holds while calling
+ * code it doesn't control: unlike `@synchronized`, Swift frames don't release locks when an
+ * exception unwinds through them.
+ */
+NS_SWIFT_NAME(_firebaseCoreCallWithCleanup(_:_:))
+NS_INLINE void FIRCoreCallWithCleanup(void(NS_NOESCAPE ^ block)(void),
+                                      void(NS_NOESCAPE ^ cleanup)(void)) {
+  @try {
+    block();
+  } @finally {
+    cleanup();
+  }
+}
+
 NS_ASSUME_NONNULL_END
 
 #endif  // FIREBASECORE_FIREBASECOREOBJC_H

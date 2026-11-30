@@ -111,6 +111,8 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *FIRCoreRuntimeABIContrac
       @"-initWithAppID:userAgentProvider:"
     ],
     @"FIRHeartbeatsPayload" : @[ @"-headerValue", @"-isEmpty" ],
+    // FirebaseCoreExtension's `FIRLog*` functions forward every message to it by class name.
+    @"FIRLoggerCore" : @[ @"+logWithLevel:service:code:message:" ],
   } mutableCopy];
 #if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   contract[@"FIRSceneFinder"] = @[

@@ -10,7 +10,7 @@
       "reason": "Swift-generated header explicitly redeclares inherited -[NSObject init] on FIRConfiguration."
     },
     {
-      "pattern": "^objc: c:objc\\(cs\\)FIR(?:Timestamp|Options)\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)(?:description|hash)) has been added$",
+      "pattern": "^objc: c:objc\\(cs\\)FIR(?:Timestamp\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)(?:description|hash))|Options\\((?:im\\)(?:copyWithZone:|isEqual:)|py\\)hash)) has been added$",
       "reason": "Swift-generated header explicitly redeclares inherited NSObject/NSCopying overrides on FIRTimestamp and FIROptions."
     },
     {
@@ -20,6 +20,10 @@
     {
       "pattern": "^objc: c:FirebaseCoreObjC\\.h@\\d+@macro@FIRLoggerLevel(?:Min|Max) has been added$",
       "reason": "Deprecated Objective-C compatibility macros replacing duplicate raw-value enum cases FIRLoggerLevelMin and FIRLoggerLevelMax."
+    },
+    {
+      "pattern": "^objc: c:FirebaseCoreObjC\\.h@F@FIRCoreCallWithCleanup has been added$",
+      "reason": "Internal static inline helper in FirebaseCoreObjC.h (documented as not part of the public API): calls a block, then a cleanup block even when the first raises an Objective-C exception. The Swift FirebaseComponentContainer uses it to release its lock when a creation block or appWillBeDeleted: raises, as @synchronized did."
     },
     {
       "pattern": "^objc: c:objc\\(pl\\)FIRCoreObjCAnchor has been added$",
@@ -68,8 +72,12 @@
       "reason": "@nonexhaustive on Swift 6.3+ preserves NS_ENUM switch exhaustiveness (@unknown default) for FirebaseLoggerLevel."
     },
     {
-      "pattern": "^swift\\[\\w+\\]: (?:Func (?:Timestamp|FirebaseOptions)\\.(?:copy\\(with:\\)|isEqual\\(_:\\))|Var (?:Timestamp|FirebaseOptions)\\.(?:description|hash)) has been added$",
+      "pattern": "^swift\\[\\w+\\]: (?:Func (?:Timestamp|FirebaseOptions)\\.(?:copy\\(with:\\)|isEqual\\(_:\\))|Var Timestamp\\.description|Var (?:Timestamp|FirebaseOptions)\\.hash) has been added$",
       "reason": "Swift surfaces explicit NSObject/NSCopying overrides on Timestamp and FirebaseOptions that Clang inherited implicitly."
+    },
+    {
+      "pattern": "^swift\\[\\w+\\]: Func _firebaseCoreCallWithCleanup\\(_:_:\\) has been added$",
+      "reason": "Underscored Swift name of the internal FIRCoreCallWithCleanup helper in FirebaseCoreObjC.h, which FirebaseCore re-exports. Not part of the public API."
     },
     {
       "pattern": "^swift\\[\\w+\\]: Protocol _FirebaseCoreObjCAnchor has been added$",

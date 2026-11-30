@@ -13,122 +13,142 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Lint check (S5): verify public @objc members on Core classes are dynamic.
+"""Checks that FirebaseCore's public Objective-C members are `dynamic` (S5).
 
 Other Firebase products' Objective-C tests and customer apps mock `FIRApp`,
 `FIROptions`, `FIRConfiguration`, and `FIRTimestamp` with OCMock. Swift calls
 into an OCMock proxy crash or silently bypass stubs unless the member uses
 Objective-C message dispatch (`@objc dynamic`).
 
-This script parses the Swift sources of the four public classes and fails if
-any `public` or `open` `@objc` property or method (including `override`s that
-inherit `@objc` from `NSObject`) is missing the `dynamic` modifier.
+This script reads the `swift-api-digester` dumps that
+`scripts/core_api/core_api.py dump` writes, so it sees what the compiler sees:
+inferred `@objc`, members declared in extensions, and any way of writing a
+declaration. It fails if a public or open method, property, or subscript of
+the public classes is `@objc` but not `dynamic`, which includes `@objc let`.
+Initializers are skipped: OCMock can't intercept them from Swift anyway.
+
+Usage:
+  check_objc_dynamic.py DUMP_DIR    Checks DUMP_DIR/swift/*.json.
+  check_objc_dynamic.py --self-test Checks the checker.
 """
 
+import glob
+import json
 import os
-import re
 import sys
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-PUBLIC_CLASS_FILES = [
-    "FirebaseCore/Swift/Sources/FirebaseApp.swift",
-    "FirebaseCore/Swift/Sources/FirebaseOptions.swift",
-    "FirebaseCore/Swift/Sources/FirebaseConfiguration.swift",
-    "FirebaseCore/Swift/Sources/Timestamp.swift",
-]
-
-# Match public/open declarations of func or var (excluding init, which OCMock
-# cannot intercept from Swift per spike S5).
-MEMBER_DECL = re.compile(
-    r"^\s*(?:override\s+)?(?:public|open)\b.*?\b(?:func|var)\s+(\w+)"
-)
+PUBLIC_CLASSES = ("FirebaseApp", "FirebaseConfiguration", "FirebaseOptions",
+                  "Timestamp")
+MEMBER_KINDS = ("Func", "Subscript", "Var")
 
 
-def strip_comment(line):
-  idx = line.find("//")
-  return line[:idx] if idx != -1 else line
+def find_classes(node, found):
+  """Collects the public classes in a digester dump, keyed by name."""
+  if not isinstance(node, dict):
+    return
+  if node.get("declKind") == "Class" and node.get("name") in PUBLIC_CLASSES:
+    found[node["name"]] = node
+  for child in node.get("children", []):
+    find_classes(child, found)
 
 
-def check_file(rel_path):
-  full_path = os.path.join(REPO_ROOT, rel_path)
-  with open(full_path, encoding="utf-8") as f:
-    lines = f.readlines()
-
+def check_class(class_node):
+  """Returns (number of @objc members, problems) for one class."""
+  checked = 0
   problems = []
-  # Track pending attributes attached to the next declaration.
-  pending_nonobjc = False
-  pending_objc = False
-  in_block_comment = False
-
-  for lineno, raw_line in enumerate(lines, start=1):
-    line = raw_line
-    if in_block_comment:
-      if "*/" in line:
-        in_block_comment = False
-        line = line.split("*/", 1)[1]
-      else:
-        continue
-    if "/*" in line:
-      before, after = line.split("/*", 1)
-      if "*/" not in after:
-        in_block_comment = True
-      line = before
-
-    code = strip_comment(line).strip()
-    if not code:
+  for member in class_node.get("children", []):
+    if not isinstance(member, dict):
       continue
-
-    if "@nonobjc" in code:
-      pending_nonobjc = True
-    if "@objc" in code:
-      pending_objc = True
-
-    if code.startswith("#"):
+    if member.get("declKind") not in MEMBER_KINDS:
       continue
+    if member.get("spi_group_names"):
+      continue
+    attributes = member.get("declAttributes", [])
+    if "ObjC" not in attributes:
+      continue
+    checked += 1
+    if "Dynamic" not in attributes:
+      problems.append("%s.%s is @objc but not dynamic"
+                      % (class_node["name"], member.get("printedName")))
+  return checked, problems
 
-    match = MEMBER_DECL.match(code)
-    if match:
-      member_name = match.group(1)
-      is_override = bool(re.search(r"\boverride\b", code))
-      is_dynamic = bool(re.search(r"\bdynamic\b", code))
-      is_objc_member = (pending_objc or is_override) and not pending_nonobjc
-      if is_objc_member and not is_dynamic:
-        problems.append(
-            "%s:%d: public/open @objc member '%s' is missing 'dynamic'"
-            % (rel_path, lineno, member_name)
-        )
-      pending_nonobjc = False
-      pending_objc = False
-    elif not code.startswith("@") and not re.match(
-        r"^(?:public|open|internal|private|fileprivate)\s+(?:final\s+)?class\b",
-        code,
-    ):
-      # Reset attribute tracking on other statements/initializers.
-      if any(
-          tok in code
-          for tok in (
-              "init(", "init?(", "deinit", "return ", "let ", "private ",
-              "internal ",
-          )
-      ):
-        pending_nonobjc = False
-        pending_objc = False
 
-  return problems
+def check_dump(root):
+  """Returns (number of @objc members, problems) for one dump."""
+  classes = {}
+  find_classes(root, classes)
+  checked = 0
+  problems = []
+  for name in PUBLIC_CLASSES:
+    if name not in classes:
+      problems.append("class %s is missing from the dump" % name)
+      continue
+    count, class_problems = check_class(classes[name])
+    checked += count
+    problems += class_problems
+  return checked, problems
+
+
+def self_test():
+  def member(kind, name, attributes, spi=False):
+    node = {"declKind": kind, "printedName": name,
+            "declAttributes": attributes}
+    if spi:
+      node["spi_group_names"] = ["FirebaseCoreInternal"]
+    return node
+
+  app = {"declKind": "Class", "name": "FirebaseApp", "children": [
+      member("Func", "app()", ["Dynamic", "ObjC"]),
+      member("Var", "name", ["ObjC"]),
+      member("Func", "delete()", ["NonObjC"]),
+      member("Constructor", "init()", ["ObjC", "Override"]),
+      member("Func", "internalHook()", ["ObjC"], spi=True),
+  ]}
+  others = [{"declKind": "Class", "name": name, "children": []}
+            for name in PUBLIC_CLASSES if name != "FirebaseApp"]
+  root = {"children": [app] + others}
+  checked, problems = check_dump(root)
+  expected = ["FirebaseApp.name is @objc but not dynamic"]
+  if checked != 2 or problems != expected:
+    print("self test failed: %d members, %s" % (checked, problems),
+          file=sys.stderr)
+    return 1
+  _, problems = check_dump({"children": [app]})
+  if "class Timestamp is missing from the dump" not in problems:
+    print("self test failed: missing classes not reported", file=sys.stderr)
+    return 1
+  print("check_objc_dynamic.py self test OK.")
+  return 0
 
 
 def main():
-  all_problems = []
-  for rel_path in PUBLIC_CLASS_FILES:
-    all_problems.extend(check_file(rel_path))
-  if all_problems:
-    for problem in all_problems:
-      print("error:", problem, file=sys.stderr)
-    sys.exit(1)
-  print(
-      "S5 @objc dynamic check OK (%d files checked)." % len(PUBLIC_CLASS_FILES)
-  )
+  if len(sys.argv) != 2:
+    print(__doc__, file=sys.stderr)
+    return 2
+  if sys.argv[1] == "--self-test":
+    return self_test()
+  paths = sorted(glob.glob(os.path.join(sys.argv[1], "swift", "*.json")))
+  if not paths:
+    print("error: no digester dumps in %s/swift" % sys.argv[1],
+          file=sys.stderr)
+    return 1
+  failed = False
+  for path in paths:
+    with open(path, encoding="utf-8") as f:
+      root = json.load(f).get("ABIRoot", {})
+    checked, problems = check_dump(root)
+    platform = os.path.splitext(os.path.basename(path))[0]
+    for problem in problems:
+      print("error: %s: %s" % (platform, problem), file=sys.stderr)
+      failed = True
+    if checked == 0:
+      print("error: %s: no @objc members found" % platform, file=sys.stderr)
+      failed = True
+  if failed:
+    return 1
+  print("S5 @objc dynamic check OK (%d dumps checked)." % len(paths))
+  return 0
 
 
 if __name__ == "__main__":
-  main()
+  sys.exit(main())

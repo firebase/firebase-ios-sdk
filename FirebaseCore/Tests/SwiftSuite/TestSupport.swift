@@ -232,8 +232,10 @@ final class TemporaryUserDefaults {
   }
 }
 
-/// Runs `block` and fails unless it raises an Objective-C exception in FirebaseCore's domain.
+/// Runs `block` and fails unless it raises an Objective-C exception in FirebaseCore's domain, with
+/// the given reason if there is one.
 func assertRaisesCoreException(_ message: String = "",
+                               reason: String? = nil,
                                file: StaticString = #filePath,
                                line: UInt = #line,
                                _ block: () -> Void) {
@@ -242,6 +244,31 @@ func assertRaisesCoreException(_ message: String = "",
   if let exception {
     XCTAssertEqual(exception.name.rawValue, CoreContract.errorDomain, message, file: file,
                    line: line)
+    if let reason {
+      XCTAssertEqual(exception.reason, reason, message, file: file, line: line)
+    }
+  }
+}
+
+/// The reasons of the exceptions that FirebaseCore raises. Apps and wrappers such as
+/// firebase-cpp-sdk log them, so they shouldn't change by accident.
+enum CoreExceptionReason {
+  static let noServiceInfo = "`FirebaseApp.configure()` could not find a valid " +
+    "GoogleService-Info.plist in your project. Please download one from " +
+    "https://console.firebase.google.com/."
+  static let nilOptions = "Options is nil. Please pass a valid options."
+  static let nilNameOrOptions = "Neither name nor options can be nil."
+  static let emptyName = "Name cannot be empty."
+  static let invalidAppName =
+    "App name can only contain alphanumeric, hyphen (-), and underscore (_) characters"
+  static let defaultAppAlreadyConfigured = "Default app has already been configured."
+  static let invalidAppID = "Configuration fails. It may be caused by an invalid GOOGLE_APP_ID " +
+    "in GoogleService-Info.plist or set in the customized options."
+  static let lockedOptions = "Attempted to modify options after it's set on FIRApp. Please " +
+    "modify all properties before initializing FIRApp."
+
+  static func appAlreadyConfigured(_ name: String) -> String {
+    "App named \(name) has already been configured."
   }
 }
 

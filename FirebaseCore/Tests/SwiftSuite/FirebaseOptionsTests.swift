@@ -118,6 +118,27 @@ final class FirebaseOptionsTests: XCTestCase {
     XCTAssertEqual(FirebaseOptions.defaultOptions()?.projectID, "changed-project")
   }
 
+  func testDefaultOptionsDictionaryIsCalledThroughObjectiveC() throws {
+    // `SharedTestUtilities/FIROptionsMock`, which other products' tests use, stubs
+    // `+[FIROptions defaultOptionsDictionary]` with OCMock. That only works if `defaultOptions()`
+    // calls it through Objective-C message dispatch, so replace its implementation the same way.
+    let selector = NSSelectorFromString("defaultOptionsDictionary")
+    let method = try XCTUnwrap(class_getClassMethod(FirebaseOptions.self, selector))
+    let replacement: @convention(block) (AnyObject) -> NSDictionary = { _ in
+      ["GOOGLE_APP_ID": "1:123:ios:replaced", "GCM_SENDER_ID": "replaced_sender_id"]
+    }
+    let originalIMP = method_setImplementation(method, imp_implementationWithBlock(replacement))
+    defer {
+      method_setImplementation(method, originalIMP)
+      FirebaseOptions.resetDefaultOptions()
+    }
+    FirebaseOptions.resetDefaultOptions()
+
+    let options = try XCTUnwrap(FirebaseOptions.defaultOptions())
+    XCTAssertEqual(options.googleAppID, "1:123:ios:replaced")
+    XCTAssertEqual(options.gcmSenderID, "replaced_sender_id")
+  }
+
   func testDefaultOptionsAreEqual() throws {
     let bundle = try makeServiceInfoBundle()
     try bundle.writeServiceInfo()
@@ -306,6 +327,7 @@ final class FirebaseOptionsTests: XCTestCase {
     for (name, set) in setters {
       let exception = CoreTestHooks.exceptionRaised(by: set)
       XCTAssertEqual(exception?.name.rawValue, "com.firebase.core", name)
+      XCTAssertEqual(exception?.reason, CoreExceptionReason.lockedOptions, name)
     }
     XCTAssertEqual(options.googleAppID, TestValues.googleAppID)
   }

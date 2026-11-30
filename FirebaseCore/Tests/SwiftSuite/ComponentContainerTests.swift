@@ -178,7 +178,72 @@ final class ComponentContainerTests: CoreTestCase {
     XCTAssertNil(uncachedComponent(in: container))
   }
 
+  // MARK: - Exceptions
+
+  // An Objective-C exception from another SDK's code that the container calls, such as the one
+  // `+[FIRInstallations installationsWithApp:]` raises for incomplete options, mustn't leave the
+  // container locked. `@synchronized` released its lock when an exception unwound through it, and
+  // callers such as firebase-cpp-sdk catch exceptions from `+[FIRApp configureWithOptions:]`.
+
+  func testExceptionFromCreationBlockDoesNotLockTheContainer() throws {
+    let container = makeContainer(registrants: [CoreTestCachedLibrary.self,
+                                                CoreTestRaisingLibrary.self])
+    let exception = CoreTestHooks.exceptionRaised {
+      _ = ComponentType<CoreTestRaisingComponent>.instance(for: CoreTestRaisingComponent.self,
+                                                           in: container)
+    }
+    XCTAssertEqual(exception?.reason, coreTestExceptionReason)
+    assertComponentResolvesOnAnotherThread(in: container)
+  }
+
+  func testExceptionFromEagerCreationBlockDoesNotLockTheContainer() throws {
+    let app = FirebaseApp(instanceWithName: "fake_app", options: makeAppOptions())
+    hostApp = app
+    let registrants = NSMutableSet()
+    for registrant: Library.Type in [CoreTestCachedLibrary.self,
+                                     CoreTestEagerRaisingLibrary.self] {
+      FirebaseComponentContainer.registerAsComponentRegistrant(registrant, in: registrants)
+    }
+    let container = FirebaseComponentContainer(app: app, registrants: registrants)
+    app.container = container
+
+    let exception = CoreTestHooks.exceptionRaised { container.instantiateEagerComponents() }
+    XCTAssertEqual(exception?.reason, coreTestExceptionReason)
+    assertComponentResolvesOnAnotherThread(in: container)
+  }
+
+  func testExceptionFromAppWillBeDeletedDoesNotLockTheContainer() throws {
+    let container = makeContainer(registrants: [CoreTestCachedLibrary.self,
+                                                CoreTestRaisingOnDeleteLibrary.self])
+    XCTAssertNotNil(ComponentType<CoreTestRaisingOnDeleteComponent>.instance(
+      for: CoreTestRaisingOnDeleteComponent.self,
+      in: container
+    ))
+
+    let exception = CoreTestHooks.exceptionRaised { container.removeAllCachedInstances() }
+    XCTAssertEqual(exception?.reason, coreTestExceptionReason)
+    assertComponentResolvesOnAnotherThread(in: container)
+  }
+
   // MARK: - Helpers
+
+  /// Fails unless another thread can get a cached component from `container` within 10 seconds,
+  /// which it can't while this thread still holds the container's lock.
+  private func assertComponentResolvesOnAnotherThread(in container: FirebaseComponentContainer,
+                                                      file: StaticString = #filePath,
+                                                      line: UInt = #line) {
+    let resolved = expectation(description: "Get a component on another thread")
+    let sendableContainer = UncheckedSendable(container)
+    DispatchQueue.global().async {
+      let instance = ComponentType<CoreTestCachedComponent>.instance(
+        for: CoreTestCachedComponent.self,
+        in: sendableContainer.value
+      )
+      XCTAssertNotNil(instance, file: file, line: line)
+      resolved.fulfill()
+    }
+    wait(for: [resolved], timeout: 10)
+  }
 
   /// Creates a container with the given registrants for a new app, as FIRApp does, including eager
   /// instantiation.

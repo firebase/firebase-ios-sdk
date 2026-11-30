@@ -21,11 +21,13 @@ NSString *const kFIRLoggerAnalytics = @"[FirebaseAnalytics]";
 NSString *const kFIRLoggerCrash = @"[FirebaseCrash]";
 NSString *const kFIRLoggerRemoteConfig = @"[FirebaseRemoteConfig]";
 
-/// Arguments passed on launch (kept for legacy Objective-C unit tests).
+/// Arguments passed on launch. Not declared in a header; kept because the Objective-C
+/// implementation of FirebaseCore exported them.
 NSString *const kFIRDisableDebugModeApplicationArgument = @"-FIRDebugDisabled";
 NSString *const kFIREnableDebugModeApplicationArgument = @"-FIRDebugEnabled";
 
-/// Key for the debug mode bit in NSUserDefaults (kept for legacy Objective-C unit tests).
+/// Key for the debug mode bit in NSUserDefaults. Not declared in a header; kept because the
+/// Objective-C implementation of FirebaseCore exported it.
 NSString *const kFIRPersistedDebugModeKey = @"/google/firebase/debug_mode";
 
 /// Internal Swift bridge defined in `FirebaseCore/Swift/Sources/FirebaseLogger.swift`.

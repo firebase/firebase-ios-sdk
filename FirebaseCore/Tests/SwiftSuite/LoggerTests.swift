@@ -218,6 +218,44 @@ final class LoggerTests: LoggerTestCase {
     XCTAssertNil(exception)
   }
 
+  func testObjectiveCLoggingFunctionsDeliverMessages() throws {
+    // `FIRLogBasic*` and the variadic `FIRLogError`…`FIRLogDebug` hand each message to the Swift
+    // logger core through `NSClassFromString(@"FIRLoggerCore")`. Check that every call arrives,
+    // formatted and at its level, as Objective-C SDKs and the Firestore binary depend on.
+    let recorder = LogRecorder()
+    guard recorder.install() else {
+      throw XCTSkip("The log handler seam is only available in DEBUG builds.")
+    }
+    defer { recorder.uninstall() }
+    CoreTestHooks.objcSetLoggerLevel(.debug)
+    let service = FirebaseLogger.coreService
+
+    var expected: [String] = []
+    for level in [FirebaseLoggerLevel.error, .warning, .notice, .info, .debug] {
+      let value = "\(level.rawValue)"
+      CoreTestHooks.objcLogBasicSpecificLevel(level, service: service, code: messageCode,
+                                              format: "Basic %@.", argument: value)
+      CoreTestHooks.objcLogVariadicSpecificLevel(level, service: service, code: messageCode,
+                                                 format: "Variadic %@.", argument: value)
+      expected += ["\(value) Basic \(value).", "\(value) Variadic \(value)."]
+    }
+    CoreTestHooks.objcLogBasicLevel(.warning, service: service, code: messageCode,
+                                    format: "Generic %@.", argument: "message")
+    expected.append("\(FirebaseLoggerLevel.warning.rawValue) Generic message.")
+
+    let records = recorder.records(withCode: messageCode)
+    XCTAssertEqual(records.map { "\($0.level.rawValue) \($0.message)" }, expected)
+    XCTAssertEqual(Set(records.map(\.service)), [service])
+  }
+
+  func testObjectiveCLoggingFunctionsCheckMessageCodes() {
+    // The C functions that Objective-C code and binaries call check message codes too.
+    XCTAssertNil(objcMessageCodeException("I-APP000001"))
+    for code in ["I-APP-000001", "IAPP000001", "I-app000001", "", "A-APP000001"] {
+      XCTAssertEqual(objcMessageCodeException(code)?.name, .internalInconsistencyException, code)
+    }
+  }
+
   // MARK: - Helpers
 
   /// Logs an error with `code` and returns the exception that the message code check raised.
@@ -225,6 +263,15 @@ final class LoggerTests: LoggerTestCase {
     CoreTestHooks.exceptionRaised {
       FirebaseLogger.log(level: .error, service: FirebaseLogger.coreService, code: code,
                          message: "Message.")
+    }
+  }
+
+  /// Logs an error with `code` through `FIRLogError` and returns the exception that the message
+  /// code check raised.
+  private func objcMessageCodeException(_ code: String) -> NSException? {
+    CoreTestHooks.exceptionRaised {
+      CoreTestHooks.objcLogVariadicSpecificLevel(.error, service: FirebaseLogger.coreService,
+                                                 code: code, format: "Message.", argument: nil)
     }
   }
 }

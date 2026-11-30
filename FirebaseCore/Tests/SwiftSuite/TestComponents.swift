@@ -163,6 +163,59 @@ final class CoreTestMisimplementedLibrary: NSObject, Library {
   }
 }
 
+/// The reason of the exceptions that the raising test components raise.
+let coreTestExceptionReason = "CoreSwiftUnit test exception"
+
+/// Raises the Objective-C exception that the raising test components raise.
+func raiseCoreTestException() {
+  NSException(name: .internalInconsistencyException, reason: coreTestExceptionReason,
+              userInfo: nil).raise()
+}
+
+/// A component whose creation block raises an Objective-C exception, as
+/// `+[FIRInstallations installationsWithApp:]` does for incomplete options.
+@objc protocol CoreTestRaisingComponent {}
+
+/// A component that's created eagerly and whose creation block raises an Objective-C exception.
+@objc protocol CoreTestEagerRaisingComponent {}
+
+/// A cached component whose instance raises an Objective-C exception when its app is deleted.
+@objc protocol CoreTestRaisingOnDeleteComponent {}
+
+final class CoreTestRaisingOnDeleteInstance: NSObject, CoreTestRaisingOnDeleteComponent,
+  ComponentLifecycleMaintainer {
+  func appWillBeDeleted(_ app: FirebaseApp) {
+    raiseCoreTestException()
+  }
+}
+
+final class CoreTestRaisingLibrary: NSObject, Library {
+  static func componentsToRegister() -> [Component] {
+    [Component(CoreTestRaisingComponent.self) { _, _ in
+      raiseCoreTestException()
+      return nil
+    }]
+  }
+}
+
+final class CoreTestEagerRaisingLibrary: NSObject, Library {
+  static func componentsToRegister() -> [Component] {
+    [Component(CoreTestEagerRaisingComponent.self, instantiationTiming: .alwaysEager) { _, _ in
+      raiseCoreTestException()
+      return nil
+    }]
+  }
+}
+
+final class CoreTestRaisingOnDeleteLibrary: NSObject, Library {
+  static func componentsToRegister() -> [Component] {
+    [Component(CoreTestRaisingOnDeleteComponent.self) { _, isCacheable in
+      isCacheable.pointee = true
+      return CoreTestRaisingOnDeleteInstance()
+    }]
+  }
+}
+
 /// Registers the test libraries. Registration is global and can't be undone, so apps configured
 /// afterwards, in any test, also get these components.
 func registerTestLibraries() {
