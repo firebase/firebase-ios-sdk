@@ -73,8 +73,9 @@ def main():
     normalized_xcresult_path = os.path.normpath(xcresult_path)
     symlink_name = os.path.join(
         output_dir, os.path.basename(normalized_xcresult_path))
-    if os.path.realpath(normalized_xcresult_path) != os.path.realpath(
-        symlink_name):
+    xcresult_real = os.path.realpath(normalized_xcresult_path)
+    symlink_real = os.path.realpath(symlink_name)
+    if xcresult_real != symlink_real:
       if os.path.islink(symlink_name):
         os.remove(symlink_name)
 

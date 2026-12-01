@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Extracts per-suite, per-test, parameterized, and retry timings from .xcresult bundles.
+"""Extracts suite, test, argument, and retry timings from .xcresult bundles.
 
 USAGE:
   xcresult_test_timings.py --path <result_bundle.xcresult> [options]
@@ -91,7 +91,9 @@ class RunSummary:
   expected_failures: int = 0
 
 
-def run_xcresulttool_json(subcommand: list[str], xcresult_path: str) -> dict[str, Any]:
+def run_xcresulttool_json(
+    subcommand: list[str], xcresult_path: str
+) -> dict[str, Any]:
   cmd = ['xcrun', 'xcresulttool', 'get', *subcommand, '--path', xcresult_path]
   output = subprocess.check_output(cmd)
   return json.loads(output)
@@ -407,7 +409,12 @@ def format_markdown_report(
 ) -> str:
   sorted_invocations = sorted(
       invocations,
-      key=lambda inv: (-inv.duration_seconds, inv.suite, inv.test_name, inv.arguments),
+      key=lambda inv: (
+          -inv.duration_seconds,
+          inv.suite,
+          inv.test_name,
+          inv.arguments,
+      ),
   )
   suites = summarize_suites(invocations)
   summed_duration = sum(inv.duration_seconds for inv in invocations)
@@ -424,12 +431,15 @@ def format_markdown_report(
     result_parts.append(f'{run_summary.expected_failures} expected failures')
   result_parts.append(f'{len(invocations)} invocations')
   result_parts.append(f'{total_retries} retries')
-  lines.append(f'- **Result:** {run_summary.result} ({", ".join(result_parts)})')
+  lines.append(
+      f'- **Result:** {run_summary.result} ({", ".join(result_parts)})'
+  )
   if run_summary.wall_clock_seconds is not None:
-    lines.append(
-        f'- **Wall-clock duration:** {format_duration(run_summary.wall_clock_seconds)}'
-    )
-  lines.append(f'- **Summed test duration:** {format_duration(summed_duration)}')
+    wall_str = format_duration(run_summary.wall_clock_seconds)
+    lines.append(f'- **Wall-clock duration:** {wall_str}')
+  lines.append(
+      f'- **Summed test duration:** {format_duration(summed_duration)}'
+  )
   if run_summary.wall_clock_seconds is not None:
     delta = run_summary.wall_clock_seconds - summed_duration
     if delta >= 0:
@@ -453,14 +463,16 @@ def format_markdown_report(
   lines.append('')
   if show_expected_failures:
     lines.append(
-        '| Suite | Invocations | Passed | Failed | Skipped | Expected Failures | Retries | Duration | Share |'
+        '| Suite | Invocations | Passed | Failed | Skipped | '
+        'Expected Failures | Retries | Duration | Share |'
     )
     lines.append(
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
     )
   else:
     lines.append(
-        '| Suite | Invocations | Passed | Failed | Skipped | Retries | Duration | Share |'
+        '| Suite | Invocations | Passed | Failed | Skipped | '
+        'Retries | Duration | Share |'
     )
     lines.append('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
   for suite in suites:
@@ -479,17 +491,22 @@ def format_markdown_report(
     else:
       lines.append(
           f'| {escape_markdown_cell(suite.suite)} | {suite.invocations} | '
-          f'{suite.passed} | {suite.failed} | {suite.skipped} | {suite.retries} | '
-          f'{format_duration(suite.duration_seconds)} | {share:.1f}% |'
+          f'{suite.passed} | {suite.failed} | {suite.skipped} | '
+          f'{suite.retries} | {format_duration(suite.duration_seconds)} | '
+          f'{share:.1f}% |'
       )
   lines.append('')
 
-  top_invocations = sorted_invocations[:top_n] if top_n > 0 else sorted_invocations
-  heading = (
-      f'#### Slowest test invocations (top {len(top_invocations)} of {len(sorted_invocations)})'
-      if top_n > 0 and len(sorted_invocations) > top_n
-      else f'#### Test invocations ({len(sorted_invocations)})'
+  top_invocations = (
+      sorted_invocations[:top_n] if top_n > 0 else sorted_invocations
   )
+  if top_n > 0 and len(sorted_invocations) > top_n:
+    heading = (
+        f'#### Slowest test invocations (top {len(top_invocations)} '
+        f'of {len(sorted_invocations)})'
+    )
+  else:
+    heading = f'#### Test invocations ({len(sorted_invocations)})'
   lines.append(heading)
   lines.append('')
   lines.append('| Suite | Test | Arguments | Attempts | Result | Duration |')
@@ -507,11 +524,13 @@ def format_markdown_report(
   if (top_n > 0 and len(sorted_invocations) > top_n) or total_retries > 0:
     lines.append('<details>')
     lines.append(
-        f'<summary>All test invocations &amp; retry breakdown ({len(sorted_invocations)})</summary>'
+        '<summary>All test invocations &amp; retry breakdown '
+        f'({len(sorted_invocations)})</summary>'
     )
     lines.append('')
     lines.append(
-        '| Suite | Test | Arguments | Attempts | Attempt breakdown | Result | Duration |'
+        '| Suite | Test | Arguments | Attempts | Attempt breakdown | '
+        'Result | Duration |'
     )
     lines.append('| --- | --- | --- | ---: | --- | --- | ---: |')
     for inv in sorted_invocations:
@@ -559,11 +578,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
   parser.add_argument('--path', help='Path to the .xcresult bundle.')
   parser.add_argument(
       '--project',
-      help='Path to .xcodeproj/.xcworkspace (or DerivedData project name) when omitting --path.',
+      help=(
+          'Path to .xcodeproj/.xcworkspace (or DerivedData project name) '
+          'when omitting --path.'
+      ),
   )
   parser.add_argument(
       '--scheme',
-      help='Xcode scheme name when discovering the newest .xcresult in DerivedData.',
+      help=(
+          'Xcode scheme name when discovering the newest .xcresult in '
+          'DerivedData.'
+      ),
   )
   parser.add_argument(
       '--title',
@@ -583,7 +608,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
   parser.add_argument(
       '--github-step-summary',
       action='store_true',
-      help='Append the report to $GITHUB_STEP_SUMMARY when that env var is set.',
+      help=(
+          'Append the report to $GITHUB_STEP_SUMMARY when that env var '
+          'is set.'
+      ),
   )
   return parser.parse_args(argv)
 
@@ -591,8 +619,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[list[str]] = None) -> int:
   args = parse_args(argv)
   xcresult_path = resolve_xcresult_path(args.path, args.project, args.scheme)
-  summary_payload = run_xcresulttool_json(['test-results', 'summary'], xcresult_path)
-  tests_payload = run_xcresulttool_json(['test-results', 'tests'], xcresult_path)
+  summary_payload = run_xcresulttool_json(
+      ['test-results', 'summary'], xcresult_path
+  )
+  tests_payload = run_xcresulttool_json(
+      ['test-results', 'tests'], xcresult_path
+  )
 
   invocations = parse_invocations(tests_payload)
   run_summary = parse_run_summary(summary_payload, invocations, args.title)

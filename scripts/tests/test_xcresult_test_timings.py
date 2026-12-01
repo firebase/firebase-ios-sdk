@@ -21,108 +21,105 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import xcresult_test_timings as timings
+sys.path.insert(
+    0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+import xcresult_test_timings as timings  # noqa: E402
+
+
+def _node(
+    node_type,
+    name,
+    result=None,
+    duration=None,
+    children=None,
+    node_id=None,
+):
+  payload = {'nodeType': node_type, 'name': name}
+  if result is not None:
+    payload['result'] = result
+  if duration is not None:
+    payload['durationInSeconds'] = duration
+  if children is not None:
+    payload['children'] = children
+  if node_id is not None:
+    payload['nodeIdentifier'] = node_id
+  return payload
 
 
 class XcresultTestTimingsTest(unittest.TestCase):
 
   def test_parse_xctest_parameterized_and_retries(self):
+    integration_suite = _node(
+        'Test Suite',
+        'IntegrationTests',
+        children=[
+            _node(
+                'Test Case',
+                'testCountTokens_text()',
+                result='Passed',
+                duration=1.25,
+            ),
+            _node(
+                'Test Case',
+                'testFlakyXCTest()',
+                result='Passed',
+                children=[
+                    _node('Repetition', 'Iteration 1', 'Failed', 2.5),
+                    _node('Repetition', 'Iteration 2', 'Passed', 1.1),
+                ],
+            ),
+        ],
+    )
+    gen_suite = _node(
+        'Test Suite',
+        'GenerateContentIntegrationTests',
+        children=[
+            _node(
+                'Test Case',
+                'generateContent(_:modelName:)',
+                result='Passed',
+                children=[
+                    _node(
+                        'Arguments',
+                        'Agent Platform | global, gemini-2.5-flash-lite',
+                        result='Passed',
+                        duration=3.4,
+                    ),
+                    _node(
+                        'Arguments',
+                        'Google AI (v1beta),\ngemini-3.1-flash-lite',
+                        result='Passed',
+                        duration=4.8,
+                        children=[
+                            _node('Repetition', 'Iteration 1', 'Failed', 2.0),
+                            _node('Repetition', 'Iteration 2', 'Passed', 2.8),
+                        ],
+                    ),
+                ],
+            ),
+            _node('Test Case', 'skippedTest()', result='Skipped'),
+        ],
+    )
     tests_payload = {
         'testNodes': [
-            {
-                'nodeType': 'Test Plan',
-                'name': 'Test Scheme Action',
-                'children': [
-                    {
-                        'nodeType': 'Unit test bundle',
-                        'name': 'IntegrationTests-SPM.xctest',
-                        'children': [
-                            {
-                                'nodeType': 'Test Suite',
-                                'name': 'All tests',
-                                'children': [
-                                    {
-                                        'nodeType': 'Test Suite',
-                                        'name': 'IntegrationTests',
-                                        'children': [
-                                            {
-                                                'nodeType': 'Test Case',
-                                                'name': 'testCountTokens_text()',
-                                                'result': 'Passed',
-                                                'durationInSeconds': 1.25,
-                                            },
-                                            {
-                                                'nodeType': 'Test Case',
-                                                'name': 'testFlakyXCTest()',
-                                                'result': 'Passed',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Repetition',
-                                                        'name': 'Iteration 1',
-                                                        'result': 'Failed',
-                                                        'durationInSeconds': 2.5,
-                                                    },
-                                                    {
-                                                        'nodeType': 'Repetition',
-                                                        'name': 'Iteration 2',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 1.1,
-                                                    },
-                                                ],
-                                            },
-                                        ],
-                                    },
-                                    {
-                                        'nodeType': 'Test Suite',
-                                        'name': 'GenerateContentIntegrationTests',
-                                        'children': [
-                                            {
-                                                'nodeType': 'Test Case',
-                                                'name': 'generateContent(_:modelName:)',
-                                                'result': 'Passed',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Arguments',
-                                                        'name': 'Agent Platform | global, gemini-2.5-flash-lite',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 3.4,
-                                                    },
-                                                    {
-                                                        'nodeType': 'Arguments',
-                                                        'name': 'Google AI (v1beta),\ngemini-3.1-flash-lite',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 4.8,
-                                                        'children': [
-                                                            {
-                                                                'nodeType': 'Repetition',
-                                                                'name': 'Iteration 1',
-                                                                'result': 'Failed',
-                                                                'durationInSeconds': 2.0,
-                                                            },
-                                                            {
-                                                                'nodeType': 'Repetition',
-                                                                'name': 'Iteration 2',
-                                                                'result': 'Passed',
-                                                                'durationInSeconds': 2.8,
-                                                            },
-                                                        ],
-                                                    },
-                                                ],
-                                            },
-                                            {
-                                                'nodeType': 'Test Case',
-                                                'name': 'skippedTest()',
-                                                'result': 'Skipped',
-                                            },
-                                        ],
-                                    },
-                                ],
-                            }
+            _node(
+                'Test Plan',
+                'Test Scheme Action',
+                children=[
+                    _node(
+                        'Unit test bundle',
+                        'IntegrationTests-SPM.xctest',
+                        children=[
+                            _node(
+                                'Test Suite',
+                                'All tests',
+                                children=[integration_suite, gen_suite],
+                            )
                         ],
-                    }
+                    )
                 ],
-            }
+            )
         ]
     }
     summary_payload = {
@@ -138,7 +135,9 @@ class XcresultTestTimingsTest(unittest.TestCase):
     invocations = timings.parse_invocations(tests_payload)
     self.assertEqual(len(invocations), 5)
 
-    flaky_xctest = next(i for i in invocations if i.test_name == 'testFlakyXCTest()')
+    flaky_xctest = next(
+        i for i in invocations if i.test_name == 'testFlakyXCTest()'
+    )
     self.assertAlmostEqual(flaky_xctest.duration_seconds, 3.6)
     self.assertEqual(flaky_xctest.attempt_count, 2)
     self.assertEqual(flaky_xctest.retry_count, 1)
@@ -175,137 +174,98 @@ class XcresultTestTimingsTest(unittest.TestCase):
     self.assertIn('Slowest test invocations (top 2 of 5)', report)
 
   def test_nested_suites_wrappers_and_test_case_run_nodes(self):
+    wrapped_args_case = _node(
+        'Test Case',
+        'wrappedArgs(_:)',
+        result='Passed',
+        children=[
+            _node(
+                'Device',
+                'iPhone 15 Pro',
+                node_id='dev-1',
+                children=[
+                    _node(
+                        'Test Plan Configuration',
+                        'Default',
+                        node_id='cfg-1',
+                        children=[
+                            _node('Arguments', 'arg1', 'Passed', 1.75),
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+    retried_across_reps_case = _node(
+        'Test Case',
+        'retriedAcrossRepetitions(_:)',
+        result='Passed',
+        children=[
+            _node(
+                'Repetition',
+                'Iteration 1',
+                result='Failed',
+                children=[
+                    _node('Arguments', 'model-a', 'Failed', 2.0),
+                    _node('Arguments', 'model-b', 'Passed', 1.0),
+                ],
+            ),
+            _node(
+                'Repetition',
+                'Iteration 2',
+                result='Passed',
+                children=[
+                    _node('Arguments', 'model-a', 'Passed', 1.5),
+                ],
+            ),
+        ],
+    )
+    wrapped_no_args_case = _node(
+        'Test Case',
+        'wrappedNoArgs()',
+        result='Passed',
+        children=[
+            _node(
+                'Device',
+                'iPhone 15 Pro',
+                children=[
+                    _node(
+                        'Repetition',
+                        'Iteration 1',
+                        result='Failed',
+                        children=[
+                            _node('Test Case Run', 'Run 1', 'Failed', 1.2),
+                        ],
+                    ),
+                    _node('Repetition', 'Iteration 2', 'Passed', 0.8),
+                ],
+            )
+        ],
+    )
+    inner_suite = _node(
+        'Test Suite',
+        'Inner',
+        children=[
+            wrapped_args_case,
+            retried_across_reps_case,
+            wrapped_no_args_case,
+        ],
+    )
     tests_payload = {
         'testNodes': [
-            {
-                'nodeType': 'Test Case',
-                'name': 'rootTest()',
-                'result': 'Passed',
-                'children': [
-                    {
-                        'nodeType': 'Test Case Run',
-                        'name': 'Run 1',
-                        'result': 'Passed',
-                        'durationInSeconds': 0.5,
-                    }
+            _node(
+                'Test Case',
+                'rootTest()',
+                result='Passed',
+                children=[
+                    _node('Test Case Run', 'Run 1', 'Passed', 0.5),
                 ],
-            },
-            {
-                'nodeType': 'Test Suite',
-                'name': 'Selected tests',
-                'children': [
-                    {
-                        'nodeType': 'Test Suite',
-                        'name': 'Outer',
-                        'children': [
-                            {
-                                'nodeType': 'Test Suite',
-                                'name': 'Inner',
-                                'children': [
-                                    {
-                                        'nodeType': 'Test Case',
-                                        'name': 'wrappedArgs(_:)',
-                                        'result': 'Passed',
-                                        'children': [
-                                            {
-                                                'nodeType': 'Device',
-                                                'name': 'iPhone 15 Pro',
-                                                'nodeIdentifier': 'dev-1',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Test Plan Configuration',
-                                                        'name': 'Default',
-                                                        'nodeIdentifier': 'cfg-1',
-                                                        'children': [
-                                                            {
-                                                                'nodeType': 'Arguments',
-                                                                'name': 'arg1',
-                                                                'result': 'Passed',
-                                                                'durationInSeconds': 1.75,
-                                                            }
-                                                        ],
-                                                    }
-                                                ],
-                                            }
-                                        ],
-                                    },
-                                    {
-                                        'nodeType': 'Test Case',
-                                        'name': 'retriedAcrossRepetitions(_:)',
-                                        'result': 'Passed',
-                                        'children': [
-                                            {
-                                                'nodeType': 'Repetition',
-                                                'name': 'Iteration 1',
-                                                'result': 'Failed',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Arguments',
-                                                        'name': 'model-a',
-                                                        'result': 'Failed',
-                                                        'durationInSeconds': 2.0,
-                                                    },
-                                                    {
-                                                        'nodeType': 'Arguments',
-                                                        'name': 'model-b',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 1.0,
-                                                    },
-                                                ],
-                                            },
-                                            {
-                                                'nodeType': 'Repetition',
-                                                'name': 'Iteration 2',
-                                                'result': 'Passed',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Arguments',
-                                                        'name': 'model-a',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 1.5,
-                                                    }
-                                                ],
-                                            },
-                                        ],
-                                    },
-                                    {
-                                        'nodeType': 'Test Case',
-                                        'name': 'wrappedNoArgs()',
-                                        'result': 'Passed',
-                                        'children': [
-                                            {
-                                                'nodeType': 'Device',
-                                                'name': 'iPhone 15 Pro',
-                                                'children': [
-                                                    {
-                                                        'nodeType': 'Repetition',
-                                                        'name': 'Iteration 1',
-                                                        'result': 'Failed',
-                                                        'children': [
-                                                            {
-                                                                'nodeType': 'Test Case Run',
-                                                                'name': 'Run 1',
-                                                                'result': 'Failed',
-                                                                'durationInSeconds': 1.2,
-                                                            }
-                                                        ],
-                                                    },
-                                                    {
-                                                        'nodeType': 'Repetition',
-                                                        'name': 'Iteration 2',
-                                                        'result': 'Passed',
-                                                        'durationInSeconds': 0.8,
-                                                    },
-                                                ],
-                                            }
-                                        ],
-                                    },
-                                ],
-                            }
-                        ],
-                    }
-                ],
-            },
+            ),
+            _node(
+                'Test Suite',
+                'Selected tests',
+                children=[_node('Test Suite', 'Outer', children=[inner_suite])],
+            ),
         ]
     }
 
@@ -318,7 +278,9 @@ class XcresultTestTimingsTest(unittest.TestCase):
     self.assertEqual(root_inv.attempt_count, 1)
     self.assertEqual(root_inv.retry_count, 0)
 
-    wrapped_args = next(i for i in invocations if i.test_name == 'wrappedArgs(_:)')
+    wrapped_args = next(
+        i for i in invocations if i.test_name == 'wrappedArgs(_:)'
+    )
     self.assertEqual(wrapped_args.suite, 'Outer.Inner')
     self.assertEqual(wrapped_args.arguments, 'arg1')
     self.assertAlmostEqual(wrapped_args.duration_seconds, 1.75)
@@ -335,7 +297,9 @@ class XcresultTestTimingsTest(unittest.TestCase):
     self.assertEqual(model_b.retry_count, 0)
     self.assertAlmostEqual(model_b.duration_seconds, 1.0)
 
-    wrapped_no_args = next(i for i in invocations if i.test_name == 'wrappedNoArgs()')
+    wrapped_no_args = next(
+        i for i in invocations if i.test_name == 'wrappedNoArgs()'
+    )
     self.assertEqual(wrapped_no_args.attempt_count, 2)
     self.assertEqual(wrapped_no_args.retry_count, 1)
     self.assertAlmostEqual(wrapped_no_args.duration_seconds, 2.0)
@@ -361,7 +325,7 @@ class XcresultTestTimingsTest(unittest.TestCase):
             duration_seconds=2.0,
         ),
     ]
-    # Bool values should be ignored as non-int / non-numeric and fall back cleanly.
+    # Bool values should be ignored as non-int/non-numeric and fall back.
     summary = timings.parse_run_summary(
         {
             'result': None,
@@ -382,11 +346,15 @@ class XcresultTestTimingsTest(unittest.TestCase):
 
     report = timings.format_markdown_report(summary, invocations)
     self.assertIn(
-        '(2 total, 1 passed, 0 failed, 0 skipped, 1 expected failures, 2 invocations, 0 retries)',
+        '(2 total, 1 passed, 0 failed, 0 skipped, '
+        '1 expected failures, 2 invocations, 0 retries)',
         report,
     )
     self.assertIn('| Expected Failures |', report)
-    self.assertIn('| KnownIssuesSuite | 2 | 1 | 0 | 0 | 1 | 0 | 3.00s | 100.0% |', report)
+    self.assertIn(
+        '| KnownIssuesSuite | 2 | 1 | 0 | 0 | 1 | 0 | 3.00s | 100.0% |',
+        report,
+    )
 
     empty_report = timings.format_markdown_report(
         timings.parse_run_summary({}, [], 'Empty Run'),
@@ -415,7 +383,9 @@ class XcresultTestTimingsTest(unittest.TestCase):
         '`testSimple()`',
     )
     self.assertEqual(
-        timings.format_markdown_code_cell('uses `single` and ``double`` | <T>'),
+        timings.format_markdown_code_cell(
+            'uses `single` and ``double`` | <T>'
+        ),
         '```uses `single` and ``double`` \\| <T>```',
     )
     self.assertEqual(
@@ -425,23 +395,31 @@ class XcresultTestTimingsTest(unittest.TestCase):
 
   def test_resolve_xcresult_path(self):
     self.assertEqual(
-        timings.resolve_xcresult_path('/tmp/explicit.xcresult', 'Ignored', 'Ignored'),
+        timings.resolve_xcresult_path(
+            '/tmp/explicit.xcresult', 'Ignored', 'Ignored'
+        ),
         '/tmp/explicit.xcresult',
     )
     with self.assertRaises(ValueError):
       timings.resolve_xcresult_path(None, None, None)
 
     with mock.patch.object(
-        timings.xcresult_logs, 'find_xcresult_path', return_value='/tmp/found.xcresult'
+        timings.xcresult_logs,
+        'find_xcresult_path',
+        return_value='/tmp/found.xcresult',
     ) as find_mock:
       self.assertEqual(
-          timings.resolve_xcresult_path(None, 'Foo/Bar.xcworkspace/', 'MyScheme'),
+          timings.resolve_xcresult_path(
+              None, 'Foo/Bar.xcworkspace/', 'MyScheme'
+          ),
           '/tmp/found.xcresult',
       )
       find_mock.assert_called_with('Bar', 'MyScheme')
 
       self.assertEqual(
-          timings.resolve_xcresult_path(None, 'Foo/Baz.xcodeproj', 'MyScheme'),
+          timings.resolve_xcresult_path(
+              None, 'Foo/Baz.xcodeproj', 'MyScheme'
+          ),
           '/tmp/found.xcresult',
       )
       find_mock.assert_called_with('Baz', 'MyScheme')
@@ -486,7 +464,10 @@ class XcresultTestTimingsTest(unittest.TestCase):
         skipped_tests=0,
     )
     report = timings.format_markdown_report(run_summary, invocations)
-    self.assertIn('**Concurrent test overlap (summed > wall-clock):** 4.00s', report)
+    self.assertIn(
+        '**Concurrent test overlap (summed > wall-clock):** 4.00s',
+        report,
+    )
 
   def test_step_summary_precedence_and_unset_env(self):
     summary_payload = {
@@ -530,9 +511,9 @@ class XcresultTestTimingsTest(unittest.TestCase):
           timings,
           'run_xcresulttool_json',
           side_effect=[summary_payload, tests_payload],
-      ), mock.patch.dict(os.environ, env_without_summary, clear=True), mock.patch.object(
-          sys, 'stdout', stdout_buf
-      ):
+      ), mock.patch.dict(
+          os.environ, env_without_summary, clear=True
+      ), mock.patch.object(sys, 'stdout', stdout_buf):
         exit_code = timings.main([
             '--path',
             '/tmp/fake.xcresult',
@@ -553,25 +534,25 @@ class XcresultTestTimingsTest(unittest.TestCase):
     }
     tests_payload = {
         'testNodes': [
-            {
-                'nodeType': 'Test Suite',
-                'name': 'CountTokensIntegrationTests',
-                'children': [
-                    {
-                        'nodeType': 'Test Case',
-                        'name': 'countTokens_text(_:)',
-                        'result': 'Passed',
-                        'children': [
-                            {
-                                'nodeType': 'Arguments',
-                                'name': 'Google AI (v1beta)',
-                                'result': 'Passed',
-                                'durationInSeconds': 1.5,
-                            }
+            _node(
+                'Test Suite',
+                'CountTokensIntegrationTests',
+                children=[
+                    _node(
+                        'Test Case',
+                        'countTokens_text(_:)',
+                        result='Passed',
+                        children=[
+                            _node(
+                                'Arguments',
+                                'Google AI (v1beta)',
+                                result='Passed',
+                                duration=1.5,
+                            )
                         ],
-                    }
+                    )
                 ],
-            }
+            )
         ]
     }
 
