@@ -227,6 +227,8 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
 }
 
 - (void)setCacheData:(NSData *)data forService:(NSString *)service account:(NSString *)account {
+  // Unlike setData:, this never writes the keychain, so there's no deleted item for an empty
+  // entry to mirror. Keep the current entry instead.
   if (data.length == 0) {
     return;
   }

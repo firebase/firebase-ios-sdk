@@ -19,8 +19,8 @@
 // This file is kept separate from FIRMessagingAuthKeychainTest.m because that file exercises real
 // Security.framework Keychain calls, which require code signing and entitlements and are therefore
 // skipped on Mac Catalyst and Swift Package Manager (`#if !TARGET_OS_MACCATALYST &&
-// !SWIFT_PACKAGE`). By stubbing FIRMessagingKeychain in memory, the tests here run unconditionally
-// across all platforms, including Catalyst, macOS, and SwiftPM (with Thread Sanitizer).
+// !SWIFT_PACKAGE`). By stubbing FIRMessagingKeychain in memory, the tests here also run on
+// Catalyst, macOS, and SwiftPM, and can run under Thread Sanitizer.
 
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
