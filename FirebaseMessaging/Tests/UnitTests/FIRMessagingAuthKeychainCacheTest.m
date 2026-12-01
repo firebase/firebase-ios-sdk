@@ -31,6 +31,8 @@
 @interface FIRMessagingStubKeychain : FIRMessagingKeychain
 @property(nonatomic, copy, nullable) id _Nullable (^onItemWithQuery)(NSDictionary *query);
 @property(nonatomic, copy, nullable) void (^onRemoveItem)(NSDictionary *query);
+// When YES, removes succeed and call their handler on the main queue, like FIRMessagingKeychain.
+@property(nonatomic) BOOL callsRemoveHandler;
 @end
 
 @implementation FIRMessagingStubKeychain
@@ -47,6 +49,11 @@
                     handler:(void (^)(NSError *error))handler {
   if (self.onRemoveItem) {
     self.onRemoveItem(keychainQuery);
+  }
+  if (self.callsRemoveHandler && handler) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      handler(nil);
+    });
   }
 }
 
@@ -261,6 +268,36 @@
 
   // The entry is cached as empty, so reads must not fall through to the keychain.
   XCTAssertEqual(queryCount, 0);
+}
+
+- (void)testSetDataWithNilOrEmptyDataCallsHandler {
+  FIRMessagingStubKeychain *stubKeychain = [self installStubKeychain];
+  stubKeychain.callsRemoveHandler = YES;
+  FIRMessagingAuthKeychain *authKeychain =
+      [[FIRMessagingAuthKeychain alloc] initWithIdentifier:@"com.google.iid-nil-data-handler-test"];
+
+  XCTestExpectation *nilDataHandlerCalled = [self expectationWithDescription:@"nil data handler"];
+  XCTestExpectation *emptyDataHandlerCalled =
+      [self expectationWithDescription:@"empty data handler"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonnull"
+  [authKeychain setData:nil
+             forService:@"service"
+                account:@"account"
+                handler:^(NSError *error) {
+                  XCTAssertNil(error);
+                  [nilDataHandlerCalled fulfill];
+                }];
+#pragma clang diagnostic pop
+  [authKeychain setData:[NSData data]
+             forService:@"service"
+                account:@"account"
+                handler:^(NSError *error) {
+                  XCTAssertNil(error);
+                  [emptyDataHandlerCalled fulfill];
+                }];
+
+  [self waitForExpectations:@[ nilDataHandlerCalled, emptyDataHandlerCalled ] timeout:5];
 }
 
 - (void)testSetCacheDataWithNilOrEmptyDataKeepsCachedValue {

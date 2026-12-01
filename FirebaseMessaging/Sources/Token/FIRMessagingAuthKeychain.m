@@ -211,6 +211,9 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
       keychainQuery[(__bridge id)kSecAttrAccessible] =
           (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
       [[FIRMessagingKeychain sharedInstance] addItemWithQuery:keychainQuery handler:handler];
+    } else if (handler) {
+      // There's nothing to add, so the delete completes the operation.
+      handler(nil);
     }
   };
   @synchronized(_cacheLock) {
