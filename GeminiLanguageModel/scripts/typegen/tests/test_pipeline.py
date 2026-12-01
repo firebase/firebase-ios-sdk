@@ -276,6 +276,295 @@ class TestRunPipeline(unittest.TestCase):
     mock_format.assert_called_once_with(written, verbose=False)
 
 
+@mock.patch("swift_typegen.output.run_swift_format")
+class TestRunPipelineWithOutputLayout(unittest.TestCase):
+  """End-to-end tests of run() with a generatorConfig.output layout."""
+
+  def setUp(self):
+    super().setUp()
+    self.temp_dir = tempfile.TemporaryDirectory()
+    tmp = self.temp_dir.name
+    self.out = os.path.join(tmp, "out")
+    existing = {
+        # Hand-written sources outside the layout are never touched.
+        "Core/Core+Hand.swift",
+        # Stale output in a layout directory is pruned.
+        "A/A+Stale.swift",
+        # A type that moved to another directory is pruned from here.
+        "A/A+Common.swift",
+        # Preserved files survive in any layout directory.
+        "B/Keep.swift",
+    }
+    for relative in existing:
+      path = os.path.join(self.out, relative)
+      os.makedirs(os.path.dirname(path), exist_ok=True)
+      with open(path, "w", encoding="utf-8") as f:
+        f.write("// existing\n")
+
+    def ref(name):
+      return {"$ref": f"#/components/schemas/{DEVELOPER.prefix}{name}"}
+
+    def obj(**properties):
+      return {"type": "object", "properties": properties}
+
+    schemas = {
+        "RequestA": obj(
+            common=ref("Common"), onlyA=ref("OnlyA"), manual=ref("Manual")
+        ),
+        "RequestB": obj(common=ref("Common")),
+        "Common": obj(name={"type": "string"}),
+        "OnlyA": obj(
+            kind={"type": "string", "enum": ["KIND_UNSPECIFIED", "ONE"]}
+        ),
+        # Manually implemented, but its references still determine where
+        # generated types used only by it are written.
+        "Manual": obj(child=ref("ManualChild")),
+        "ManualChild": obj(),
+    }
+    self.spec = os.path.join(tmp, "spec.yaml")
+    write_yaml(
+        self.spec,
+        {
+            "components": {
+                "schemas": {
+                    f"{DEVELOPER.prefix}{name}": schema
+                    for name, schema in schemas.items()
+                }
+            }
+        },
+    )
+    self.overrides = os.path.join(tmp, "overrides.yaml")
+    write_yaml(
+        self.overrides,
+        {
+            "generatorConfig": {
+                "backends": [
+                    {"prefix": DEVELOPER.prefix, "tag": "gl-developer"}
+                ],
+                "manualOverrideSchemas": ["Manual"],
+                "preservedFiles": ["Keep.swift"],
+                "output": {
+                    "sharedDirectory": "Shared",
+                    "surfaces": [
+                        {"name": "A", "roots": ["RequestA"]},
+                        {"name": "B", "roots": ["RequestB"]},
+                    ],
+                },
+            }
+        },
+    )
+    self.options = pipeline.PipelineOptions(
+        openapi_spec=self.spec,
+        templates_dir=TEMPLATES_DIR,
+        output_dir=self.out,
+        roots=None,
+        access_level="package",
+        strip_prefixes=None,
+        namespace="",
+        shared_models_target="",
+        overrides_file=self.overrides,
+        doc_wrap_width=100,
+    )
+
+  def tearDown(self):
+    self.temp_dir.cleanup()
+    super().tearDown()
+
+  def _listing(self):
+    return {
+        directory: set(os.listdir(os.path.join(self.out, directory)))
+        for directory in os.listdir(self.out)
+    }
+
+  def test_run_partitions_types_into_directories(self, mock_format):
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    self.assertEqual(
+        self._listing(),
+        {
+            "Core": {"Core+Hand.swift"},
+            "Shared": {"Shared+Common.swift"},
+            "A": {
+                "A+RequestA.swift",
+                "A+OnlyA.swift",
+                "A+OnlyA+Kind.swift",
+                "A+ManualChild.swift",
+            },
+            "B": {"B+RequestB.swift", "Keep.swift"},
+        },
+    )
+    mock_format.assert_called_once()
+    formatted = mock_format.call_args.args[0]
+    self.assertEqual(len(formatted), 6)
+    self.assertTrue(all(path.startswith(self.out) for path in formatted))
+
+  def test_run_rejects_roots_with_output_layout(self, mock_format):
+    options = dataclasses.replace(self.options, roots=("RequestA",))
+    before = self._listing()
+    with contextlib.redirect_stdout(io.StringIO()):
+      with self.assertRaisesRegex(ValueError, "--roots"):
+        pipeline.run(options)
+    self.assertEqual(self._listing(), before)
+    mock_format.assert_not_called()
+
+  def test_run_defers_generate_false_surface_while_keeping_shared_placement(
+      self, mock_format
+  ):
+    write_yaml(
+        self.overrides,
+        {
+            "generatorConfig": {
+                "backends": [
+                    {"prefix": DEVELOPER.prefix, "tag": "gl-developer"}
+                ],
+                "manualOverrideSchemas": ["Manual"],
+                "preservedFiles": ["Keep.swift"],
+                "output": {
+                    "sharedDirectory": "Shared",
+                    "surfaces": [
+                        {"name": "A", "roots": ["RequestA"]},
+                        {
+                            "name": "B",
+                            "roots": ["RequestB"],
+                            "generate": False,
+                        },
+                    ],
+                },
+            }
+        },
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    # `Common` stays in Shared/ because deferred surface B reaches it, while
+    # `RequestB` is not emitted and `B/` is untouched.
+    self.assertEqual(
+        self._listing(),
+        {
+            "Core": {"Core+Hand.swift"},
+            "Shared": {"Shared+Common.swift"},
+            "A": {
+                "A+RequestA.swift",
+                "A+OnlyA.swift",
+                "A+OnlyA+Kind.swift",
+                "A+ManualChild.swift",
+            },
+            "B": {"Keep.swift"},
+        },
+    )
+    mock_format.assert_called_once()
+
+  def test_run_placement_ignores_excluded_properties(self, mock_format):
+    # Excluding `RequestB.common` omits the property from `RequestB`, but
+    # `Common` still stays in `Shared/` because placement uses the unpruned
+    # spec graph.
+    write_yaml(
+        self.overrides,
+        {
+            "generatorConfig": {
+                "backends": [
+                    {"prefix": DEVELOPER.prefix, "tag": "gl-developer"}
+                ],
+                "manualOverrideSchemas": ["Manual"],
+                "excludedProperties": {"RequestB": ["common"]},
+                "preservedFiles": ["Keep.swift"],
+                "output": {
+                    "sharedDirectory": "Shared",
+                    "surfaces": [
+                        {"name": "A", "roots": ["RequestA"]},
+                        {"name": "B", "roots": ["RequestB"]},
+                    ],
+                },
+            }
+        },
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    self.assertIn("Shared+Common.swift", self._listing()["Shared"])
+    self.assertNotIn("A+Common.swift", self._listing()["A"])
+
+  def test_write_layout_types_rejects_filename_collisions(self, mock_format):
+    types_by_directory = {
+        "Shared": [
+            models.SwiftType(name="Common", namespace="", kind="struct"),
+        ],
+        "GenerateContent": [
+            models.SwiftType(
+                name="GenerateContentRequest", namespace="", kind="struct"
+            ),
+            models.SwiftType(name="Request", namespace="", kind="struct"),
+        ],
+    }
+    before = self._listing()
+    with self.assertRaisesRegex(ValueError, "collides"):
+      pipeline.write_layout_types(types_by_directory, self.options, [])
+    self.assertEqual(self._listing(), before)
+    mock_format.assert_not_called()
+
+  def test_run_rejects_unknown_root_on_deferred_surface(self, mock_format):
+    write_yaml(
+        self.overrides,
+        {
+            "generatorConfig": {
+                "backends": [
+                    {"prefix": DEVELOPER.prefix, "tag": "gl-developer"}
+                ],
+                "output": {
+                    "sharedDirectory": "Shared",
+                    "surfaces": [
+                        {"name": "A", "roots": ["RequestA"]},
+                        {
+                            "name": "B",
+                            "roots": ["MissingRequestB"],
+                            "generate": False,
+                        },
+                    ],
+                },
+            }
+        },
+    )
+    before = self._listing()
+    with contextlib.redirect_stdout(io.StringIO()):
+      with self.assertRaisesRegex(ValueError, r"Surface 'B'.*MissingRequestB"):
+        pipeline.run(self.options)
+    self.assertEqual(self._listing(), before)
+    mock_format.assert_not_called()
+
+
+class TestAssignDirectories(unittest.TestCase):
+
+  def test_nested_types_follow_outermost_assigned_type(self):
+    layout = config_lib.OutputLayout(
+        "Shared",
+        (
+            config_lib.Surface("A", ("RequestA",)),
+            config_lib.Surface("B", ("RequestB",)),
+        ),
+    )
+    assignments = {"Candidate": "A", "Orphan.Nested": "B"}
+    types = {
+        name: models.SwiftType(name=name, namespace=namespace, kind="enum")
+        for name, namespace in (
+            ("Candidate", ""),
+            ("FinishReason", "NS.Candidate"),
+            ("Level", "NS.Orphan.Nested"),
+            ("Unknown", ""),
+        )
+    }
+
+    grouped = pipeline.assign_directories(
+        list(types.values()), assignments, layout, root_namespace="NS"
+    )
+
+    self.assertEqual(
+        {d: [t.name for t in ts] for d, ts in grouped.items()},
+        {
+            "Shared": ["Unknown"],
+            "A": ["Candidate", "FinishReason"],
+            "B": ["Level"],
+        },
+    )
+
+
 def copy_with_property(schema, name, prop):
   """Returns a deep copy of schema with an extra property added."""
   result = yaml.safe_load(yaml.safe_dump(schema))

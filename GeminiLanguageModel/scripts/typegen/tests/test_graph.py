@@ -119,3 +119,124 @@ class TestGraph(unittest.TestCase):
     )
     self.assertEqual(dependency_graph, {"Node": {"Leaf"}, "Leaf": set()})
     self.assertEqual(graph.find_cycle_nodes(dependency_graph), set())
+
+
+def _ref(name):
+  return {"$ref": f"#/components/schemas/{name}"}
+
+
+def _object(**properties):
+  return {"type": "object", "properties": properties}
+
+
+class TestPartitionSchemas(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.schemas = {
+        "RequestA": _object(
+            common=_ref("Common"),
+            onlyA=_ref("OnlyA"),
+            dropped=_ref("Dropped"),
+        ),
+        "RequestB": _object(common=_ref("Common"), onlyB=_ref("OnlyB")),
+        "Common": _object(leaf=_ref("Leaf")),
+        "Leaf": _object(),
+        "OnlyA": _object(),
+        "OnlyB": _object(),
+        "Dropped": _object(),
+        # Dotted schemas follow their top-level parent when present.
+        "OnlyA.Nested": _object(),
+        # A dotted schema without its parent is partitioned on its own.
+        "Orphan.Nested": _object(),
+        "Unreached": _object(),
+    }
+    self.schemas["RequestB"]["properties"]["orphan"] = _ref("Orphan.Nested")
+
+  def _partition(self, **kwargs):
+    defaults = dict(
+        surfaces=[("A", ["RequestA"]), ("B", ["RequestB"])],
+        shared_directory="Shared",
+        excluded_schemas=set(),
+        excluded_properties={},
+    )
+    defaults.update(kwargs)
+    return graph.partition_schemas(self.schemas, **defaults)
+
+  def test_assigns_exclusive_and_shared_schemas(self):
+    self.assertEqual(
+        self._partition(),
+        {
+            "RequestA": "A",
+            "RequestB": "B",
+            "Common": "Shared",
+            "Leaf": "Shared",
+            "OnlyA": "A",
+            "OnlyB": "B",
+            "Dropped": "A",
+            "OnlyA.Nested": "A",
+            "Orphan.Nested": "B",
+            "Unreached": "Shared",
+        },
+    )
+
+  def test_root_reachable_from_another_surface_is_shared(self):
+    assignments = self._partition(
+        surfaces=[("A", ["RequestA"]), ("B", ["RequestB", "OnlyA"])]
+    )
+    self.assertEqual(assignments["OnlyA"], "Shared")
+    self.assertEqual(assignments["OnlyA.Nested"], "Shared")
+    self.assertEqual(assignments["RequestA"], "A")
+
+  def test_honors_exclusions(self):
+    assignments = self._partition(
+        excluded_properties={"RequestB": {"common"}},
+        excluded_schemas={"Dropped"},
+    )
+    self.assertEqual(assignments["Common"], "A")
+    self.assertEqual(assignments["Leaf"], "A")
+    # Excluded schemas are unreachable, so they fall back to shared.
+    self.assertEqual(assignments["Dropped"], "Shared")
+
+  def test_partitions_across_multiple_backend_graphs_without_merging(self):
+    backend_a = {
+        "RequestA": _object(shared=_ref("SharedType")),
+        "RequestB": _object(shared=_ref("SharedType")),
+        "SharedType": _object(),
+    }
+    backend_b = {
+        "RequestA": _object(onlyBBackend=_ref("Extra")),
+        "RequestB": _object(divergent=_ref("VertexOnly")),
+        "Extra": _object(),
+        "VertexOnly": _object(),
+    }
+    assignments = graph.partition_schemas(
+        [backend_a, backend_b],
+        surfaces=[("A", ["RequestA"]), ("B", ["RequestB"])],
+        shared_directory="Shared",
+    )
+    self.assertEqual(assignments["SharedType"], "Shared")
+    self.assertEqual(assignments["Extra"], "A")
+    self.assertEqual(assignments["VertexOnly"], "B")
+
+  def test_rejects_unknown_surface_root(self):
+    with self.assertRaisesRegex(ValueError, r"Surface 'B'.*MissingRoot"):
+      self._partition(surfaces=[("A", ["RequestA"]), ("B", ["MissingRoot"])])
+
+  def test_accepts_surface_root_present_in_only_one_backend(self):
+    backend_a = {
+        "RequestA": _object(shared=_ref("Common")),
+        "Common": _object(),
+    }
+    backend_b = {
+        "RequestB": _object(shared=_ref("Common")),
+        "Common": _object(),
+    }
+    assignments = graph.partition_schemas(
+        [backend_a, backend_b],
+        surfaces=[("A", ["RequestA"]), ("B", ["RequestB"])],
+        shared_directory="Shared",
+    )
+    self.assertEqual(assignments["RequestA"], "A")
+    self.assertEqual(assignments["RequestB"], "B")
+    self.assertEqual(assignments["Common"], "Shared")

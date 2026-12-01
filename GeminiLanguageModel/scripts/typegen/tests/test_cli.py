@@ -46,13 +46,13 @@ class TestCli(unittest.TestCase):
         )
     )
     self.assertIsNone(options.strip_prefixes)
+    self.assertIsNone(options.roots)
     self.assertEqual(
         options.output_dir,
         os.path.join(
             cli.PACKAGE_ROOT,
             "Sources",
-            "GeminiAPIDataModels",
-            "GenerateContent",
+            "_GeminiGenerateContentWire",
         ),
     )
     self.assertTrue(os.path.isdir(options.output_dir))

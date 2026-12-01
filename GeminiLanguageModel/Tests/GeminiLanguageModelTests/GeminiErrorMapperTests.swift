@@ -20,7 +20,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
 

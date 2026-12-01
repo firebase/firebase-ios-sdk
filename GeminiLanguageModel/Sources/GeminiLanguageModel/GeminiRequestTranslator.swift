@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
 
   /// Translates Foundation Models requests into Gemini API data models.
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
@@ -42,7 +42,7 @@
       let (contents, systemInstruction) = try GeminiTranscriptTranslator.translate(
         request.transcript
       )
-      let tools: [GeminiAPIDataModels.Tool]?
+      let tools: [_GeminiGenerateContentWire.Tool]?
       if request.enabledToolDefinitions.isEmpty {
         // Declaring the tools in this case is best effort: function calling is disabled, so skip
         // any tool whose schema can't be translated instead of failing the request. If no tool
@@ -173,11 +173,11 @@
     /// - Throws: An error if schema translation fails.
     static func translateTools(
       _ enabledToolDefinitions: [Transcript.ToolDefinition]
-    ) throws -> [GeminiAPIDataModels.Tool]? {
+    ) throws -> [_GeminiGenerateContentWire.Tool]? {
       guard !enabledToolDefinitions.isEmpty else { return nil }
 
       let declarations = try enabledToolDefinitions.map(translateFunctionDeclaration)
-      return [GeminiAPIDataModels.Tool { $0.functionDeclarations = declarations }]
+      return [_GeminiGenerateContentWire.Tool { $0.functionDeclarations = declarations }]
     }
 
     /// Translates tool definitions into a list of Gemini `Tool` objects, skipping any tool whose
@@ -191,12 +191,12 @@
     ///   `nil` if none of the tool definitions can be translated.
     static func translateToolsBestEffort(
       _ toolDefinitions: [Transcript.ToolDefinition]
-    ) -> [GeminiAPIDataModels.Tool]? {
+    ) -> [_GeminiGenerateContentWire.Tool]? {
       // A tool's schema can fail to translate, for example with an unsupported generation guide.
       let declarations = toolDefinitions.compactMap { try? translateFunctionDeclaration($0) }
       guard !declarations.isEmpty else { return nil }
 
-      return [GeminiAPIDataModels.Tool { $0.functionDeclarations = declarations }]
+      return [_GeminiGenerateContentWire.Tool { $0.functionDeclarations = declarations }]
     }
 
     /// Translates a tool definition into a Gemini `FunctionDeclaration`.

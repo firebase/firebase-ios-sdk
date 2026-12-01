@@ -2,18 +2,27 @@
 
 This directory contains the OpenAPI 3.1.0 upgrade and Swift code generation
 pipeline used to generate the data models in
-`GeminiLanguageModel/Sources/GeminiAPIDataModels/GenerateContent`.
+`GeminiLanguageModel/Sources/_GeminiGenerateContentWire`:
 
-Hand-written support types used by the generated models (`Buildable`,
-`JSONValue`, `GoogleCloudAPIError`, and `manualOverrideSchemas` implementations
-such as `ResponseFormatConfig`) live in
-`GeminiLanguageModel/Sources/GeminiAPIDataModels/Core`, which the generator
-never writes to or prunes. Their files use a `Core+` prefix (for example,
-`Core+JSONValue.swift`) rather than indicating a nested `Core` type, keeping
-file names unique in flat build systems such as CocoaPods (for example,
-alongside `FirebaseAI`'s `JSONValue.swift`); generated files will adopt the
-same `<Directory>+<Type>.swift` convention when output is split across
-directories.
+| Directory | Contents |
+| :--- | :--- |
+| `Shared/` | Generated types used by more than one RPC surface (e.g. `Content`, `Part`, `GenerationConfig`). |
+| `GenerateContent/` | Generated types used only by `GenerateContent`, `StreamGenerateContent`, and `CountTokens`. |
+| `TemplateGenerateContent/` | Generated types used only by the `TemplateGenerateContent` RPCs. |
+| `Core/` | Hand-written cross-API support primitives (`Buildable`, `JSONValue`, `GoogleCloudAPIError`). |
+| `Manual/` | Hand-written GenerateContent-specific overrides (`ResponseFormatConfig`). |
+
+(`BidiGenerateContent` is configured with `generate: false` so shared types
+already land in `Shared/` and enabling Bidi later is purely additive.)
+
+File names are prefixed with their directory name (for example,
+`Shared/Shared+Content.swift`, `Core/Core+JSONValue.swift`, and
+`Manual/Manual+ResponseFormatConfig.swift`), dropping a redundant leading
+directory prefix from generated file names (for example,
+`GenerateContent/GenerateContent+Request.swift`), so they stay unique in flat
+build systems such as CocoaPods (for example, alongside `FirebaseAI`'s
+`JSONValue.swift`). The generator never writes to or prunes `Core/` or
+`Manual/`.
 
 ---
 
@@ -27,7 +36,7 @@ graph TD
     F -->|Parsed by| C("generate_types.py")
     E -->|Configures| C
     D["Jinja2 Swift Templates"] -->|Rendered by| C
-    C -->|Generates Swift Models| G["Sources/GeminiAPIDataModels/GenerateContent"]
+    C -->|Generates Swift Models| G["Sources/_GeminiGenerateContentWire/{Shared,GenerateContent,TemplateGenerateContent}"]
 ```
 
 ## Setup
@@ -80,8 +89,8 @@ details on the checked-in OpenAPI 3.0 spec.
 ## 2. Generating Swift types (`generate_types.py`)
 
 Use [generate_types.py](generate_types.py) to parse the upgraded OpenAPI 3.1.0
-specification and write Swift types directly into
-`GeminiLanguageModel/Sources/GeminiAPIDataModels/GenerateContent`:
+specification and write Swift types directly into the directories under
+`GeminiLanguageModel/Sources/_GeminiGenerateContentWire`:
 
 ```bash
 python generate_types.py
@@ -93,8 +102,8 @@ python generate_types.py
 | :--- | :--- | :--- |
 | `--openapi-spec` | `discovery_documents/firebasevertexai-openapi.yaml` | Upgraded spec YAML path. |
 | `--overrides-file` | `discovery_documents/firebasevertexai-overrides.yaml` | YAML overrides file path. |
-| `--output-dir` | `../../Sources/GeminiAPIDataModels/GenerateContent` | Output directory. |
-| `--roots` | `["GenerateContentRequest", ...]` | Roots to resolve. |
+| `--output-dir` | `../../Sources/_GeminiGenerateContentWire` | Output directory (the layout root when `generatorConfig.output` is set). |
+| `--roots` | `generatorConfig.output` surface roots, else `["GenerateContentRequest", ...]` | Roots to resolve (cannot be combined with `generatorConfig.output`). |
 | `--access-level` | `package` | Swift access control: `public`, `package`, or `internal`. |
 | `--strip-prefix` | all `generatorConfig.backends` | Backend prefixes to strip and merge (pass with no values to disable). |
 | `--namespace` | `""` | Swift root namespace. |
@@ -110,6 +119,37 @@ output. Each `--strip-prefix` value must be listed in
 with an error unless `--strip-prefix` is passed with no values. Backends are
 always merged Developer API (`gl-developer`) first, regardless of argument or
 config order.
+
+### Multi-directory output layout (`generatorConfig.output`)
+
+`generatorConfig.output` partitions generated types by the RPC surfaces that use
+them (see `firebasevertexai-overrides.yaml` for the configured surfaces):
+
+```yaml
+generatorConfig:
+  output:
+    sharedDirectory: Shared
+    surfaces:
+      - name: GenerateContent
+        roots: [GenerateContentRequest, GenerateContentResponse]
+      - name: TemplateGenerateContent
+        roots: [TemplateGenerateContentRequest]
+      - name: BidiGenerateContent
+        generate: false
+        roots: [BidiGenerateContentClientMessage, BidiGenerateContentServerMessage]
+```
+
+Placement runs on the unpruned OpenAPI schema graph across all configured
+surfaces (including `generate: false` surfaces), so pruning unused properties
+or enabling deferred surfaces never moves surviving files. A schema reachable
+from exactly one surface's roots is written to `<output-dir>/<surface name>/`
+(when `generate` is `true`); a schema reachable from several surfaces is
+written to `<output-dir>/<sharedDirectory>/`. Nested types stay with their
+enclosing type, and each file name is prefixed with its directory name (dropping
+a redundant leading directory prefix, e.g. `GenerateContent/GenerateContent+Request.swift`).
+Stale files are pruned only from generated directories, so sibling directories
+such as `Core/` and `Manual/` are never touched. Without an `output` block, all
+types are written directly to `--output-dir` without file name prefixes.
 
 ### Code layout
 

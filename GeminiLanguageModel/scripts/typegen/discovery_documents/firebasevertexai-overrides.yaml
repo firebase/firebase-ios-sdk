@@ -161,10 +161,38 @@ generatorConfig:
       tag: gl-developer
     - prefix: GoogleCloudAiplatformV1beta1
       tag: ai-enterprise
+  # Output layout under Sources/_GeminiGenerateContentWire: types reachable from
+  # only one surface's roots go to that surface's directory; types reachable
+  # from several go to the shared directory. Directory names also prefix the
+  # file names (e.g. `Shared/Shared+Content.swift`, dropping a redundant
+  # leading directory prefix such as `GenerateContent+Request.swift`).
+  # Hand-written sources live in `Core/` and `Manual/`, which the generator
+  # never touches.
+  output:
+    sharedDirectory: Shared
+    surfaces:
+      - name: GenerateContent
+        roots:
+          - GenerateContentRequest
+          - GenerateContentResponse
+          - CountTokensRequest
+          - CountTokensResponse
+      # TemplateGenerateContent RPCs also return GenerateContentResponse, which
+      # deliberately stays in GenerateContent/.
+      - name: TemplateGenerateContent
+        roots:
+          - TemplateGenerateContentRequest
+      # Participates in unpruned-graph placement so shared types land in
+      # Shared/ immediately and enabling Bidi later is purely additive.
+      - name: BidiGenerateContent
+        generate: false
+        roots:
+          - BidiGenerateContentClientMessage
+          - BidiGenerateContentServerMessage
   # Hand-written Swift files in the output directory that must not be pruned.
-  # Empty because hand-written sources (including the `manualOverrideSchemas`
-  # implementations) live in `Sources/GeminiAPIDataModels/Core`, which the
-  # generator never writes to or prunes.
+  # Empty because hand-written sources live in
+  # `Sources/_GeminiGenerateContentWire/{Core,Manual}`, which the generator
+  # never writes to or prunes.
   preservedFiles: []
   typeOverrides: {}
   propertyTypeOverrides:
