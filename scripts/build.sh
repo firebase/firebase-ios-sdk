@@ -654,7 +654,7 @@ case "$product-$platform-$method" in
         skip_next=false
         continue
       fi
-      if [[ "$arg" == "-only-testing" || "$arg" == "-skip-testing" ]]; then
+      if [[ "$arg" == "-only-testing" || "$arg" == "-skip-testing" || "$arg" == "-resultBundlePath" ]]; then
         skip_next=true
         continue
       fi
@@ -665,18 +665,56 @@ case "$product-$platform-$method" in
     RunXcodebuild \
       -project 'FirebaseAI/Tests/TestApp/FirebaseAITestApp.xcodeproj' \
       -scheme "FirebaseAITestApp-SPM" \
-      "${build_flags[@]}" \
+      "${build_flags[@]+"${build_flags[@]}"}" \
       build-for-testing
 
+    # Determine result bundle path unless caller already supplied one.
+    result_bundle=""
+    skip_next=false
+    for arg in "${xcb_flags[@]}"; do
+      if [[ "$skip_next" == "true" ]]; then
+        result_bundle="$arg"
+        skip_next=false
+        continue
+      fi
+      if [[ "$arg" == "-resultBundlePath" ]]; then
+        skip_next=true
+      fi
+    done
+
+    extra_test_flags=()
+    if [[ -z "$result_bundle" ]]; then
+      result_bundle="${PWD}/xcresults/FirebaseAITestApp-SPM-${platform}.xcresult"
+      if [[ -z "${DRY_RUN:-}" ]]; then
+        rm -rf "$result_bundle"
+        mkdir -p "$(dirname "$result_bundle")"
+      fi
+      extra_test_flags+=(-resultBundlePath "$result_bundle")
+    fi
+
     # Run tests
+    test_status=0
     RunXcodebuild \
       -project 'FirebaseAI/Tests/TestApp/FirebaseAITestApp.xcodeproj' \
       -scheme "FirebaseAITestApp-SPM" \
       "${xcb_flags[@]}" \
+      "${extra_test_flags[@]+"${extra_test_flags[@]}"}" \
       -parallel-testing-enabled NO \
       -retry-tests-on-failure \
       -test-iterations 3 \
-      test-without-building
+      test-without-building || test_status=$?
+
+    if [[ -z "${DRY_RUN:-}" && -d "$result_bundle" ]]; then
+      python3 "${scripts_dir}/xcresult_test_timings.py" \
+        --path "$result_bundle" \
+        --title "${XCRESULT_TIMING_TITLE:-FirebaseAI Integration Tests ($platform)}" \
+        --github-step-summary \
+        || echo "Warning: Failed to generate test timing report" 1>&2
+    fi
+
+    if [[ $test_status -ne 0 ]]; then
+      exit $test_status
+    fi
     ;;
 
   Sessions-*-integration)

@@ -11,6 +11,8 @@ on:
     - 'scripts/build.sh'
     - 'scripts/quickstart_build_spm.sh'
     - 'scripts/update_firebase_spm_dependency.sh'
+    - 'scripts/xcresult_logs.py'
+    - 'scripts/xcresult_test_timings.py'
     - 'Gemfile*'
     # Do not run for documentation-only PRs.
     - '!**.md'
@@ -68,6 +70,7 @@ jobs:
       FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
       secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
       FIREBASE_APP_CHECK_BRANCH: main
+      XCRESULT_TIMING_TITLE: FirebaseAI Integration Tests (${{ matrix.name }})
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       with:
@@ -92,6 +95,7 @@ jobs:
       FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
       secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
       FIREBASE_APP_CHECK_BRANCH: main
+      XCRESULT_TIMING_TITLE: FirebaseAI Integration Tests (LiveSessionTests)
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       with:
@@ -117,6 +121,7 @@ jobs:
       FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
       secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
       FIREBASE_APP_CHECK_BRANCH: main
+      XCRESULT_TIMING_TITLE: FirebaseAI Integration Tests (GeminiLanguageModelTests)
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       with:

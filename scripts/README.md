@@ -179,6 +179,10 @@ Downloads mock response files for the Firebase AI Logic unit tests.
 
 Tooling used by `build.sh` to get the log output for an `xcodebuild` invocation.
 
+### [xcresult_test_timings.py](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/xcresult_test_timings.py)
+
+Tooling used by `build.sh` to print a Markdown test timing breakdown from an `.xcresult` bundle.
+
 ### [zip_quickstart_test.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/zip/zip_quickstart_test.sh)
 
 Run the tests associated with a QuickStart with a zip distribution.
