@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// **[Public Preview]** Returns the rank of each document within its partition according to the
+/// Returns the rank of each document within its partition according to the
 /// window's sort order. Documents with equal sort values receive the same rank, and the following
 /// rank is skipped. The window must specify exactly one sort ordering.
 ///
@@ -27,10 +27,6 @@
 ///     ]
 ///   )
 /// ```
-///
-/// > Warning: Window Functions SDK features are in preview until the backend feature
-/// > launches. Look for the launch announcement at:
-/// > https://docs.cloud.google.com/firestore/docs/release-notes
 public class Rank: WindowFunction, @unchecked Sendable {
   /// Initializes a new `Rank` window function.
   public init() {

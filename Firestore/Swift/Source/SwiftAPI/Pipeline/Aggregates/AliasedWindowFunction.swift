@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// **[Public Preview]** A `WindowFunction` that has been given an alias.
-///
-/// > Warning: Window Functions SDK features are in preview until the backend feature
-/// > launches. Look for the launch announcement at:
-/// > https://docs.cloud.google.com/firestore/docs/release-notes
+/// A `WindowFunction` that has been given an alias.
 public struct AliasedWindowFunction: WindowField, WindowFieldWrapper, Sendable {
   let windowFunction: WindowFunction
 
