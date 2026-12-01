@@ -14,7 +14,7 @@
 
 // Vision's `BarcodeReaderTool` and `OCRTool` aren't available in simulator SDKs (as of Xcode
 // 27.3).
-#if compiler(>=6.4) && !FoundationModelsFake && canImport(FoundationModels) && canImport(Vision) && !targetEnvironment(simulator)
+#if compiler(>=6.4) && !FoundationModelsFake && canImport(FoundationModels) && canImport(Vision) && canImport(CoreImage) && !targetEnvironment(simulator)
   import CoreGraphics
   import Foundation
   import FoundationModels
