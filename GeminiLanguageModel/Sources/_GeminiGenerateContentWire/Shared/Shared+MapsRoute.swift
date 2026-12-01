@@ -30,7 +30,7 @@ extension Shared {
     /// The total duration of the route.
     ///
     /// > Important: This property is not supported in the Gemini Developer API.
-    public var duration: String?
+    public var duration: TimeSpan?
 
     /// An encoded polyline of the route. See
     /// https://developers.google.com/maps/documentation/utilities/polylinealgorithm

@@ -180,8 +180,15 @@ class TestTemplateRendering(unittest.TestCase):
         content,
     )
     self.assertIn("case activeCase", content)
-    self.assertIn("@available(*, deprecated)", content)
-    self.assertIn("case deprecatedCase", content)
+    # Deprecation markers are only emitted for compilers that can
+    # suppress them with `@diagnose`.
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @available(*, deprecated)\n"
+        "    #endif\n"
+        "    case deprecatedCase\n",
+        content,
+    )
     self.assertIn("case unrecognized(_ value: String)", content)
     self.assertIn("extension GoogleAI.TestEnum: RawRepresentable", content)
     self.assertIn('case .activeCase: "ACTIVE"', content)
@@ -210,6 +217,100 @@ class TestTemplateRendering(unittest.TestCase):
     self.assertIn("default: self = .unrecognized(rawValue)", content)
     self.assertNotIn("@diagnose", content)
     self.assertNotIn("hasAttribute", content)
+
+  def test_render_deprecated_enum_guards_raw_representable_extension(self):
+    et = models.SwiftType(
+        name="LegacyKind",
+        namespace="Shared",
+        kind="enum",
+        is_deprecated=True,
+    )
+    et.cases = [models.SwiftEnumCase(swift_name="one", raw_value="ONE")]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="public", root_namespace=""
+    )
+    _, content = _render(renderer, et)
+    self.assertIn(
+        "  #if hasAttribute(diagnose)\n"
+        "    @available(*, deprecated)\n"
+        "  #endif\n"
+        "  public enum LegacyKind:",
+        content,
+    )
+    self.assertIn(
+        "#if hasAttribute(diagnose)\n"
+        "  @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "#endif\n"
+        "extension Shared.LegacyKind: RawRepresentable {\n",
+        content,
+    )
+
+  def test_render_struct_guards_deprecation_markers(self):
+    st = models.SwiftType(
+        name="Legacy", namespace="", kind="struct", is_deprecated=True
+    )
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="oldField",
+            json_name="oldField",
+            swift_type="String",
+            is_deprecated=True,
+        )
+    ]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="package", root_namespace=""
+    )
+    _, content = _render(renderer, st)
+    self.assertIn(
+        "  #if hasAttribute(diagnose)\n"
+        "    @available(*, deprecated)\n"
+        "  #endif\n"
+        "  package struct Legacy:",
+        content,
+    )
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @available(*, deprecated)\n"
+        "    #endif\n"
+        "    package var oldField: String?\n",
+        content,
+    )
+
+  def test_render_struct_with_explicit_codable_guards_deprecated_props(self):
+    st = models.SwiftType(name="LegacyConst", namespace="", kind="struct")
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="kind",
+            json_name="kind",
+            swift_type="String",
+            is_const=True,
+            const_value='"LEGACY"',
+        ),
+        models.SwiftProperty(
+            swift_name="oldField",
+            json_name="oldField",
+            swift_type="String",
+            is_deprecated=True,
+        ),
+    ]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="package", root_namespace=""
+    )
+    _, content = _render(renderer, st)
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "    #endif\n"
+        "    package init(from decoder: any Decoder) throws {\n",
+        content,
+    )
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "    #endif\n"
+        "    package func encode(to encoder: any Encoder) throws {\n",
+        content,
+    )
 
   def test_render_unknown_kind_returns_none(self):
     st = models.SwiftType(name="Thing", namespace="", kind="class")

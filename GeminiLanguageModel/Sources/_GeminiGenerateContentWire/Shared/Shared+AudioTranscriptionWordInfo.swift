@@ -21,10 +21,10 @@ extension Shared {
   /// Information about a single recognized word.
   public struct AudioTranscriptionWordInfo: Codable, Sendable, Equatable, Hashable, Buildable {
     /// End offset in time of the word relative to the start of the audio.
-    public var endOffset: String?
+    public var endOffset: TimeSpan?
 
     /// Start offset in time of the word relative to the start of the audio.
-    public var startOffset: String?
+    public var startOffset: TimeSpan?
 
     /// Required. Transcript of the word.
     public var word: String?

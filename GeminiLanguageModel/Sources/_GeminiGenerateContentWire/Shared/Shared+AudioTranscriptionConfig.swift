@@ -22,7 +22,9 @@ extension Shared {
   public struct AudioTranscriptionConfig: Codable, Sendable, Equatable, Hashable, Buildable {
     /// Deprecated: Use `custom_vocabulary` instead. A list of phrases to bias the speech
     /// recognition model towards.
-    @available(*, deprecated)
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
     public var adaptationPhrases: [String]?
 
     /// A list of custom vocabulary phrases to bias the speech recognition model toward recognizing
@@ -34,7 +36,9 @@ extension Shared {
 
     /// Deprecated: Use top-level `language_codes` instead. The model will detect the language
     /// automatically.
-    @available(*, deprecated)
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
     public var languageAuto: Shared.AudioTranscriptionConfigLanguageAuto?
 
     /// BCP-47 language codes providing hints about the languages present in the audio. If omitted
@@ -43,7 +47,9 @@ extension Shared {
 
     /// Deprecated: Use top-level `language_codes` instead. Specifies one or more languages in the
     /// audio.
-    @available(*, deprecated)
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
     public var languageHints: Shared.AudioTranscriptionConfigLanguageHints?
 
     /// Configures transcription mode. Supported values: `VERBATIM`, `SMART`. If unspecified,

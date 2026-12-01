@@ -191,8 +191,12 @@ class TestSchemaProcessor(unittest.TestCase):
     prop_data = {"type": "string", "format": "byte"}
     self.assertEqual(processor.get_primitive_type(prop_data), "Data")
 
+  def test_google_duration_format_mapping(self):
+    prop_data = {"type": "string", "format": "google-duration"}
+    self.assertEqual(processor.get_primitive_type(prop_data), "TimeSpan")
+
   def test_other_string_formats_map_to_string(self):
-    for fmt in ("google-datetime", "date-time", "google-duration", None):
+    for fmt in ("google-datetime", "date-time", "int64", None):
       with self.subTest(fmt=fmt):
         prop_data = {"type": "string", "format": fmt}
         self.assertEqual(processor.get_primitive_type(prop_data), "String")

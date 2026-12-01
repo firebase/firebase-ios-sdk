@@ -27,8 +27,15 @@ extension {{ namespace }} {
   {% if description %}
 {{ description | docc(2) }}
   {% endif %}
+  {#
+    Deprecation markers are only emitted when `@diagnose` is available to suppress internal
+    deprecation warnings in generated `Codable` methods.
+    TODO: Remove the `hasAttribute` checks when the minimum supported version is Swift 6.4.
+  #}
   {% if is_deprecated %}
-  @available(*, deprecated)
+  #if hasAttribute(diagnose)
+    @available(*, deprecated)
+  #endif
   {% endif %}
   {{ type_access_level }} struct {{ name }}: Codable, Sendable, Equatable, Hashable, Buildable {
     {% for prop in properties %}
@@ -39,7 +46,9 @@ extension {{ namespace }} {
 {{ prop.description | docc(4) }}
     {% endif %}
     {% if prop.is_deprecated %}
-    @available(*, deprecated)
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
     {% endif %}
     {% if prop.is_const %}
     {{ access_level }} var {{ prop.swift_name }}: {{ prop.swift_type }} = {{ prop.const_value }}
@@ -79,6 +88,7 @@ extension {{ namespace }} {
     }
     {% endif %}
     {% set has_const = properties | selectattr('is_const') | list | length > 0 %}
+    {% set has_deprecated_props = properties | selectattr('is_deprecated') | list | length > 0 %}
     {% if has_oneof %}
 
     private struct DynamicCodingKey: CodingKey {
@@ -90,6 +100,11 @@ extension {{ namespace }} {
     {% endif %}
     {% if has_oneof or has_const %}
 
+    {% if has_deprecated_props %}
+    #if hasAttribute(diagnose)
+      @diagnose(DeprecatedDeclaration, as: ignored)
+    #endif
+    {% endif %}
     {{ access_level }} init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       {% for prop in properties %}
@@ -120,6 +135,11 @@ extension {{ namespace }} {
       {% endif %}
     }
 
+    {% if has_deprecated_props %}
+    #if hasAttribute(diagnose)
+      @diagnose(DeprecatedDeclaration, as: ignored)
+    #endif
+    {% endif %}
     {{ access_level }} func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       {% for prop in properties %}

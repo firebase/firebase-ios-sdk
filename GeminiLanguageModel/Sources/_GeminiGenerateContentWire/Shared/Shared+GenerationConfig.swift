@@ -105,6 +105,18 @@ extension Shared {
     /// include both text and an image.
     public var responseModalities: [Shared.Modality]?
 
+    /// Lets you to specify a schema for the model's response, ensuring that the output conforms to
+    /// a particular structure. This is useful for generating structured data such as JSON. The
+    /// schema is a subset of the [OpenAPI 3.0 schema
+    /// object](https://spec.openapis.org/oas/v3.0.3#schema) object.
+    ///
+    /// When this field is set, you must also set the `response_mime_type` to `application/json`.
+    /// Deprecated: Use `response_format` instead.
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
+    public var responseSchema: Shared.Schema?
+
     /// A seed for the random number generator.
     ///
     /// By setting a seed, you can make the model's output mostly deterministic. For a given prompt
@@ -166,6 +178,7 @@ extension Shared {
       case responseLogprobs
       case responseMIMEType = "responseMimeType"
       case responseModalities
+      case responseSchema
       case seed
       case speechConfig
       case stopSequences
