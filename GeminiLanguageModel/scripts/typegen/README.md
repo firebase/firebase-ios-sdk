@@ -151,6 +151,30 @@ Stale files are pruned only from generated directories, so sibling directories
 such as `Core/` and `Manual/` are never touched. Without an `output` block, all
 types are written directly to `--output-dir` without file name prefixes.
 
+#### Namespaces (`output.namespaces`)
+
+With `namespaces: true`, each output directory is also a Swift namespace: a
+caseless enum declared in a generated `<directory>/<directory>.swift` file.
+Every generated type is nested in its directory's namespace, and references to
+it are fully qualified (for example, `Shared.Content`). A leading directory name
+is dropped from type names when the rest starts with an uppercase letter, so
+`GenerateContentRequest` becomes `GenerateContent.Request` (in
+`GenerateContent/GenerateContent+Request.swift`). Two schemas that would get the
+same name are an error. `excludedProperties`, `propertyTypeOverrides`, and
+`typeOverrides` stay keyed by the unqualified schema names.
+`manualOverrideSchemas` are not automatically qualified; qualify them explicitly
+in `renameMappings` or `typeOverrides` if they are nested in a namespace (for
+example, `Shared.ResponseFormatConfig`). `--namespace` can't be combined with
+`namespaces: true`.
+
+### Access control and JSON types
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `generatorConfig.spiGroup` | none | When set, generated declarations are `public`, and top-level declarations (namespace enums, or types without a namespace) are marked `@_spi(<group>)`. Nested types inherit the SPI group (when combined with `--namespace`, the hand-written root namespace enum must also be marked `@_spi(<group>)`). Overrides `--access-level`. |
+| `generatorConfig.jsonValueType` | `JSONValue` | Swift type for arbitrary JSON values (e.g. `Core.JSONValue`). |
+| `generatorConfig.jsonObjectType` | `JSONObject` (or `[String: <jsonValueType>]`) | Swift type for JSON objects (maps of `jsonValueType`). |
+
 ### Code layout
 
 `generate_types.py` is a thin entry point. The implementation lives in the

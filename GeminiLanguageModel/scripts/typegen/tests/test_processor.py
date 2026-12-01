@@ -381,3 +381,92 @@ class TestSchemaProcessor(unittest.TestCase):
     self.assertEqual(len(swift_types), 1)
     prop_names = [p.swift_name for p in swift_types[0].properties]
     self.assertEqual(prop_names, ["responseJSONSchema"])
+
+
+class TestQualifiedNames(unittest.TestCase):
+
+  def test_qualified_names_apply_to_declarations_and_references(self):
+    config = config_lib.GeneratorConfig(
+        property_type_overrides={"BidiSetup.token": "String"},
+        excluded_properties={"BidiSetup": {"dropped"}},
+    )
+    resolved = {
+        "BidiSetup": {
+            "type": "object",
+            "properties": {
+                "content": {"$ref": "#/components/schemas/Content"},
+                "token": {"type": "string", "format": "byte"},
+                "mode": {"type": "string", "enum": ["A", "B"]},
+                "dropped": {"type": "string"},
+            },
+        },
+        "Content": {"type": "object", "properties": {}},
+    }
+    qualified = {"BidiSetup": "Bidi.Setup", "Content": "Shared.Content"}
+
+    swift_types = processor.SchemaProcessor(
+        config, qualified_names=qualified
+    ).process(resolved)
+
+    by_name = {(t.namespace, t.name): t for t in swift_types}
+    self.assertEqual(
+        set(by_name),
+        {
+            ("Bidi", "Setup"),
+            ("Bidi.Setup", "Mode"),
+            ("Shared", "Content"),
+        },
+    )
+    setup = by_name[("Bidi", "Setup")]
+    self.assertEqual(
+        {p.swift_name: p.swift_type for p in setup.properties},
+        {
+            "content": "Shared.Content",
+            "mode": "Mode",
+            "token": "String",
+        },
+    )
+
+  def test_type_overrides_take_precedence_over_qualified_names(self):
+    config = config_lib.GeneratorConfig(
+        type_overrides={"Struct": "Core.JSONObject"}
+    )
+    resolved = {
+        "Holder": {
+            "type": "object",
+            "properties": {"value": {"$ref": "#/components/schemas/Struct"}},
+        }
+    }
+    swift_types = processor.SchemaProcessor(
+        config, qualified_names={"Struct": "Shared.Struct"}
+    ).process(resolved)
+    self.assertEqual(swift_types[0].properties[0].swift_type, "Core.JSONObject")
+
+  def test_json_value_and_object_types_are_configurable(self):
+    config = config_lib.GeneratorConfig(
+        json_value_type="Core.JSONValue",
+        json_object_type="Core.JSONObject",
+    )
+    resolved = {
+        "Holder": {
+            "type": "object",
+            "properties": {
+                "anything": {},
+                "anyType": {"type": "any"},
+                "constObj": {"const": {"k": "v"}},
+                "map": {"type": "object", "additionalProperties": {}},
+                "list": {"type": "array", "items": {}},
+            },
+        }
+    }
+    swift_types = process(resolved, config=config)
+    self.assertEqual(
+        {p.swift_name: p.swift_type for p in swift_types[0].properties},
+        {
+            "anyType": "Core.JSONValue",
+            "anything": "Core.JSONValue",
+            "constObj": "Core.JSONValue",
+            "map": "Core.JSONObject",
+            "list": "[Core.JSONValue]",
+        },
+    )

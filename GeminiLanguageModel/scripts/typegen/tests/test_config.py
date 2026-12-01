@@ -70,6 +70,62 @@ class TestGeneratorConfig(unittest.TestCase):
     )
     self.assertEqual(config.preserved_files, {"Manual.swift"})
 
+  def test_from_file_parses_spi_and_json_types(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  spiGroup: WireTypes\n"
+            "  jsonValueType: Core.JSONValue\n"
+            "  jsonObjectType: Core.JSONObject\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(config.spi_group, "WireTypes")
+    self.assertEqual(config.json_value_type, "Core.JSONValue")
+    self.assertEqual(config.json_object_type, "Core.JSONObject")
+
+  def test_spi_and_json_type_defaults(self):
+    config = config_lib.GeneratorConfig()
+    self.assertEqual(config.spi_group, "")
+    self.assertEqual(config.json_value_type, "JSONValue")
+    self.assertEqual(config.json_object_type, "JSONObject")
+
+  def test_json_object_type_defaults_from_custom_json_value_type(self):
+    config = config_lib.GeneratorConfig(json_value_type="Core.JSONValue")
+    self.assertEqual(config.json_object_type, "[String: Core.JSONValue]")
+
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write("generatorConfig:\n  jsonValueType: Core.JSONValue\n")
+      from_yaml = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(from_yaml.json_object_type, "[String: Core.JSONValue]")
+
+  def test_rejects_invalid_spi_group(self):
+    for group in ("Wire Types", "1Wire", "Wire.Types", "class", 123, True):
+      with self.subTest(group=group):
+        with self.assertRaisesRegex(ValueError, "spiGroup"):
+          config_lib.GeneratorConfig(spi_group=group)  # type: ignore[arg-type]
+
+  def test_from_file_rejects_non_string_spi_and_json_types(self):
+    for line, pattern in (
+        ("spiGroup: 123", "spiGroup"),
+        ("spiGroup: true", "spiGroup"),
+        ("spiGroup: false", "spiGroup"),
+        ("jsonValueType: 123", "jsonValueType"),
+        ('jsonValueType: ""', "jsonValueType"),
+        ("jsonObjectType: false", "jsonObjectType"),
+        ('jsonObjectType: ""', "jsonObjectType"),
+    ):
+      with self.subTest(line=line):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n  {line}\n")
+          with self.assertRaisesRegex(ValueError, pattern):
+            config_lib.GeneratorConfig.from_file(path)
+
   def test_backend_rejects_unknown_tag(self):
     with self.assertRaises(ValueError):
       config_lib.Backend(prefix="Prefix", tag="xx")
@@ -108,6 +164,38 @@ class TestGeneratorConfig(unittest.TestCase):
     )
     self.assertEqual(layout.roots, ("A", "B", "C"))
     self.assertEqual(layout.directories, ("Shared", "First", "Second"))
+
+  def test_from_file_parses_output_namespaces(self):
+    for value, expected in (("true", True), ("false", False)):
+      with self.subTest(value=value):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                "generatorConfig:\n"
+                "  output:\n"
+                "    sharedDirectory: Shared\n"
+                f"    namespaces: {value}\n"
+                "    surfaces:\n"
+                "      - {name: First, roots: [A]}\n"
+            )
+          config = config_lib.GeneratorConfig.from_file(path)
+        self.assertEqual(config.output_layout.namespaces, expected)
+
+  def test_from_file_rejects_non_boolean_output_namespaces(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  output:\n"
+            "    sharedDirectory: Shared\n"
+            "    namespaces: sometimes\n"
+            "    surfaces:\n"
+            "      - {name: First, roots: [A]}\n"
+        )
+      with self.assertRaisesRegex(ValueError, "namespaces"):
+        config_lib.GeneratorConfig.from_file(path)
 
   def test_from_file_parses_surface_generate_flag(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -169,11 +257,38 @@ class TestGeneratorConfig(unittest.TestCase):
         "must be a boolean": lambda: config_lib.Surface(
             "BadGen", ("A",), generate="no"  # type: ignore[arg-type]
         ),
+        "output.namespaces must be a boolean": lambda: config_lib.OutputLayout(
+            "Shared", (first,), namespaces="yes"  # type: ignore[arg-type]
+        ),
+        "output.sharedDirectory must be a Swift identifier": (
+            lambda: config_lib.OutputLayout(
+                "my-shared", (first,), namespaces=True
+            )
+        ),
+        "Surface '1First' must be a Swift identifier": (
+            lambda: config_lib.OutputLayout(
+                "Shared",
+                (config_lib.Surface("1First", ("A",)),),
+                namespaces=True,
+            )
+        ),
+        "Surface 'class' must be a Swift identifier": (
+            lambda: config_lib.OutputLayout(
+                "Shared",
+                (first, config_lib.Surface("class", ("B",), generate=False)),
+                namespaces=True,
+            )
+        ),
     }
     for message, factory in cases.items():
       with self.subTest(message=message):
         with self.assertRaisesRegex(ValueError, message):
           factory()
+    # Non-identifier directory names remain valid when namespaces are disabled.
+    layout = config_lib.OutputLayout(
+        "my-shared", (config_lib.Surface("my-surface", ("A",)),)
+    )
+    self.assertFalse(layout.namespaces)
 
   def test_backend_rejects_empty_prefix(self):
     with self.assertRaises(ValueError):

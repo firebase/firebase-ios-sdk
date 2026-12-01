@@ -301,14 +301,15 @@ def check_cycles(
 def write_types(
     swift_types: list[models.SwiftType],
     options: PipelineOptions,
-    preserved_files: Iterable[str],
+    config: config_lib.GeneratorConfig,
 ) -> list[str]:
   """Renders, writes, formats, and prunes generated Swift sources.
 
   Args:
       swift_types: Swift types to render.
       options: Pipeline options.
-      preserved_files: Hand-written file names that must not be pruned.
+      config: Generator configuration; supplies the preserved (hand-written)
+        file names, SPI group, and JSON value type.
 
   Returns:
       List of paths to newly written Swift files.
@@ -318,6 +319,8 @@ def write_types(
       options.access_level,
       options.namespace,
       shared_models_target=options.shared_models_target,
+      spi_group=config.spi_group,
+      json_value_type=config.json_value_type,
   )
   rendered = [r for r in map(renderer.render, swift_types) if r is not None]
   written_files = output.write_files(
@@ -325,7 +328,7 @@ def write_types(
   )
   output.run_swift_format(written_files, verbose=options.verbose)
 
-  preserved = set(preserved_files)
+  preserved = set(config.preserved_files)
   if options.namespace:
     preserved.add(f"{options.namespace}.swift")
   output.prune_stale_files(
@@ -378,18 +381,22 @@ def assign_directories(
 def write_layout_types(
     types_by_directory: dict[str, list[models.SwiftType]],
     options: PipelineOptions,
-    preserved_files: Iterable[str],
+    config: config_lib.GeneratorConfig,
 ) -> list[str]:
   """Renders, writes, formats, and prunes sources across layout directories.
 
-  Each directory name is also the file name prefix. Only the given
+  Without namespaces, each directory name is also the file name prefix.
+  With namespaces, types are already nested in their directory's namespace
+  (which prefixes their file names), and each directory also gets a
+  '<Directory>.swift' file declaring the namespace. Only the given
   directories are written to and pruned; sibling directories under
   `options.output_dir` (such as hand-written sources) are never touched.
 
   Args:
       types_by_directory: Swift types grouped by directory name.
       options: Pipeline options; `output_dir` is the layout root.
-      preserved_files: Hand-written file names that must not be pruned.
+      config: Generator configuration with an output layout; supplies the
+        preserved (hand-written) file names, SPI group, and JSON value type.
 
   Returns:
       List of paths to newly written Swift files.
@@ -398,6 +405,8 @@ def write_layout_types(
       ValueError: If two types in the same directory render to the same file
         name (case-insensitively).
   """
+  layout = config.output_layout
+  namespaced = layout is not None and layout.namespaces
   rendered_by_directory: dict[str, list[tuple[str, str]]] = {}
   for directory, swift_types in types_by_directory.items():
     renderer = render.SwiftRenderer(
@@ -405,9 +414,17 @@ def write_layout_types(
         options.access_level,
         options.namespace,
         shared_models_target=options.shared_models_target,
-        file_prefix=directory,
+        file_prefix="" if namespaced else directory,
+        spi_group=config.spi_group,
+        json_value_type=config.json_value_type,
     )
     rendered = [r for r in map(renderer.render, swift_types) if r is not None]
+    if namespaced:
+      rendered.append(
+          renderer.render_namespace(
+              directory, namespace_description(directory, layout)
+          )
+      )
     seen_filenames: dict[str, str] = {}
     for filename, _ in rendered:
       key = filename.lower()
@@ -437,7 +454,7 @@ def write_layout_types(
   ]
   output.run_swift_format(written_files, verbose=options.verbose)
 
-  preserved = set(preserved_files)
+  preserved = set(config.preserved_files)
   if options.namespace:
     preserved.add(f"{options.namespace}.swift")
   for directory, written in written_by_directory.items():
@@ -449,6 +466,86 @@ def write_layout_types(
   return written_files
 
 
+def namespace_description(
+    directory: str, layout: config_lib.OutputLayout
+) -> str:
+  """Returns the documentation for a layout directory's namespace enum."""
+  if directory == layout.shared_directory:
+    return "Generated types used by more than one RPC surface."
+  return f"Generated types used only by the `{directory}` RPC surface."
+
+
+def namespaced_schema_names(
+    assignments: dict[str, str],
+    schema_names: Iterable[str],
+) -> dict[str, str]:
+  """Returns each schema's Swift name nested in its directory's namespace.
+
+  A leading directory name is dropped from the top-level component when
+  the rest starts with an uppercase letter, so 'GenerateContentRequest'
+  in 'GenerateContent' becomes 'GenerateContent.Request'. Dotted
+  names keep their nesting: 'Part.MediaResolution' in 'Shared' becomes
+  'Shared.Part.MediaResolution'.
+
+  Args:
+      assignments: Schema name to directory, from graph.partition_schemas.
+      schema_names: Names of the schemas to qualify. Each must be in
+        `assignments`.
+
+  Returns:
+      Mapping of schema name to qualified Swift name.
+
+  Raises:
+      ValueError: If two schemas would get the same qualified name.
+  """
+  qualified: dict[str, str] = {}
+  owners: dict[str, str] = {}
+  for name in sorted(schema_names):
+    directory = assignments[name]
+    top, separator, rest = name.partition(".")
+    top = render.strip_directory_prefix(top, directory)
+    swift_name = f"{directory}.{top}{separator}{rest}"
+    if swift_name in owners:
+      raise ValueError(
+          f"Schemas '{owners[swift_name]}' and '{name}' would both be"
+          f" generated as '{swift_name}'. Rename one of them with"
+          " generatorConfig.renameMappings."
+      )
+    owners[swift_name] = name
+    qualified[name] = swift_name
+  return qualified
+
+
+def group_by_namespace(
+    swift_types: list[models.SwiftType],
+    layout: config_lib.OutputLayout,
+) -> dict[str, list[models.SwiftType]]:
+  """Groups namespaced Swift types by their outermost namespace.
+
+  Args:
+      swift_types: Swift types whose namespaces start with a layout directory.
+      layout: Output layout.
+
+  Returns:
+      Mapping of every layout directory (in layout order) to its types.
+
+  Raises:
+      ValueError: If a type isn't nested in a layout directory's namespace.
+  """
+  grouped: dict[str, list[models.SwiftType]] = {
+      d: [] for d in layout.directories
+  }
+  for st in swift_types:
+    directory = st.namespace.split(".", 1)[0]
+    if directory not in grouped:
+      raise ValueError(
+          f"Generated type '{st.name}' (namespace '{st.namespace}') is"
+          " not nested in an output directory namespace."
+      )
+    grouped[directory].append(st)
+  return grouped
+
+
 def run(options: PipelineOptions) -> None:
   """Runs the full generation pipeline.
 
@@ -457,7 +554,8 @@ def run(options: PipelineOptions) -> None:
 
   Raises:
       ValueError: If `options.roots` is combined with
-          generatorConfig.output, whose surfaces define the roots.
+          generatorConfig.output, whose surfaces define the roots, or if
+          `options.namespace` is combined with per-directory namespaces.
   """
   config = load_config(options.overrides_file)
   layout = config.output_layout
@@ -465,6 +563,12 @@ def run(options: PipelineOptions) -> None:
     raise ValueError(
         "--roots cannot be combined with generatorConfig.output; roots"
         " are configured per surface in the overrides file."
+    )
+  namespaced = layout is not None and layout.namespaces
+  if namespaced and options.namespace:
+    raise ValueError(
+        "--namespace cannot be combined with generatorConfig.output"
+        " namespaces; each output directory is its own namespace."
     )
   base_schemas = load_spec(options.openapi_spec)
 
@@ -504,8 +608,28 @@ def run(options: PipelineOptions) -> None:
 
   check_cycles(resolved, config)
 
+  # Partition on the unpruned per-backend schema graphs across all configured
+  # surfaces (including `generate: false` surfaces) so pruning unused
+  # types/fields or enabling deferred surfaces never moves surviving files.
+  assignments = (
+      None
+      if layout is None
+      else graph.partition_schemas(
+          prepared_by_doc,
+          [(s.name, s.roots) for s in layout.surfaces],
+          layout.shared_directory,
+      )
+  )
+  qualified_names = (
+      namespaced_schema_names(assignments, resolved)
+      if namespaced and assignments is not None
+      else None
+  )
+
   schema_processor = processor.SchemaProcessor(
-      config=config, doc_wrap_width=options.doc_wrap_width
+      config=config,
+      doc_wrap_width=options.doc_wrap_width,
+      qualified_names=qualified_names,
   )
   swift_types = schema_processor.process(resolved, options.namespace)
   print(
@@ -513,21 +637,17 @@ def run(options: PipelineOptions) -> None:
       " (including nested enums/structs)."
   )
 
-  if layout is None:
-    write_types(swift_types, options, config.preserved_files)
+  if layout is None or assignments is None:
+    write_types(swift_types, options, config)
   else:
-    # Partition on the unpruned per-backend schema graphs across all configured
-    # surfaces (including `generate: false` surfaces) so pruning unused
-    # types/fields or enabling deferred surfaces never moves surviving files.
-    assignments = graph.partition_schemas(
-        prepared_by_doc,
-        [(s.name, s.roots) for s in layout.surfaces],
-        layout.shared_directory,
-    )
-    types_by_directory = assign_directories(
-        swift_types, assignments, layout, options.namespace
+    types_by_directory = (
+        group_by_namespace(swift_types, layout)
+        if namespaced
+        else assign_directories(
+            swift_types, assignments, layout, options.namespace
+        )
     )
     for directory, directory_types in types_by_directory.items():
       print(f"Writing {len(directory_types)} types to {directory}/.")
-    write_layout_types(types_by_directory, options, config.preserved_files)
+    write_layout_types(types_by_directory, options, config)
   print("Code generation completed successfully.")

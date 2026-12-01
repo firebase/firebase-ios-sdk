@@ -21,6 +21,8 @@ from typing import Any
 
 import yaml
 
+from swift_typegen import naming
+
 # Extension tags used for 'x-<tag>-*' provenance fields on merged schemas.
 # The set is closed: merge.py and docc.py read the provenance fields of these
 # specific tags, so supporting another backend requires code changes, not just
@@ -69,6 +71,15 @@ class Backend:
           f"Backend tag for prefix '{self.prefix}' must be one of"
           f" {BACKEND_TAGS}, got '{self.tag}'."
       )
+
+
+def _is_swift_identifier(name: Any) -> bool:
+  """Returns whether name is a non-keyword Swift identifier."""
+  return (
+      isinstance(name, str)
+      and name.isidentifier()
+      and name not in naming.SWIFT_KEYWORDS
+  )
 
 
 def _validate_directory_name(name: Any, field_name: str) -> None:
@@ -136,13 +147,23 @@ class OutputLayout:
   Attributes:
       shared_directory: Directory for schemas used by multiple surfaces.
       surfaces: Surfaces in configuration order.
+      namespaces: Whether each directory is also a Swift namespace (a caseless
+        enum of the same name). Generated types are then nested in their
+        directory's namespace, with a redundant leading directory name dropped
+        from type names (e.g. 'GenerateContentRequest' becomes
+        'GenerateContent.Request').
   """
 
   shared_directory: str
   surfaces: tuple[Surface, ...]
+  namespaces: bool = False
 
   def __post_init__(self) -> None:
     _validate_directory_name(self.shared_directory, "output.sharedDirectory")
+    if not isinstance(self.namespaces, bool):
+      raise ValueError(
+          f"output.namespaces must be a boolean, got {self.namespaces!r}."
+      )
     if not self.surfaces:
       raise ValueError("output.surfaces must list at least one surface.")
     names = [s.name for s in self.surfaces]
@@ -158,6 +179,16 @@ class OutputLayout:
       raise ValueError(
           "output.surfaces must enable 'generate' on at least one surface."
       )
+    if self.namespaces:
+      for field_name, directory in (
+          ("output.sharedDirectory", self.shared_directory),
+          *((f"Surface '{s.name}'", s.name) for s in self.surfaces),
+      ):
+        if not _is_swift_identifier(directory):
+          raise ValueError(
+              f"{field_name} must be a Swift identifier when"
+              f" output.namespaces is true, got {directory!r}."
+          )
 
   @property
   def roots(self) -> tuple[str, ...]:
@@ -196,6 +227,14 @@ class GeneratorConfig:
       output_layout: Optional multi-directory output layout. When None, all
           types are written to a single output directory without file name
           prefixes.
+      spi_group: Optional `@_spi` group name. When set, generated declarations
+        are `public` and top-level declarations (namespace enums, or types
+        without a namespace) are marked `@_spi(<spi_group>)`, overriding the
+        access level option.
+      json_value_type: Swift type for arbitrary JSON values.
+      json_object_type: Swift type for JSON objects (maps of `json_value_type`).
+        Defaults to 'JSONObject' when `json_value_type` is 'JSONValue', or
+        '[String: <json_value_type>]' otherwise.
   """
 
   type_overrides: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -214,8 +253,39 @@ class GeneratorConfig:
   backends: list[Backend] = dataclasses.field(default_factory=list)
   preserved_files: set[str] = dataclasses.field(default_factory=set)
   output_layout: OutputLayout | None = None
+  spi_group: str = ""
+  json_value_type: str = "JSONValue"
+  json_object_type: str = ""
 
   def __post_init__(self) -> None:
+    if not isinstance(self.spi_group, str) or (
+        self.spi_group and not _is_swift_identifier(self.spi_group)
+    ):
+      raise ValueError(
+          "generatorConfig.spiGroup must be a Swift identifier, got"
+          f" {self.spi_group!r}."
+      )
+    if (
+        not isinstance(self.json_value_type, str)
+        or not self.json_value_type.strip()
+    ):
+      raise ValueError(
+          "generatorConfig.jsonValueType must be a non-empty string, got"
+          f" {self.json_value_type!r}."
+      )
+    if not isinstance(self.json_object_type, str) or (
+        self.json_object_type and not self.json_object_type.strip()
+    ):
+      raise ValueError(
+          "generatorConfig.jsonObjectType must be a non-empty string, got"
+          f" {self.json_object_type!r}."
+      )
+    if not self.json_object_type:
+      self.json_object_type = (
+          "JSONObject"
+          if self.json_value_type == "JSONValue"
+          else f"[String: {self.json_value_type}]"
+      )
     for attr in ("prefix", "tag"):
       values = [getattr(b, attr) for b in self.backends]
       duplicates = sorted({v for v in values if values.count(v) > 1})
@@ -264,6 +334,14 @@ class GeneratorConfig:
       overrides = yaml.safe_load(f) or {}
     gen_config = overrides.get("generatorConfig") or {}
     output_config = gen_config.get("output")
+    spi_group = gen_config.get("spiGroup")
+    json_value_type = gen_config.get("jsonValueType")
+    json_object_type = gen_config.get("jsonObjectType")
+    if json_object_type == "":
+      raise ValueError(
+          "generatorConfig.jsonObjectType must be a non-empty string, got"
+          f" {json_object_type!r}."
+      )
     return cls(
         type_overrides=gen_config.get("typeOverrides") or {},
         property_type_overrides=(gen_config.get("propertyTypeOverrides") or {}),
@@ -288,6 +366,11 @@ class GeneratorConfig:
             if output_config is None
             else _parse_output_layout(output_config)
         ),
+        spi_group="" if spi_group is None else spi_group,
+        json_value_type=(
+            "JSONValue" if json_value_type is None else json_value_type
+        ),
+        json_object_type="" if json_object_type is None else json_object_type,
     )
 
 
@@ -295,8 +378,9 @@ def _parse_output_layout(entry: Any) -> OutputLayout:
   """Parses the generatorConfig.output block.
 
   Args:
-      entry: A mapping with 'sharedDirectory' and 'surfaces' keys, where each
-        surface is a mapping with 'name' and 'roots' keys.
+      entry: A mapping with 'sharedDirectory' and 'surfaces' keys (and an
+        optional boolean 'namespaces' key), where each surface is a mapping with
+        'name' and 'roots' keys.
 
   Returns:
       The parsed OutputLayout.
@@ -341,8 +425,16 @@ def _parse_output_layout(entry: Any) -> OutputLayout:
             generate=generate,
         )
     )
+  namespaces = entry.get("namespaces", False)
+  if not isinstance(namespaces, bool):
+    raise ValueError(
+        "generatorConfig.output.namespaces must be a boolean, got"
+        f" {namespaces!r}."
+    )
   return OutputLayout(
-      shared_directory=entry["sharedDirectory"], surfaces=tuple(parsed)
+      shared_directory=entry["sharedDirectory"],
+      surfaces=tuple(parsed),
+      namespaces=namespaces,
   )
 
 

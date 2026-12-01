@@ -26,7 +26,7 @@ extension {{ namespace }} {
   {% if is_deprecated %}
   @available(*, deprecated)
   {% endif %}
-  {{ access_level }} enum {{ name }}: Codable, Sendable, Equatable, Hashable {
+  {{ type_access_level }} enum {{ name }}: Codable, Sendable, Equatable, Hashable {
     {% for case in cases %}
     {% if not loop.first %}
 

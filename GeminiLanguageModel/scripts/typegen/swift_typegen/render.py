@@ -108,25 +108,59 @@ class SwiftRenderer:
       root_namespace: str,
       shared_models_target: str = "",
       file_prefix: str = "",
+      spi_group: str = "",
+      json_value_type: str = "JSONValue",
   ) -> None:
     """Initializes the renderer and loads templates.
 
     Args:
         templates_dir: Path to directory containing Jinja templates.
-        access_level: Swift access control keyword ('public', 'package',
-            etc.).
+        access_level: Swift access control keyword ('public', 'package', etc.).
+          Ignored when `spi_group` is set.
         root_namespace: Root namespace prefix to omit from file names.
         shared_models_target: Target module name for shared models.
         file_prefix: Optional leading file name component; see
           `output_filename`.
+        spi_group: Optional `@_spi` group. When set, declarations are `public`
+          and top-level declarations are marked `@_spi(<spi_group>)`; nested
+          declarations inherit it.
+        json_value_type: Swift type for arbitrary JSON values.
     """
     env = create_environment(templates_dir)
     self.struct_template = env.get_template("struct.swift.jinja")
     self.enum_template = env.get_template("enum.swift.jinja")
-    self.access_level = access_level
+    self.namespace_template = env.get_template("namespace.swift.jinja")
+    self.access_level = "public" if spi_group else access_level
+    self.top_level_access_level = (
+        f"@_spi({spi_group}) public" if spi_group else access_level
+    )
     self.root_namespace = root_namespace
     self.shared_models_target = shared_models_target
     self.file_prefix = file_prefix
+    self.json_value_type = json_value_type
+
+  def _type_access_level(self, st: models.SwiftType) -> str:
+    """Returns the access modifiers for a type's own declaration."""
+    return self.access_level if st.namespace else self.top_level_access_level
+
+  def render_namespace(
+      self, namespace: str, description: str
+  ) -> tuple[str, str]:
+    """Renders the caseless enum declaring a namespace.
+
+    Args:
+        namespace: The namespace (and file) name, e.g. 'Shared'.
+        description: Documentation for the namespace.
+
+    Returns:
+        A (filename, source) tuple, e.g. ('Shared.swift', ...).
+    """
+    rendered = self.namespace_template.render(
+        name=namespace,
+        description=description,
+        access_level=self.top_level_access_level,
+    )
+    return f"{namespace}.swift", rendered
 
   def render(self, st: models.SwiftType) -> tuple[str, str] | None:
     """Renders a single Swift type.
@@ -157,6 +191,8 @@ class SwiftRenderer:
           ),
           shared_models_target=self.shared_models_target,
           access_level=self.access_level,
+          type_access_level=self._type_access_level(st),
+          json_value_type=self.json_value_type,
       )
     elif st.kind == "enum":
       rendered = self.enum_template.render(
@@ -166,6 +202,7 @@ class SwiftRenderer:
           is_deprecated=st.is_deprecated,
           cases=st.cases,
           access_level=self.access_level,
+          type_access_level=self._type_access_level(st),
       )
     else:
       return None
