@@ -17,44 +17,46 @@
 
 import Foundation
 
-/// Response message for [PredictionService.GenerateContent].
-package struct GenerateContentResponse: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Generated candidates.
-  package var candidates: [Candidate]?
+extension GenerateContent {
+  /// Response message for [PredictionService.GenerateContent].
+  public struct Response: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Generated candidates.
+    public var candidates: [GenerateContent.Candidate]?
 
-  /// Timestamp when the request is made to the server.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var createTime: String?
+    /// Timestamp when the request is made to the server.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var createTime: String?
 
-  /// The current model status of this model.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var modelStatus: ModelStatus?
+    /// The current model status of this model.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var modelStatus: GenerateContent.ModelStatus?
 
-  /// The model version used to generate the response.
-  package var modelVersion: String?
+    /// The model version used to generate the response.
+    public var modelVersion: String?
 
-  /// Content filter results for a prompt sent in the request. Note: Sent only in the first stream
-  /// chunk. Only happens when no candidates were generated due to content violations.
-  package var promptFeedback: PromptFeedback?
+    /// Content filter results for a prompt sent in the request. Note: Sent only in the first stream
+    /// chunk. Only happens when no candidates were generated due to content violations.
+    public var promptFeedback: GenerateContent.PromptFeedback?
 
-  /// Response_id is used to identify each response. It is the encoding of the event_id.
-  package var responseID: String?
+    /// Response_id is used to identify each response. It is the encoding of the event_id.
+    public var responseID: String?
 
-  /// Usage metadata about the response(s).
-  package var usageMetadata: UsageMetadata?
+    /// Usage metadata about the response(s).
+    public var usageMetadata: GenerateContent.UsageMetadata?
 
-  /// Initializes a new `GenerateContentResponse`.
-  package init() {}
+    /// Initializes a new `Response`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case candidates
-    case createTime
-    case modelStatus
-    case modelVersion
-    case promptFeedback
-    case responseID = "responseId"
-    case usageMetadata
+    enum CodingKeys: String, CodingKey {
+      case candidates
+      case createTime
+      case modelStatus
+      case modelVersion
+      case promptFeedback
+      case responseID = "responseId"
+      case usageMetadata
+    }
   }
 }

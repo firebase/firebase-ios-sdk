@@ -14,7 +14,7 @@
 
 import Foundation
 import Testing
-import _GeminiGenerateContentWire
+@_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
 @testable import GeminiAPIClient
 

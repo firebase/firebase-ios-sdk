@@ -14,97 +14,104 @@
 
 import Foundation
 
-/// Configuration for the response output format. Handles single object serialization for Gemini
-/// Developer API and array-wrapped serialization for Gemini Enterprise Agent Platform (Vertex AI).
-package struct ResponseFormatConfig: Codable, Sendable, Equatable, Hashable {
-  /// Optional. Text output format configuration.
-  package var text: TextResponseFormat?
+extension Shared {
+  /// Configuration for the response output format. Handles single object serialization for Gemini
+  /// Developer API and array-wrapped serialization for Gemini Enterprise Agent Platform (Vertex
+  /// AI).
+  public struct ResponseFormatConfig: Codable, Sendable, Equatable, Hashable {
+    /// Optional. Text output format configuration.
+    public var text: Shared.TextResponseFormat?
 
-  /// Optional. Audio output format configuration.
-  package var audio: AudioResponseFormat?
+    /// Optional. Audio output format configuration.
+    public var audio: Shared.AudioResponseFormat?
 
-  /// Optional. Image output format configuration.
-  package var image: ImageResponseFormat?
+    /// Optional. Image output format configuration.
+    public var image: Shared.ImageResponseFormat?
 
-  /// Optional. Video output format configuration.
-  package var video: VideoResponseFormat?
+    /// Optional. Video output format configuration.
+    public var video: Shared.VideoResponseFormat?
 
-  /// Creates a new `ResponseFormatConfig`.
-  package init(
-    text: TextResponseFormat? = nil,
-    audio: AudioResponseFormat? = nil,
-    image: ImageResponseFormat? = nil,
-    video: VideoResponseFormat? = nil
-  ) {
-    self.text = text
-    self.audio = audio
-    self.image = image
-    self.video = video
-  }
-
-  package init(from decoder: any Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if let array = try? container.decode([ResponseFormatConfig].self), let first = array.first {
-      self.text = first.text
-      self.audio = first.audio
-      self.image = first.image
-      self.video = first.video
-    } else {
-      let objectContainer = try decoder.container(keyedBy: CodingKeys.self)
-      self.text = try objectContainer.decodeIfPresent(TextResponseFormat.self, forKey: .text)
-      self.audio = try objectContainer.decodeIfPresent(AudioResponseFormat.self, forKey: .audio)
-      self.image = try objectContainer.decodeIfPresent(ImageResponseFormat.self, forKey: .image)
-      self.video = try objectContainer.decodeIfPresent(VideoResponseFormat.self, forKey: .video)
+    /// Creates a new `ResponseFormatConfig`.
+    public init(
+      text: Shared.TextResponseFormat? = nil,
+      audio: Shared.AudioResponseFormat? = nil,
+      image: Shared.ImageResponseFormat? = nil,
+      video: Shared.VideoResponseFormat? = nil
+    ) {
+      self.text = text
+      self.audio = audio
+      self.image = image
+      self.video = video
     }
-  }
 
-  package func encode(to encoder: any Encoder) throws {
-    if let useArrayFormat = encoder.userInfo[ResponseFormatConfig.useArrayFormatKey] as? Bool,
-      useArrayFormat
-    {
-      var container = encoder.unkeyedContainer()
-      let helper = EncodingHelper(text: text, audio: audio, image: image, video: video)
-      try container.encode(helper)
-    } else {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encodeIfPresent(text, forKey: .text)
-      try container.encodeIfPresent(audio, forKey: .audio)
-      try container.encodeIfPresent(image, forKey: .image)
-      try container.encodeIfPresent(video, forKey: .video)
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.singleValueContainer()
+      if let array = try? container.decode([ResponseFormatConfig].self), let first = array.first {
+        self.text = first.text
+        self.audio = first.audio
+        self.image = first.image
+        self.video = first.video
+      } else {
+        let objectContainer = try decoder.container(keyedBy: CodingKeys.self)
+        self.text = try objectContainer.decodeIfPresent(
+          Shared.TextResponseFormat.self, forKey: .text)
+        self.audio = try objectContainer.decodeIfPresent(
+          Shared.AudioResponseFormat.self, forKey: .audio)
+        self.image = try objectContainer.decodeIfPresent(
+          Shared.ImageResponseFormat.self, forKey: .image)
+        self.video = try objectContainer.decodeIfPresent(
+          Shared.VideoResponseFormat.self, forKey: .video)
+      }
     }
-  }
 
-  private enum CodingKeys: String, CodingKey {
-    case text
-    case audio
-    case image
-    case video
-  }
+    public func encode(to encoder: any Encoder) throws {
+      if let useArrayFormat = encoder.userInfo[ResponseFormatConfig.useArrayFormatKey] as? Bool,
+        useArrayFormat
+      {
+        var container = encoder.unkeyedContainer()
+        let helper = EncodingHelper(text: text, audio: audio, image: image, video: video)
+        try container.encode(helper)
+      } else {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(text, forKey: .text)
+        try container.encodeIfPresent(audio, forKey: .audio)
+        try container.encodeIfPresent(image, forKey: .image)
+        try container.encodeIfPresent(video, forKey: .video)
+      }
+    }
 
-  private struct EncodingHelper: Encodable {
-    let text: TextResponseFormat?
-    let audio: AudioResponseFormat?
-    let image: ImageResponseFormat?
-    let video: VideoResponseFormat?
-
-    enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey {
       case text
       case audio
       case image
       case video
     }
 
-    func encode(to encoder: any Encoder) throws {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encodeIfPresent(text, forKey: .text)
-      try container.encodeIfPresent(audio, forKey: .audio)
-      try container.encodeIfPresent(image, forKey: .image)
-      try container.encodeIfPresent(video, forKey: .video)
-    }
-  }
+    private struct EncodingHelper: Encodable {
+      let text: Shared.TextResponseFormat?
+      let audio: Shared.AudioResponseFormat?
+      let image: Shared.ImageResponseFormat?
+      let video: Shared.VideoResponseFormat?
 
-  /// Key to put in encoder.userInfo to control whether to encode this type as an array of objects
-  /// (Gemini Enterprise Agent Platform / Vertex AI) or as a single flat object (Gemini Developer
-  /// API).
-  package static let useArrayFormatKey = CodingUserInfoKey(rawValue: "useArrayFormatKey")!
+      enum CodingKeys: String, CodingKey {
+        case text
+        case audio
+        case image
+        case video
+      }
+
+      func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(text, forKey: .text)
+        try container.encodeIfPresent(audio, forKey: .audio)
+        try container.encodeIfPresent(image, forKey: .image)
+        try container.encodeIfPresent(video, forKey: .video)
+      }
+    }
+
+    /// Key to put in encoder.userInfo to control whether to encode this type as an array of objects
+    /// (Gemini Enterprise Agent Platform / Vertex AI) or as a single flat object (Gemini Developer
+    /// API).
+    public static let useArrayFormatKey = CodingUserInfoKey(rawValue: "useArrayFormatKey")!
+  }
 }

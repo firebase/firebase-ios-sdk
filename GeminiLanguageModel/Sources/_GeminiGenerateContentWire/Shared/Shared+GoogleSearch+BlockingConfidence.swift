@@ -17,11 +17,11 @@
 
 import Foundation
 
-extension GoogleSearch {
+extension Shared.GoogleSearch {
   /// Sites with confidence level chosen & above this value will be blocked from the search results.
   ///
   /// > Important: This property is not supported in the Gemini Developer API.
-  package enum BlockingConfidence: Codable, Sendable, Equatable, Hashable {
+  public enum BlockingConfidence: Codable, Sendable, Equatable, Hashable {
     /// Blocks Low and above confidence URL that is risky.
     case lowAndAbove
 
@@ -49,8 +49,8 @@ extension GoogleSearch {
 
 // MARK: - RawRepresentable Conformance
 
-extension GoogleSearch.BlockingConfidence: RawRepresentable {
-  package var rawValue: String {
+extension Shared.GoogleSearch.BlockingConfidence: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .lowAndAbove: "BLOCK_LOW_AND_ABOVE"
     case .mediumAndAbove: "BLOCK_MEDIUM_AND_ABOVE"
@@ -62,7 +62,7 @@ extension GoogleSearch.BlockingConfidence: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "BLOCK_LOW_AND_ABOVE": self = .lowAndAbove
     case "BLOCK_MEDIUM_AND_ABOVE": self = .mediumAndAbove

@@ -17,23 +17,25 @@
 
 import Foundation
 
-/// Information about a single recognized word.
-package struct AudioTranscriptionWordInfo: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// End offset in time of the word relative to the start of the audio.
-  package var endOffset: String?
+extension Shared {
+  /// Information about a single recognized word.
+  public struct AudioTranscriptionWordInfo: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// End offset in time of the word relative to the start of the audio.
+    public var endOffset: String?
 
-  /// Start offset in time of the word relative to the start of the audio.
-  package var startOffset: String?
+    /// Start offset in time of the word relative to the start of the audio.
+    public var startOffset: String?
 
-  /// Required. Transcript of the word.
-  package var word: String?
+    /// Required. Transcript of the word.
+    public var word: String?
 
-  /// Initializes a new `AudioTranscriptionWordInfo`.
-  package init() {}
+    /// Initializes a new `AudioTranscriptionWordInfo`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case endOffset
-    case startOffset
-    case word
+    enum CodingKeys: String, CodingKey {
+      case endOffset
+      case startOffset
+      case word
+    }
   }
 }

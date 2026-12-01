@@ -17,20 +17,22 @@
 
 import Foundation
 
-/// A single content block from the conversation history list.
-package struct HistoryContent: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// List of consecutive messages from a given party.
-  package var parts: [HistoryPart]?
+extension TemplateGenerateContent {
+  /// A single content block from the conversation history list.
+  public struct HistoryContent: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// List of consecutive messages from a given party.
+    public var parts: [TemplateGenerateContent.HistoryPart]?
 
-  /// Indicates who generated these messages in the history. Generally this will be either 'user' or
-  /// 'model'.
-  package var role: String?
+    /// Indicates who generated these messages in the history. Generally this will be either 'user'
+    /// or 'model'.
+    public var role: String?
 
-  /// Initializes a new `HistoryContent`.
-  package init() {}
+    /// Initializes a new `HistoryContent`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case parts
-    case role
+    enum CodingKeys: String, CodingKey {
+      case parts
+      case role
+    }
   }
 }

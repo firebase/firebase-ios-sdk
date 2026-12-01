@@ -14,40 +14,42 @@
 
 import Foundation
 
-/// A collection of name-value pairs representing a JSON object.
-///
-/// This may be decoded from, or encoded to, a `google.protobuf.Struct`
-/// (https://protobuf.dev/reference/protobuf/google.protobuf/#struct).
-package typealias JSONObject = [String: JSONValue]
+extension Core {
+  /// A collection of name-value pairs representing a JSON object.
+  ///
+  /// This may be decoded from, or encoded to, a `google.protobuf.Struct`
+  /// (https://protobuf.dev/reference/protobuf/google.protobuf/#struct).
+  public typealias JSONObject = [String: JSONValue]
 
-/// Represents a value in one of JSON's data types.
-///
-/// This may be decoded from, or encoded to, a `google.protobuf.Value`
-/// (https://protobuf.dev/reference/protobuf/google.protobuf/#value).
-package enum JSONValue: Sendable, Hashable {
-  /// A `null` value.
-  case null
+  /// Represents a value in one of JSON's data types.
+  ///
+  /// This may be decoded from, or encoded to, a `google.protobuf.Value`
+  /// (https://protobuf.dev/reference/protobuf/google.protobuf/#value).
+  public enum JSONValue: Sendable, Hashable {
+    /// A `null` value.
+    case null
 
-  /// A numeric value.
-  case number(Double)
+    /// A numeric value.
+    case number(Double)
 
-  /// A string value.
-  case string(String)
+    /// A string value.
+    case string(String)
 
-  /// A boolean value.
-  case bool(Bool)
+    /// A boolean value.
+    case bool(Bool)
 
-  /// A JSON object.
-  case object(JSONObject)
+    /// A JSON object.
+    case object(JSONObject)
 
-  /// An array of `JSONValue`s.
-  case array([JSONValue])
+    /// An array of `JSONValue`s.
+    case array([JSONValue])
+  }
 }
 
 // MARK: - Codable Conformances
 
-extension JSONValue: Decodable {
-  package init(from decoder: any Decoder) throws {
+extension Core.JSONValue: Decodable {
+  public init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
     if container.decodeNil() {
       self = .null
@@ -57,9 +59,9 @@ extension JSONValue: Decodable {
       self = .string(stringValue)
     } else if let boolValue = try? container.decode(Bool.self) {
       self = .bool(boolValue)
-    } else if let objectValue = try? container.decode(JSONObject.self) {
+    } else if let objectValue = try? container.decode(Core.JSONObject.self) {
       self = .object(objectValue)
-    } else if let arrayValue = try? container.decode([JSONValue].self) {
+    } else if let arrayValue = try? container.decode([Core.JSONValue].self) {
       self = .array(arrayValue)
     } else {
       throw DecodingError.dataCorruptedError(
@@ -70,8 +72,8 @@ extension JSONValue: Decodable {
   }
 }
 
-extension JSONValue: Encodable {
-  package func encode(to encoder: any Encoder) throws {
+extension Core.JSONValue: Encodable {
+  public func encode(to encoder: any Encoder) throws {
     var container = encoder.singleValueContainer()
     switch self {
     case .null:

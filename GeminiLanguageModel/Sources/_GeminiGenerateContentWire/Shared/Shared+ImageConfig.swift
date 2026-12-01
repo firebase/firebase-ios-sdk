@@ -17,46 +17,49 @@
 
 import Foundation
 
-/// Configuration for image generation.
-///
-/// This message allows you to control various aspects of image generation, such as the output
-/// format, aspect ratio, and whether the model can generate images of people.
-package struct ImageConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The desired aspect ratio for the generated images. The following aspect ratios are supported:
+extension Shared {
+  /// Configuration for image generation.
   ///
-  /// "1:1" "2:3", "3:2" "3:4", "4:3" "4:5", "5:4" "9:16", "16:9" "21:9"
-  package var aspectRatio: String?
+  /// This message allows you to control various aspects of image generation, such as the output
+  /// format, aspect ratio, and whether the model can generate images of people.
+  public struct ImageConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The desired aspect ratio for the generated images. The following aspect ratios are
+    /// supported:
+    ///
+    /// "1:1" "2:3", "3:2" "3:4", "4:3" "4:5", "5:4" "9:16", "16:9" "21:9"
+    public var aspectRatio: String?
 
-  /// The image output format for generated images.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var imageOutputOptions: ImageConfigImageOutputOptions?
+    /// The image output format for generated images.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var imageOutputOptions: Shared.ImageConfigImageOutputOptions?
 
-  /// Specifies the size of generated images. Supported values are `1K`, `2K`, `4K`. If not
-  /// specified, the model will use default value `1K`.
-  package var imageSize: String?
+    /// Specifies the size of generated images. Supported values are `1K`, `2K`, `4K`. If not
+    /// specified, the model will use default value `1K`.
+    public var imageSize: String?
 
-  /// Controls whether the model can generate people.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var personGeneration: PersonGeneration?
+    /// Controls whether the model can generate people.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var personGeneration: PersonGeneration?
 
-  /// Controls whether prominent people (celebrities) generation is allowed. If used with
-  /// personGeneration, personGeneration enum would take precedence. For instance, if ALLOW_NONE is
-  /// set, all person generation would be blocked. If this field is unspecified, the default
-  /// behavior is to allow prominent people.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var prominentPeople: ProminentPeople?
+    /// Controls whether prominent people (celebrities) generation is allowed. If used with
+    /// personGeneration, personGeneration enum would take precedence. For instance, if ALLOW_NONE
+    /// is set, all person generation would be blocked. If this field is unspecified, the default
+    /// behavior is to allow prominent people.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var prominentPeople: ProminentPeople?
 
-  /// Initializes a new `ImageConfig`.
-  package init() {}
+    /// Initializes a new `ImageConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case aspectRatio
-    case imageOutputOptions
-    case imageSize
-    case personGeneration
-    case prominentPeople
+    enum CodingKeys: String, CodingKey {
+      case aspectRatio
+      case imageOutputOptions
+      case imageSize
+      case personGeneration
+      case prominentPeople
+    }
   }
 }

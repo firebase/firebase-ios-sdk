@@ -17,35 +17,37 @@
 
 import Foundation
 
-/// The output from a server-side `ToolCall` execution. This message contains the results of a tool
-/// invocation that was initiated by a `ToolCall` from the model. The client should pass this
-/// `ToolResponse` back to the API in a subsequent turn within a `Content` message, along with the
-/// corresponding `ToolCall`.
-///
-/// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
-package struct ToolResponse: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The identifier of the tool call this response is for.
+extension Shared {
+  /// The output from a server-side `ToolCall` execution. This message contains the results of a
+  /// tool invocation that was initiated by a `ToolCall` from the model. The client should pass this
+  /// `ToolResponse` back to the API in a subsequent turn within a `Content` message, along with the
+  /// corresponding `ToolCall`.
   ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var id: String?
+  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
+  public struct ToolResponse: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The identifier of the tool call this response is for.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var id: String?
 
-  /// The tool response.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var response: JSONObject?
+    /// The tool response.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var response: Core.JSONObject?
 
-  /// Required. The type of tool that was called, matching the `tool_type` in the corresponding
-  /// `ToolCall`.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var toolType: ToolType?
+    /// Required. The type of tool that was called, matching the `tool_type` in the corresponding
+    /// `ToolCall`.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var toolType: Shared.ToolType?
 
-  /// Initializes a new `ToolResponse`.
-  package init() {}
+    /// Initializes a new `ToolResponse`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case id
-    case response
-    case toolType
+    enum CodingKeys: String, CodingKey {
+      case id
+      case response
+      case toolType
+    }
   }
 }

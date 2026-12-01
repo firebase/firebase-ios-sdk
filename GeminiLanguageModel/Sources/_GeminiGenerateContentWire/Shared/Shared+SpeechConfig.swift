@@ -17,24 +17,26 @@
 
 import Foundation
 
-/// Configuration for speech generation.
-package struct SpeechConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The language code (ISO 639-1) for the speech synthesis.
-  package var languageCode: String?
+extension Shared {
+  /// Configuration for speech generation.
+  public struct SpeechConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The language code (ISO 639-1) for the speech synthesis.
+    public var languageCode: String?
 
-  /// The configuration for a multi-speaker text-to-speech request. This field is mutually exclusive
-  /// with `voice_config`.
-  package var multiSpeakerVoiceConfig: MultiSpeakerVoiceConfig?
+    /// The configuration for a multi-speaker text-to-speech request. This field is mutually
+    /// exclusive with `voice_config`.
+    public var multiSpeakerVoiceConfig: Shared.MultiSpeakerVoiceConfig?
 
-  /// The configuration for the voice to use.
-  package var voiceConfig: VoiceConfig?
+    /// The configuration for the voice to use.
+    public var voiceConfig: Shared.VoiceConfig?
 
-  /// Initializes a new `SpeechConfig`.
-  package init() {}
+    /// Initializes a new `SpeechConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case languageCode
-    case multiSpeakerVoiceConfig
-    case voiceConfig
+    enum CodingKeys: String, CodingKey {
+      case languageCode
+      case multiSpeakerVoiceConfig
+      case voiceConfig
+    }
   }
 }

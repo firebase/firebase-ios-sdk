@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import Foundation
-package import _GeminiGenerateContentWire
+@_spi(GeminiWireTypes) package import _GeminiGenerateContentWire
 
 #if canImport(FoundationNetworking)
   import FoundationNetworking

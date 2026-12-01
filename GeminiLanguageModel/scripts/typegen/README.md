@@ -6,23 +6,23 @@ pipeline used to generate the data models in
 
 | Directory | Contents |
 | :--- | :--- |
-| `Shared/` | Generated types used by more than one RPC surface (e.g. `Content`, `Part`, `GenerationConfig`). |
-| `GenerateContent/` | Generated types used only by `GenerateContent`, `StreamGenerateContent`, and `CountTokens`. |
-| `TemplateGenerateContent/` | Generated types used only by the `TemplateGenerateContent` RPCs. |
-| `Core/` | Hand-written cross-API support primitives (`Buildable`, `JSONValue`, `GoogleCloudAPIError`). |
-| `Manual/` | Hand-written GenerateContent-specific overrides (`ResponseFormatConfig`). |
+| `Shared/` | Generated types used by more than one RPC surface (e.g. `Shared.Content`, `Shared.Part`, `Shared.GenerationConfig`). |
+| `GenerateContent/` | Generated types used only by `GenerateContent`, `StreamGenerateContent`, and `CountTokens` (e.g. `GenerateContent.Request`). |
+| `TemplateGenerateContent/` | Generated types used only by the `TemplateGenerateContent` RPCs (e.g. `TemplateGenerateContent.Request`). |
+| `Core/` | Hand-written cross-API support primitives: `Buildable` and `GoogleCloudAPIError` at the top level, plus `Core.JSONValue` and `Core.JSONObject` in the `Core` namespace (because `FirebaseAILogic` declares public types with the same names). |
+| `Manual/` | Hand-written GenerateContent-specific overrides implementing `manualOverrideSchemas` (`Shared.ResponseFormatConfig`). |
 
 (`BidiGenerateContent` is configured with `generate: false` so shared types
 already land in `Shared/` and enabling Bidi later is purely additive.)
 
-File names are prefixed with their directory name (for example,
-`Shared/Shared+Content.swift`, `Core/Core+JSONValue.swift`, and
-`Manual/Manual+ResponseFormatConfig.swift`), dropping a redundant leading
-directory prefix from generated file names (for example,
-`GenerateContent/GenerateContent+Request.swift`), so they stay unique in flat
+Each generated directory is also a Swift namespace (for example,
+`Shared.Content` and `GenerateContent.Request`), and file names are prefixed
+with it (for example, `Shared/Shared+Content.swift`, `Core/Core+JSONValue.swift`,
+and `Manual/Manual+ResponseFormatConfig.swift`) so they stay unique in flat
 build systems such as CocoaPods (for example, alongside `FirebaseAI`'s
-`JSONValue.swift`). The generator never writes to or prunes `Core/` or
-`Manual/`.
+`JSONValue.swift`). All types are `@_spi(GeminiWireTypes) public`; import them
+with `@_spi(GeminiWireTypes) import _GeminiGenerateContentWire`. The generator
+never writes to or prunes `Core/` or `Manual/`.
 
 ---
 

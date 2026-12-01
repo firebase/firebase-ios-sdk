@@ -17,31 +17,33 @@
 
 import Foundation
 
-/// A datatype containing media that is part of a `FunctionResponse` message.
-///
-/// A `FunctionResponsePart` consists of data which has an associated datatype. A
-/// `FunctionResponsePart` can only contain one of the accepted types in
-/// `FunctionResponsePart.data`.
-///
-/// A `FunctionResponsePart` must have a fixed IANA MIME type identifying the type and subtype of
-/// the media if the `inline_data` field is filled with raw bytes.
-package struct FunctionResponsePart: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// URI based data.
-  package var fileData: FunctionResponseFileData?
+extension Shared {
+  /// A datatype containing media that is part of a `FunctionResponse` message.
+  ///
+  /// A `FunctionResponsePart` consists of data which has an associated datatype. A
+  /// `FunctionResponsePart` can only contain one of the accepted types in
+  /// `FunctionResponsePart.data`.
+  ///
+  /// A `FunctionResponsePart` must have a fixed IANA MIME type identifying the type and subtype of
+  /// the media if the `inline_data` field is filled with raw bytes.
+  public struct FunctionResponsePart: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// URI based data.
+    public var fileData: Shared.FunctionResponseFileData?
 
-  /// Inline media bytes.
-  package var inlineData: FunctionResponseBlob?
+    /// Inline media bytes.
+    public var inlineData: Shared.FunctionResponseBlob?
 
-  /// Processes this part's media for understanding. Only meaningful for video parts (`inline_data`
-  /// or `file_data` with video mime). Non-video parts ignore this field.
-  package var mediaProcessing: MediaProcessing?
+    /// Processes this part's media for understanding. Only meaningful for video parts
+    /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
+    public var mediaProcessing: MediaProcessing?
 
-  /// Initializes a new `FunctionResponsePart`.
-  package init() {}
+    /// Initializes a new `FunctionResponsePart`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case fileData
-    case inlineData
-    case mediaProcessing
+    enum CodingKeys: String, CodingKey {
+      case fileData
+      case inlineData
+      case mediaProcessing
+    }
   }
 }

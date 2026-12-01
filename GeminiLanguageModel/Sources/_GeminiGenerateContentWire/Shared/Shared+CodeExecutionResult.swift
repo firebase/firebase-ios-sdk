@@ -17,26 +17,28 @@
 
 import Foundation
 
-/// Result of executing the ExecutableCode.
-///
-/// Generated only when the `CodeExecution` tool is used.
-package struct CodeExecutionResult: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The identifier of the `ExecutableCode` part this result is for. Only populated if the
-  /// corresponding `ExecutableCode` has an id.
-  package var id: String?
+extension Shared {
+  /// Result of executing the ExecutableCode.
+  ///
+  /// Generated only when the `CodeExecution` tool is used.
+  public struct CodeExecutionResult: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The identifier of the `ExecutableCode` part this result is for. Only populated if the
+    /// corresponding `ExecutableCode` has an id.
+    public var id: String?
 
-  /// Required. Outcome of the code execution.
-  package var outcome: Outcome?
+    /// Required. Outcome of the code execution.
+    public var outcome: Outcome?
 
-  /// Contains stdout when code execution is successful, stderr or other description otherwise.
-  package var output: String?
+    /// Contains stdout when code execution is successful, stderr or other description otherwise.
+    public var output: String?
 
-  /// Initializes a new `CodeExecutionResult`.
-  package init() {}
+    /// Initializes a new `CodeExecutionResult`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case id
-    case outcome
-    case output
+    enum CodingKeys: String, CodingKey {
+      case id
+      case outcome
+      case output
+    }
   }
 }

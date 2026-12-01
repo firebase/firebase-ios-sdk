@@ -17,8 +17,10 @@
 
 import Foundation
 
-/// Standard web search for grounding and related configurations. Only text results are returned.
-package struct WebSearch: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Initializes a new `WebSearch`.
-  package init() {}
+extension Shared {
+  /// Standard web search for grounding and related configurations. Only text results are returned.
+  public struct WebSearch: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Initializes a new `WebSearch`.
+    public init() {}
+  }
 }

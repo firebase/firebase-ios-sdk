@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
 
@@ -89,7 +89,7 @@
 
       #expect(result.systemInstruction == nil)
       #expect(result.contents?.count == 1)
-      #expect(result.contents?.first?.parts?.first?.data == Part.PartData.text("Hello"))
+      #expect(result.contents?.first?.parts?.first?.data == Shared.Part.PartData.text("Hello"))
       #expect(result.generationConfig == nil)
     }
 
@@ -122,7 +122,7 @@
       let schemaObject = try #require(generationConfig.responseJSONSchema)
       #expect(schemaObject["x-order"] == nil)
       let ordering = try #require(schemaObject["propertyOrdering"])
-      #expect(ordering == JSONValue.array([.string("username"), .string("score")]))
+      #expect(ordering == Core.JSONValue.array([.string("username"), .string("score")]))
     }
 
     @Test
@@ -247,7 +247,8 @@
 
       #expect(allowedConfig?.functionCallingConfig?.mode == .validated)
       #expect(requiredConfig?.functionCallingConfig?.mode == .any)
-      #expect(disallowedConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        disallowedConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
       #expect(unsetConfig?.functionCallingConfig?.mode == .validated)
     }
 
@@ -322,7 +323,7 @@
 
       let unwrappedToolConfig = try #require(resultWithTool.toolConfig)
       let functionCallingConfig = try #require(unwrappedToolConfig.functionCallingConfig)
-      #expect(functionCallingConfig.mode == FunctionCallingConfig.Mode.validated)
+      #expect(functionCallingConfig.mode == Shared.FunctionCallingConfig.Mode.validated)
       #expect(resultWithoutTools.toolConfig == nil)
     }
 
@@ -355,7 +356,7 @@
 
       let toolConfig = try #require(result.toolConfig)
       let functionCallingConfig = try #require(toolConfig.functionCallingConfig)
-      #expect(functionCallingConfig.mode == FunctionCallingConfig.Mode.validated)
+      #expect(functionCallingConfig.mode == Shared.FunctionCallingConfig.Mode.validated)
     }
 
     @Test
@@ -427,7 +428,7 @@
       )
 
       let mode = try #require(toolConfig?.functionCallingConfig?.mode)
-      #expect(mode == FunctionCallingConfig.Mode.none)
+      #expect(mode == Shared.FunctionCallingConfig.Mode.none)
       let json = String(decoding: try encoder.encode(toolConfig), as: UTF8.self)
       #expect(json == #"{"functionCallingConfig":{"mode":"NONE"}}"#)
     }
@@ -458,7 +459,8 @@
 
       let functionDeclarations = try #require(result.tools?.first?.functionDeclarations)
       #expect(functionDeclarations.map(\.name) == ["get_current_weather"])
-      #expect(result.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        result.toolConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -500,7 +502,8 @@
 
       let functionDeclarations = try #require(result.tools?.first?.functionDeclarations)
       #expect(functionDeclarations.map(\.name) == ["getWeather"])
-      #expect(result.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        result.toolConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -532,7 +535,8 @@
 
       let functionDeclarations = try #require(result.tools?.first?.functionDeclarations)
       #expect(functionDeclarations.map(\.name) == ["getWeather"])
-      #expect(result.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        result.toolConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -607,7 +611,8 @@
 
       let functionDeclarations = try #require(result.tools?.first?.functionDeclarations)
       #expect(functionDeclarations.map(\.name) == ["getWeather"])
-      #expect(result.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        result.toolConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -704,7 +709,8 @@
 
       let functionDeclarations = try #require(result.tools?.first?.functionDeclarations)
       #expect(functionDeclarations.map(\.name) == ["getWeather"])
-      #expect(result.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+      #expect(
+        result.toolConfig?.functionCallingConfig?.mode == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test

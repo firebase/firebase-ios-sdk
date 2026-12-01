@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// The configuration for the replicated voice to use.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct ReplicatedVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The mimetype of the voice sample. The only currently supported value is `audio/wav`. This
-  /// represents 16-bit signed little-endian wav data, with a 24kHz sampling rate. `mime_type` will
-  /// default to `audio/wav` if not set.
+extension Shared {
+  /// The configuration for the replicated voice to use.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var mimeType: String?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct ReplicatedVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The mimetype of the voice sample. The only currently supported value is `audio/wav`. This
+    /// represents 16-bit signed little-endian wav data, with a 24kHz sampling rate. `mime_type`
+    /// will default to `audio/wav` if not set.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var mimeType: String?
 
-  /// The sample of the custom voice.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var voiceSampleAudio: Data?
+    /// The sample of the custom voice.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var voiceSampleAudio: Data?
 
-  /// Initializes a new `ReplicatedVoiceConfig`.
-  package init() {}
+    /// Initializes a new `ReplicatedVoiceConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case mimeType
-    case voiceSampleAudio
+    enum CodingKeys: String, CodingKey {
+      case mimeType
+      case voiceSampleAudio
+    }
   }
 }

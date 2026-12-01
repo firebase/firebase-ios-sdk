@@ -17,29 +17,31 @@
 
 import Foundation
 
-/// Service tier for request processing.
-///
-/// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
-package enum ServiceTier: Codable, Sendable, Equatable, Hashable {
-  /// Standard service tier.
-  case standard
-
-  /// Flex service tier.
-  case flex
-
-  /// Priority service tier.
-  case priority
-
-  /// Unrecognized case.
+extension GenerateContent {
+  /// Service tier for request processing.
   ///
-  /// - Parameter value: The raw string value of the unrecognized enum case.
-  case unrecognized(_ value: String)
+  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
+  public enum ServiceTier: Codable, Sendable, Equatable, Hashable {
+    /// Standard service tier.
+    case standard
+
+    /// Flex service tier.
+    case flex
+
+    /// Priority service tier.
+    case priority
+
+    /// Unrecognized case.
+    ///
+    /// - Parameter value: The raw string value of the unrecognized enum case.
+    case unrecognized(_ value: String)
+  }
 }
 
 // MARK: - RawRepresentable Conformance
 
-extension ServiceTier: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.ServiceTier: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .standard: "standard"
     case .flex: "flex"
@@ -48,7 +50,7 @@ extension ServiceTier: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "standard": self = .standard
     case "flex": self = .flex

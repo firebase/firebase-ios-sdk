@@ -17,10 +17,10 @@
 
 import Foundation
 
-extension Part {
+extension Shared.Part {
   /// How the model processes this part's media for understanding. Only meaningful for video parts
   /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
-  package enum MediaProcessing: Codable, Sendable, Equatable, Hashable {
+  public enum MediaProcessing: Codable, Sendable, Equatable, Hashable {
     /// Fixed-rate frame extraction. All frames placed in context.
     case `static`
 
@@ -36,8 +36,8 @@ extension Part {
 
 // MARK: - RawRepresentable Conformance
 
-extension Part.MediaProcessing: RawRepresentable {
-  package var rawValue: String {
+extension Shared.Part.MediaProcessing: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .`static`: "STATIC"
     case .agentic: "AGENTIC"
@@ -45,7 +45,7 @@ extension Part.MediaProcessing: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "STATIC": self = .`static`
     case "AGENTIC": self = .agentic

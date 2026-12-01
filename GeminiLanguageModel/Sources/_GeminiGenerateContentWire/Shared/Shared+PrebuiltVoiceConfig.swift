@@ -17,15 +17,17 @@
 
 import Foundation
 
-/// Configuration for a prebuilt voice.
-package struct PrebuiltVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The name of the prebuilt voice to use.
-  package var voiceName: String?
+extension Shared {
+  /// Configuration for a prebuilt voice.
+  public struct PrebuiltVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The name of the prebuilt voice to use.
+    public var voiceName: String?
 
-  /// Initializes a new `PrebuiltVoiceConfig`.
-  package init() {}
+    /// Initializes a new `PrebuiltVoiceConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case voiceName
+    enum CodingKeys: String, CodingKey {
+      case voiceName
+    }
   }
 }

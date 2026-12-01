@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension Part.MediaResolution {
+extension Shared.Part.MediaResolution {
   /// The tokenization quality used for given media.
-  package enum Level: Codable, Sendable, Equatable, Hashable {
+  public enum Level: Codable, Sendable, Equatable, Hashable {
     /// Media resolution set to low.
     case low
 
@@ -41,8 +41,8 @@ extension Part.MediaResolution {
 
 // MARK: - RawRepresentable Conformance
 
-extension Part.MediaResolution.Level: RawRepresentable {
-  package var rawValue: String {
+extension Shared.Part.MediaResolution.Level: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .low: "MEDIA_RESOLUTION_LOW"
     case .medium: "MEDIA_RESOLUTION_MEDIUM"
@@ -52,7 +52,7 @@ extension Part.MediaResolution.Level: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "MEDIA_RESOLUTION_LOW": self = .low
     case "MEDIA_RESOLUTION_MEDIUM": self = .medium

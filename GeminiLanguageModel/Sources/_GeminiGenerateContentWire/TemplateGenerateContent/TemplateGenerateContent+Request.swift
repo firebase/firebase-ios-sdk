@@ -17,28 +17,30 @@
 
 import Foundation
 
-/// Request for performing a GenerateContent operation.
-package struct TemplateGenerateContentRequest: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Conversation history for multi-turn prompts and function calling.
-  package var history: [HistoryContent]?
+extension TemplateGenerateContent {
+  /// Request for performing a GenerateContent operation.
+  public struct Request: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Conversation history for multi-turn prompts and function calling.
+    public var history: [TemplateGenerateContent.HistoryContent]?
 
-  /// Client provided data that can be used when rendering the template. When calling via JSON/http
-  /// surfaces this should be wire compatible with an arbitrary JSON object.
-  package var inputs: JSONObject?
+    /// Client provided data that can be used when rendering the template. When calling via
+    /// JSON/http surfaces this should be wire compatible with an arbitrary JSON object.
+    public var inputs: Core.JSONObject?
 
-  /// Tool configuration for any tool specified in the request.
-  package var toolConfig: ToolConfig?
+    /// Tool configuration for any tool specified in the request.
+    public var toolConfig: Shared.ToolConfig?
 
-  /// A list of tools that the model may use to generate the response.
-  package var tools: [Tool]?
+    /// A list of tools that the model may use to generate the response.
+    public var tools: [Shared.Tool]?
 
-  /// Initializes a new `TemplateGenerateContentRequest`.
-  package init() {}
+    /// Initializes a new `Request`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case history
-    case inputs
-    case toolConfig
-    case tools
+    enum CodingKeys: String, CodingKey {
+      case history
+      case inputs
+      case toolConfig
+      case tools
+    }
   }
 }

@@ -15,7 +15,7 @@
 import Foundation
 import GeminiTestUtilities
 import Testing
-import _GeminiGenerateContentWire
+@_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
 @testable import GeminiAPIClient
 
@@ -66,7 +66,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Say hello")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -101,7 +101,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Say hello")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -135,7 +135,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Safety test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -171,7 +171,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Recitation test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -634,7 +634,9 @@ struct GeminiAPIClientTests {
       proto.client?.urlProtocolDidFinishLoading(proto)
     }
 
-    let request = CountTokensRequest { $0.contents = [.text("Count me", role: "user")] }
+    let request = GenerateContent.CountTokensRequest {
+      $0.contents = [.text("Count me", role: "user")]
+    }
     let response = try await client.countTokens(for: request)
 
     #expect(response.totalTokens == 42)
@@ -668,7 +670,7 @@ struct GeminiAPIClientTests {
       proto.client?.urlProtocolDidFinishLoading(proto)
     }
 
-    let request = CountTokensRequest { $0.contents = [] }
+    let request = GenerateContent.CountTokensRequest { $0.contents = [] }
 
     do {
       _ = try await client.countTokens(for: request)
@@ -701,7 +703,7 @@ struct GeminiAPIClientTests {
       proto.client?.urlProtocolDidFinishLoading(proto)
     }
 
-    let request = CountTokensRequest { $0.contents = [] }
+    let request = GenerateContent.CountTokensRequest { $0.contents = [] }
 
     await #expect(throws: DecodingError.self) {
       _ = try await client.countTokens(for: request)
@@ -732,7 +734,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Multi-line test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -768,7 +770,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Comments test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -803,7 +805,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Control fields test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -851,7 +853,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Agent Platform test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -901,7 +903,7 @@ struct GeminiAPIClientTests {
 
     let request = makePromptRequest("Firebase AI Logic test")
     let stream = try await client.generateContentStream(for: request)
-    var responses: [GenerateContentResponse] = []
+    var responses: [GenerateContent.Response] = []
     for try await chunk in stream {
       responses.append(chunk)
     }
@@ -954,7 +956,7 @@ struct GeminiAPIClientTests {
       proto.client?.urlProtocolDidFinishLoading(proto)
     }
 
-    let request = CountTokensRequest {
+    let request = GenerateContent.CountTokensRequest {
       $0.contents = [.text("Agent Platform count tokens", role: "user")]
     }
     let response = try await client.countTokens(for: request)
@@ -964,11 +966,11 @@ struct GeminiAPIClientTests {
 
   // MARK: - Test Helpers
 
-  private func makePromptRequest(_ prompt: String) -> GenerateContentRequest {
-    GenerateContentRequest { $0.contents = [.text(prompt, role: "user")] }
+  private func makePromptRequest(_ prompt: String) -> GenerateContent.Request {
+    GenerateContent.Request { $0.contents = [.text(prompt, role: "user")] }
   }
 
-  private func extractText(from response: GenerateContentResponse?) -> String? {
+  private func extractText(from response: GenerateContent.Response?) -> String? {
     guard let parts = response?.candidates?.first?.content?.parts else { return nil }
     let textParts = parts.compactMap { part -> String? in
       if case .text(let text) = part.data { return text }

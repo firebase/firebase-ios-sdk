@@ -17,32 +17,34 @@
 
 import Foundation
 
-/// Route information from Google Maps.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct MapsRoute: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The total distance of the route, in meters.
+extension Shared {
+  /// Route information from Google Maps.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var distanceMeters: Int?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct MapsRoute: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The total distance of the route, in meters.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var distanceMeters: Int?
 
-  /// The total duration of the route.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var duration: String?
+    /// The total duration of the route.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var duration: String?
 
-  /// An encoded polyline of the route. See
-  /// https://developers.google.com/maps/documentation/utilities/polylinealgorithm
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var encodedPolyline: String?
+    /// An encoded polyline of the route. See
+    /// https://developers.google.com/maps/documentation/utilities/polylinealgorithm
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var encodedPolyline: String?
 
-  /// Initializes a new `MapsRoute`.
-  package init() {}
+    /// Initializes a new `MapsRoute`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case distanceMeters
-    case duration
-    case encodedPolyline
+    enum CodingKeys: String, CodingKey {
+      case distanceMeters
+      case duration
+      case encodedPolyline
+    }
   }
 }

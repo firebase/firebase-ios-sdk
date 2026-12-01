@@ -17,10 +17,10 @@
 
 import Foundation
 
-extension Candidate {
+extension GenerateContent.Candidate {
   /// The reason why the model stopped generating tokens. If empty, the model has not stopped
   /// generating.
-  package enum FinishReason: Codable, Sendable, Equatable, Hashable {
+  public enum FinishReason: Codable, Sendable, Equatable, Hashable {
     /// Natural stop point of the model or provided stop sequence.
     case stop
 
@@ -114,8 +114,8 @@ extension Candidate {
 
 // MARK: - RawRepresentable Conformance
 
-extension Candidate.FinishReason: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.Candidate.FinishReason: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .stop: "STOP"
     case .maxTokens: "MAX_TOKENS"
@@ -144,7 +144,7 @@ extension Candidate.FinishReason: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "STOP": self = .stop
     case "MAX_TOKENS": self = .maxTokens

@@ -17,63 +17,65 @@
 
 import Foundation
 
-/// Request message for PredictionService.CountTokens.
-package struct CountTokensRequest: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Input content.
-  package var contents: [Content]?
+extension GenerateContent {
+  /// Request message for PredictionService.CountTokens.
+  public struct CountTokensRequest: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Input content.
+    public var contents: [Shared.Content]?
 
-  /// The overall input given to the `Model`. This includes the prompt as well as other model
-  /// steering information like [system
-  /// instructions](https://aistudio.google.com/docs/text-generation#system-instructions), and/or
-  /// function declarations for [function
-  /// calling](https://aistudio.google.com/docs/function-calling). `Model`s/`Content`s and
-  /// `generate_content_request`s are mutually exclusive. You can either send `Model` + `Content`s
-  /// or a `generate_content_request`, but never both.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var generateContentRequest: GenerateContentRequest?
+    /// The overall input given to the `Model`. This includes the prompt as well as other model
+    /// steering information like [system
+    /// instructions](https://aistudio.google.com/docs/text-generation#system-instructions), and/or
+    /// function declarations for [function
+    /// calling](https://aistudio.google.com/docs/function-calling). `Model`s/`Content`s and
+    /// `generate_content_request`s are mutually exclusive. You can either send `Model` + `Content`s
+    /// or a `generate_content_request`, but never both.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var generateContentRequest: GenerateContent.Request?
 
-  /// Generation config that the model will use to generate the response.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var generationConfig: GenerationConfig?
+    /// Generation config that the model will use to generate the response.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var generationConfig: Shared.GenerationConfig?
 
-  /// The instances that are the input to token counting call. Schema is identical to the prediction
-  /// schema of the underlying model.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var instances: [JSONValue]?
+    /// The instances that are the input to token counting call. Schema is identical to the
+    /// prediction schema of the underlying model.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var instances: [Core.JSONValue]?
 
-  /// The name of the publisher model requested to serve the prediction. Format:
-  /// `projects/{project}/locations/{location}/publishers/*/models/*`
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var model: String?
+    /// The name of the publisher model requested to serve the prediction. Format:
+    /// `projects/{project}/locations/{location}/publishers/*/models/*`
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var model: String?
 
-  /// The user provided system instructions for the model. Note: only text should be used in parts
-  /// and content in each part will be in a separate paragraph.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var systemInstruction: Content?
+    /// The user provided system instructions for the model. Note: only text should be used in parts
+    /// and content in each part will be in a separate paragraph.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var systemInstruction: Shared.Content?
 
-  /// A list of `Tools` the model may use to generate the next response.
-  ///
-  /// A `Tool` is a piece of code that enables the system to interact with external systems to
-  /// perform an action, or set of actions, outside of knowledge and scope of the model.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var tools: [Tool]?
+    /// A list of `Tools` the model may use to generate the next response.
+    ///
+    /// A `Tool` is a piece of code that enables the system to interact with external systems to
+    /// perform an action, or set of actions, outside of knowledge and scope of the model.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var tools: [Shared.Tool]?
 
-  /// Initializes a new `CountTokensRequest`.
-  package init() {}
+    /// Initializes a new `CountTokensRequest`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case contents
-    case generateContentRequest
-    case generationConfig
-    case instances
-    case model
-    case systemInstruction
-    case tools
+    enum CodingKeys: String, CodingKey {
+      case contents
+      case generateContentRequest
+      case generationConfig
+      case instances
+      case model
+      case systemInstruction
+      case tools
+    }
   }
 }

@@ -17,16 +17,18 @@
 
 import Foundation
 
-/// Configuration for a multi-speaker text-to-speech request.
-package struct MultiSpeakerVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. A list of configurations for the voices of the speakers. Exactly two speaker voice
-  /// configurations must be provided.
-  package var speakerVoiceConfigs: [SpeakerVoiceConfig]?
+extension Shared {
+  /// Configuration for a multi-speaker text-to-speech request.
+  public struct MultiSpeakerVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. A list of configurations for the voices of the speakers. Exactly two speaker voice
+    /// configurations must be provided.
+    public var speakerVoiceConfigs: [Shared.SpeakerVoiceConfig]?
 
-  /// Initializes a new `MultiSpeakerVoiceConfig`.
-  package init() {}
+    /// Initializes a new `MultiSpeakerVoiceConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case speakerVoiceConfigs
+    enum CodingKeys: String, CodingKey {
+      case speakerVoiceConfigs
+    }
   }
 }

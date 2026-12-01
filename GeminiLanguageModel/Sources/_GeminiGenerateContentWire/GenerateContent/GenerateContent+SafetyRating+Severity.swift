@@ -17,11 +17,11 @@
 
 import Foundation
 
-extension SafetyRating {
+extension GenerateContent.SafetyRating {
   /// The severity of harm for this category.
   ///
   /// > Important: This property is not supported in the Gemini Developer API.
-  package enum Severity: Codable, Sendable, Equatable, Hashable {
+  public enum Severity: Codable, Sendable, Equatable, Hashable {
     /// The harm severity is negligible.
     case negligible
 
@@ -43,8 +43,8 @@ extension SafetyRating {
 
 // MARK: - RawRepresentable Conformance
 
-extension SafetyRating.Severity: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.SafetyRating.Severity: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .negligible: "HARM_SEVERITY_NEGLIGIBLE"
     case .low: "HARM_SEVERITY_LOW"
@@ -54,7 +54,7 @@ extension SafetyRating.Severity: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "HARM_SEVERITY_NEGLIGIBLE": self = .negligible
     case "HARM_SEVERITY_LOW": self = .low

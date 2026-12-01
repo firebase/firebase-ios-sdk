@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// Defines the types of Google Maps grounding that can be enabled and their configurations.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct GoogleMapsGroundingTypes: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Enables grounding with Google Maps Places. This is the default grounding type when no
-  /// `GroundingTypes` are specified.
+extension Shared {
+  /// Defines the types of Google Maps grounding that can be enabled and their configurations.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var places: GoogleMapsPlaces?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct GoogleMapsGroundingTypes: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Enables grounding with Google Maps Places. This is the default grounding type when no
+    /// `GroundingTypes` are specified.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var places: Shared.GoogleMapsPlaces?
 
-  /// Enables grounding with Google Maps Routing APIs (ComputeRoutes and SearchAlongRoute). Also
-  /// enabled by default for Gemini 4 and later models when no `GroundingTypes` are specified.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var routing: GoogleMapsRouting?
+    /// Enables grounding with Google Maps Routing APIs (ComputeRoutes and SearchAlongRoute). Also
+    /// enabled by default for Gemini 4 and later models when no `GroundingTypes` are specified.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var routing: Shared.GoogleMapsRouting?
 
-  /// Initializes a new `GoogleMapsGroundingTypes`.
-  package init() {}
+    /// Initializes a new `GoogleMapsGroundingTypes`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case places
-    case routing
+    enum CodingKeys: String, CodingKey {
+      case places
+      case routing
+    }
   }
 }

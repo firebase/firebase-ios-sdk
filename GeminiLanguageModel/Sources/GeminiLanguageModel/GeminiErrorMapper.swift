@@ -20,7 +20,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   /// Maps Gemini API and network errors to `FoundationModels.LanguageModelError` or
   /// `GeminiLanguageModel.Error`.
@@ -195,7 +195,7 @@
     /// - Parameter chunk: The response chunk from the Gemini API.
     /// - Throws: `LanguageModelError.guardrailViolation` or `LanguageModelError.refusal` if a block
     ///   reason or refusal finish reason is present.
-    static func checkGuardrails(in chunk: GenerateContentResponse) throws {
+    static func checkGuardrails(in chunk: GenerateContent.Response) throws {
       if let promptFeedback = chunk.promptFeedback,
         let blockReason = promptFeedback.blockReason
       {

@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// Configuration for image-specific output formatting.
-package struct ImageResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The aspect ratio for the image output.
-  package var aspectRatio: AspectRatio?
+extension Shared {
+  /// Configuration for image-specific output formatting.
+  public struct ImageResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The aspect ratio for the image output.
+    public var aspectRatio: AspectRatio?
 
-  /// Delivery mode for the generated content.
-  package var delivery: Delivery?
+    /// Delivery mode for the generated content.
+    public var delivery: Delivery?
 
-  /// The size of the image output.
-  package var imageSize: ImageSize?
+    /// The size of the image output.
+    public var imageSize: ImageSize?
 
-  /// The MIME type of the image output.
-  package var mimeType: MIMEType?
+    /// The MIME type of the image output.
+    public var mimeType: MIMEType?
 
-  /// Initializes a new `ImageResponseFormat`.
-  package init() {}
+    /// Initializes a new `ImageResponseFormat`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case aspectRatio
-    case delivery
-    case imageSize
-    case mimeType
+    enum CodingKeys: String, CodingKey {
+      case aspectRatio
+      case delivery
+      case imageSize
+      case mimeType
+    }
   }
 }

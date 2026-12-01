@@ -23,7 +23,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Synchronization
   import Testing
@@ -36,13 +36,13 @@
 
   #if FoundationModelsFake
     /// Foundation Models' `Tool`, spelled out to avoid clashing with
-    /// `_GeminiGenerateContentWire.Tool`.
+    /// `_GeminiGenerateContentWire.Shared.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModelsFake.Tool
   #else
     /// Foundation Models' `Tool`, spelled out to avoid clashing with
-    /// `_GeminiGenerateContentWire.Tool`.
+    /// `_GeminiGenerateContentWire.Shared.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModels.Tool
@@ -94,10 +94,10 @@
         data: {"candidates": [{"content": {"parts": [{"text": "{\\"name\\": \\"Tokyo\\", \\"population\\": 14000000}"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
         """
-      let receivedRequest = Mutex<GenerateContentRequest?>(nil)
+      let receivedRequest = Mutex<GenerateContent.Request?>(nil)
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           receivedRequest.withLock { $0 = decoded }
         }
@@ -165,10 +165,10 @@
           data: {"candidates": [{"content": {"parts": [{"text": "red"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
           """
-        let receivedRequest = Mutex<GenerateContentRequest?>(nil)
+        let receivedRequest = Mutex<GenerateContent.Request?>(nil)
         MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
           if let body = request.httpBodyData,
-            let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+            let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
           {
             receivedRequest.withLock { $0 = decoded }
           }
@@ -220,14 +220,14 @@
 
         """
       let requestCount = Mutex<Int>(0)
-      let lastReceivedContents = Mutex<[Content]>([])
+      let lastReceivedContents = Mutex<[Shared.Content]>([])
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let currentCount = requestCount.withLock { count in
           count += 1
           return count
         }
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           lastReceivedContents.withLock { $0 = decoded.contents ?? [] }
         }
@@ -264,10 +264,10 @@
         data: {"candidates": [{"content": {"parts": [{"text": "Ahoy matey!"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
         """
-      let receivedSystemInstruction = Mutex<Content?>(nil)
+      let receivedSystemInstruction = Mutex<Shared.Content?>(nil)
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           receivedSystemInstruction.withLock { $0 = decoded.systemInstruction }
         }
@@ -848,14 +848,14 @@
 
         """
       let requestCount = Mutex(0)
-      let capturedRequests = Mutex<[GenerateContentRequest]>([])
+      let capturedRequests = Mutex<[GenerateContent.Request]>([])
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let currentCount = requestCount.withLock { count -> Int in
           count += 1
           return count
         }
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           capturedRequests.withLock { $0.append(decoded) }
         }
@@ -905,7 +905,8 @@
       #expect(requests.count == maximumTurns + 1)
       #expect(requests.dropLast().allSatisfy { $0.toolConfig?.functionCallingConfig?.mode == .any })
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
       #expect(requests.last?.tools?.first?.functionDeclarations?.first?.name == "get_weather")
     }
 
@@ -949,8 +950,8 @@
       #expect(response.content == Self.weatherResponseText)
       let modes = recordedRequests.all.map { $0.toolConfig?.functionCallingConfig?.mode }
       let validatedModes = Array(
-        repeating: FunctionCallingConfig.Mode?.some(.validated), count: maximumTurns)
-      let promptModes = validatedModes + [FunctionCallingConfig.Mode.none]
+        repeating: Shared.FunctionCallingConfig.Mode?.some(.validated), count: maximumTurns)
+      let promptModes = validatedModes + [Shared.FunctionCallingConfig.Mode.none]
       #expect(modes == promptModes + promptModes)
     }
 
@@ -976,7 +977,8 @@
       #expect(requests.count == maximumTurns + 1)
       #expect(requests.dropLast().allSatisfy { $0.toolConfig?.functionCallingConfig?.mode == .any })
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -1024,7 +1026,8 @@
       let lastRequest = try #require(requests.last)
       #expect(lastRequest.tools?.first?.functionDeclarations?.map(\.name) == ["get_weather"])
       #expect(
-        lastRequest.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        lastRequest.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -1267,7 +1270,8 @@
       let requests = recordedRequests.all
       #expect(requests.count == maximumTurns + 1)
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test(arguments: ["UNEXPECTED_TOOL_CALL", "MALFORMED_FUNCTION_CALL"])
@@ -1399,16 +1403,16 @@
     /// Records the Gemini requests intercepted by `MockHTTPURLProtocol`.
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     private final class RecordedRequests: Sendable {
-      private let requests = Mutex<[GenerateContentRequest]>([])
+      private let requests = Mutex<[GenerateContent.Request]>([])
 
       /// The recorded requests, in the order they were sent.
-      var all: [GenerateContentRequest] { requests.withLock { $0 } }
+      var all: [GenerateContent.Request] { requests.withLock { $0 } }
 
       /// Records a request and returns the number of requests recorded so far.
       ///
       /// - Parameter request: The request to record.
       /// - Returns: The number of requests recorded, including `request`.
-      func append(_ request: GenerateContentRequest) -> Int {
+      func append(_ request: GenerateContent.Request) -> Int {
         requests.withLock {
           $0.append(request)
           return $0.count
@@ -1444,7 +1448,7 @@
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let body = try #require(request.httpBodyData)
         let requestNumber = recordedRequests.append(
-          try JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          try JSONDecoder().decode(GenerateContent.Request.self, from: body)
         )
         let payload: String
         if respondsWithFunctionCalls(requestNumber) {
@@ -1485,7 +1489,7 @@
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let body = try #require(request.httpBodyData)
         let requestNumber = recordedRequests.append(
-          try JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          try JSONDecoder().decode(GenerateContent.Request.self, from: body)
         )
         let payload = ssePayloads[min(requestNumber, ssePayloads.count) - 1]
         proto.client?.urlProtocol(proto, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)

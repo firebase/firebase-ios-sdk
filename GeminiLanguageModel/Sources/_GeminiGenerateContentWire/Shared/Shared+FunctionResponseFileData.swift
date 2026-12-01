@@ -17,29 +17,31 @@
 
 import Foundation
 
-/// URI based data for function response.
-package struct FunctionResponseFileData: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Display name of the file data.
-  ///
-  /// Used to provide a label or filename to distinguish file datas.
-  ///
-  /// This field is only returned in PromptMessage for prompt management. It is currently used in
-  /// the Gemini GenerateContent calls only when server side tools (code_execution, google_search,
-  /// and url_context) are enabled.
-  package var displayName: String?
+extension Shared {
+  /// URI based data for function response.
+  public struct FunctionResponseFileData: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Display name of the file data.
+    ///
+    /// Used to provide a label or filename to distinguish file datas.
+    ///
+    /// This field is only returned in PromptMessage for prompt management. It is currently used in
+    /// the Gemini GenerateContent calls only when server side tools (code_execution, google_search,
+    /// and url_context) are enabled.
+    public var displayName: String?
 
-  /// Required. URI.
-  package var fileURI: String?
+    /// Required. URI.
+    public var fileURI: String?
 
-  /// Required. The IANA standard MIME type of the source data.
-  package var mimeType: String?
+    /// Required. The IANA standard MIME type of the source data.
+    public var mimeType: String?
 
-  /// Initializes a new `FunctionResponseFileData`.
-  package init() {}
+    /// Initializes a new `FunctionResponseFileData`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case displayName
-    case fileURI = "fileUri"
-    case mimeType
+    enum CodingKeys: String, CodingKey {
+      case displayName
+      case fileURI = "fileUri"
+      case mimeType
+    }
   }
 }

@@ -17,39 +17,41 @@
 
 import Foundation
 
-/// A citation for a piece of generatedcontent.
-package struct Citation: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The end index of the citation in the content.
-  package var endIndex: Int?
+extension GenerateContent {
+  /// A citation for a piece of generatedcontent.
+  public struct Citation: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The end index of the citation in the content.
+    public var endIndex: Int?
 
-  /// The license of the source of the citation.
-  package var license: String?
+    /// The license of the source of the citation.
+    public var license: String?
 
-  /// The publication date of the source of the citation.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var publicationDate: CalendarDate?
+    /// The publication date of the source of the citation.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var publicationDate: GenerateContent.CalendarDate?
 
-  /// The start index of the citation in the content.
-  package var startIndex: Int?
+    /// The start index of the citation in the content.
+    public var startIndex: Int?
 
-  /// The title of the source of the citation.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var title: String?
+    /// The title of the source of the citation.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var title: String?
 
-  /// The URI of the source of the citation.
-  package var uri: String?
+    /// The URI of the source of the citation.
+    public var uri: String?
 
-  /// Initializes a new `Citation`.
-  package init() {}
+    /// Initializes a new `Citation`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case endIndex
-    case license
-    case publicationDate
-    case startIndex
-    case title
-    case uri
+    enum CodingKeys: String, CodingKey {
+      case endIndex
+      case license
+      case publicationDate
+      case startIndex
+      case title
+      case uri
+    }
   }
 }

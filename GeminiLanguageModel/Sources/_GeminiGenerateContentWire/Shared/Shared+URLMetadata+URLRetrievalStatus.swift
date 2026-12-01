@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension URLMetadata {
+extension Shared.URLMetadata {
   /// The status of the URL retrieval.
-  package enum URLRetrievalStatus: Codable, Sendable, Equatable, Hashable {
+  public enum URLRetrievalStatus: Codable, Sendable, Equatable, Hashable {
     /// Url retrieval is successful.
     case success
 
@@ -45,8 +45,8 @@ extension URLMetadata {
 
 // MARK: - RawRepresentable Conformance
 
-extension URLMetadata.URLRetrievalStatus: RawRepresentable {
-  package var rawValue: String {
+extension Shared.URLMetadata.URLRetrievalStatus: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .success: "URL_RETRIEVAL_STATUS_SUCCESS"
     case .error: "URL_RETRIEVAL_STATUS_ERROR"
@@ -56,7 +56,7 @@ extension URLMetadata.URLRetrievalStatus: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "URL_RETRIEVAL_STATUS_SUCCESS": self = .success
     case "URL_RETRIEVAL_STATUS_ERROR": self = .error

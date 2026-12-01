@@ -17,19 +17,21 @@
 
 import Foundation
 
-/// Structured Metadata Sub-Message for Part
-package struct SpeechMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Identifies which speaker is speaking this turn.
-  package var speaker: String?
+extension Shared {
+  /// Structured Metadata Sub-Message for Part
+  public struct SpeechMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Identifies which speaker is speaking this turn.
+    public var speaker: String?
 
-  /// Natural language description of the vocal style (e.g., "cheerful").
-  package var style: String?
+    /// Natural language description of the vocal style (e.g., "cheerful").
+    public var style: String?
 
-  /// Initializes a new `SpeechMetadata`.
-  package init() {}
+    /// Initializes a new `SpeechMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case speaker
-    case style
+    enum CodingKeys: String, CodingKey {
+      case speaker
+      case style
+    }
   }
 }
