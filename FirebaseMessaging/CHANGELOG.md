@@ -1,4 +1,22 @@
 # Unreleased
+- [fixed] Fixed a potential crash caused by concurrent access to the in-memory
+  cache of FCM tokens and checkin data. (#17160)
+- [fixed] In SwiftUI apps that use `UIApplicationDelegateAdaptor`, the app's
+  delegate now receives
+  `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)` and the
+  other remote notification callbacks when Messaging's method swizzling is
+  enabled. Firebase now requires GoogleUtilities 8.1.5 or later, which includes
+  this fix. (#13566)
+- [fixed] Fixed potential crashes when `nil` completion handlers are passed to
+  token APIs or when `FirebaseMessaging` is torn down while topic updates or
+  token deletions are in flight. (#17122)
+- [fixed] Serialized RMQ SQLite database operations across instances to prevent
+  `database is locked` assertions when `FirebaseApp` is deleted and
+  reconfigured rapidly. (#17126)
+- [fixed] Fixed a potential crash when an incoming push payload contains a
+  non-string `gcm.message_id`. Non-string message IDs are now ignored when
+  handling messages, and local-time notifications fall back to a generated UUID
+  identifier when `gcm.message_id` is empty or not a string. (#17095)
 - [fixed] Fixed a potential crash when a contextual (local time) message
   payload contains fields of an unexpected type. Messages whose local start
   or end time can't be parsed are now dropped instead of being scheduled.

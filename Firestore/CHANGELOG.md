@@ -1,5 +1,8 @@
 # Unreleased
 
+- [changed] Window functions in Pipelines are now Generally Available (GA).
+- [fixed] Fixed a Clang linker error (`undefined symbol: ...
+  AppendBytes<false>`) when building Firestore's C++ core on Linux. (#17105)
 - [changed] On Linux, Firestore now verifies gRPC TLS server certificates
   against the system CA store and honors distro distrust lists instead of an
   embedded root certificate bundle. `SSL_CERT_FILE`/`SSL_CERT_DIR` override
@@ -12,10 +15,18 @@
   Certificates are evaluated asynchronously so verification never blocks gRPC
   threads, and missing intermediate certificates are never fetched over the
   network on behalf of the server.
-- [changed] On Apple platforms and Linux, a custom `host` that is an IP
-  address must be written in canonical form (for IPv6, as RFC 5952 and
-  `inet_ntop` print it), and internationalized host names must be
-  Punycode-encoded.
+- [changed] On Windows, Firestore now verifies gRPC TLS server certificates
+  with CryptoAPI, honoring the Windows certificate stores (including enterprise
+  roots and the `Disallowed` store), instead of an embedded root certificate
+  bundle. Missing intermediate certificates are never fetched over the network
+  on behalf of the server.
+- [removed] Removed the embedded gRPC root certificate bundle (`roots.pem`)
+  from all platforms, reducing binary size.
+- [fixed] Fixed MSVC build errors when building Firestore with CMake on
+  Windows.
+- [changed] On all platforms, a custom `host` that is an IP address must be
+  written in canonical form (for IPv6, as RFC 5952 and `inet_ntop` print it),
+  and internationalized host names must be Punycode-encoded.
 - [fixed] Security Update: Removed untrusted eMudhra root certificate
   (`emSign Root CA - G1`) from embedded trust store.
 
