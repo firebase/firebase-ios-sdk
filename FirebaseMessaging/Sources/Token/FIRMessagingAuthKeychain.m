@@ -153,26 +153,33 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
   return items.firstObject;
 }
 
+// Must be called while holding `@synchronized(_cacheLock)`.
+- (void)removeItemsLockedMatchingService:(NSString *)service
+                                 account:(NSString *)account
+                                 handler:(void (^)(NSError *error))handler {
+  if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
+    // Delete all keychain items.
+    _cachedKeychainData = [[NSMutableDictionary alloc] init];
+  } else if ([account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
+    // Delete all entries under service.
+    if (_cachedKeychainData[service]) {
+      _cachedKeychainData[service] = [[NSMutableDictionary alloc] init];
+    }
+  } else {
+    // Keep an empty entry instead of nil so we know it's empty rather than unqueried.
+    [self setCacheValueLocked:@[] forService:service account:account];
+  }
+  // Enqueue the delete while holding `_cacheLock` so any subsequent cache miss is ordered
+  // strictly after this delete on FIRMessagingKeychain's serial operation queue.
+  NSMutableDictionary *keychainQuery = [self keychainQueryForService:service account:account];
+  [[FIRMessagingKeychain sharedInstance] removeItemWithQuery:keychainQuery handler:handler];
+}
+
 - (void)removeItemsMatchingService:(NSString *)service
                            account:(NSString *)account
                            handler:(void (^)(NSError *error))handler {
-  NSMutableDictionary *keychainQuery = [self keychainQueryForService:service account:account];
   @synchronized(_cacheLock) {
-    if ([service isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-      // Delete all keychain items.
-      _cachedKeychainData = [[NSMutableDictionary alloc] init];
-    } else if ([account isEqualToString:kFIRMessagingKeychainWildcardIdentifier]) {
-      // Delete all entries under service.
-      if (_cachedKeychainData[service]) {
-        _cachedKeychainData[service] = [[NSMutableDictionary alloc] init];
-      }
-    } else {
-      // Keep an empty entry instead of nil so we know it's empty rather than unqueried.
-      [self setCacheValueLocked:@[] forService:service account:account];
-    }
-    // Enqueue the delete while holding `_cacheLock` so any subsequent cache miss is ordered
-    // strictly after this delete on FIRMessagingKeychain's serial operation queue.
-    [[FIRMessagingKeychain sharedInstance] removeItemWithQuery:keychainQuery handler:handler];
+    [self removeItemsLockedMatchingService:service account:account handler:handler];
   }
 }
 
@@ -189,30 +196,27 @@ NSString *const kFIRMessagingKeychainWildcardIdentifier = @"*";
     }
     return;
   }
-  @synchronized(_cacheLock) {
-    [self removeItemsMatchingService:service
-                             account:account
-                             handler:^(NSError *error) {
-                               if (error) {
-                                 if (handler) {
-                                   handler(error);
-                                 }
-                                 return;
-                               }
-                               if (data.length > 0) {
-                                 NSMutableDictionary *keychainQuery =
-                                     [self keychainQueryForService:service account:account];
-                                 keychainQuery[(__bridge id)kSecValueData] = data;
+  // Runs on the main queue when the delete finishes. On success, adds the new item.
+  void (^removeHandler)(NSError *) = ^(NSError *error) {
+    if (error) {
+      if (handler) {
+        handler(error);
+      }
+      return;
+    }
+    if (data.length > 0) {
+      NSMutableDictionary *keychainQuery = [self keychainQueryForService:service account:account];
+      keychainQuery[(__bridge id)kSecValueData] = data;
 
-                                 keychainQuery[(__bridge id)kSecAttrAccessible] =
-                                     (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-                                 [[FIRMessagingKeychain sharedInstance]
-                                     addItemWithQuery:keychainQuery
-                                              handler:handler];
-                               }
-                             }];
+      keychainQuery[(__bridge id)kSecAttrAccessible] =
+          (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+      [[FIRMessagingKeychain sharedInstance] addItemWithQuery:keychainQuery handler:handler];
+    }
+  };
+  @synchronized(_cacheLock) {
+    [self removeItemsLockedMatchingService:service account:account handler:removeHandler];
     // Set the cache value while holding `_cacheLock` so concurrent readers do not observe the
-    // transient empty array written by `removeItemsMatchingService:account:handler:`.
+    // transient empty array written by `removeItemsLockedMatchingService:account:handler:`.
     if (data.length > 0) {
       [self setCacheValueLocked:@[ data ] forService:service account:account];
     }
