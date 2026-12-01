@@ -501,9 +501,16 @@ import FirebaseCore
         }
 
         func present(_ presentURL: URL, uiDelegate UIDelegate: AuthUIDelegate?,
+                     callbackScheme: String,
+                     prefersEphemeralSession: Bool,
                      callbackMatcher: @escaping (URL?) -> Bool,
                      completion: @escaping (URL?, Error?) -> Void) {
           // 6. Verify flow triggers present in the FakePresenter class with the right parameters.
+          XCTAssertFalse(prefersEphemeralSession)
+          XCTAssertEqual(callbackScheme,
+                         OAuthProviderTests.testAppID
+                           ? OAuthProviderTests.kFakeEncodedFirebaseAppID
+                           : OAuthProviderTests.kFakeReverseClientID)
           if OAuthProviderTests.testEmulator {
             XCTAssertEqual(presentURL.scheme, "http")
             XCTAssertEqual(presentURL.host, OAuthProviderTests.kFakeEmulatorHost)

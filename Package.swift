@@ -548,7 +548,7 @@ func packageTargets() -> [Target] {
       ],
       linkerSettings: [
         .linkedFramework("Security"),
-        .linkedFramework("SafariServices", .when(platforms: [.iOS])),
+        .linkedFramework("AuthenticationServices", .when(platforms: [.iOS])),
       ]
     ),
     .target(

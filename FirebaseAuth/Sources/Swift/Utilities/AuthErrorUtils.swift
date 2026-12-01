@@ -19,12 +19,12 @@ import Foundation
 /// Error code that indicates that the client ID provided was invalid.
 private let kURLResponseErrorCodeInvalidClientID = "auth/invalid-oauth-client-id"
 
-/// Error code that indicates that a network request within the SFSafariViewController or WKWebView
+/// Error code that indicates that a network request within the web context
 /// failed.
 private let kURLResponseErrorCodeNetworkRequestFailed = "auth/network-request-failed"
 
 /// Error code that indicates that an internal error occurred within the
-/// SFSafariViewController or WKWebView failed.
+/// web context failed.
 private let kURLResponseErrorCodeInternalError = "auth/internal-error"
 
 private let kFIRAuthErrorMessageMalformedJWT =

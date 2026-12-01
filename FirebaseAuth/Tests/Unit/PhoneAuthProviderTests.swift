@@ -19,7 +19,6 @@
 
   @testable import FirebaseAuth
   import FirebaseCore
-  import SafariServices
 
   class PhoneAuthProviderTests: RPCBaseTests {
     static let kFakeAuthorizedDomain = "test.firebaseapp.com"
@@ -1067,9 +1066,16 @@
 
       func present(_ presentURL: URL,
                    uiDelegate UIDelegate: AuthUIDelegate?,
+                   callbackScheme: String,
+                   prefersEphemeralSession: Bool,
                    callbackMatcher: @escaping (URL?) -> Bool,
                    completion: @escaping (URL?, Error?) -> Void) {
         // 5. Verify flow triggers present in the FakePresenter class with the right parameters.
+        XCTAssertTrue(prefersEphemeralSession)
+        XCTAssertEqual(callbackScheme,
+                       clientID != nil
+                         ? PhoneAuthProviderTests.kFakeReverseClientID
+                         : PhoneAuthProviderTests.kFakeEncodedFirebaseAppID)
         XCTAssertEqual(presentURL.scheme, "https")
         XCTAssertEqual(presentURL.host, kFakeAuthorizedDomain)
         XCTAssertEqual(presentURL.path, "/__/auth/handler")
@@ -1161,13 +1167,9 @@
     private class FakeUIDelegate: NSObject, AuthUIDelegate {
       func present(_ viewControllerToPresent: UIViewController, animated flag: Bool,
                    completion: (() -> Void)? = nil) {
-        guard let safariController = viewControllerToPresent as? SFSafariViewController,
-              let delegate = safariController.delegate as? AuthURLPresenter,
-              let uiDelegate = delegate.uiDelegate as? FakeUIDelegate else {
-          XCTFail("Failed to get presentURL from controller")
-          return
-        }
-        XCTAssertEqual(self, uiDelegate)
+        // Auth finds the window to present from by itself, and does not ask the UI delegate to
+        // present anything.
+        XCTFail("The UI delegate should not be asked to present.")
       }
 
       func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {

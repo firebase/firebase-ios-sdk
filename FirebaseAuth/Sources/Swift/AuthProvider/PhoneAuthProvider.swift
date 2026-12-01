@@ -51,7 +51,7 @@ import Foundation
     /// * `AuthErrorCodeInvalidPhoneNumber` - Indicates that the phone number provided is invalid.
     /// * `AuthErrorCodeMissingPhoneNumber` - Indicates that a phone number was not provided.
     /// - Parameter phoneNumber: The phone number to be verified.
-    /// - Parameter uiDelegate: An object used to present the SFSafariViewController. The object is
+    /// - Parameter uiDelegate: An object used to find the window to present from. The object is
     /// retained by this method until the completion block is executed.
     /// - Parameter completion: The callback to be invoked when the verification flow is finished.
     @objc(verifyPhoneNumber:UIDelegate:completion:)
@@ -66,7 +66,7 @@ import Foundation
 
     /// Verify ownership of the second factor phone number by the current user.
     /// - Parameter phoneNumber: The phone number to be verified.
-    /// - Parameter uiDelegate: An object used to present the SFSafariViewController. The object is
+    /// - Parameter uiDelegate: An object used to find the window to present from. The object is
     /// retained by this method until the completion block is executed.
     /// - Parameter multiFactorSession: A session to identify the MFA flow. For enrollment, this
     /// identifies the user trying to enroll. For sign-in, this identifies that the user already
@@ -93,7 +93,7 @@ import Foundation
 
     /// Verify ownership of the second factor phone number by the current user.
     /// - Parameter phoneNumber: The phone number to be verified.
-    /// - Parameter uiDelegate: An object used to present the SFSafariViewController. The object is
+    /// - Parameter uiDelegate: An object used to find the window to present from. The object is
     /// retained by this method until the completion block is executed.
     /// - Parameter multiFactorSession: A session to identify the MFA flow. For enrollment, this
     /// identifies the user trying to enroll. For sign-in, this identifies that the user already
@@ -122,7 +122,7 @@ import Foundation
 
     /// Verify ownership of the second factor phone number by the current user.
     /// - Parameter multiFactorInfo: The phone multi factor whose number need to be verified.
-    /// - Parameter uiDelegate: An object used to present the SFSafariViewController. The object is
+    /// - Parameter uiDelegate: An object used to find the window to present from. The object is
     /// retained by this method until the completion block is executed.
     /// - Parameter multiFactorSession: A session to identify the MFA flow. For enrollment, this
     /// identifies the user trying to enroll. For sign-in, this identifies that the user already
@@ -153,7 +153,7 @@ import Foundation
 
     /// Verify ownership of the second factor phone number by the current user.
     /// - Parameter multiFactorInfo: The phone multi factor whose number need to be verified.
-    /// - Parameter uiDelegate: An object used to present the SFSafariViewController. The object is
+    /// - Parameter uiDelegate: An object used to find the window to present from. The object is
     /// retained by this method until the completion block is executed.
     /// - Parameter multiFactorSession: A session to identify the MFA flow. For enrollment, this
     /// identifies the user trying to enroll. For sign-in, this identifies that the user already
@@ -558,6 +558,8 @@ import Foundation
       return try await withUnsafeThrowingContinuation { continuation in
         self.auth.authURLPresenter.present(url,
                                            uiDelegate: uiDelegate,
+                                           callbackScheme: self.callbackScheme,
+                                           prefersEphemeralSession: true,
                                            callbackMatcher: callbackMatcher) { callbackURL, error in
           if let error {
             continuation.resume(throwing: error)

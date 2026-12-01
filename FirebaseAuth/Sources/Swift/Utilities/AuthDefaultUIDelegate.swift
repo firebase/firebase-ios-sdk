@@ -30,6 +30,41 @@
     /// Returns a default AuthUIDelegate object.
     /// - Returns: The default AuthUIDelegate object.
     @MainActor static func defaultUIDelegate() -> AuthUIDelegate? {
+      guard let application = sharedApplication() else {
+        return nil
+      }
+      var topViewController = keyWindow(in: application)?.rootViewController
+      while true {
+        if let controller = topViewController?.presentedViewController {
+          topViewController = controller
+        } else if let navController = topViewController as? UINavigationController {
+          topViewController = navController.topViewController
+        } else if let tabBarController = topViewController as? UITabBarController {
+          topViewController = tabBarController.selectedViewController
+        } else {
+          break
+        }
+      }
+      return AuthDefaultUIDelegate(withViewController: topViewController)
+    }
+
+    /// Returns the key window of the app's foreground scene, or else any key window. Returns `nil`
+    /// in an app extension or if there is no key window.
+    @MainActor static func keyWindow() -> UIWindow? {
+      guard let application = sharedApplication() else {
+        return nil
+      }
+      for scene in application.connectedScenes {
+        if let windowScene = scene as? UIWindowScene,
+           windowScene.activationState == .foregroundActive,
+           let window = windowScene.windows.first(where: { $0.isKeyWindow }) {
+          return window
+        }
+      }
+      return keyWindow(in: application)
+    }
+
+    @MainActor private static func sharedApplication() -> UIApplication? {
       if GULAppEnvironmentUtil.isAppExtension() {
         // iOS App extensions should not call [UIApplication sharedApplication], even if
         // UIApplication responds to it.
@@ -43,29 +78,21 @@
             let application = rawApplication.takeUnretainedValue() as? UIApplication else {
         return nil
       }
-      var topViewController: UIViewController?
-      let connectedScenes = application.connectedScenes
-      for scene in connectedScenes {
+      return application
+    }
+
+    @MainActor private static func keyWindow(in application: UIApplication) -> UIWindow? {
+      var keyWindow: UIWindow?
+      for scene in application.connectedScenes {
         if let windowScene = scene as? UIWindowScene {
           for window in windowScene.windows {
             if window.isKeyWindow {
-              topViewController = window.rootViewController
+              keyWindow = window
             }
           }
         }
       }
-      while true {
-        if let controller = topViewController?.presentedViewController {
-          topViewController = controller
-        } else if let navController = topViewController as? UINavigationController {
-          topViewController = navController.topViewController
-        } else if let tabBarController = topViewController as? UITabBarController {
-          topViewController = tabBarController.selectedViewController
-        } else {
-          break
-        }
-      }
-      return AuthDefaultUIDelegate(withViewController: topViewController)
+      return keyWindow
     }
 
     init(withViewController viewController: UIViewController?) {
@@ -81,6 +108,7 @@
       viewController?.dismiss(animated: flag, completion: completion)
     }
 
-    private let viewController: UIViewController?
+    /// The view controller that presents and dismisses, also used to find the window it is in.
+    let viewController: UIViewController?
   }
 #endif

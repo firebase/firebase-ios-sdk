@@ -270,6 +270,8 @@ import Foundation
             }
             self.auth.authURLPresenter.present(headfulLiteURL,
                                                uiDelegate: uiDelegate,
+                                               callbackScheme: self.callbackScheme,
+                                               prefersEphemeralSession: false,
                                                callbackMatcher: callbackMatcher) { callbackURL, error in
               if let error {
                 callbackOnMainThread(nil, error)

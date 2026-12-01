@@ -1,4 +1,10 @@
 # Unreleased
+- [changed] On iOS, the web sign-in flows of `OAuthProvider` and the Phone Auth
+  reCAPTCHA fallback now use `ASWebAuthenticationSession` instead of
+  `SFSafariViewController`. For `OAuthProvider` flows, the system asks the
+  user for consent before the flow starts. The `AuthUIDelegate` is only used
+  to find the window to present from, and `Auth.canHandle(_:)` returns
+  `false` for these flows. Mac Catalyst is unchanged.
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
   initializer, `Auth.setAPNSToken(_:type:)`, `Auth.apnsToken`, and
   `Auth.canHandleNotification(_:)` no longer crash, and phone number auth works
