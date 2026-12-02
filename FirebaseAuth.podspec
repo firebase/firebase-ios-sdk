@@ -55,7 +55,7 @@ supports email and password accounts, as well as several 3rd party authenticatio
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseAuth'
   }
   s.framework = 'Security'
-  s.ios.framework = 'SafariServices'
+  s.ios.framework = 'AuthenticationServices'
   s.dependency 'FirebaseAuthInterop', '~> 13.3.0'
   s.dependency 'FirebaseAppCheckInterop', '~> 13.3.0'
   s.dependency 'FirebaseCore', '~> 13.3.0'

@@ -501,9 +501,9 @@ extension Auth: AuthInterop {
     /// * `AuthErrorCodeWrongPassword` - Indicates the user attempted
     /// sign in with an incorrect password.
     /// * `AuthErrorCodeWebNetworkRequestFailed` - Indicates that a network request within a
-    /// SFSafariViewController or WKWebView failed.
+    /// ASWebAuthenticationSession or WKWebView failed.
     /// * `AuthErrorCodeWebInternalError` - Indicates that an internal error occurred within a
-    /// SFSafariViewController or WKWebView.
+    /// ASWebAuthenticationSession or WKWebView.
     /// * `AuthErrorCodeWebSignInUserInteractionFailure` - Indicates a general failure during
     /// a web sign-in flow.
     /// * `AuthErrorCodeWebContextAlreadyPresented` - Indicates that an attempt was made to
@@ -556,9 +556,9 @@ extension Auth: AuthInterop {
     /// * `AuthErrorCodeWrongPassword` - Indicates the user attempted
     /// sign in with an incorrect password.
     /// * `AuthErrorCodeWebNetworkRequestFailed` - Indicates that a network request within a
-    /// SFSafariViewController or WKWebView failed.
+    /// ASWebAuthenticationSession or WKWebView failed.
     /// * `AuthErrorCodeWebInternalError` - Indicates that an internal error occurred within a
-    /// SFSafariViewController or WKWebView.
+    /// ASWebAuthenticationSession or WKWebView.
     /// * `AuthErrorCodeWebSignInUserInteractionFailure` - Indicates a general failure during
     /// a web sign-in flow.
     /// * `AuthErrorCodeWebContextAlreadyPresented` - Indicates that an attempt was made to
@@ -1638,8 +1638,8 @@ extension Auth: AuthInterop {
     ///
     /// This method is available on iOS only.
     ///
-    /// If swizzling is disabled, URLs received by the application delegate must be forwarded
-    /// to this method for phone number auth to work.
+    /// On iOS (other than Mac Catalyst), `Auth` receives the result of its web flows directly, so
+    /// apps do not need to forward URLs to this method, and it returns `false`.
     /// - Parameter url: The URL received by the application delegate from any of the openURL
     /// method.
     /// - Returns: Whether or the URL is handled. `true` means the URL is for Firebase Auth

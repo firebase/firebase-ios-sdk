@@ -36,12 +36,17 @@
 
     /// Presents an URL to interact with user.
     /// - Parameter url: The URL to present.
-    /// - Parameter uiDelegate: The UI delegate to present view controller.
-    /// - Parameter completion: A block to be called either synchronously if the presentation fails
-    /// to start, or asynchronously in future on an unspecified thread once the presentation
-    /// finishes.
+    /// - Parameter uiDelegate: The UI delegate used to find where to present from.
+    /// - Parameter callbackScheme: The custom URL scheme of the callback URL.
+    /// - Parameter prefersEphemeralSession: Whether the web authentication session keeps its
+    /// cookies and site data to itself, instead of sharing them with Safari.
+    /// - Parameter callbackMatcher: Decides whether a URL is the callback for this presentation.
+    /// - Parameter completion: A block to be called asynchronously in future on an unspecified
+    /// thread once the presentation finishes or fails to start.
     func present(_ url: URL,
                  uiDelegate: AuthUIDelegate?,
+                 callbackScheme: String,
+                 prefersEphemeralSession: Bool,
                  callbackMatcher: @escaping (URL?) -> Bool,
                  completion: @escaping (URL?, Error?) -> Void)
   }

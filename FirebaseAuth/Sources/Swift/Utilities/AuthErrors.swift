@@ -224,10 +224,10 @@ import Foundation
   /// Indicates that the clientID used to invoke a web flow is invalid.
   case invalidClientID = 17060
 
-  /// Indicates that a network request within a SFSafariViewController or WKWebView failed.
+  /// Indicates that a network request within a web context failed.
   case webNetworkRequestFailed = 17061
 
-  /// Indicates that an internal error occurred within a SFSafariViewController or WKWebView.
+  /// Indicates that an internal error occurred within a web context.
   case webInternalError = 17062
 
   /// Indicates a general failure during a web sign-in flow.
@@ -890,7 +890,7 @@ private let kErrorWebRequestFailed =
   "A network error (such as timeout, interrupted connection, or unreachable host) has occurred within the web context."
 
 private let kErrorWebInternalError =
-  "An internal error has occurred within the SFSafariViewController or WKWebView."
+  "An internal error has occurred within the web context."
 
 private let kErrorAppVerificationUserInteractionFailure =
   "The app verification process has failed, print and inspect the error details for more information"
