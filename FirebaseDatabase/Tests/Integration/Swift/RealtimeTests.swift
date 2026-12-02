@@ -87,9 +87,13 @@ final class RealtimeTests: DatabaseTestCase {
       }
     }
 
-    waitForCompletion { writer.child("disconnected").onDisconnectSetValue(1, withCompletionBlock: $0) }
+    waitForCompletion {
+      writer.child("disconnected").onDisconnectSetValue(1, withCompletionBlock: $0)
+    }
     // A second onDisconnect set at the same location replaces the first.
-    waitForCompletion { writer.child("disconnected").onDisconnectSetValue(2, withCompletionBlock: $0) }
+    waitForCompletion {
+      writer.child("disconnected").onDisconnectSetValue(2, withCompletionBlock: $0)
+    }
 
     writer.database.goOffline()
 

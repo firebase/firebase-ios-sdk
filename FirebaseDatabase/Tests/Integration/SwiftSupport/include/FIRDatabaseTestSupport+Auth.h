@@ -21,7 +21,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Hooks for `AuthTests`.
-@interface FIRDatabaseTestSupport (Database)
+@interface FIRDatabaseTestSupport (Auth)
 
 /// Makes `database` get its credentials from a fake Auth with no signed-in user and a fake App
 /// Check, like the Objective-C tests' `FIRAuthInteropFake` and `FIRAppCheckFake`: Auth reports no

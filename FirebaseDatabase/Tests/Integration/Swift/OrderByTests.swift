@@ -413,7 +413,7 @@ final class OrderByTests: DatabaseTestCase {
       "b": ["data": "bar", "idx": true],
     ]
 
-    waitForExportValueOf(query, toBe: expected)
+    waitForExportValue(of: query, toBe: expected)
 
     let update: [String: Any] = ["a/idx": false, "b/data": "blah", "c/idx": true]
     waitForUpdate(update, at: writer)
@@ -422,7 +422,7 @@ final class OrderByTests: DatabaseTestCase {
       "b": ["data": "blah", "idx": true],
       "c": ["data": "baz", "idx": true],
     ]
-    waitForExportValueOf(query, toBe: expected)
+    waitForExportValue(of: query, toBe: expected)
   }
 
   func testServerRespectsDeepIndex() {
@@ -477,19 +477,6 @@ final class OrderByTests: DatabaseTestCase {
   }
 
   // MARK: - Helpers
-
-  /// Waits until `query`'s value in export format (with priorities) is `expected`.
-  ///
-  /// The shared `waitForExportValue(of:toBe:)` reads `valueInExportFormat` without calling it, so
-  /// it compares a method reference instead of the value.
-  private func waitForExportValueOf(_ query: DatabaseQuery, toBe expected: Any?,
-                                    file: StaticString = #filePath, line: UInt = #line) {
-    var value: Any?
-    let handle = query.observe(.value) { value = $0.valueInExportFormat() }
-    waitUntil("value is \(String(describing: value)), expected \(String(describing: expected))",
-              file: file, line: line) { isEqualValue(value, expected) }
-    query.removeObserver(withHandle: handle)
-  }
 
   /// Observes `query`'s value and child added events, sets `initial` at `ref`, and checks that the
   /// value's children and the child added events are in `expectedOrder`, with

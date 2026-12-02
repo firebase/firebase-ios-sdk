@@ -26,7 +26,7 @@ FOUNDATION_EXPORT NSString *const FIRDatabaseTestSupportListenPathKey NS_SWIFT_N
 FOUNDATION_EXPORT NSString *const FIRDatabaseTestSupportListenParamsKey NS_SWIFT_NAME(DatabaseTestSupport.listenParamsKey);
 
 /// Hooks for the Swift port of the listen deduplication tests in `FIRDatabaseQueryTests.m`.
-@interface FIRDatabaseTestSupport (QueryB)
+@interface FIRDatabaseTestSupport (Listens)
 
 /// The listens that the reference's repo has sent, or will send, to the server at or under the
 /// reference's location, after the work already queued. Each listen is a dictionary with its path

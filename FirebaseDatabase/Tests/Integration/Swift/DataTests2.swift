@@ -20,12 +20,6 @@ import XCTest
 /// Tests of reading and writing data. Ported from the second part of `FData.m`, from
 /// `testSettingNull` to the end. `DataTests` has the first part.
 final class DataTests2: DatabaseTestCase {
-  /// Whether to run the performance tests, which are off by default as in the Objective-C tests.
-  /// Set `DATABASE_RUN_PERF_TESTS` in the test environment to run them (with `xcodebuild`, as
-  /// `TEST_RUNNER_DATABASE_RUN_PERF_TESTS`).
-  private static let runPerfTests =
-    ProcessInfo.processInfo.environment["DATABASE_RUN_PERF_TESTS"] != nil
-
   func testSettingNull() {
     let ref = randomNode()
 
@@ -124,7 +118,8 @@ final class DataTests2: DatabaseTestCase {
   // synchronously.
 
   func testOnAfterSetWaitsForLatestData() {
-    // We test here that we don't cache sets, but they would be persisted so make sure we are running
+    // We test here that we don't cache sets, but they would be persisted so make sure we are
+    // running
     // without persistence.
     let (node1, node2) = randomNodePair(persistence: false)
 
@@ -1012,7 +1007,7 @@ final class DataTests2: DatabaseTestCase {
 
   // Listens at a location and then creates a bunch of children, waiting for them all to complete.
   func testChildAddedPerf1() throws {
-    try XCTSkipUnless(DataTests2.runPerfTests, "Performance tests are disabled")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are disabled")
 
     let ref = randomNode()
     ref.observe(.childAdded) { _ in }
@@ -1033,7 +1028,7 @@ final class DataTests2: DatabaseTestCase {
 
   // Listens at a location, then adds a bunch of grandchildren under a single child.
   func testDeepChildAddedPerf1() throws {
-    try XCTSkipUnless(DataTests2.runPerfTests, "Performance tests are disabled")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are disabled")
 
     let ref = randomNode()
     let childRef = ref.child("child")
@@ -1056,11 +1051,13 @@ final class DataTests2: DatabaseTestCase {
     NSLog("Elapsed: %f", finished?.timeIntervalSince(start) ?? 0)
   }
 
-  // Listens at a location, then adds a bunch of grandchildren under a single child, but does it with
-  // merges. NOTE[2015-07-14]: This test is still pretty slow, because [FWriteTree removeWriteId] ends
+  // Listens at a location, then adds a bunch of grandchildren under a single child, but does it
+  // with
+  // merges. NOTE[2015-07-14]: This test is still pretty slow, because [FWriteTree removeWriteId]
+  // ends
   // up rebuilding the tree after every ack.
   func testDeepChildAddedPerfViaMerge1() throws {
-    try XCTSkipUnless(DataTests2.runPerfTests, "Performance tests are disabled")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are disabled")
 
     let ref = randomNode()
     let childRef = ref.child("child")

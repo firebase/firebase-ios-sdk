@@ -19,9 +19,6 @@ import XCTest
 
 /// Tests of persistence across app restarts. Ported from `FPersist.m`.
 final class PersistenceTests: DatabaseTestCase {
-  /// Whether to run the performance tests, which are off by default, as in `FPersist.m`.
-  private static let runPerfTests = false
-
   func testSetIsResentAfterRestart() {
     let readerRef = randomNode()
     let device = TestDevice(self, path: readerRef.key!, online: false)
@@ -56,7 +53,7 @@ final class PersistenceTests: DatabaseTestCase {
       "c": [".value": "hello", ".priority": "c-pri"],
       "d": ["dd": "dd-val", ".priority": "d-pri"],
     ]
-    waitForExportedValue(of: readerRef, toBe: expected)
+    waitForExportValue(of: readerRef, toBe: expected)
 
     // Set the value to something else (12).
     readerRef.setValue(12)
@@ -92,7 +89,7 @@ final class PersistenceTests: DatabaseTestCase {
       "c": [".value": "hello", ".priority": "c-pri"],
     ]
     device.run { ref in
-      waitForExportedValue(of: ref, toBe: expected)
+      waitForExportValue(of: ref, toBe: expected)
     }
     device.dispose()
   }
@@ -318,13 +315,13 @@ final class PersistenceTests: DatabaseTestCase {
 
     // Make sure that the write with putId 10 wins, not 9
     device.run { ref in
-      waitForExportedValue(of: ref, toBe: 10)
+      waitForExportValue(of: ref, toBe: 10)
     }
     device.dispose()
   }
 
   func testStoreSetsPerf1() throws {
-    try XCTSkipUnless(Self.runPerfTests, "Performance tests are off")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are off")
     let device = TestDevice(self)
 
     var done = false
@@ -343,7 +340,7 @@ final class PersistenceTests: DatabaseTestCase {
   }
 
   func testStoreListenPerf1() throws {
-    try XCTSkipUnless(Self.runPerfTests, "Performance tests are off")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are off")
 
     // Write 1000 x 100-byte children, to read back.
     let count = 1000
@@ -369,7 +366,7 @@ final class PersistenceTests: DatabaseTestCase {
   }
 
   func testRestoreListenPerf1() throws {
-    try XCTSkipUnless(Self.runPerfTests, "Performance tests are off")
+    try XCTSkipUnless(DatabaseTestCase.runPerfTests, "Performance tests are off")
 
     // NOTE: Since this is testing restoration of data from cache after restarting, it only works
     // with persistence on.
@@ -410,18 +407,6 @@ final class PersistenceTests: DatabaseTestCase {
   }
 
   // MARK: - Helpers
-
-  /// Waits until `query`'s value in export format (with priorities) is `expected`.
-  // TODO: Use `waitForExportValue(of:toBe:)` once it calls `valueInExportFormat()`, which is a
-  // method in Swift.
-  private func waitForExportedValue(of query: DatabaseQuery, toBe expected: Any?,
-                                    file: StaticString = #filePath, line: UInt = #line) {
-    var value: Any?
-    let handle = query.observe(.value) { value = $0.valueInExportFormat() }
-    waitUntil("value is \(String(describing: value)), expected \(String(describing: expected))",
-              file: file, line: line) { isEqualValue(value, expected) }
-    query.removeObserver(withHandle: handle)
-  }
 
   /// Writes `count` children of `size` random characters each under `writer`, and waits for the
   /// server to acknowledge them if `waitForComplete` is true.

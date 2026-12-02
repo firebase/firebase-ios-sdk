@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#import "FIRDatabaseTestSupport+Database.h"
+#import "FIRDatabaseTestSupport+Auth.h"
 
 #import <FirebaseAppCheckInterop/FirebaseAppCheckInterop.h>
 
@@ -95,7 +95,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@implementation FIRDatabaseTestSupport (Database)
+@implementation FIRDatabaseTestSupport (Auth)
 
 + (void)useFakeAuthAndAppCheckForDatabase:(FIRDatabase *)database {
   NSAssert(database.repo == nil, @"Call this before the database is first used.");

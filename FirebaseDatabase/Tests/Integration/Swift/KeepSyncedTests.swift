@@ -206,7 +206,11 @@ final class KeepSyncedTests: DatabaseTestCase {
   }
 
   func testRootIsKeptSynced() {
-    let ref = randomNode(persistence: false).root
+    // Use a namespace of its own, so keeping the root synced doesn't download the data of every
+    // other test.
+    let ref =
+      makeDatabase(url: "https://keep-synced-\(UUID().uuidString.lowercased()).firebaseio.com")
+        .reference()
 
     ref.keepSynced(true)
     // Run on a random child to make sure writes from this test don't interfere with any other

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#import "FIRDatabaseTestSupport+QueryB.h"
+#import "FIRDatabaseTestSupport+Listens.h"
 
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
 #import "FirebaseDatabase/Sources/Core/FQueryParams.h"
@@ -26,7 +26,7 @@
 NSString *const FIRDatabaseTestSupportListenPathKey = @"path";
 NSString *const FIRDatabaseTestSupportListenParamsKey = @"params";
 
-@implementation FIRDatabaseTestSupport (QueryB)
+@implementation FIRDatabaseTestSupport (Listens)
 
 + (NSArray<NSDictionary<NSString *, id> *> *)listensUnderReference:
     (FIRDatabaseReference *)reference {

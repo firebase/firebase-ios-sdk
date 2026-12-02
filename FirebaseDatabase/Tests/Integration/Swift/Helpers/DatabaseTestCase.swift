@@ -76,6 +76,11 @@ class DatabaseTestCase: XCTestCase {
   /// How long the `wait` helpers wait before failing the test.
   static let timeout: TimeInterval = 10
 
+  /// Whether to run the performance tests, which are off by default as in the Objective-C tests.
+  /// Set `DATABASE_RUN_PERF_TESTS` in the test environment to run them (with `xcodebuild`, as
+  /// `TEST_RUNNER_DATABASE_RUN_PERF_TESTS`).
+  static let runPerfTests = ProcessInfo.processInfo.environment["DATABASE_RUN_PERF_TESTS"] != nil
+
   // MARK: - Databases and references
 
   private static var sharedDatabases: [String: Database] = [:]
