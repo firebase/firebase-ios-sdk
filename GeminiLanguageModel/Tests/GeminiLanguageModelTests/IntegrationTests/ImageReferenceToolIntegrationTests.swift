@@ -45,31 +45,6 @@
     .timeLimit(.minutes(2))
   )
   struct ImageReferenceToolIntegrationTests {
-    // MARK: - Custom ImageReference Tool
-
-    /// A labeled image and its expected tool-returned verification code.
-    private struct Fixture: Sendable {
-      /// The attachment label.
-      let label: String
-
-      /// The solid color used to generate the image.
-      let color: TestImages.Color
-
-      /// The opaque verification code returned by `ImageCodeTool` for this image's color.
-      let code: String
-    }
-
-    /// The default labeled image fixtures used by the custom tool integration tests.
-    private static let fixtures = [
-      Fixture(label: "image-a", color: .red, code: "CODE-7F3A9C"),
-      Fixture(label: "image-b", color: .blue, code: "CODE-2B8E41"),
-    ]
-
-    /// The lookup table mapping each fixture's color to its verification code.
-    private static let codesByColor = Dictionary(
-      uniqueKeysWithValues: fixtures.map { ($0.color, $0.code) }
-    )
-
     @Test(
       .requireIntegrationTestingBackend,
       arguments: IntegrationTestingBackend.availableBackends, [1, 2]
@@ -252,6 +227,29 @@
 
     // MARK: - Helpers
 
+    /// A labeled image and its expected tool-returned verification code.
+    private struct Fixture: Sendable {
+      /// The attachment label.
+      let label: String
+
+      /// The solid color used to generate the image.
+      let color: TestImages.Color
+
+      /// The opaque verification code returned by `ImageCodeTool` for this image's color.
+      let code: String
+    }
+
+    /// The default labeled image fixtures used by the custom tool integration tests.
+    private static let fixtures = [
+      Fixture(label: "image-a", color: .red, code: "CODE-7F3A9C"),
+      Fixture(label: "image-b", color: .blue, code: "CODE-2B8E41"),
+    ]
+
+    /// The lookup table mapping each fixture's color to its verification code.
+    private static let codesByColor = Dictionary(
+      uniqueKeysWithValues: fixtures.map { ($0.color, $0.code) }
+    )
+
     /// Extracts called `attachmentLabel` arguments and tool output strings from a transcript.
     ///
     /// - Parameter transcript: The session transcript to inspect.
@@ -279,7 +277,7 @@
     }
   }
 
-  // MARK: - ImageCodeTool
+  // MARK: - Custom ImageReference Tool
 
   /// A custom tool that takes an `ImageReference`, resolves the attachment in the session's
   /// transcript history, and returns a verification code keyed by the resolved image's color.
