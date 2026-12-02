@@ -32,8 +32,8 @@
     if ([FIROptions plistFilePathWithName:@"GoogleService-Info"] == nil) {
       // Mock options for unit tests and emulator runs.
       // To run the integration tests with a real GoogleService-Info.plist, add the
-      // GoogleService-Info.plist file to the AppHost-FirebaseDatabase-Unit-Tests generated target
-      // in the Pods project created by `pod gen`.
+      // GoogleService-Info.plist file to the FirebaseDatabase-IntegrationTestHost target in the
+      // Pods project created by `pod gen`.
       [FIROptionsMock mockFIROptions];
     }
     [FIRApp configure];

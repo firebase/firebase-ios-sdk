@@ -3,6 +3,10 @@
   `.info/connected`. Completing a `.info` listen ran on the callback queue
   instead of the worker queue, racing with other changes to the `.info` data.
   (#17069)
+- [fixed] Fixed an issue where `ServerValue.increment(_:)`
+  (`+[FIRServerValue increment:]`) with an Objective-C number literal greater
+  than `LLONG_MAX` raised a local event with the wrong value before the server's
+  value arrived. (#15103)
 
 # 13.2.0
 - [fixed] Fixed an issue where the `getData` error said that the client was
