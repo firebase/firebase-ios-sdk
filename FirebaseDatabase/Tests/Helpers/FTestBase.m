@@ -99,6 +99,28 @@
                 });
 }
 
+- (void)goOffline:(FIRDatabaseReference *)ref {
+  FRepo *repo = ref.repo;
+  // FRepo isn't thread-safe, so interrupt it on the database queue (as -[FIRDatabase goOffline]
+  // does) rather than on the test thread.
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    [repo interrupt];
+  });
+  // Tests share repos, so don't leave this one offline for the next test if this one fails.
+  [self addTeardownBlock:^{
+    dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+      [repo resume];
+    });
+  }];
+}
+
+- (void)goOnline:(FIRDatabaseReference *)ref {
+  FRepo *repo = ref.repo;
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    [repo resume];
+  });
+}
+
 - (void)waitForEvents:(FIRDatabaseReference *)ref {
   [self waitForQueue:ref];
   __block BOOL done = NO;

@@ -240,15 +240,15 @@
                                          withString:nil],  // 4
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
   [[node child:@"a/aa"] setValue:@1];
   [[node child:@"a"] setValue:@{@"aa" : @2}];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
 
@@ -285,8 +285,8 @@
                                          withString:nil],
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
@@ -295,44 +295,9 @@
   [[node child:@"a"] setValue:@{@"aa" : @3}];
   [[node child:@"a"] setValue:@{@"aa" : @3}];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
-
-#ifdef FLAKY_TEST
-This test flakes frequently on the emulator on travis and almost always on GHA with
-
-    testWriteLeafNodeRemoveLeafVerifyExpectedEvents,
-    failed
-    : caught "NSInternalInconsistencyException",
-      "Unable to report test assertion failure '(([target isEqualTo:recvd]) is true) failed: throwing
-      "Unable to report test assertion failure '(([target isEqualTo:recvd]) is true) failed - Expected
-              http :          // localhost:9000/-M8IJYWb68MuqQKKz2IY/a aa (0) to match
-                      http :  // localhost:9000/-M8IJYWb68MuqQKKz2IY/a (null) (4)' from
-                              /
-                              Users / runner / runners / 2.262.1 / work / firebase -
-          ios - sdk / firebase - ios -
-          sdk / Example / Database / Tests / Helpers /
-              FEventTester
-                  .m
-              : 123 because it was raised inside test case -[FEventTester(
-                  null)] which has no associated XCTestRun object.This may happen when test cases
-                  are constructed and invoked independently of standard XCTest infrastructure,
-      or when the test has already finished
-                      ." - Expected http://localhost:9000/-M8IJYWb68MuqQKKz2IY/a aa (0) to match "
-                       "http://localhost:9000/-M8IJYWb68MuqQKKz2IY/a (null) (4)' from "
-                       "/Users/runner/runners/2.262.1/work/firebase-ios-sdk/firebase-ios-sdk/"
-                       "Example/Database/Tests/Helpers/FEventTester.m:123 because it was raised "
-                       "inside test case -[FEventTester (null)] which has no associated XCTestRun "
-                       "object. This may happen when test cases are constructed and invoked "
-                       "independently of standard XCTest infrastructure, or when the test has "
-                       "already finished." /
-                  Users / runner / runners / 2.262.1 / work / firebase -
-              ios - sdk / firebase - ios -
-              sdk / Example / Database / Tests / Helpers / FEventTester.m:
-123
-``` FTupleEventTypeString *recvd = [self.actualPathsAndEvents objectAtIndex:i];
-XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recvd);
 
 - (void)testWriteParentNodeOverwriteAtLeafVerifyExpectedEvents {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
@@ -358,15 +323,15 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
                                          withString:nil],
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
   [[node child:@"a"] setValue:@{@"aa" : @2}];
   [[node child:@"a/aa"] setValue:@1];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
 
@@ -395,9 +360,18 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
-  [[writer child:@"a/aa"] setValue:@42];
+  __block BOOL writeAcked = NO;
+  [[writer child:@"a/aa"] setValue:@42
+               withCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
+                 writeAcked = YES;
+               }];
+
   // the local events
   [et wait];
+
+  // Wait for the server to acknowledge the write before the reader listens. Otherwise the reader
+  // can get an initial null snapshot followed by the write, instead of the write in one snapshot.
+  WAIT_FOR(writeAcked);
 
   // the reader should get all of the events intermingled
   FEventTester *readerEvents = [[FEventTester alloc] initFrom:self];
@@ -523,10 +497,18 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   ];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
-  [[writer child:@"a/aa"] setValue:@42];
+  __block BOOL writeAcked = NO;
+  [[writer child:@"a/aa"] setValue:@42
+               withCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
+                 writeAcked = YES;
+               }];
 
   // the local events
   [et wait];
+
+  // Wait for the server to acknowledge the write before the reader listens. Otherwise the reader
+  // can get an initial null snapshot followed by the write, instead of the write in one snapshot.
+  WAIT_FOR(writeAcked);
 
   // the reader should get all of the events intermingled
   FEventTester *readerEvents = [[FEventTester alloc] initFrom:self];
@@ -629,7 +611,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
            fabs([writeVal doubleValue] - 3.1415) < 0.001;
   }];
 }
-#endif
 
 - (void)testWriteMultipleLeafNodesRemoveOnlyOneVerifyExpectedEvents {
   // XXX impl
@@ -954,7 +935,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-#ifdef FLAKY_TEST
 - (void)testSettingANodeWithChildrenToAPrimitiveAndBack {
   // Can't tolerate stale data; so disable persistence.
   FTupleFirebase *tuple = [FTestHelpers getRandomNodePairWithoutPersistence];
@@ -966,7 +946,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   NSDictionary *compound = @{@"a" : @5, @"b" : @6};
   NSNumber *number = @76;
 
-  [writeNode setValue:compound];
+  [self waitForCompletionOf:writeNode setValue:compound];
 
   [self snapWaiter:writeNode
          withBlock:^(FIRDataSnapshot *snapshot) {
@@ -1045,7 +1025,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   XCTAssertTrue(done, @"Properly finished");
 }
-#endif
 
 - (void)testWriteLeafRemoveLeafAddChildToRemovedNode {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
@@ -2197,9 +2176,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-// TODO: On arm hardware Macs, the following test hangs with the emulator, but passes with a real
-// project.
-- (void)SKIPtestUpdateReplacesChildrenAndIsNotRecursive {
+- (void)testUpdateReplacesChildrenAndIsNotRecursive {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = refs.one;
   FIRDatabaseReference *writer = refs.two;
@@ -2240,8 +2217,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-// TODO: https://github.com/firebase/firebase-ios-sdk/issues/15103
-- (void)SKIP_testDeepUpdatesWork {
+- (void)testDeepUpdatesWork {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = refs.one;
   FIRDatabaseReference *writer = refs.two;
@@ -2545,7 +2521,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertTrue([result isEqualToNumber:toSet], @"Should get back same number");
 }
 
-#ifdef FLAKY_TEST
 - (void)testParentDeleteShadowsChildListeners {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *writer = refs.one;
@@ -2564,16 +2539,23 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   WAIT_FOR(called);
 
+  // Take the deleter offline so that the server applies the writer's set before the deleter's
+  // remove, and the deleter learns about the set only while its remove is still pending.
+  // Otherwise the remove can reach the server first, and the set then legitimately raises an
+  // event for "foo".
+  [self goOffline:deleter];
+  [self waitForCompletionOf:[writer child:childName] setValue:@"foo"];
+
   __block BOOL done = NO;
-  [[writer child:childName] setValue:@"foo"];
   [deleter removeValueWithCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
     done = YES;
   }];
+  [self goOnline:deleter];
 
   WAIT_FOR(done);
+  [self waitForEvents:deleter];
   [deleter removeAllObservers];
 }
-#endif
 
 - (void)testParentDeleteShadowsChildListenersWithNonDefaultQuery {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
@@ -2932,7 +2914,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   // Going offline ensures that local events get queued up before server events
   if (!online) {
-    [ref.repo interrupt];
+    [self goOffline:ref];
   }
 
   // null + incr
@@ -2963,7 +2945,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertEqualObjects(expected, found);
 
   if (!online) {
-    [ref.repo resume];
+    [self goOnline:ref];
   }
 }
 
@@ -2978,7 +2960,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 - (void)checkServerIncrementPriorityWhileOnline:(BOOL)online {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
   if (!online) {
-    [ref.repo interrupt];
+    [self goOffline:ref];
   }
   __block NSMutableArray *found = [NSMutableArray new];
   NSMutableArray *expected = [NSMutableArray new];
@@ -2990,7 +2972,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   // Going offline ensures that local events get queued up before server events
   // Also necessary because increment may not be live yet in the server.
   if (!online) {
-    [ref.repo interrupt];
+    [self goOffline:ref];
   }
 
   // null + incr
@@ -3005,12 +2987,11 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertEqualObjects(expected, found);
 
   if (!online) {
-    [ref.repo resume];
+    [self goOnline:ref];
   }
 }
 
-// TODO: https://github.com/firebase/firebase-ios-sdk/issues/15103
-- (void)SKIP_testServerIncrementOverflowAndTypeCoercion {
+- (void)testServerIncrementOverflowAndTypeCoercion {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
   __block NSMutableArray *found = [NSMutableArray new];
   __block NSMutableArray *foundTypes = [NSMutableArray new];
@@ -3024,7 +3005,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   // Going offline ensures that local events get queued up before server events
   // Also necessary because increment may not be live yet in the server.
-  [ref.repo interrupt];
+  [self goOffline:ref];
 
   // long + double = double
   [ref setValue:@1];
@@ -3071,7 +3052,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
   XCTAssertEqualObjects(expectedTypes, foundTypes);
   XCTAssertEqualObjects(expected, found);
-  [ref.repo resume];
+  [self goOnline:ref];
 }
 
 - (void)testUpdateAfterChildSet {

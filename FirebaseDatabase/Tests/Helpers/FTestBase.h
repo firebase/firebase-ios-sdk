@@ -25,6 +25,11 @@
 - (void)snapWaiter:(FIRDatabaseReference *)path withBlock:(fbt_void_datasnapshot)fn;
 - (void)waitUntilConnected:(FIRDatabaseReference *)ref;
 - (void)waitForQueue:(FIRDatabaseReference *)ref;
+// Interrupts or resumes the connection of ref's repo on the database queue, after any work the
+// test has already queued. goOffline: also resumes the connection when the test ends, since tests
+// share repos.
+- (void)goOffline:(FIRDatabaseReference *)ref;
+- (void)goOnline:(FIRDatabaseReference *)ref;
 - (void)waitForEvents:(FIRDatabaseReference *)ref;
 - (void)waitForRoundTrip:(FIRDatabaseReference *)ref;
 - (void)waitForValueOf:(FIRDatabaseQuery *)ref toBe:(id)expected;
