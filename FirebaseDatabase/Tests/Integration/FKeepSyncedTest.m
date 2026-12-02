@@ -162,7 +162,7 @@ static NSUInteger fGlobalKeepSyncedTestCounter = 0;
   [ref keepSynced:NO];
 }
 
-- (void)testKeepSyncedNoDoesNotAffectExistingObserver {
+- (void)testKeepSyncedFalseDoesNotAffectExistingObserver {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNodeWithoutPersistence];
 
   [ref keepSynced:YES];

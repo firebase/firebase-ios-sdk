@@ -49,7 +49,7 @@
           }];
 }
 
-- (void)testWRiteLeafNodeThenExpectValueEvent {
+- (void)testWriteLeafNodeThenExpectValueEvent {
   FIRDatabaseReference* writeNode = [FTestHelpers getRandomNode];
   [writeNode setValue:@42];
 

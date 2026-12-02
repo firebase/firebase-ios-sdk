@@ -92,7 +92,7 @@
   XCTAssertEqualObjects(byNuggets, expected, @"Correct by-nugget ordering.");
 }
 
-- (void)testCanUsaAFallbackThenDefineTheSpecifiedIndex {
+- (void)testCanUseAFallbackThenDefineTheSpecifiedIndex {
   FTupleFirebase *tuple = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = tuple.one, *writer = tuple.two;
 
