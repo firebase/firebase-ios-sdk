@@ -18,9 +18,12 @@
 #import <limits.h>
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
+#import "FirebaseDatabase/Sources/Api/Private/FIRDatabase_Private.h"
 #import "FirebaseDatabase/Sources/Core/FRepo_Private.h"
 #import "FirebaseDatabase/Sources/FIRDatabaseConfig_Private.h"
 #import "FirebaseDatabase/Sources/Public/FirebaseDatabase/FIRServerValue.h"
+#import "FirebaseDatabase/Sources/Utilities/FParsedUrl.h"
+#import "FirebaseDatabase/Sources/Utilities/FUtilities.h"
 #import "FirebaseDatabase/Tests/Helpers/FEventTester.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 #import "FirebaseDatabase/Tests/Helpers/FTupleEventTypeString.h"
@@ -211,16 +214,8 @@
 - (void)testWriteLeafNodeOverwriteAtParentVerifyExpectedEvents {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
 
-  FIRDatabaseReference *connected =
-      [[[FTestHelpers defaultDatabase] reference] child:@".info/connected"];
-  __block BOOL ready = NO;
-  [connected observeEventType:FIRDataEventTypeValue
-                    withBlock:^(FIRDataSnapshot *snapshot) {
-                      NSNumber *val = [snapshot value];
-                      ready = [val boolValue];
-                    }];
-
-  WAIT_FOR(ready);
+  // Wait until the node's own database is connected, since the test takes it offline below.
+  [self waitUntilConnected:node];
 
   NSArray *lookingFor = @[
     [[FTupleEventTypeString alloc] initWithFirebase:[node child:@"a/aa"]
@@ -701,8 +696,12 @@
 
   [self snapWaiter:node
          withBlock:^(FIRDataSnapshot *snapshot) {
-           XCTAssertTrue([[[[snapshot value] objectForKey:@"c"] objectAtIndex:3] boolValue],
-                         @"Got proper boolean");
+           NSArray *c = [[snapshot value] objectForKey:@"c"];
+           // Check the count first, so that a wrong value fails the test instead of crashing it.
+           XCTAssertEqual(c.count, (NSUInteger)6);
+           if (c.count > 3) {
+             XCTAssertTrue([[c objectAtIndex:3] boolValue], @"Got proper boolean");
+           }
          }];
 }
 
@@ -1507,7 +1506,19 @@
 }
 
 - (void)testNameAndRefOnSnapshotsForRootAndNonRootLocations {
-  FIRDatabaseReference *ref = [[FTestHelpers defaultDatabase] reference];
+  // This test writes at the root, so use a database with a namespace of its own instead of the
+  // shared one, which other tests use at the same time.
+  NSString *namespace =
+      [NSString stringWithFormat:@"data-tests-%@", [[NSUUID UUID].UUIDString lowercaseString]];
+  FIRDatabaseConfig *config = [FTestHelpers configForName:namespace];
+  NSString *url = [NSString stringWithFormat:@"%@?ns=%@", [FTestHelpers databaseURL], namespace];
+  FParsedUrl *parsedUrl = [FUtilities parseUrl:url];
+  FIRDatabaseReference *ref = [[FIRDatabase createDatabaseForTests:parsedUrl.repoInfo
+                                                            config:config] reference];
+  // Dispose of the repo when the test ends, even if it fails.
+  [self addTeardownBlock:^{
+    [FRepoManager disposeRepos:config];
+  }];
 
   __block BOOL ready = NO;
   [ref removeValueWithCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
@@ -1519,26 +1530,26 @@
   }];
 
   ready = NO;
-  [ref
-      observeEventType:FIRDataEventTypeValue
-             withBlock:^(FIRDataSnapshot *snapshot) {
-               XCTAssertTrue(snapshot.key == nil, @"Root snap should not have a key");
-               NSString *snapString = [snapshot.ref description];
-               XCTAssertTrue([snapString isEqualToString:snapString], @"Refs should be equivalent");
-               FIRDataSnapshot *childSnap = [snapshot childSnapshotForPath:@"a"];
-               XCTAssertTrue([childSnap.key isEqualToString:@"a"], @"Properly keys children");
-               FIRDatabaseReference *childRef = [ref child:@"a"];
-               NSString *refString = [childRef description];
-               snapString = [childSnap.ref description];
-               XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
-               childSnap = [childSnap childSnapshotForPath:@"b/c"];
-               childRef = [childRef child:@"b/c"];
-               XCTAssertTrue([childSnap.key isEqualToString:@"c"], @"properly keys children");
-               refString = [childRef description];
-               snapString = [childSnap.ref description];
-               XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
-               ready = YES;
-             }];
+  [ref observeEventType:FIRDataEventTypeValue
+              withBlock:^(FIRDataSnapshot *snapshot) {
+                XCTAssertTrue(snapshot.key == nil, @"Root snap should not have a key");
+                NSString *snapString = [snapshot.ref description];
+                XCTAssertTrue([snapString isEqualToString:[ref description]],
+                              @"Refs should be equivalent");
+                FIRDataSnapshot *childSnap = [snapshot childSnapshotForPath:@"a"];
+                XCTAssertTrue([childSnap.key isEqualToString:@"a"], @"Properly keys children");
+                FIRDatabaseReference *childRef = [ref child:@"a"];
+                NSString *refString = [childRef description];
+                snapString = [childSnap.ref description];
+                XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
+                childSnap = [childSnap childSnapshotForPath:@"b/c"];
+                childRef = [childRef child:@"b/c"];
+                XCTAssertTrue([childSnap.key isEqualToString:@"c"], @"properly keys children");
+                refString = [childRef description];
+                snapString = [childSnap.ref description];
+                XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
+                ready = YES;
+              }];
 
   [self waitUntil:^BOOL {
     return ready;
@@ -2554,7 +2565,7 @@
 
   WAIT_FOR(done);
   [self waitForEvents:deleter];
-  [deleter removeAllObservers];
+  [[deleter child:childName] removeAllObservers];
 }
 
 - (void)testParentDeleteShadowsChildListenersWithNonDefaultQuery {
@@ -2566,13 +2577,14 @@
 
   __block BOOL queryCalled = NO;
   __block BOOL deepChildCalled = NO;
-  [[[[deleter child:childName] queryOrderedByPriority] queryStartingAtValue:nil childKey:@"b"]
-      observeEventType:FIRDataEventTypeValue
-             withBlock:^(FIRDataSnapshot *snapshot) {
-               XCTAssertFalse(queryCalled, @"Should only be hit once");
-               queryCalled = YES;
-               XCTAssertTrue(snapshot.value == [NSNull null], @"Value should be null");
-             }];
+  FIRDatabaseQuery *query =
+      [[[deleter child:childName] queryOrderedByPriority] queryStartingAtValue:nil childKey:@"b"];
+  [query observeEventType:FIRDataEventTypeValue
+                withBlock:^(FIRDataSnapshot *snapshot) {
+                  XCTAssertFalse(queryCalled, @"Should only be hit once");
+                  queryCalled = YES;
+                  XCTAssertTrue(snapshot.value == [NSNull null], @"Value should be null");
+                }];
 
   [[[deleter child:childName] child:@"a"]
       observeEventType:FIRDataEventTypeValue
@@ -2591,6 +2603,11 @@
   }];
 
   WAIT_FOR(done);
+  // Raise any pending events, then remove the observers so that no assertion can fire after the
+  // test ends.
+  [self waitForEvents:deleter];
+  [query removeAllObservers];
+  [[[deleter child:childName] child:@"a"] removeAllObservers];
 }
 
 - (void)testLocalServerTimestampEventuallyButNotImmediatelyMatchServer {
@@ -2674,7 +2691,9 @@
 
   [self waitForCompletionOf:[writer child:@"a"] setValue:@1 andPriority:nil];
   [self waitForCompletionOf:[writer child:@"b"] setValue:@1 andPriority:@1];
-  [self waitForValueOf:[reader child:@"a"] toBe:@1];
+  // Wait until the reader has both children, so that changing the priority of "a" moves it after
+  // "b".
+  [self waitForValueOf:reader toBe:@{@"a" : @1, @"b" : @1}];
 
   __block BOOL done = NO;
   [[writer child:@"a"] setPriority:[FIRServerValue timestamp]
@@ -2817,8 +2836,10 @@
     return [FIRTransactionResult successWithValue:currentData];
   }];
 
+  // Wait for the transaction's value. A snapshot's value is never nil (missing data is NSNull), so
+  // check that the data exists.
   [self waitUntil:^BOOL {
-    return snap1 != nil && snap2 != nil && [snap1 value] != nil && [snap2 value] != nil;
+    return [snap1 exists] && [snap2 exists];
   }];
 
   NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
@@ -2846,8 +2867,10 @@
   [[node child:@"a/b/c"] setValue:@1];
   [[node child:@"a"] updateChildValues:@{@"b" : @{@"c" : [FIRServerValue timestamp], @"d" : @1}}];
 
+  // Wait for the update rather than the first event, which can come from the set. A snapshot's
+  // value is never nil (missing data is NSNull), so check that the data exists.
   [self waitUntil:^BOOL {
-    return snap != nil && [[snap childSnapshotForPath:@"a/b/d"] value] != nil;
+    return [[snap childSnapshotForPath:@"a/b/d"] exists];
   }];
 
   NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
@@ -2922,6 +2945,8 @@
 
 - (void)checkServerIncrementPriorityWhileOnline:(BOOL)online {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
+  // Going offline ensures that local events get queued up before server events
+  // Also necessary because increment may not be live yet in the server.
   if (!online) {
     [self goOffline:ref];
   }
@@ -2931,12 +2956,6 @@
               withBlock:^(FIRDataSnapshot *snap) {
                 [found addObject:snap.priority];
               }];
-
-  // Going offline ensures that local events get queued up before server events
-  // Also necessary because increment may not be live yet in the server.
-  if (!online) {
-    [self goOffline:ref];
-  }
 
   // null + incr
   [ref setValue:@0 andPriority:[FIRServerValue increment:@1]];
