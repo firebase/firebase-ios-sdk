@@ -1206,7 +1206,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *writer = refs.one;
   FIRDatabaseReference *reader = refs.two;
-  __block int done = 0;
 
   NSMutableArray *readSnaps = [[NSMutableArray alloc] init];
   NSMutableArray *writeSnaps = [[NSMutableArray alloc] init];
@@ -1215,9 +1214,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [readSnaps addObject:snapshot];
-                     if (readSnaps.count == 1) {
-                       done += 1;
-                     }
                    }
                  }];
 
@@ -1225,9 +1221,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [writeSnaps addObject:snapshot];
-                     if (writeSnaps.count == 2) {
-                       done += 1;
-                     }
                    }
                  }];
 
@@ -1240,37 +1233,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
        andCompletionBlock:^(NSError *error, BOOL committed, FIRDataSnapshot *snapshot){
        }];
 
-  [self waitUntil:^BOOL {
-    return done == 2;
-  }];
-
-  XCTAssertEqual((unsigned long)[readSnaps count], (unsigned long)1,
-                 @"Should have received one snapshot on reader");
-  XCTAssertEqual((unsigned long)[writeSnaps count], (unsigned long)2,
-                 @"Should have received two snapshots on writer");
-
-  FIRDataSnapshot *firstReadSnap = [readSnaps objectAtIndex:0];
-  FIRDataSnapshot *firstWriteSnap = [writeSnaps objectAtIndex:0];
-  FIRDataSnapshot *secondWriteSnap = [writeSnaps objectAtIndex:1];
-
-  NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.value doubleValue] < 2000,
-                @"Should have received a local event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.priority doubleValue] < 2000,
-                @"Should have received a local event with a priority close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.value doubleValue] < 2000,
-                @"Should have received a server event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.priority doubleValue] < 2000,
-                @"Should have received a server event with a priority close to timestamp");
-
-  XCTAssertFalse([firstWriteSnap value] == [secondWriteSnap value],
-                 @"Initial and future writer values should be different");
-  XCTAssertFalse([firstWriteSnap priority] == [secondWriteSnap priority],
-                 @"Initial and future writer priorities should be different");
-  XCTAssertEqualObjects(firstReadSnap.value, secondWriteSnap.value,
-                        @"Eventual reader and writer values should be equal");
-  XCTAssertEqualObjects(firstReadSnap.priority, secondWriteSnap.priority,
-                        @"Eventual reader and writer priorities should be equal");
+  [self waitForServerTimestampEventsWithWriterSnapshots:writeSnaps readerSnapshots:readSnaps];
 }
 
 - (void)testTransactionWithQueryListen {

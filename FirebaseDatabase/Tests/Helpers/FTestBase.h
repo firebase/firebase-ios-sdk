@@ -37,6 +37,11 @@
 - (void)waitForCompletionOf:(FIRDatabaseReference *)ref setValue:(id)value;
 - (void)waitForCompletionOf:(FIRDatabaseReference *)ref setValue:(id)value andPriority:(id)priority;
 - (void)waitForCompletionOf:(FIRDatabaseReference *)ref updateChildValues:(NSDictionary *)values;
+// For a value and priority set to FIRServerValue.timestamp by a writer and observed by a reader,
+// waits until the writer's latest snapshot matches the reader's, then checks the writer's events.
+// writeSnaps and readSnaps hold the non-null snapshots that each one received.
+- (void)waitForServerTimestampEventsWithWriterSnapshots:(NSArray<FIRDataSnapshot *> *)writeSnaps
+                                        readerSnapshots:(NSArray<FIRDataSnapshot *> *)readSnaps;
 
 @property(nonatomic, readonly) NSString *databaseURL;
 

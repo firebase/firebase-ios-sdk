@@ -208,6 +208,48 @@
   }
 }
 
+- (void)waitForServerTimestampEventsWithWriterSnapshots:(NSArray<FIRDataSnapshot *> *)writeSnaps
+                                        readerSnapshots:(NSArray<FIRDataSnapshot *> *)readSnaps {
+  [self waitUntil:^BOOL {
+    FIRDataSnapshot *lastWriteSnap = writeSnaps.lastObject;
+    FIRDataSnapshot *readSnap = readSnaps.firstObject;
+    return lastWriteSnap != nil && readSnap != nil &&
+           [lastWriteSnap.value isEqual:readSnap.value] &&
+           [lastWriteSnap.priority isEqual:readSnap.priority];
+  }];
+
+  FIRDataSnapshot *firstWriteSnap = writeSnaps.firstObject;
+  FIRDataSnapshot *readSnap = readSnaps.firstObject;
+  if (firstWriteSnap == nil || readSnap == nil) {
+    XCTFail(@"Writer received %lu snapshots and reader %lu", (unsigned long)writeSnaps.count,
+            (unsigned long)readSnaps.count);
+    return;
+  }
+  XCTAssertEqual(readSnaps.count, 1UL, @"Should have received one snapshot on reader");
+  XCTAssertEqualObjects(writeSnaps.lastObject.value, readSnap.value,
+                        @"Eventual reader and writer values should be equal");
+  XCTAssertEqualObjects(writeSnaps.lastObject.priority, readSnap.priority,
+                        @"Eventual reader and writer priorities should be equal");
+
+  // The writer first raises a local event with its estimate of the server's time, then an event
+  // with the timestamp the server wrote. If the estimate was exact to the millisecond, the
+  // server's write doesn't change the data and there's no second event. That's common when the
+  // client and the emulator run on the same machine.
+  BOOL estimateWasExact = [firstWriteSnap.value isEqual:readSnap.value];
+  XCTAssertEqual(writeSnaps.count, estimateWasExact ? 1UL : 2UL,
+                 @"Should have received a local event, then a server event if the values differ");
+
+  double now = round([[NSDate date] timeIntervalSince1970] * 1000);
+  XCTAssertLessThan(now - [firstWriteSnap.value doubleValue], 3000,
+                    @"Should have received a local event with a value close to timestamp");
+  XCTAssertEqualObjects(firstWriteSnap.priority, firstWriteSnap.value,
+                        @"Local event priority should match its value");
+  XCTAssertLessThan(now - [readSnap.value doubleValue], 3000,
+                    @"Should have received a server event with a value close to timestamp");
+  XCTAssertEqualObjects(readSnap.priority, readSnap.value,
+                        @"Server event priority should match its value");
+}
+
 - (void)waitForCompletionOf:(FIRDatabaseReference *)ref updateChildValues:(NSDictionary *)values {
   __block BOOL done = NO;
   [ref updateChildValues:values
