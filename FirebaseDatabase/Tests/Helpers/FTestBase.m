@@ -239,12 +239,14 @@
   XCTAssertEqual(writeSnaps.count, estimateWasExact ? 1UL : 2UL,
                  @"Should have received a local event, then a server event if the values differ");
 
-  double now = round([[NSDate date] timeIntervalSince1970] * 1000);
-  XCTAssertLessThan(now - [firstWriteSnap.value doubleValue], 3000,
+  // Compare with the writer's estimate of the server's current time, so a skewed device clock
+  // doesn't matter, and check both directions so a timestamp in the future fails.
+  double now = round([firstWriteSnap.ref.repo serverTime] * 1000);
+  XCTAssertLessThan(fabs(now - [firstWriteSnap.value doubleValue]), 3000.0,
                     @"Should have received a local event with a value close to timestamp");
   XCTAssertEqualObjects(firstWriteSnap.priority, firstWriteSnap.value,
                         @"Local event priority should match its value");
-  XCTAssertLessThan(now - [readSnap.value doubleValue], 3000,
+  XCTAssertLessThan(fabs(now - [readSnap.value doubleValue]), 3000.0,
                     @"Should have received a server event with a value close to timestamp");
   XCTAssertEqualObjects(readSnap.priority, readSnap.value,
                         @"Server event priority should match its value");
