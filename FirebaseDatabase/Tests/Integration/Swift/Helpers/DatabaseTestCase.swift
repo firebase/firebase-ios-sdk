@@ -227,7 +227,7 @@ class DatabaseTestCase: XCTestCase {
   func waitForExportValue(of query: DatabaseQuery, toBe expected: Any?,
                           file: StaticString = #filePath, line: UInt = #line) {
     var value: Any?
-    let handle = query.observe(.value) { value = $0.valueInExportFormat }
+    let handle = query.observe(.value) { value = $0.valueInExportFormat() }
     waitUntil("value is \(String(describing: value)), expected \(String(describing: expected))",
               file: file, line: line) { isEqualValue(value, expected) }
     query.removeObserver(withHandle: handle)
