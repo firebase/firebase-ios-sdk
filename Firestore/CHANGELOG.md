@@ -1,4 +1,4 @@
-# Unreleased
+# 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
 - [fixed] Fixed a Clang linker error (`undefined symbol: ...

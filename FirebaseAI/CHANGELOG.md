@@ -1,4 +1,4 @@
-# Unreleased
+# 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
   model, so tools that take an `ImageReference`, such as Vision's
   `BarcodeReaderTool` and `OCRTool`, can refer to labeled images. (#16919)

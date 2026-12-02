@@ -1,4 +1,4 @@
-# Unreleased
+# Firebase 13.3.0
 - [fixed] Fixed a rare crash when several threads used the same
   `FirebaseOptions` (`FIROptions`) instance at the same time before its
   Analytics settings had been read, for example by comparing it with `==`
