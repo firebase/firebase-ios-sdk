@@ -76,7 +76,7 @@ final class OrderByTests: DatabaseTestCase {
     XCTAssertEqual(byNuggets, ["Andrew", "Greg", "Rob"], "Correct by-nugget ordering.")
   }
 
-  func testCanUsaAFallbackThenDefineTheSpecifiedIndex() {
+  func testCanUseAFallbackThenDefineTheSpecifiedIndex() {
     let (reader, writer) = randomNodePair()
 
     let foo1: [String: Any] = [

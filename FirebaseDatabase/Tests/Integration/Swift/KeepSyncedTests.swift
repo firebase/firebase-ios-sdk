@@ -152,7 +152,7 @@ final class KeepSyncedTests: DatabaseTestCase {
     ref.keepSynced(false)
   }
 
-  func testKeepSyncedNoDoesNotAffectExistingObserver() {
+  func testKeepSyncedFalseDoesNotAffectExistingObserver() {
     let ref = randomNode(persistence: false)
 
     ref.keepSynced(true)

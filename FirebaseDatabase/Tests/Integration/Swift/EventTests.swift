@@ -34,7 +34,7 @@ final class EventTests: DatabaseTestCase {
     assertEqualValues(snapshot?.value, 1234, "Proper value in snapshot")
   }
 
-  func testWRiteLeafNodeThenExpectValueEvent() {
+  func testWriteLeafNodeThenExpectValueEvent() {
     let writeNode = randomNode()
     writeNode.setValue(42)
 
