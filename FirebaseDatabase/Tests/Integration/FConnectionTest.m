@@ -62,13 +62,15 @@
   FTestConnectionDelegate *delegate = [[FTestConnectionDelegate alloc] init];
 
   __block FConnection *conn = nil;
+  // delegate.onDisconnect retains connect, so connect mustn't retain delegate.
+  __weak FTestConnectionDelegate *weakDelegate = delegate;
   __block void (^connect)(void) = ^{
     conn = [[FConnection alloc] initWith:info
                         andDispatchQueue:queue
                              googleAppID:@"fake-app-id"
                            lastSessionID:nil
                            appCheckToken:nil];
-    conn.delegate = delegate;
+    conn.delegate = weakDelegate;
     [conn open];
   };
 

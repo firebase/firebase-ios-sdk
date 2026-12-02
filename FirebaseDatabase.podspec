@@ -109,7 +109,9 @@ Simplify your iOS development, grow your user base, and monetize more effectivel
   # one instead.
   s.app_spec 'IntegrationTestHost' do |app_spec|
     app_spec.platforms = {:ios => ios_deployment_target, :osx => osx_deployment_target, :tvos => tvos_deployment_target}
-    app_spec.source_files = 'FirebaseDatabase/Tests/IntegrationTestHost/*.m'
+    # Under Integration/, which the SPM test target excludes, and outside the
+    # integration test spec's source_files, which aren't recursive.
+    app_spec.source_files = 'FirebaseDatabase/Tests/Integration/AppHost/*.m'
     # The app can't share the framework's bundle identifier.
     app_spec.pod_target_xcconfig = {
       'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseDatabase.IntegrationTestHost',
