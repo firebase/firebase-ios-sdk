@@ -1,4 +1,4 @@
-# Unreleased
+# 13.3.0
 - [changed] When a stored installation can't be used and a new Firebase
   installation ID is created, the reason is now logged: a missing user defaults
   marker or keychain item (debug level), or a keychain read or decoding error

@@ -1,4 +1,4 @@
-# Unreleased
+# 13.3.0
 - [fixed] Fixed a crash in `FSyncTree` when observing `.info` locations, such as
   `.info/connected`. Completing a `.info` listen ran on the callback queue
   instead of the worker queue, racing with other changes to the `.info` data.
