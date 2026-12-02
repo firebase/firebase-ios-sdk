@@ -244,6 +244,117 @@ static NSString *const kValidImageURL =
   OCMVerifyAll(_mockExtensionHelper);
 }
 
+- (void)testDeliveryMetricsLoggingWithNonNumericSenderID {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  NSArray *invalidSenderIDs = @[ @[ @"123456789" ], @{@"id" : @"123456789"}, [NSNull null] ];
+  OCMReject([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+  for (id badSenderID in invalidSenderIDs) {
+    NSDictionary *fakeMessageInfo = @{
+      @"aps" : @{@"badge" : @9, @"mutable-content" : @1},
+      @"gcm.message_id" : @"1627428480762269",
+      @"google.c.fid" : @"fakeFIDForTest",
+      kFIRMessagingSenderID : badSenderID,
+    };
+    XCTAssertNoThrow(
+        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
+        @"sender ID: %@", badSenderID);
+  }
+  OCMVerifyAll(_mockExtensionHelper);
+}
+
+- (void)testDeliveryMetricsLoggingWithMalformedAPSPayload {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  NSArray *invalidAPSValues = @[ @"not a dictionary", @123, @[ @1 ], [NSNull null] ];
+  for (id badAPS in invalidAPSValues) {
+    NSDictionary *fakeMessageInfo = @{
+      @"aps" : badAPS,
+      @"gcm.message_id" : @"1627428480762269",
+      @"google.c.fid" : @"fakeFIDForTest",
+      @"google.c.sender.id" : @123456789,
+    };
+    OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+    XCTAssertNoThrow(
+        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
+        @"aps: %@", badAPS);
+    OCMVerifyAll(_mockExtensionHelper);
+  }
+
+  NSArray *invalidContentAvailableValues = @[ @[ @1 ], @{@"value" : @1}, [NSNull null] ];
+  for (id badContentAvailable in invalidContentAvailableValues) {
+    NSDictionary *fakeMessageInfo = @{
+      @"aps" : @{kFIRMessagingMessageAPNSContentAvailableKey : badContentAvailable},
+      @"gcm.message_id" : @"1627428480762269",
+      @"google.c.fid" : @"fakeFIDForTest",
+      @"google.c.sender.id" : @123456789,
+    };
+    OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+    XCTAssertNoThrow(
+        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
+        @"content-available: %@", badContentAvailable);
+    OCMVerifyAll(_mockExtensionHelper);
+  }
+}
+
+- (void)testDeliveryMetricsLoggingWithMalformedOptionalAnalyticsFields {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  NSArray *nonStringValues = @[ @42, @[ @"label" ], @{@"label" : @"v"}, [NSNull null] ];
+  NSArray *stringKeys =
+      @[ kFIRMessagingAnalyticsMessageLabel, kFIRMessagingAnalyticsComposerLabel ];
+  for (NSString *key in stringKeys) {
+    for (id badValue in nonStringValues) {
+      NSDictionary *fakeMessageInfo = @{
+        @"aps" : @{@"badge" : @9},
+        @"gcm.message_id" : @"1627428480762269",
+        @"google.c.fid" : @"fakeFIDForTest",
+        @"google.c.sender.id" : @"123456789",
+        key : badValue,
+      };
+      OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+      XCTAssertNoThrow(
+          [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
+          @"%@: %@", key, badValue);
+      OCMVerifyAll(_mockExtensionHelper);
+    }
+  }
+
+  NSArray *nonNumericValues = @[ @[ @"123" ], @{@"id" : @123}, [NSNull null] ];
+  NSArray *numericKeys = @[ kFIRMessagingAnalyticsComposerIdentifier, kFIRMessagingProductID ];
+  for (NSString *key in numericKeys) {
+    for (id badValue in nonNumericValues) {
+      NSDictionary *fakeMessageInfo = @{
+        @"aps" : @{@"badge" : @9},
+        @"gcm.message_id" : @"1627428480762269",
+        @"google.c.fid" : @"fakeFIDForTest",
+        @"google.c.sender.id" : @"123456789",
+        key : badValue,
+      };
+      OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+      XCTAssertNoThrow(
+          [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
+          @"%@: %@", key, badValue);
+      OCMVerifyAll(_mockExtensionHelper);
+    }
+  }
+}
+
+- (void)testDeliveryMetricsLoggingWithValidOptionalFields {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  NSDictionary *fakeMessageInfo = @{
+    @"aps" : @{@"badge" : @9, @"content-available" : @"1"},
+    @"gcm.message_id" : @"1627428480762269",
+    @"google.c.fid" : @"fakeFIDForTest",
+    @"google.c.sender.id" : @"123456789",
+    kFIRMessagingAnalyticsMessageLabel : @"promo",
+    kFIRMessagingAnalyticsComposerIdentifier : @"987654321",
+    kFIRMessagingAnalyticsComposerLabel : @"spring-campaign",
+    kFIRMessagingProductID : @12345,
+  };
+  OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
+  XCTAssertNoThrow(
+      [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo]);
+  OCMVerifyAll(_mockExtensionHelper);
+}
+
 @end
 
 #endif  // !TARGET_OS_TV

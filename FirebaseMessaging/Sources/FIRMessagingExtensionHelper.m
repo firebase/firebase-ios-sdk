@@ -223,12 +223,15 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   fm_MessagingClientEventExtension eventExtension = fm_MessagingClientEventExtension_init_default;
 
   fm_MessagingClientEvent clientEvent = fm_MessagingClientEvent_init_default;
-  if (!info[kFIRMessagingSenderID]) {
+  // `info` is the raw remote push payload, so its values can be any JSON type.
+  // Verify each field's type before invoking type-specific selectors on it.
+  id senderID = info[kFIRMessagingSenderID];
+  if (![senderID respondsToSelector:@selector(longLongValue)]) {
     FIRMessagingLoggerError(kFIRMessagingServiceExtensionInvalidProjectID,
                             @"Delivery logging failed: Invalid project ID");
     return;
   }
-  clientEvent.project_number = (int64_t)[info[kFIRMessagingSenderID] longLongValue];
+  clientEvent.project_number = (int64_t)[senderID longLongValue];
 
   if (!info[kFIRMessagingMessageIDKey] ||
       ![info[kFIRMessagingMessageIDKey] isKindOfClass:NSString.class]) {
@@ -245,8 +248,12 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   }
   clientEvent.instance_id = FIRMessagingEncodeString(info[kFIRMessagingFID]);
 
-  if ([info[@"aps"][kFIRMessagingMessageAPNSContentAvailableKey] intValue] == 1 &&
-      ![GULAppEnvironmentUtil isAppExtension]) {
+  id aps = info[@"aps"];
+  id contentAvailable = [aps isKindOfClass:[NSDictionary class]]
+                            ? ((NSDictionary *)aps)[kFIRMessagingMessageAPNSContentAvailableKey]
+                            : nil;
+  if ([contentAvailable respondsToSelector:@selector(intValue)] &&
+      [contentAvailable intValue] == 1 && ![GULAppEnvironmentUtil isAppExtension]) {
     clientEvent.message_type = fm_MessagingClientEvent_MessageType_DATA_MESSAGE;
   } else {
     clientEvent.message_type = fm_MessagingClientEvent_MessageType_DISPLAY_NOTIFICATION;
@@ -262,17 +269,17 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   }
   clientEvent.event = fm_MessagingClientEvent_Event_MESSAGE_DELIVERED;
 
-  if (info[kFIRMessagingAnalyticsMessageLabel]) {
-    clientEvent.analytics_label =
-        FIRMessagingEncodeString(info[kFIRMessagingAnalyticsMessageLabel]);
+  id messageLabel = info[kFIRMessagingAnalyticsMessageLabel];
+  if ([messageLabel isKindOfClass:[NSString class]]) {
+    clientEvent.analytics_label = FIRMessagingEncodeString(messageLabel);
   }
-  if (info[kFIRMessagingAnalyticsComposerIdentifier]) {
-    clientEvent.campaign_id =
-        (int64_t)[info[kFIRMessagingAnalyticsComposerIdentifier] longLongValue];
+  id composerIdentifier = info[kFIRMessagingAnalyticsComposerIdentifier];
+  if ([composerIdentifier respondsToSelector:@selector(longLongValue)]) {
+    clientEvent.campaign_id = (int64_t)[composerIdentifier longLongValue];
   }
-  if (info[kFIRMessagingAnalyticsComposerLabel]) {
-    clientEvent.composer_label =
-        FIRMessagingEncodeString(info[kFIRMessagingAnalyticsComposerLabel]);
+  id composerLabel = info[kFIRMessagingAnalyticsComposerLabel];
+  if ([composerLabel isKindOfClass:[NSString class]]) {
+    clientEvent.composer_label = FIRMessagingEncodeString(composerLabel);
   }
 
   eventExtension.messaging_client_event = &clientEvent;
@@ -280,8 +287,9 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
       [[FIRMessagingMetricsLog alloc] initWithEventExtension:eventExtension];
 
   GDTCOREvent *event;
-  if (info[kFIRMessagingProductID]) {
-    int32_t productID = [info[kFIRMessagingProductID] intValue];
+  id productIDValue = info[kFIRMessagingProductID];
+  if ([productIDValue respondsToSelector:@selector(intValue)]) {
+    int32_t productID = [productIDValue intValue];
     GDTCORProductData *productData = [[GDTCORProductData alloc] initWithProductID:productID];
     event = [transport eventForTransportWithProductData:productData];
   } else {
