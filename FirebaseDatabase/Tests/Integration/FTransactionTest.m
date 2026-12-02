@@ -16,37 +16,38 @@
 
 #import "FirebaseDatabase/Tests/Integration/FTransactionTest.h"
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
+#import "FirebaseDatabase/Sources/Core/FRepoManager.h"
 #import "FirebaseDatabase/Sources/FIRDatabaseConfig_Private.h"
 #import "FirebaseDatabase/Tests/Helpers/FEventTester.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 #import "FirebaseDatabase/Tests/Helpers/FTupleEventTypeString.h"
 
-// HACK used by testUnsentTransactionsAreNotCancelledOnDisconnect to return one bad token and then a
-// nil token.
-@interface FIROneBadTokenProvider : NSObject <FIRDatabaseConnectionContextProvider> {
-  BOOL firstFetch;
-}
+// HACK used by testUnsentTransactionsAreNotCancelledOnDisconnect to return a bad token until the
+// server rejects it, and then a nil token. Returning the bad token only for the first fetch isn't
+// enough: that fetch can belong to a connection attempt that goOffline supersedes, in which case
+// the bad token is never sent.
+@interface FIROneBadTokenProvider : NSObject <FIRDatabaseConnectionContextProvider>
+// Whether the connection asked for a new token after the server rejected the bad one. Access it on
+// the work queue.
+@property(nonatomic) BOOL badTokenRejected;
 @end
 
 @implementation FIROneBadTokenProvider
-- (instancetype)init {
-  self = [super init];
-  if (self) {
-    firstFetch = YES;
-  }
-  return self;
-}
 
 - (void)fetchContextForcingRefresh:(BOOL)forceRefresh
                       withCallback:(void (^)(FIRDatabaseConnectionContext *_Nullable context,
                                              NSError *_Nullable error))callback {
+  // The connection forces a refresh only after the server rejects or revokes its token.
+  if (forceRefresh) {
+    self.badTokenRejected = YES;
+  }
+  NSString *token = self.badTokenRejected ? nil : @"bad-token";
   // Simulate delay
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_MSEC)),
                  [FIRDatabaseQuery sharedQueue], ^{
-                   if (self->firstFetch) {
-                     self->firstFetch = NO;
+                   if (token) {
                      __auto_type context =
-                         [[FIRDatabaseConnectionContext alloc] initWithAuthToken:@"bad-token"
+                         [[FIRDatabaseConnectionContext alloc] initWithAuthToken:token
                                                                    appCheckToken:nil];
                      callback(context, nil);
                    } else {
@@ -415,6 +416,12 @@
   }];
 
   [[node child:@"foo"] setValue:@0];
+
+  // Wait for both transactions to finish, so their completion blocks check their results during
+  // this test.
+  [self waitUntil:^BOOL {
+    return firstDone && secondDone;
+  }];
 }
 
 // It's difficult to force a transaction re-run on ios, since everything is async. There is also an
@@ -984,7 +991,9 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   [ref1.repo setHijackHash:YES];
 
   NSMutableArray *events = [[NSMutableArray alloc] init];
-  [ref1 setValue:@0];
+  // Wait for the server to acknowledge the first write, since writes from two clients may reach
+  // the server in any order.
+  [self waitForCompletionOf:ref1 setValue:@0];
   [ref1 observeEventType:FIRDataEventTypeValue
                withBlock:^(FIRDataSnapshot *snapshot) {
                  [events addObject:[snapshot value]];
@@ -1426,6 +1435,9 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   WAIT_FOR(txnDone);
 
   XCTAssertTrue(snapshots.count == 2, @"");
+  if (snapshots.count != 2) {
+    return;
+  }
   FIRDataSnapshot *addedSnapshot = snapshots[0];
   XCTAssertEqualObjects(addedSnapshot.key, @"foo", @"");
   XCTAssertEqualObjects(addedSnapshot.value, @{@"value" : @1}, @"");
@@ -1484,7 +1496,12 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   // server, but that's harder to manufacture from a test.
   NSString *configName = @"testUnsentTransactionsAreNotCancelledOnDisconnect";
   FIRDatabaseConfig *config = [FTestHelpers configForName:configName];
-  config.contextProvider = [[FIROneBadTokenProvider alloc] init];
+  FIROneBadTokenProvider *provider = [[FIROneBadTokenProvider alloc] init];
+  config.contextProvider = provider;
+  // Dispose of the repo, so that the test can create it again when it runs repeatedly.
+  [self addTeardownBlock:^{
+    [FRepoManager disposeRepos:config];
+  }];
 
   // Queue a transaction offline.
   FIRDatabaseReference *root = [[FTestHelpers databaseForConfig:config] reference];
@@ -1503,6 +1520,13 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 
   [root.database goOnline];
   WAIT_FOR(done);
+
+  // Make sure the test did what it intends: the server rejected the bad token.
+  __block BOOL rejected = NO;
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    rejected = provider.badTokenRejected;
+  });
+  XCTAssertTrue(rejected);
 }
 
 @end

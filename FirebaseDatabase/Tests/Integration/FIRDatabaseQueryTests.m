@@ -3601,6 +3601,10 @@
                  XCTFail(@"wrong event count");
                }
              }];
+  // Wait until the reader has the first value, so that the next write changes its children
+  // rather than being part of its initial data.
+  [self waitForValueOf:reader toBe:toSet];
+
   toSet = @{@"a" : @1, @"b" : @"b", @"c" : @{@"deep" : @"path", @"of" : @{@"stuff" : @YES}}};
   [writer setValue:toSet];
 
@@ -4416,6 +4420,7 @@
                   }];
 
   WAIT_FOR(done);
+  done = NO;
 
   [readRef removeAllObservers];
 
@@ -4426,6 +4431,7 @@
       XCTAssertEqualObjects(snapshot.value, @42);
       done = YES;
     }];
+    WAIT_FOR(done);
   } @finally {
     [db2 goOnline];
   }
@@ -4511,10 +4517,16 @@
 
   __block BOOL done = NO;
 
+  // Wait for the server to acknowledge the write, so that the reader doesn't see the location
+  // before it.
   [writeRef setValue:@42
       withCompletionBlock:^(NSError* error, FIRDatabaseReference* ref) {
         XCTAssertNil(error);
+        done = YES;
       }];
+
+  WAIT_FOR(done);
+  done = NO;
 
   [readRef observeEventType:FIRDataEventTypeValue
                   withBlock:^(FIRDataSnapshot* snapshot) {
