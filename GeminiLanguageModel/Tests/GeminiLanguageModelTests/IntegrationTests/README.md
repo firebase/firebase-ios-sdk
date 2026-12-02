@@ -64,11 +64,15 @@ All integration tests are parameterized across
   parameterless tools with empty arguments, thought signatures recorded as
   reasoning entries, and the limit on tool-calling turns per prompt.
 * [`ImageReferenceToolIntegrationTests.swift`](ImageReferenceToolIntegrationTests.swift):
-  Parameterized integration tests for Vision's `BarcodeReaderTool` and
-  `OCRTool`, which resolve images by attachment label. The prompts don't mention
-  the labels, so the tests verify that labels are shown to the model with their
-  images, for one and two labeled images. These tests don't build on simulators
-  or with `FoundationModelsFake`, since the simulator SDKs don't include these
+  Parameterized integration tests for tools taking an `ImageReference` and
+  resolving attached images from session history by attachment label. Prompts
+  never mention the labels, verifying that labels are shown to the model with
+  their images for one and two labeled images and matched to the right image.
+  Tests using a custom `Tool` (`ImageCodeTool`) build on all Apple platforms
+  (including iOS Simulators, where CI runs them) and with
+  `FoundationModelsFake`. Additional tests using Vision's `BarcodeReaderTool`
+  and `OCRTool` only build on macOS and physical devices (not simulators or
+  `FoundationModelsFake`), since the simulator SDKs don't include those Vision
   tools.
 * [`ImageUnderstandingIntegrationTests.swift`](ImageUnderstandingIntegrationTests.swift):
   Parameterized integration tests for image input (`vision`) using images

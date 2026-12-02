@@ -358,8 +358,10 @@
             let imageData = try translateImage(imageAttachment, in: entry)
             // Tools that take an `ImageReference`, such as Vision's `BarcodeReaderTool`, expect
             // the model to refer to an image by the label shown with it, so the label is sent as
-            // text right before the image.
-            if let label = attachmentSegment.label, !label.isEmpty {
+            // text right before the image. Skip empty and whitespace-only labels, while preserving
+            // all other labels verbatim (including surrounding whitespace) so exact-match
+            // `ImageReference.resolved(in:)` lookups still succeed.
+            if let label = attachmentSegment.label, !label.allSatisfy(\.isWhitespace) {
               parts.append(Part { $0.data = .text("[\(label)]") })
             }
             parts.append(Part { $0.data = imageData })

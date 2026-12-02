@@ -915,6 +915,9 @@
         #expect(parts.count == 2)
         #expect(parts[0].data == .text("[barcode-image]"))
         #expect(Self.isJPEGInlineData(parts[1].data))
+        if case .inlineData(let blob) = parts[1].data {
+          #expect(blob.displayName == nil)
+        }
       }
 
       @Test
@@ -972,12 +975,12 @@
         #expect(Self.isJPEGInlineData(parts[2].data))
       }
 
-      @Test
+      @Test(arguments: ["", "   ", " \t\n "])
       @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-      func emptyAttachmentLabelIsNotSent() throws {
+      func emptyOrWhitespaceAttachmentLabelIsNotSent(label: String) throws {
         let transcript = Transcript(
           entries: [
-            .prompt(Transcript.Prompt(segments: [try Self.imageSegment(label: "")]))
+            .prompt(Transcript.Prompt(segments: [try Self.imageSegment(label: label)]))
           ]
         )
 
@@ -986,6 +989,23 @@
         let parts = try #require(result.contents.first?.parts)
         #expect(parts.count == 1)
         #expect(Self.isJPEGInlineData(parts[0].data))
+      }
+
+      @Test
+      @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+      func attachmentLabelPreservesSurroundingWhitespace() throws {
+        let transcript = Transcript(
+          entries: [
+            .prompt(Transcript.Prompt(segments: [try Self.imageSegment(label: " barcode-image ")]))
+          ]
+        )
+
+        let result = try GeminiTranscriptTranslator.translate(transcript)
+
+        let parts = try #require(result.contents.first?.parts)
+        #expect(parts.count == 2)
+        #expect(parts[0].data == .text("[ barcode-image ]"))
+        #expect(Self.isJPEGInlineData(parts[1].data))
       }
 
       @Test
