@@ -442,7 +442,7 @@ final class DatabaseTests: DatabaseTestCase {
 
     let oneMegabyte: UInt = 1 * 1024 * 1024
 
-    assertThrowsException("Cache must be a least 1 MB.") {
+    assertThrowsException("Cache must be at least 1 MB.") {
       database.persistenceCacheSizeBytes = 1
     }
     assertThrowsException("Cache must be less than 100 MB.") {

@@ -394,7 +394,9 @@ final class DataTests: DatabaseTestCase {
     let snapshot = self.snapshot(of: node)
     let c = (snapshot?.value as? [String: Any])?["c"] as? [Any]
     XCTAssertEqual(c?.count, 6)
-    XCTAssertEqual(c.flatMap { $0.count > 3 ? $0[3] as? Bool : nil }, true, "Got proper boolean")
+    if let c, c.count > 3 {
+      XCTAssertEqual(c[3] as? Bool, true, "Got proper boolean")
+    }
   }
 
   func testCanPassValueToPush() {

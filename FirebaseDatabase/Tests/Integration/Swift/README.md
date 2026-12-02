@@ -49,7 +49,7 @@ the test process with a `TEST_RUNNER_` prefix, such as
 - `DatabaseIntegrationSupport` (in `../SwiftSupport`) is an Objective-C target
   with hooks into SDK internals. Prefer the public API, and add a hook only
   when a test checks behavior that the public API can't observe. Import new
-  headers in its umbrella header, `include/DatabaseIntegrationSupport.h`.
+  headers in its umbrella header, `Public/DatabaseIntegrationSupport.h`.
 - Wait for the server to acknowledge a write before reading it from another
   client, and don't assume that writes from two clients reach the server in a
   particular order. Most of the flakiness in the Objective-C tests came from

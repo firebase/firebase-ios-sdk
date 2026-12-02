@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#import "FIRDatabaseTestSupport+Transactions.h"
+#import "FirebaseDatabase/Tests/Integration/SwiftSupport/Public/FIRDatabaseTestSupport+Transactions.h"
 
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabase_Private.h"

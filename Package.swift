@@ -723,6 +723,7 @@ func packageTargets() -> [Target] {
       name: "DatabaseIntegrationSupport",
       dependencies: ["FirebaseDatabaseInternal"],
       path: "FirebaseDatabase/Tests/Integration/SwiftSupport",
+      publicHeadersPath: "Public",
       cSettings: [
         .headerSearchPath("../../../.."),
       ]

@@ -365,10 +365,12 @@ final class RealtimeTests: DatabaseTestCase {
       return
     }
     let value = snap.value as? [String: Any]
-    let now = (Date().timeIntervalSince1970 * 1000).rounded()
+    // Compare with the client's estimate of the server's time, so a skewed device clock doesn't
+    // matter, and check both directions so a timestamp in the future fails.
+    let now = (DatabaseTestSupport.serverTime(for: node) * 1000).rounded()
     XCTAssertTrue(snap.priority is NSNumber, "Should get back number")
     let timestamp = (snap.priority as? NSNumber)?.doubleValue ?? 0
-    XCTAssertLessThan(now - timestamp, 2000, "Number should be no more than 2 seconds ago")
+    XCTAssertLessThan(abs(now - timestamp), 2000, "Number should be close to now")
     assertEqualValues(snap.priority, value?["a"], "Should get back matching ServerValue.TIMESTAMP")
     assertEqualValues(snap.priority, value?["b"], "Should get back matching ServerValue.TIMESTAMP")
     assertEqualValues(snap.priority, snap.childSnapshot(forPath: "b").priority,

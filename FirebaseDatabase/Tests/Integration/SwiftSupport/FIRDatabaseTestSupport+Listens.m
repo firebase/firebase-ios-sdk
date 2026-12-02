@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#import "FIRDatabaseTestSupport+Listens.h"
+#import "FirebaseDatabase/Tests/Integration/SwiftSupport/Public/FIRDatabaseTestSupport+Listens.h"
 
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
 #import "FirebaseDatabase/Sources/Core/FQueryParams.h"

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#import "FIRDatabaseTestSupport+Auth.h"
+#import "FirebaseDatabase/Tests/Integration/SwiftSupport/Public/FIRDatabaseTestSupport+Auth.h"
 
 #import <FirebaseAppCheckInterop/FirebaseAppCheckInterop.h>
 

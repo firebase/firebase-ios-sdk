@@ -624,7 +624,7 @@ final class DataTests2: DatabaseTestCase {
 
     let snapshot = self.snapshot(of: reader)
     let value = snapshot?.value as? [String: Any]
-    assertRecentTimestamp(snapshot?.priority)
+    assertRecentTimestamp(snapshot?.priority, in: snapshot)
     assertEqualValues(snapshot?.priority, value?["a"],
                       "Should get back matching ServerValue.TIMESTAMP")
     assertEqualValues(snapshot?.priority, value?["b"],
@@ -654,7 +654,7 @@ final class DataTests2: DatabaseTestCase {
 
     waitUntil { done && snap != nil }
 
-    assertRecentTimestamp(snap?.priority)
+    assertRecentTimestamp(snap?.priority, in: snap)
   }
 
   func testServerTimestampUpdateRemoteEvents() {
@@ -674,7 +674,7 @@ final class DataTests2: DatabaseTestCase {
 
     waitUntil { done }
 
-    assertRecentTimestamp(snap?.childSnapshot(forPath: "a/b/c").value)
+    assertRecentTimestamp(snap?.childSnapshot(forPath: "a/b/c").value, in: snap)
   }
 
   func testServerTimestampSetWithPriorityLocalEvents() {
@@ -691,7 +691,7 @@ final class DataTests2: DatabaseTestCase {
 
     let snapshot = self.snapshot(of: node)
     let value = snapshot?.value as? [String: Any]
-    assertRecentTimestamp(snapshot?.priority)
+    assertRecentTimestamp(snapshot?.priority, in: snapshot)
     assertEqualValues(snapshot?.priority, value?["a"],
                       "Should get back matching ServerValue.TIMESTAMP")
     assertEqualValues(snapshot?.priority, value?["b"],
@@ -718,7 +718,7 @@ final class DataTests2: DatabaseTestCase {
 
     waitUntil { done }
 
-    assertRecentTimestamp(snap?.priority)
+    assertRecentTimestamp(snap?.priority, in: snap)
   }
 
   func testServerTimestampUpdateLocalEvents() {
@@ -743,8 +743,8 @@ final class DataTests2: DatabaseTestCase {
     // snapshot's value never is, so it waited only for the first events.
     waitUntil { snap1?.exists() == true && snap2?.exists() == true }
 
-    assertRecentTimestamp(snap1?.value)
-    assertRecentTimestamp(snap2?.value)
+    assertRecentTimestamp(snap1?.value, in: snap1)
+    assertRecentTimestamp(snap2?.value, in: snap2)
   }
 
   func testServerTimestampTransactionLocalEvents() {
@@ -762,7 +762,7 @@ final class DataTests2: DatabaseTestCase {
     // snapshot's value never is, so it waited only for the first event, from the set.
     waitUntil { snap?.childSnapshot(forPath: "a/b/d").exists() == true }
 
-    assertRecentTimestamp(snap?.childSnapshot(forPath: "a/b/c").value)
+    assertRecentTimestamp(snap?.childSnapshot(forPath: "a/b/c").value, in: snap)
   }
 
   func testServerIncrementOverwritesExistingDataOnline() {
@@ -1084,13 +1084,19 @@ final class DataTests2: DatabaseTestCase {
 
   // MARK: - Helpers
 
-  /// Asserts that `value` is a server timestamp from the last two seconds, by the device's clock.
-  private func assertRecentTimestamp(_ value: Any?, file: StaticString = #filePath,
-                                     line: UInt = #line) {
-    let now = (Date().timeIntervalSince1970 * 1000).rounded()
+  /// Asserts that `value`, from `snapshot`, is a server timestamp within two seconds of now.
+  /// "Now" is the client's estimate of the server's time, so a skewed device clock doesn't matter,
+  /// and a timestamp in the future fails.
+  private func assertRecentTimestamp(_ value: Any?, in snapshot: DataSnapshot?,
+                                     file: StaticString = #filePath, line: UInt = #line) {
+    guard let snapshot else {
+      XCTFail("No snapshot", file: file, line: line)
+      return
+    }
+    let now = (DatabaseTestSupport.serverTime(for: snapshot.ref) * 1000).rounded()
     let timestamp = value as? NSNumber
     XCTAssertNotNil(timestamp, "Should get back number", file: file, line: line)
-    XCTAssertLessThan(now - (timestamp?.doubleValue ?? 0), 2000,
-                      "Number should be no more than 2 seconds ago", file: file, line: line)
+    XCTAssertLessThan(abs(now - (timestamp?.doubleValue ?? 0)), 2000,
+                      "Number should be close to now", file: file, line: line)
   }
 }
