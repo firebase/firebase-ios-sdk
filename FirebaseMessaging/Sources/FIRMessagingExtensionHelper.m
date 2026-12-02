@@ -234,12 +234,13 @@ static BOOL FIRMessagingIsStringOrNumber(id value) {
   // `info` is the raw remote push payload, so its values can be any JSON type.
   // Verify each field's type before invoking type-specific selectors on it.
   id senderID = info[kFIRMessagingSenderID];
-  if (!FIRMessagingIsStringOrNumber(senderID)) {
+  int64_t projectNumber = FIRMessagingIsStringOrNumber(senderID) ? [senderID longLongValue] : 0;
+  if (projectNumber <= 0) {
     FIRMessagingLoggerError(kFIRMessagingServiceExtensionInvalidProjectID,
                             @"Delivery logging failed: Invalid project ID");
     return;
   }
-  clientEvent.project_number = (int64_t)[senderID longLongValue];
+  clientEvent.project_number = projectNumber;
 
   if (!info[kFIRMessagingMessageIDKey] ||
       ![info[kFIRMessagingMessageIDKey] isKindOfClass:NSString.class]) {

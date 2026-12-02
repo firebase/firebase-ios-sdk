@@ -348,9 +348,10 @@ static NSString *FIRMessagingUTF8String(NSData *data) {
   return capturedEvent;
 }
 
-- (void)testDeliveryMetricsLoggingWithNonNumericSenderID {
+- (void)testDeliveryMetricsLoggingWithInvalidSenderID {
   OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
-  NSArray *invalidSenderIDs = @[ @[ @"123456789" ], @{@"id" : @"123456789"}, [NSNull null] ];
+  NSArray *invalidSenderIDs =
+      @[ @[ @"123456789" ], @{@"id" : @"123456789"}, [NSNull null], @"abc", @"", @0, @(-1) ];
   for (id badSenderID in invalidSenderIDs) {
     NSDictionary *fakeMessageInfo = @{
       @"aps" : @{@"badge" : @9, @"mutable-content" : @1},
