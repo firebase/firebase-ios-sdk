@@ -708,6 +708,25 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // Integration tests that run against the Realtime Database emulator. See
+    // FirebaseDatabase/Tests/Integration/Swift/README.md.
+    .testTarget(
+      name: "DatabaseIntegration",
+      dependencies: ["FirebaseDatabase", "DatabaseIntegrationSupport"],
+      path: "FirebaseDatabase/Tests/Integration/Swift",
+      exclude: ["README.md"],
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .target(
+      name: "DatabaseIntegrationSupport",
+      dependencies: ["FirebaseDatabaseInternal"],
+      path: "FirebaseDatabase/Tests/Integration/SwiftSupport",
+      cSettings: [
+        .headerSearchPath("../../../.."),
+      ]
+    ),
     .target(
       name: "FirebaseDatabase",
       dependencies: ["FirebaseDatabaseInternal", "FirebaseSharedSwift"],
