@@ -65,6 +65,25 @@
 @end
 @implementation FTransactionTest
 
+// Sets whether ref's repo sends a wrong hash with transactions. The repo reads the setting on the
+// work queue, so set it there. Don't call this from the work queue, such as from a transaction
+// block, where dispatch_sync would deadlock.
+static void FSetHijackHash(FIRDatabaseReference *ref, BOOL hijackHash) {
+  FRepo *repo = ref.repo;
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    [repo setHijackHash:hijackHash];
+  });
+}
+
+// Starts hijacking the hash for ref's repo, and stops at the end of the test, even if the test
+// fails partway, since the repos are shared between tests.
+- (void)startHijackingHashForRef:(FIRDatabaseReference *)ref {
+  FSetHijackHash(ref, YES);
+  [self addTeardownBlock:^{
+    FSetHijackHash(ref, NO);
+  }];
+}
+
 - (void)testNewValueIsImmediatelyVisible {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
 
@@ -631,7 +650,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 - (void)testTransactionAbortsAfter25Retries {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
 
-  [ref.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref];
 
   __block int tries = 0;
   __block BOOL done = NO;
@@ -651,7 +670,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
     return done;
   }];
 
-  [ref.repo setHijackHash:NO];
+  FSetHijackHash(ref, NO);
 }
 
 - (void)testSetShouldCancelSentTransactionsThatComeBackAsDatastale {
@@ -698,7 +717,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 
   [self waitForCompletionOf:[ref child:@"foo"] setValue:@"oldValue"];
 
-  [ref.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref];
 
   // This transaction should get cancelled as we update "foo" later on.
   [[ref child:@"foo"]
@@ -737,7 +756,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   [self waitForCompletionOf:ref updateChildValues:updateData];
   XCTAssertTrue(fooTransactionDone, "Should have gotten cancelled before the update");
   XCTAssertFalse(barTransactionDone, "Should run after the update");
-  [ref.repo setHijackHash:NO];
+  FSetHijackHash(ref, NO);
 
   WAIT_FOR(barTransactionDone);
 }
@@ -988,7 +1007,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   FIRDatabaseReference *ref2 = refs.two;
   int SETS = 4;
 
-  [ref1.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref1];
 
   NSMutableArray *events = [[NSMutableArray alloc] init];
   // Wait for the server to acknowledge the first write, since writes from two clients may reach
@@ -1018,6 +1037,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
         }
         int eventCount = [num intValue];
         if (eventCount == SETS - 1) {
+          // Transaction blocks run on the work queue, so set it directly.
           [ref1.repo setHijackHash:NO];
         }
 
