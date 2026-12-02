@@ -216,7 +216,10 @@ func packageDependencies() -> [Package.Dependency] {
       url: "https://github.com/open-telemetry/opentelemetry-swift-core.git",
       .upToNextMajor(from: "2.3.0")
     ),
-    .package(url: "https://github.com/firebase/firebase-telemetry-persistence.git", branch: "main"),
+    .package(
+      url: "https://github.com/firebase/firebase-telemetry-persistence.git",
+      revision: "c673386cd55423e5ef2b74a78e369ac9b5e9be49"
+    ),
   ]
 }
 
