@@ -17,6 +17,7 @@
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 
+#import <GoogleDataTransport/GoogleDataTransport.h>
 #import <GoogleUtilities/GULAppEnvironmentUtil.h>
 
 #import "FirebaseMessaging/Sources/FIRMessagingConstants.h"
@@ -32,12 +33,92 @@ static NSString *const kValidImageURL =
     @"https://firebasestorage.googleapis.com/v0/b/fcm-ios-f7f9c.appspot.com/o/"
     @"chubbyBunny.jpg?alt=media&token=d6c56a57-c007-4b27-b20f-f267cc83e9e5";
 
+// Protobuf field tags and enum values from FirebaseMessaging/Sources/Protogen/nanopb/me.nanopb.h.
+static const NSUInteger kClientEventExtensionField = 1;
+static const NSUInteger kProjectNumberField = 1;
+static const NSUInteger kMessageIDField = 2;
+static const NSUInteger kInstanceIDField = 3;
+static const NSUInteger kMessageTypeField = 4;
+static const NSUInteger kAnalyticsLabelField = 13;
+static const NSUInteger kCampaignIDField = 14;
+static const NSUInteger kComposerLabelField = 15;
+static const uint64_t kMessageTypeData = 1;
+static const uint64_t kMessageTypeDisplay = 3;
+
+static BOOL FIRMessagingReadVarint(const uint8_t *bytes,
+                                   NSUInteger length,
+                                   NSUInteger *offset,
+                                   uint64_t *outValue) {
+  uint64_t value = 0;
+  unsigned int shift = 0;
+  while (*offset < length && shift < 64) {
+    uint8_t byte = bytes[(*offset)++];
+    value |= (uint64_t)(byte & 0x7F) << shift;
+    if ((byte & 0x80) == 0) {
+      *outValue = value;
+      return YES;
+    }
+    shift += 7;
+  }
+  return NO;
+}
+
+static NSDictionary<NSNumber *, id> *FIRMessagingDecodeProtoFields(NSData *data) {
+  NSMutableDictionary<NSNumber *, id> *fields = [NSMutableDictionary dictionary];
+  const uint8_t *bytes = data.bytes;
+  NSUInteger length = data.length;
+  NSUInteger offset = 0;
+
+  while (offset < length) {
+    uint64_t tag = 0;
+    if (!FIRMessagingReadVarint(bytes, length, &offset, &tag)) {
+      return nil;
+    }
+    NSUInteger fieldNumber = (NSUInteger)(tag >> 3);
+    uint8_t wireType = (uint8_t)(tag & 0x07);
+    if (wireType == 0) {
+      uint64_t value = 0;
+      if (!FIRMessagingReadVarint(bytes, length, &offset, &value)) {
+        return nil;
+      }
+      fields[@(fieldNumber)] = @(value);
+    } else if (wireType == 2) {
+      uint64_t subLength = 0;
+      if (!FIRMessagingReadVarint(bytes, length, &offset, &subLength) ||
+          subLength > length - offset) {
+        return nil;
+      }
+      fields[@(fieldNumber)] = [NSData dataWithBytes:bytes + offset length:(NSUInteger)subLength];
+      offset += (NSUInteger)subLength;
+    } else {
+      return nil;
+    }
+  }
+  return fields;
+}
+
+static NSDictionary<NSNumber *, id> *FIRMessagingDecodeClientEvent(GDTCOREvent *event) {
+  NSDictionary<NSNumber *, id> *extensionFields =
+      FIRMessagingDecodeProtoFields(event.serializedDataObjectBytes);
+  NSData *clientEventBytes = extensionFields[@(kClientEventExtensionField)];
+  if (![clientEventBytes isKindOfClass:[NSData class]]) {
+    return nil;
+  }
+  return FIRMessagingDecodeProtoFields(clientEventBytes);
+}
+
+static NSString *FIRMessagingUTF8String(NSData *data) {
+  return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
 @interface FIRMessagingExtensionHelper (ExposedForTest)
 
 - (void)loadAttachmentForURL:(NSURL *)attachmentURL
            completionHandler:(void (^)(UNNotificationAttachment *))completionHandler;
 + (NSString *)bundleIdentifierByRemovingLastPartFrom:(NSString *)bundleIdentifier;
 - (NSString *)fileExtensionForResponse:(NSURLResponse *)response;
+- (void)exportDeliveryMetricsToBigQueryWithMessageInfo:(NSDictionary *)info
+                                             transport:(GDTCORTransport *)transport;
 @end
 
 @interface FIRMessagingExtensionHelperTest : XCTestCase {
@@ -244,10 +325,32 @@ static NSString *const kValidImageURL =
   OCMVerifyAll(_mockExtensionHelper);
 }
 
+- (GDTCOREvent *)captureDeliveryMetricsEventForMessageInfo:(NSDictionary *)info {
+  GDTCORTransport *transport = [[GDTCORTransport alloc] initWithMappingID:@"1249"
+                                                             transformers:nil
+                                                                   target:kGDTCORTargetCCT];
+  id mockTransport = OCMPartialMock(transport);
+  __block GDTCOREvent *capturedEvent = nil;
+  __block NSUInteger sendCount = 0;
+  OCMStub([mockTransport sendDataEvent:[OCMArg any]]).andDo(^(NSInvocation *invocation) {
+    __unsafe_unretained GDTCOREvent *event = nil;
+    [invocation getArgument:&event atIndex:2];
+    capturedEvent = event;
+    sendCount++;
+  });
+  @try {
+    [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:info
+                                                               transport:mockTransport];
+  } @finally {
+    [mockTransport stopMocking];
+  }
+  XCTAssertLessThanOrEqual(sendCount, 1u);
+  return capturedEvent;
+}
+
 - (void)testDeliveryMetricsLoggingWithNonNumericSenderID {
   OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
   NSArray *invalidSenderIDs = @[ @[ @"123456789" ], @{@"id" : @"123456789"}, [NSNull null] ];
-  OCMReject([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
   for (id badSenderID in invalidSenderIDs) {
     NSDictionary *fakeMessageInfo = @{
       @"aps" : @{@"badge" : @9, @"mutable-content" : @1},
@@ -255,15 +358,16 @@ static NSString *const kValidImageURL =
       @"google.c.fid" : @"fakeFIDForTest",
       kFIRMessagingSenderID : badSenderID,
     };
-    XCTAssertNoThrow(
-        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
-        @"sender ID: %@", badSenderID);
+    GDTCOREvent *event = nil;
+    XCTAssertNoThrow(event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo],
+                     @"sender ID: %@", badSenderID);
+    XCTAssertNil(event, @"sender ID: %@", badSenderID);
   }
-  OCMVerifyAll(_mockExtensionHelper);
 }
 
 - (void)testDeliveryMetricsLoggingWithMalformedAPSPayload {
-  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  // Stub isAppExtension to NO so the DATA_MESSAGE branch is reachable.
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(NO);
   NSArray *invalidAPSValues = @[ @"not a dictionary", @123, @[ @1 ], [NSNull null] ];
   for (id badAPS in invalidAPSValues) {
     NSDictionary *fakeMessageInfo = @{
@@ -272,11 +376,12 @@ static NSString *const kValidImageURL =
       @"google.c.fid" : @"fakeFIDForTest",
       @"google.c.sender.id" : @123456789,
     };
-    OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
-    XCTAssertNoThrow(
-        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
-        @"aps: %@", badAPS);
-    OCMVerifyAll(_mockExtensionHelper);
+    GDTCOREvent *event = nil;
+    XCTAssertNoThrow(event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo],
+                     @"aps: %@", badAPS);
+    XCTAssertNotNil(event, @"aps: %@", badAPS);
+    NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+    XCTAssertEqualObjects(fields[@(kMessageTypeField)], @(kMessageTypeDisplay), @"aps: %@", badAPS);
   }
 
   NSArray *invalidContentAvailableValues = @[ @[ @1 ], @{@"value" : @1}, [NSNull null] ];
@@ -287,20 +392,25 @@ static NSString *const kValidImageURL =
       @"google.c.fid" : @"fakeFIDForTest",
       @"google.c.sender.id" : @123456789,
     };
-    OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
-    XCTAssertNoThrow(
-        [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
-        @"content-available: %@", badContentAvailable);
-    OCMVerifyAll(_mockExtensionHelper);
+    GDTCOREvent *event = nil;
+    XCTAssertNoThrow(event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo],
+                     @"content-available: %@", badContentAvailable);
+    XCTAssertNotNil(event, @"content-available: %@", badContentAvailable);
+    NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+    XCTAssertEqualObjects(fields[@(kMessageTypeField)], @(kMessageTypeDisplay),
+                          @"content-available: %@", badContentAvailable);
   }
 }
 
 - (void)testDeliveryMetricsLoggingWithMalformedOptionalAnalyticsFields {
   OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
   NSArray *nonStringValues = @[ @42, @[ @"label" ], @{@"label" : @"v"}, [NSNull null] ];
-  NSArray *stringKeys =
-      @[ kFIRMessagingAnalyticsMessageLabel, kFIRMessagingAnalyticsComposerLabel ];
-  for (NSString *key in stringKeys) {
+  NSDictionary<NSString *, NSNumber *> *stringKeyFields = @{
+    kFIRMessagingAnalyticsMessageLabel : @(kAnalyticsLabelField),
+    kFIRMessagingAnalyticsComposerLabel : @(kComposerLabelField),
+  };
+  for (NSString *key in stringKeyFields) {
+    NSNumber *fieldTag = stringKeyFields[key];
     for (id badValue in nonStringValues) {
       NSDictionary *fakeMessageInfo = @{
         @"aps" : @{@"badge" : @9},
@@ -309,11 +419,13 @@ static NSString *const kValidImageURL =
         @"google.c.sender.id" : @"123456789",
         key : badValue,
       };
-      OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
-      XCTAssertNoThrow(
-          [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
-          @"%@: %@", key, badValue);
-      OCMVerifyAll(_mockExtensionHelper);
+      GDTCOREvent *event = nil;
+      XCTAssertNoThrow(event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo],
+                       @"%@: %@", key, badValue);
+      XCTAssertNotNil(event, @"%@: %@", key, badValue);
+      NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+      XCTAssertEqualObjects(fields[@(kProjectNumberField)], @123456789);
+      XCTAssertNil(fields[fieldTag], @"%@: %@", key, badValue);
     }
   }
 
@@ -328,17 +440,23 @@ static NSString *const kValidImageURL =
         @"google.c.sender.id" : @"123456789",
         key : badValue,
       };
-      OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
-      XCTAssertNoThrow(
-          [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo],
-          @"%@: %@", key, badValue);
-      OCMVerifyAll(_mockExtensionHelper);
+      GDTCOREvent *event = nil;
+      XCTAssertNoThrow(event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo],
+                       @"%@: %@", key, badValue);
+      XCTAssertNotNil(event, @"%@: %@", key, badValue);
+      NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+      XCTAssertEqualObjects(fields[@(kProjectNumberField)], @123456789);
+      if ([key isEqualToString:kFIRMessagingAnalyticsComposerIdentifier]) {
+        XCTAssertNil(fields[@(kCampaignIDField)], @"%@: %@", key, badValue);
+      } else {
+        XCTAssertNil(event.productData, @"%@: %@", key, badValue);
+      }
     }
   }
 }
 
-- (void)testDeliveryMetricsLoggingWithValidOptionalFields {
-  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+- (void)testDeliveryMetricsLoggingWithValidStringOptionalFieldsInHostApp {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(NO);
   NSDictionary *fakeMessageInfo = @{
     @"aps" : @{@"badge" : @9, @"content-available" : @"1"},
     @"gcm.message_id" : @"1627428480762269",
@@ -347,12 +465,54 @@ static NSString *const kValidImageURL =
     kFIRMessagingAnalyticsMessageLabel : @"promo",
     kFIRMessagingAnalyticsComposerIdentifier : @"987654321",
     kFIRMessagingAnalyticsComposerLabel : @"spring-campaign",
-    kFIRMessagingProductID : @12345,
+    kFIRMessagingProductID : @"12345",
   };
-  OCMExpect([_mockExtensionHelper bundleIdentifierByRemovingLastPartFrom:[OCMArg any]]);
-  XCTAssertNoThrow(
-      [_mockExtensionHelper exportDeliveryMetricsToBigQueryWithMessageInfo:fakeMessageInfo]);
-  OCMVerifyAll(_mockExtensionHelper);
+  GDTCOREvent *event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo];
+  XCTAssertNotNil(event);
+  NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+  XCTAssertEqualObjects(fields[@(kProjectNumberField)], @123456789);
+  XCTAssertEqualObjects(FIRMessagingUTF8String(fields[@(kMessageIDField)]), @"1627428480762269");
+  XCTAssertEqualObjects(FIRMessagingUTF8String(fields[@(kInstanceIDField)]), @"fakeFIDForTest");
+  XCTAssertEqualObjects(fields[@(kMessageTypeField)], @(kMessageTypeData));
+  XCTAssertEqualObjects(FIRMessagingUTF8String(fields[@(kAnalyticsLabelField)]), @"promo");
+  XCTAssertEqualObjects(fields[@(kCampaignIDField)], @987654321);
+  XCTAssertEqualObjects(FIRMessagingUTF8String(fields[@(kComposerLabelField)]), @"spring-campaign");
+  XCTAssertNotNil(event.productData);
+  XCTAssertEqual(event.productData.productID, 12345);
+}
+
+- (void)testDeliveryMetricsLoggingWithValidNumericOptionalFieldsInHostApp {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(NO);
+  NSDictionary *fakeMessageInfo = @{
+    @"aps" : @{@"content-available" : @1},
+    @"gcm.message_id" : @"1627428480762269",
+    @"google.c.fid" : @"fakeFIDForTest",
+    @"google.c.sender.id" : @123456789,
+    kFIRMessagingAnalyticsComposerIdentifier : @987654321,
+    kFIRMessagingProductID : @54321,
+  };
+  GDTCOREvent *event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo];
+  XCTAssertNotNil(event);
+  NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+  XCTAssertEqualObjects(fields[@(kProjectNumberField)], @123456789);
+  XCTAssertEqualObjects(fields[@(kMessageTypeField)], @(kMessageTypeData));
+  XCTAssertEqualObjects(fields[@(kCampaignIDField)], @987654321);
+  XCTAssertNotNil(event.productData);
+  XCTAssertEqual(event.productData.productID, 54321);
+}
+
+- (void)testDeliveryMetricsLoggingWithContentAvailableInAppExtensionUsesDisplayType {
+  OCMStub([_mockUtilClass isAppExtension]).andReturn(YES);
+  NSDictionary *fakeMessageInfo = @{
+    @"aps" : @{@"content-available" : @1},
+    @"gcm.message_id" : @"1627428480762269",
+    @"google.c.fid" : @"fakeFIDForTest",
+    @"google.c.sender.id" : @123456789,
+  };
+  GDTCOREvent *event = [self captureDeliveryMetricsEventForMessageInfo:fakeMessageInfo];
+  XCTAssertNotNil(event);
+  NSDictionary<NSNumber *, id> *fields = FIRMessagingDecodeClientEvent(event);
+  XCTAssertEqualObjects(fields[@(kMessageTypeField)], @(kMessageTypeDisplay));
 }
 
 @end

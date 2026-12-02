@@ -103,6 +103,10 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
 
 @end
 
+static BOOL FIRMessagingIsStringOrNumber(id value) {
+  return [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]];
+}
+
 @implementation FIRMessagingExtensionHelper
 
 - (void)populateNotificationContent:(UNMutableNotificationContent *)content
@@ -219,14 +223,18 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   GDTCORTransport *transport = [[GDTCORTransport alloc] initWithMappingID:@"1249"
                                                              transformers:nil
                                                                    target:kGDTCORTargetCCT];
+  [self exportDeliveryMetricsToBigQueryWithMessageInfo:info transport:transport];
+}
 
+- (void)exportDeliveryMetricsToBigQueryWithMessageInfo:(NSDictionary *)info
+                                             transport:(GDTCORTransport *)transport {
   fm_MessagingClientEventExtension eventExtension = fm_MessagingClientEventExtension_init_default;
 
   fm_MessagingClientEvent clientEvent = fm_MessagingClientEvent_init_default;
   // `info` is the raw remote push payload, so its values can be any JSON type.
   // Verify each field's type before invoking type-specific selectors on it.
   id senderID = info[kFIRMessagingSenderID];
-  if (![senderID respondsToSelector:@selector(longLongValue)]) {
+  if (!FIRMessagingIsStringOrNumber(senderID)) {
     FIRMessagingLoggerError(kFIRMessagingServiceExtensionInvalidProjectID,
                             @"Delivery logging failed: Invalid project ID");
     return;
@@ -252,8 +260,8 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   id contentAvailable = [aps isKindOfClass:[NSDictionary class]]
                             ? ((NSDictionary *)aps)[kFIRMessagingMessageAPNSContentAvailableKey]
                             : nil;
-  if ([contentAvailable respondsToSelector:@selector(intValue)] &&
-      [contentAvailable intValue] == 1 && ![GULAppEnvironmentUtil isAppExtension]) {
+  if (FIRMessagingIsStringOrNumber(contentAvailable) && [contentAvailable intValue] == 1 &&
+      ![GULAppEnvironmentUtil isAppExtension]) {
     clientEvent.message_type = fm_MessagingClientEvent_MessageType_DATA_MESSAGE;
   } else {
     clientEvent.message_type = fm_MessagingClientEvent_MessageType_DISPLAY_NOTIFICATION;
@@ -274,7 +282,7 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
     clientEvent.analytics_label = FIRMessagingEncodeString(messageLabel);
   }
   id composerIdentifier = info[kFIRMessagingAnalyticsComposerIdentifier];
-  if ([composerIdentifier respondsToSelector:@selector(longLongValue)]) {
+  if (FIRMessagingIsStringOrNumber(composerIdentifier)) {
     clientEvent.campaign_id = (int64_t)[composerIdentifier longLongValue];
   }
   id composerLabel = info[kFIRMessagingAnalyticsComposerLabel];
@@ -288,7 +296,7 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
 
   GDTCOREvent *event;
   id productIDValue = info[kFIRMessagingProductID];
-  if ([productIDValue respondsToSelector:@selector(intValue)]) {
+  if (FIRMessagingIsStringOrNumber(productIDValue)) {
     int32_t productID = [productIDValue intValue];
     GDTCORProductData *productData = [[GDTCORProductData alloc] initWithProductID:productID];
     event = [transport eventForTransportWithProductData:productData];
