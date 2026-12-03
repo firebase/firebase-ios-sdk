@@ -1554,6 +1554,15 @@ TEST_P(LocalStoreTest, HandlesSavingAndCheckingBundleMetadata) {
   EXPECT_TRUE(local_store_.HasNewerBundle(metadata));
 }
 
+TEST_P(LocalStoreTest, ApplyBundledDocumentsHandlesSlashesInBundleId) {
+  for (const std::string& bundle_id :
+       std::vector<std::string>{"/foo", "/", "a//b"}) {
+    last_changes_ = local_store_.ApplyBundledDocuments(
+        DocVectorToMap({Doc("foo/bar", 1, Map("sum", 1337))}), bundle_id);
+    FSTAssertContains(Doc("foo/bar", 1, Map("sum", 1337)));
+  }
+}
+
 TEST_P(LocalStoreTest, HandlesSavingAndLoadingNamedQueries) {
   core::Target target = Query("foo").ToTarget();
 

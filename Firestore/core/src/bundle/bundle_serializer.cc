@@ -40,6 +40,7 @@
 #include "Firestore/core/src/util/string_format.h"
 #include "Firestore/core/src/util/string_util.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/time/time.h"
 
@@ -162,8 +163,7 @@ void DecodeCollectionSource(JsonReader& reader,
   if (!reader.ok()) {
     return;
   }
-  auto parsed_collection_id = ResourcePath::FromStringStatus(collection_id);
-  if (!parsed_collection_id.ok() || parsed_collection_id.ValueOrDie().empty()) {
+  if (collection_id.empty() || absl::StrContains(collection_id, '/')) {
     reader.Fail("Invalid 'collectionId' in 'from' clause: " + collection_id);
     return;
   }

@@ -1575,7 +1575,8 @@ bool Serializer::IsLocalDocumentKey(absl::string_view path) const {
     return false;
   }
   const auto& resource = maybe_resource.ValueOrDie();
-  return IsLocalResourceName(resource) && (resource.size() - 5) % 2 == 0;
+  return IsLocalResourceName(resource) && resource.size() > 5 &&
+         (resource.size() - 5) % 2 == 0;
 }
 
 api::PipelineSnapshot Serializer::DecodePipelineResponse(
