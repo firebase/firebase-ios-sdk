@@ -218,7 +218,7 @@ func packageDependencies() -> [Package.Dependency] {
     ),
     .package(
       url: "https://github.com/google/GoogleUtilities.git",
-      "8.1.4" ..< "9.0.0"
+      "8.1.5" ..< "9.0.0"
     ),
     .package(
       url: "https://github.com/google/gtm-session-fetcher.git",
@@ -1586,10 +1586,8 @@ func firestoreTargets() -> [Target] {
 
           // Exclude alternate implementations for other platforms
           "core/src/remote/connectivity_monitor_noop.cc",
-          "core/src/remote/grpc_root_certificate_finder_generated.cc",
-          "core/src/remote/grpc_root_certificates_generated.cc",
-          "core/src/remote/grpc_tls_credentials_provider_embedded.cc",
           "core/src/remote/grpc_tls_credentials_provider_linux.cc",
+          "core/src/remote/grpc_tls_credentials_provider_windows.cc",
           "core/src/util/filesystem_win.cc",
           "core/src/util/log_stdio.cc",
           "core/src/util/secure_random_openssl.cc",
