@@ -93,7 +93,7 @@ case "$project-$platform-$method" in
     bundle exec pod install --project-directory=FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp --no-repo-update
     ;;
 
-  Firestore-*-xcodebuild | Firestore-*-fuzz)
+  Firestore-*-xcodebuild | Firestore-*-fuzz | Firestore-*-unit)
     install_xcpretty
 
     # The Firestore Podfile is multi-platform by default, but this doesn't work
