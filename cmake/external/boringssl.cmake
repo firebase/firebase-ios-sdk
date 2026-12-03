@@ -18,8 +18,8 @@ if(TARGET boringssl)
   return()
 endif()
 
-# Based on https://github.com/grpc/grpc/blob/v1.62.0/bazel/grpc_deps.bzl
-set(commit ae72a4514c7afd150596b0a80947f3ca9b8363b5)
+# Based on https://github.com/grpc/grpc/blob/v1.69.0/bazel/grpc_deps.bzl
+set(commit b8b3e6e11166719a8ebfa43c0cde9ad7d57a84f6)
 
 ExternalProject_Add(
   boringssl
@@ -27,7 +27,7 @@ ExternalProject_Add(
   DOWNLOAD_DIR ${FIREBASE_DOWNLOAD_DIR}
   DOWNLOAD_NAME boringssl-${commit}.tar.gz
   URL https://github.com/google/boringssl/archive/${commit}.tar.gz
-  URL_HASH SHA256=057f662b0e85931a84945b2e89ba201fd44b0583da827c948fe443593690fb83
+  URL_HASH SHA256=c70d519e4ee709b7a74410a5e3a937428b8198d793a3d771be3dd2086ae167c8
 
   PREFIX ${PROJECT_BINARY_DIR}
   SOURCE_DIR ${PROJECT_BINARY_DIR}/src/boringssl
