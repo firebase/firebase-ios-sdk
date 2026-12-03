@@ -29,10 +29,6 @@ permissions:
 env:
   # Firebase's minimum supported Xcode, as in release.zip.yml: the binaries are built with it.
   MIN_XCODE: Xcode_26.2
-  # Resolve GoogleAppMeasurement and app-check from their main branches (see Package.swift). A
-  # release is built before those repos publish its SwiftPM tags, much as release.zip.yml builds
-  # from staged pods. When this is run, their main should match the release's versions.
-  FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
 
 on:
   pull_request:
@@ -45,6 +41,19 @@ on:
         type: choice
         options: [static, dynamic]
         default: static
+      # Package.swift's prebuilt FirebaseFirestoreInternal is the one published for the previous
+      # release; release.zip.yml builds Firestore from source (pods).
+      source_firestore:
+        description: 'Build Firestore from source (always on for dynamic)'
+        type: boolean
+        default: false
+      # A release is built before GoogleAppMeasurement and app-check publish its SwiftPM tags, much
+      # as release.zip.yml builds from staged pods. When checked, their main should match the
+      # release's versions.
+      latest_app_check:
+        description: 'Use latest AppCheck (and GoogleAppMeasurement): resolve both from main'
+        type: boolean
+        default: true
       compare_run_id:
         # For example, in https://github.com/firebase/firebase-ios-sdk/actions/runs/17335533279
         # the run ID is 17335533279.
@@ -63,6 +72,9 @@ jobs:
     timeout-minutes: 300
     env:
       LINKAGE: ${{ github.event.inputs.linkage || 'static' }}
+      SOURCE_FIRESTORE: ${{ github.event.inputs.source_firestore }}
+      # Pull requests have no inputs, so they get the default.
+      LATEST_APP_CHECK: ${{ github.event.inputs.latest_app_check || 'true' }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -76,10 +88,13 @@ jobs:
         run: |
           echo "VERSION=$(sed -nE 's/^let firebaseVersion = "([^"]+)".*/\1/p' Package.swift)" \
             >> "$GITHUB_ENV"
-          # Package.swift checks whether the variable is set at all, so it's only set for the
-          # dynamic zip.
-          if [[ "$LINKAGE" == dynamic ]]; then
+          # Package.swift checks whether these are set at all, so they're only set when wanted. A
+          # dynamic zip needs source Firestore: the prebuilt FirebaseFirestoreInternal is static.
+          if [[ "$LINKAGE" == dynamic || "$SOURCE_FIRESTORE" == true ]]; then
             echo "FIREBASE_SOURCE_FIRESTORE=1" >> "$GITHUB_ENV"
+          fi
+          if [[ "$LATEST_APP_CHECK" == true ]]; then
+            echo "FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT=1" >> "$GITHUB_ENV"
           fi
 
       # No framework cache: a release zip is compiled entirely by this run. `release` also runs

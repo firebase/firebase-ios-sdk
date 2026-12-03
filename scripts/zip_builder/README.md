@@ -313,13 +313,21 @@ Until the new zip replaces the CocoaPods one, a release builds both:
 2. Run `release.zip_builder.yml` from the same branch (**Actions → release.zip_builder → Run
    workflow**). Pass step 1's run ID as `compare_run_id` to get the diff between the two zips in the
    job summary. Its artifact is `Firebase-release-zip-builder` (`linkage: dynamic` gives
-   `Firebase-release-zip-builder-dynamic`, with Firestore built from source).
+   `Firebase-release-zip-builder-dynamic`).
 
 The zip is built from the branch's `Package.swift`, with `--version` from its `firebaseVersion`.
-GoogleAppMeasurement and app-check resolve from their `main` branches
-(`FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT`), because their SwiftPM tags for a release are
-published after it's built, so check that their `main` matches the release's versions. It
-uses no framework cache, so every framework is compiled by that run, and `release` runs `verify`
+Two checkboxes set the package's environment:
+- **Build Firestore from source** (off by default; always on for `dynamic`) sets
+  `FIREBASE_SOURCE_FIRESTORE`. Package.swift's prebuilt FirebaseFirestoreInternal is the one
+  published for the previous release, so without it the zip ships that release's Firestore core.
+  It adds the C++ build of Firestore, absl, gRPC and BoringSSL.
+- **Use latest AppCheck** (on by default) sets `FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT`, so
+  app-check and GoogleAppMeasurement resolve from their `main` branches: their SwiftPM tags for a
+  release are published after it's built. Check that their `main` matches the release's versions.
+  A branch has no version, so their frameworks are labelled with the release version, and `plan`
+  warns.
+
+It uses no framework cache, so every framework is compiled by that run, and `release` runs `verify`
 before uploading. Like `release.zip.yml`'s artifact, it isn't signed: the release process signs it.
 The static run then runs `carthage` on the same work directory and version, and uploads
 `<work-dir>/carthage` (`<version>/`: the archives and the updated binary specs) as
