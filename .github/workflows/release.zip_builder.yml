@@ -16,8 +16,9 @@
 # builds it with the CocoaPods-based builder in ReleaseTooling. Run both for a release, from the
 # release branch, until the new zip is trusted; then release.zip.yml's packaging is removed.
 #
-# The zip is built from the checked-out commit's Package.swift, without any cache, and isn't
-# signed: like release.zip.yml's artifact, it's signed later in the release process. To compare it
+# The zip is built from the checked-out commit's Package.swift, without any cache unless
+# `use_cache` is checked, and isn't signed: like release.zip.yml's artifact, it's signed later in
+# the release process. To compare it
 # with release.zip.yml's zip, pass that run's ID as `compare_run_id`; the diff goes in the job
 # summary. Static runs also package the distribution for Carthage (`zip-builder carthage`).
 name: release.zip_builder
@@ -60,6 +61,13 @@ on:
         description: 'Run ID of a release.zip run whose release zip to diff against (optional)'
         required: false
         default: ''
+      # Off, every framework is compiled by this run. On, the run restores this release's last
+      # cache (same version, linkage and Firestore build), else the newest one the zip CI
+      # workflows saved on main, and saves its own for the release's next runs.
+      use_cache:
+        description: 'Use Cache: reuse frameworks from earlier runs of this release, else from main'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -75,6 +83,7 @@ jobs:
       PREBUILT_FIRESTORE: ${{ github.event.inputs.prebuilt_firestore }}
       # Pull requests have no inputs, so they get the default.
       LATEST_APP_CHECK: ${{ github.event.inputs.latest_app_check || 'true' }}
+      USE_CACHE: ${{ github.event.inputs.use_cache }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -98,13 +107,54 @@ jobs:
             echo "FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT=1" >> "$GITHUB_ENV"
           fi
 
-      # No framework cache: a release zip is compiled entirely by this run. `release` also runs
-      # `verify`, which fails the job if the zip doesn't link, import or have every slice.
+      # Without `use_cache`, the cache directory is empty, so every framework is compiled by this
+      # run. With it: fingerprints don't cover the tool's own code, so, as in the zip CI workflows,
+      # each tool build has its own subdirectory (see scripts/zip_builder/ci/tool_hash.sh).
+      - name: Cache settings
+        run: |
+          if [[ "$USE_CACHE" != true ]]; then
+            echo "CACHE_DIR=$RUNNER_TEMP/empty-cache" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          tool_hash="$(scripts/zip_builder/ci/tool_hash.sh)"
+          echo "TOOL_HASH=$tool_hash" >> "$GITHUB_ENV"
+          echo "CACHE_DIR=$RUNNER_TEMP/zip-builder-cache/$tool_hash" >> "$GITHUB_ENV"
+          # The version, linkage and Firestore build are in every fingerprint, so this release's
+          # own entries are only reused by runs that match all three.
+          firestore=$([[ -n "${FIREBASE_SOURCE_FIRESTORE:-}" ]] && echo source || echo prebuilt)
+          key="$RUNNER_OS-$MIN_XCODE-zip-release-frameworks-$VERSION-$LINKAGE-$firestore"
+          echo "RELEASE_CACHE_KEY=$key" >> "$GITHUB_ENV"
+          # Main's caches: infra.zip_diff.yml's (static, prebuilt Firestore, every platform), or
+          # infra.zip_quickstart.yml's dynamic ones (source Firestore, some platforms).
+          if [[ "$LINKAGE" == static ]]; then
+            echo "MAIN_CACHE_KEY=$RUNNER_OS-$MIN_XCODE-zip-builder-frameworks-" >> "$GITHUB_ENV"
+          else
+            echo "MAIN_CACHE_KEY=$RUNNER_OS-$MIN_XCODE-zip-quickstart-frameworks-dynamic-" \
+              >> "$GITHUB_ENV"
+          fi
+
+      # Each run saves a new entry (cache entries can't be overwritten), so the next run restores
+      # the newest one for its release.
+      - name: Restore framework cache
+        if: env.USE_CACHE == 'true'
+        uses: actions/cache/restore@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ${{ runner.temp }}/zip-builder-cache
+          key: ${{ env.RELEASE_CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.RELEASE_CACHE_KEY }}-
+            ${{ env.MAIN_CACHE_KEY }}
+
+      # `release` also runs `verify`, which fails the job if the zip doesn't link, import or have
+      # every slice. With the cache, pruning drops the entries this build didn't use, such as
+      # main's from another version.
       - name: Build the release zip
         run: |
+          prune=()
+          if [[ "$USE_CACHE" == true ]]; then prune=(--prune-cache); fi
           swift run --package-path scripts/zip_builder -c release --force-resolved-versions \
             zip-builder release --package-path . --work-dir "$RUNNER_TEMP/zip" \
-            --cache-dir "$RUNNER_TEMP/empty-cache" --linkage "$LINKAGE" --version "$VERSION"
+            --cache-dir "$CACHE_DIR" --linkage "$LINKAGE" --version "$VERSION" "${prune[@]}"
 
       # Carthage ships the static frameworks. `carthage` packages the distribution `release` left
       # in the work dir. Its extra build (FIREBASE_BUILD_CARTHAGE) compiles the few frameworks the
@@ -114,7 +164,22 @@ jobs:
         run: |
           swift run --package-path scripts/zip_builder -c release --force-resolved-versions \
             zip-builder carthage --package-path . --work-dir "$RUNNER_TEMP/zip" \
-            --cache-dir "$RUNNER_TEMP/empty-cache" --version "$VERSION"
+            --cache-dir "$CACHE_DIR" --version "$VERSION"
+
+      # Entries are stored atomically as they're built, so a failed build still saves what
+      # finished. Other tool builds' subdirectories (from main's cache) are dropped first.
+      - name: Prune framework cache
+        if: always() && env.USE_CACHE == 'true' && env.TOOL_HASH != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/zip-builder-cache"
+          find "$RUNNER_TEMP/zip-builder-cache" -mindepth 1 -maxdepth 1 ! -name "$TOOL_HASH" \
+            -exec rm -rf {} +
+      - name: Save framework cache
+        if: always() && env.USE_CACHE == 'true' && env.TOOL_HASH != ''
+        uses: actions/cache/save@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ${{ runner.temp }}/zip-builder-cache
+          key: ${{ env.RELEASE_CACHE_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
