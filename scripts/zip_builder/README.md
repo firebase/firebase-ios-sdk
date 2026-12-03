@@ -317,10 +317,10 @@ Until the new zip replaces the CocoaPods one, a release builds both:
 
 The zip is built from the branch's `Package.swift`, with `--version` from its `firebaseVersion`.
 Two checkboxes set the package's environment:
-- **Build Firestore from source** (off by default; always on for `dynamic`) sets
-  `FIREBASE_SOURCE_FIRESTORE`. Package.swift's prebuilt FirebaseFirestoreInternal is the one
-  published for the previous release, so without it the zip ships that release's Firestore core.
-  It adds the C++ build of Firestore, absl, gRPC and BoringSSL.
+- **Use the prebuilt Firestore binary** (off by default; ignored for `dynamic`). Firestore is
+  otherwise built from source (`FIREBASE_SOURCE_FIRESTORE`), with absl, gRPC and BoringSSL, which
+  adds their C++ build. Package.swift's prebuilt FirebaseFirestoreInternal is the one published for
+  the previous release, so with it the zip ships that release's Firestore core.
 - **Use latest AppCheck** (on by default) sets `FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT`, so
   app-check and GoogleAppMeasurement resolve from their `main` branches: their SwiftPM tags for a
   release are published after it's built. Check that their `main` matches the release's versions.

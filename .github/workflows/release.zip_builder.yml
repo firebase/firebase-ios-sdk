@@ -37,14 +37,14 @@ on:
   workflow_dispatch:
     inputs:
       linkage:
-        description: 'static: the release zip. dynamic: builds Firestore from source.'
+        description: 'static: the release zip. dynamic: the dynamic release zip.'
         type: choice
         options: [static, dynamic]
         default: static
-      # Package.swift's prebuilt FirebaseFirestoreInternal is the one published for the previous
-      # release; release.zip.yml builds Firestore from source (pods).
-      source_firestore:
-        description: 'Build Firestore from source (always on for dynamic)'
+      # Firestore is built from source by default, as release.zip.yml does (pods): Package.swift's
+      # prebuilt FirebaseFirestoreInternal is the one published for the previous release.
+      prebuilt_firestore:
+        description: 'Use the prebuilt Firestore binary, not a source build (static only)'
         type: boolean
         default: false
       # A release is built before GoogleAppMeasurement and app-check publish its SwiftPM tags, much
@@ -72,7 +72,7 @@ jobs:
     timeout-minutes: 300
     env:
       LINKAGE: ${{ github.event.inputs.linkage || 'static' }}
-      SOURCE_FIRESTORE: ${{ github.event.inputs.source_firestore }}
+      PREBUILT_FIRESTORE: ${{ github.event.inputs.prebuilt_firestore }}
       # Pull requests have no inputs, so they get the default.
       LATEST_APP_CHECK: ${{ github.event.inputs.latest_app_check || 'true' }}
     steps:
@@ -89,8 +89,9 @@ jobs:
           echo "VERSION=$(sed -nE 's/^let firebaseVersion = "([^"]+)".*/\1/p' Package.swift)" \
             >> "$GITHUB_ENV"
           # Package.swift checks whether these are set at all, so they're only set when wanted. A
-          # dynamic zip needs source Firestore: the prebuilt FirebaseFirestoreInternal is static.
-          if [[ "$LINKAGE" == dynamic || "$SOURCE_FIRESTORE" == true ]]; then
+          # dynamic zip always needs source Firestore: the prebuilt FirebaseFirestoreInternal is
+          # static.
+          if [[ "$LINKAGE" == dynamic || "$PREBUILT_FIRESTORE" != true ]]; then
             echo "FIREBASE_SOURCE_FIRESTORE=1" >> "$GITHUB_ENV"
           fi
           if [[ "$LATEST_APP_CHECK" == true ]]; then
