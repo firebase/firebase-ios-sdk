@@ -20,7 +20,7 @@ import XCTest
 
 /// Where the integration tests connect.
 ///
-/// The tests run against the Realtime Database emulator at `localhost:9000`, or at the
+/// The tests run against the Realtime Database emulator at `127.0.0.1:9000`, or at the
 /// `host:port` in the `FIREBASE_DATABASE_EMULATOR_HOST` environment variable. When running tests
 /// with `xcodebuild` on a simulator, pass it as `TEST_RUNNER_FIREBASE_DATABASE_EMULATOR_HOST`.
 enum DatabaseTestBackend {
@@ -36,7 +36,9 @@ enum DatabaseTestBackend {
        let port = Int(value[value.index(after: separator)...]) {
       return (String(value[..<separator]), port)
     }
-    return ("localhost", 9000)
+    // Not "localhost": the emulator listens on IPv4 only, and a connection to "localhost" tries
+    // "::1" first. On CI, tests that opened new connections sometimes timed out.
+    return ("127.0.0.1", 9000)
   }()
 
   static func options() -> FirebaseOptions {

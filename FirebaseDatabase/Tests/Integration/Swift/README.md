@@ -7,7 +7,7 @@ They cover the same behavior as the Objective-C integration tests in
 
 ## Running the tests
 
-1. Start the emulator on `localhost:9000`:
+1. Start the emulator, which listens on `127.0.0.1:9000`:
 
    ```
    scripts/run_database_emulator.sh start

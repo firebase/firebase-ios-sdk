@@ -136,8 +136,12 @@ final class DataTests2: DatabaseTestCase {
   }
 
   func testOnceWaitsForLatestData() {
-    // Can't tolerate stale data; so disable persistence.
-    let (node1, node2) = randomNodePair(persistence: false)
+    // Can't tolerate stale data; so disable persistence. Use databases of its own: a listener that
+    // another test left at an ancestor of node1 on a shared database would answer the single event
+    // from its cache, which can be older than node2's acknowledged write.
+    let key = randomNode().key!
+    let node1 = makeDatabase().reference(withPath: key)
+    let node2 = makeDatabase().reference(withPath: key)
 
     XCTAssertTrue(snapshot(of: node1)?.value is NSNull, "First value should be null")
 
