@@ -719,8 +719,7 @@ void LocalStore::DeleteAllFieldIndexes() const {
 Target LocalStore::NewUmbrellaTarget(const std::string& bundle_id) {
   // It is OK that the path used for the query is not valid, because this will
   // not be read and queried.
-  return Query(ResourcePath::FromString("__bundle__/docs/" + bundle_id))
-      .ToTarget();
+  return Query(ResourcePath{"__bundle__", "docs", bundle_id}).ToTarget();
 }
 
 LocalStore::DocumentChangeResult LocalStore::PopulateDocumentChanges(

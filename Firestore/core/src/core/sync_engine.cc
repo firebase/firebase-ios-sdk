@@ -89,6 +89,13 @@ bool ErrorIsInteresting(const Status& error) {
   return missing_index || no_permission;
 }
 
+// Surface a fixed message (matching Android's SyncEngine.loadBundle) rather
+// than echoing untrusted bundle contents into NSError.localizedDescription;
+// detailed failure reasons are emitted via LOG_WARN at each call site.
+Status BundleLoadError(const Status& cause) {
+  return Status(cause.code(), "Bundle failed to load");
+}
+
 }  // namespace
 
 SyncEngine::SyncEngine(LocalStore* local_store,
@@ -646,7 +653,7 @@ std::optional<BundleLoader> SyncEngine::ReadIntoLoader(
     if (!reader.reader_status().ok()) {
       LOG_WARN("Failed to GetNextElement() from bundle with error %s",
                reader.reader_status().error_message());
-      result_task.SetError(reader.reader_status());
+      result_task.SetError(BundleLoadError(reader.reader_status()));
       return std::nullopt;
     }
 
@@ -662,7 +669,7 @@ std::optional<BundleLoader> SyncEngine::ReadIntoLoader(
     if (!maybe_progress.ok()) {
       LOG_WARN("Failed to AddElement() to bundle loader with error %s",
                maybe_progress.status().error_message());
-      result_task.SetError(maybe_progress.status());
+      result_task.SetError(BundleLoadError(maybe_progress.status()));
       return std::nullopt;
     }
 
@@ -680,7 +687,7 @@ void SyncEngine::LoadBundle(std::shared_ptr<bundle::BundleReader> reader,
   if (!reader->reader_status().ok()) {
     LOG_WARN("Failed to GetBundleMetadata() for bundle with error %s",
              reader->reader_status().error_message());
-    result_task->SetError(reader->reader_status());
+    result_task->SetError(BundleLoadError(reader->reader_status()));
     return;
   }
 
@@ -702,7 +709,7 @@ void SyncEngine::LoadBundle(std::shared_ptr<bundle::BundleReader> reader,
   if (!changes.ok()) {
     LOG_WARN("Failed to ApplyChanges() for bundle elements with error %s",
              changes.status().error_message());
-    result_task->SetError(changes.status());
+    result_task->SetError(BundleLoadError(changes.status()));
     return;
   }
 
