@@ -415,18 +415,6 @@ public struct FilterBuilder: Sendable {
     with { $0.setMaxAffected(value) }
   }
 
-  /// Runs the request in a transaction that the server rolls back:
-  /// `Prefer: tx=rollback,handling=strict`.
-  ///
-  /// The server must allow it: a server that doesn't rejects the request with the code `PGRST122`
-  /// instead of running it. When the server doesn't confirm the rollback in the
-  /// `Preference-Applied` header, `execute()` throws a ``FirebaseSQLError`` with the code
-  /// `DRY_RUN_NOT_APPLIED`, because the changes were committed. A write can't combine it with
-  /// `explain(analyze: true)`, whose response doesn't confirm the rollback.
-  public func dryRun() -> FilterBuilder {
-    with { $0.txRollback = true }
-  }
-
   /// Turns the retries of a GET or HEAD request after a transient failure on (the default) or off.
   public func retry(enabled: Bool) -> FilterBuilder {
     with { $0.retryEnabled = enabled }
@@ -449,8 +437,8 @@ public struct FilterBuilder: Sendable {
 
   /// Sets the header `name` of this request. It wins over a header with the same name, in any
   /// case, of ``SQL/setHeaders(_:)`` or of the SDK, except `Prefer`, whose preferences are added
-  /// before those of the SDK, after the preferences of ``dryRun()`` and ``maxAffected(_:)``, which
-  /// it can't override.
+  /// before those of the SDK, after the preferences of ``maxAffected(_:)``, which it can't
+  /// override.
   ///
   /// The headers that the SDK reserves, such as `Authorization`, `Accept-Profile`, and
   /// `x-firebase-auth-token`, are rejected: `execute()` throws a ``FirebaseSQLError`` with the code
@@ -508,7 +496,7 @@ public struct FilterBuilder: Sendable {
   ///
   /// - Parameters:
   ///   - analyze: Whether to run the query, and report its actual times. `false` by default. A
-  ///     write runs and is committed, and can't be combined with ``dryRun()``.
+  ///     write runs and is committed.
   ///   - verbose: Whether to report more details. `false` by default.
   ///   - settings: Whether to report the settings that differ from the defaults. `false` by
   ///     default.

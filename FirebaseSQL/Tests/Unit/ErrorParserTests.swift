@@ -223,7 +223,6 @@ final class ErrorParserTests: XCTestCase {
     XCTAssertEqual(FirebaseSQLError.Code.reservedHeader, "RESERVED_HEADER")
     XCTAssertEqual(FirebaseSQLError.Code.alreadyInitialized, "ALREADY_INITIALIZED")
     XCTAssertEqual(FirebaseSQLError.Code.terminated, "TERMINATED")
-    XCTAssertEqual(FirebaseSQLError.Code.dryRunNotApplied, "DRY_RUN_NOT_APPLIED")
   }
 
   func testErrorsWithEqualFieldsAreEqual() {

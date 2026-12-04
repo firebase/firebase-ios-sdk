@@ -371,25 +371,6 @@ final class RequestExecutor: Sendable {
       throw error
     }
 
-    // With explain(), the response contains the plan instead of the rows, and PostgREST omits the
-    // Preference-Applied header.
-    if requestState.txRollback, !requestState.isExplain {
-      let preferenceApplied = response.response.value(forHTTPHeaderField: "Preference-Applied")
-      let isApplied = preferenceApplied?.split(separator: ",").contains {
-        $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("tx=rollback") ==
-          .orderedSame
-      } ?? false
-      if !isApplied {
-        throw FirebaseSQLError.client(
-          FirebaseSQLError.Code.dryRunNotApplied,
-          "The server did not apply Prefer: tx=rollback, so the changes were committed. To " +
-            "allow it, set pgrst.db_tx_end to 'commit-allow-override' in " +
-            "postgrest.pre_config() of the database.",
-          status: response.status
-        )
-      }
-    }
-
     var data = response.data
     // A read with maybeSingle() asks for a JSON array, which is reduced to at most one row here
     // by slicing the raw UTF-8 JSON bytes so numbers (such as Decimal and Int64) keep their exact

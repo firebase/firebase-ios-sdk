@@ -342,31 +342,17 @@ final class TransformBuilderTests: XCTestCase {
     )
   }
 
-  func testDryRunRollsBackTheTransaction() async throws {
-    let fixture = SQLFixture(responses: [
-      .status(201, headers: ["Preference-Applied": "tx=rollback"]),
-    ])
-
-    let request = try await fixture.send(
-      fixture.sql.from("todos").insert(NewTodo(title: "a", done: false)).dryRun()
-    )
-
-    XCTAssertEqual(request.header("Prefer"), "tx=rollback,handling=strict")
-  }
-
   func testThePreferencesFollowAFixedOrder() async throws {
-    let fixture = SQLFixture(responses: [
-      .status(200, headers: ["Preference-Applied": "tx=rollback"]),
-    ])
+    let fixture = SQLFixture(responses: [.status(200)])
 
     let request = try await fixture.send(
       fixture.sql.from("todos").update(["done": true], returning: .representation, count: .exact)
-        .maxAffected(2).dryRun()
+        .maxAffected(2)
     )
 
     XCTAssertEqual(
       request.header("Prefer"),
-      "tx=rollback,handling=strict,max-affected=2,return=representation,count=exact"
+      "handling=strict,max-affected=2,return=representation,count=exact"
     )
   }
 
@@ -419,20 +405,17 @@ final class TransformBuilderTests: XCTestCase {
   }
 
   func testACustomPreferCannotOverrideTheSafetyPreferences() async throws {
-    let fixture = SQLFixture(responses: [
-      .status(204, headers: ["Preference-Applied": "tx=rollback"]),
-    ])
+    let fixture = SQLFixture(responses: [.status(204)])
 
     let request = try await fixture.send(
       fixture.sql.from("todos").delete(returning: .minimal).eq("id", value: 1).maxAffected(1)
-        .dryRun().setHeader(name: "Prefer", value: "tx=commit,handling=lenient,max-affected=9")
+        .setHeader(name: "Prefer", value: "handling=lenient,max-affected=9")
     )
 
     // PostgREST uses the first value of each preference.
     XCTAssertEqual(
       request.header("Prefer"),
-      "tx=rollback,handling=strict,max-affected=1,tx=commit,handling=lenient,max-affected=9," +
-        "return=minimal"
+      "handling=strict,max-affected=1,handling=lenient,max-affected=9,return=minimal"
     )
   }
 
@@ -518,19 +501,17 @@ final class TransformBuilderTests: XCTestCase {
   }
 
   func testTheWriteModifiersOfATransformBuilder() async throws {
-    let fixture = SQLFixture(responses: [
-      .json("{}", headers: ["Preference-Applied": "tx=rollback"]),
-    ])
+    let fixture = SQLFixture(responses: [.json("{}")])
 
     let request = try await fixture.send(
       fixture.sql.from("todos").update(["done": true]).eq("id", value: 1).single()
-        .maxAffected(1).dryRun().select("id")
+        .maxAffected(1).select("id")
     )
 
     XCTAssertEqual(request.query, ["select=id", "id=eq.1"])
     XCTAssertEqual(
       request.header("Prefer"),
-      "tx=rollback,handling=strict,max-affected=1,return=representation"
+      "handling=strict,max-affected=1,return=representation"
     )
     XCTAssertEqual(request.header("Accept"), Self.object)
   }

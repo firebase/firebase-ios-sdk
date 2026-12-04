@@ -78,11 +78,6 @@ public struct TransformBuilder: Sendable {
     with { $0.setMaxAffected(value) }
   }
 
-  /// Runs the request in a transaction that the server rolls back. See ``FilterBuilder/dryRun()``.
-  public func dryRun() -> TransformBuilder {
-    with { $0.txRollback = true }
-  }
-
   /// Turns the retries of a GET or HEAD request on or off. See ``FilterBuilder/retry(enabled:)``.
   public func retry(enabled: Bool) -> TransformBuilder {
     with { $0.retryEnabled = enabled }

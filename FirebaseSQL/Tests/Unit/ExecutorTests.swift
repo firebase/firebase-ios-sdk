@@ -934,81 +934,6 @@ final class ExecutorTests: XCTestCase {
     XCTAssertEqual(error?.code, "PGRST116")
   }
 
-  // MARK: - dryRun
-
-  func testDryRunSucceedsWhenTheServerAppliesTheRollback() async throws {
-    for applied in ["tx=rollback", "count=exact, TX=Rollback"] {
-      let fixture = SQLFixture(responses: [
-        .status(201, headers: ["Preference-Applied": applied]),
-      ])
-
-      let result = try await fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
-        .dryRun().execute()
-
-      XCTAssertEqual(result.status, 201, applied)
-    }
-  }
-
-  func testDryRunThrowsWhenTheServerDoesNotApplyTheRollback() async throws {
-    for headers in [["Preference-Applied": "count=exact"], [:]] {
-      let fixture = SQLFixture(responses: [.status(201, headers: headers)])
-
-      let error = await sqlError {
-        try await fixture.sql.from("todos").insert(NewTodo(title: "a", done: false)).dryRun()
-          .execute()
-      }
-
-      XCTAssertEqual(error, FirebaseSQLError(
-        message: "The server did not apply Prefer: tx=rollback, so the changes were committed. " +
-          "To allow it, set pgrst.db_tx_end to 'commit-allow-override' in " +
-          "postgrest.pre_config() of the database.",
-        category: .client,
-        code: FirebaseSQLError.Code.dryRunNotApplied,
-        status: 201
-      ))
-    }
-  }
-
-  func testDryRunIsNotCheckedWithAPlanThatDoesNotRunTheWrite() async throws {
-    let fixture = SQLFixture(responses: [.json("[]")])
-
-    let request = try await fixture.send(
-      fixture.sql.from("todos").delete().eq("id", value: 1).dryRun().explain()
-    )
-
-    XCTAssertEqual(request.header("Prefer"), "tx=rollback,handling=strict")
-  }
-
-  func testDryRunIsRejectedWithAnAnalyzedPlanOfAWrite() async throws {
-    let fixture = SQLFixture()
-
-    let delete = await fixture.rejection(
-      fixture.sql.from("todos").delete().eq("id", value: 1).dryRun().explain(analyze: true)
-    )
-    let post = await fixture.rejection(fixture.sql.rpc("f").dryRun().explain(analyze: true))
-    let read = try await fixture.send(
-      fixture.sql.from("todos").select().dryRun().explain(analyze: true)
-    )
-
-    XCTAssertEqual(delete?.message,
-                   "dryRun() can't be combined with explain(analyze: true) on a write: the " +
-                     "server runs the write to analyze it, and doesn't report whether it rolled " +
-                     "it back, so the changes could be committed. Use explain() without analyze " +
-                     "to see the plan of a write.")
-    XCTAssertEqual(post?.code, FirebaseSQLError.Code.invalidArgument)
-    XCTAssertEqual(read.httpMethod, "GET")
-  }
-
-  func testDryRunWithMaybeSingleTurnsTheNoRowsErrorOfAWriteIntoNil() async throws {
-    let fixture = SQLFixture(responses: [Self.notSingularResponse(rows: 0)])
-
-    let result: OperationResult<Todo?> = try await fixture.sql.from("todos").delete()
-      .eq("id", value: 1).select()
-      .maybeSingle().dryRun().execute()
-
-    XCTAssertNil(result.value)
-  }
-
   // MARK: - FetchOptions
 
   func testFetchOptionsCanSetHeadAndCountAtExecuteTime() async throws {
@@ -1058,17 +983,6 @@ final class ExecutorTests: XCTestCase {
         error?.message ?? ""
       )
     }
-  }
-
-  func testTheErrorOfADryRunIsThrownAsItIs() async throws {
-    let fixture = SQLFixture(responses: [.json(#"{"code":"23502","message":"null value"}"#,
-                                               status: 400)])
-
-    let error = await sqlError {
-      try await fixture.sql.from("todos").insert(["title": 1]).dryRun().execute()
-    }
-
-    XCTAssertEqual(error?.code, "23502")
   }
 
   // MARK: - Termination

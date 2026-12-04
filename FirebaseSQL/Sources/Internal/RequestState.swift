@@ -77,7 +77,6 @@ struct RequestState: Sendable {
   var count: CountOption?
   var missingDefault = false
   var resolution: String?
-  var txRollback = false
   var maxAffected: Int?
   var retryEnabled = true
   /// The longest time that each attempt waits for data from the server, or `nil` for the default.
@@ -396,9 +395,7 @@ struct RequestState: Sendable {
   ///   - a filter of the table after an insert or an upsert, which PostgREST ignores in a `POST`
   ///     request, so it would write every row of the body;
   ///   - a filter of an embedded resource on an update or a delete, which PostgREST applies only
-  ///     to the embedded rows of the response, so it wouldn't restrict the rows that change;
-  ///   - `dryRun()` with `explain(analyze: true)` on a write, which runs the write without
-  ///     reporting whether the server rolled it back.
+  ///     to the embedded rows of the response, so it wouldn't restrict the rows that change.
   func validate() throws {
     if !isFunctionCall {
       if method == .post, let filter = filters.first(where: { !Self.isEmbedded($0.name) }) {
@@ -416,13 +413,6 @@ struct RequestState: Sendable {
             "of the response. Filter on the columns of the table instead."
         )
       }
-    }
-    if txRollback, !isRead, explainOptions.contains("analyze") {
-      throw FirebaseSQLError.invalidArgument(
-        "dryRun() can't be combined with explain(analyze: true) on a write: the server runs the " +
-          "write to analyze it, and doesn't report whether it rolled it back, so the changes " +
-          "could be committed. Use explain() without analyze to see the plan of a write."
-      )
     }
   }
 
@@ -484,15 +474,11 @@ struct RequestState: Sendable {
     }
   }
 
-  /// The preferences that keep a write safe: `tx=rollback` and `max-affected`, with
-  /// `handling=strict`, so that a server that can't apply one rejects the request with `PGRST122`
-  /// instead of running it.
+  /// The preferences that keep a write safe: `max-affected`, with `handling=strict`, so that a
+  /// server that can't apply it rejects the request with `PGRST122` instead of running it.
   private func safetyPreferences() -> [String] {
-    var preferences: [String] = []
-    if txRollback { preferences.append("tx=rollback") }
-    if txRollback || maxAffected != nil { preferences.append("handling=strict") }
-    if let maxAffected { preferences.append("max-affected=\(maxAffected)") }
-    return preferences
+    guard let maxAffected else { return [] }
+    return ["handling=strict", "max-affected=\(maxAffected)"]
   }
 
   private func otherPreferences() -> [String] {

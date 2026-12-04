@@ -92,9 +92,6 @@ extension FirebaseSQLError {
 
     /// A request of a terminated ``SQL`` instance.
     static let terminated = "TERMINATED"
-
-    /// A `dryRun()` request whose rollback the server didn't confirm: the changes were committed.
-    static let dryRunNotApplied = "DRY_RUN_NOT_APPLIED"
   }
 
   /// Returns an error that the SDK found itself, in the ``FirebaseSQLErrorCategory/client``
