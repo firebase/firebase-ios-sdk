@@ -58,8 +58,8 @@
       }
     }
 
-    /// Indicates whether the required credentials are available for this backend in the
-    /// specified test environment.
+    /// Indicates whether the required credentials are available for this backend in the specified
+    /// test environment.
     ///
     /// - Parameter environment: The test environment to evaluate. Defaults to `.process`.
     /// - Returns: `true` if this backend is available to execute tests; otherwise, `false`.

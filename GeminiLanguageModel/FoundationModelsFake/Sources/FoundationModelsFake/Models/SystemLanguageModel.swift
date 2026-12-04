@@ -19,8 +19,8 @@
 
   /// A fake system language model that is always unavailable.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`SystemLanguageModel`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, *)
   @available(watchOS, unavailable)
@@ -56,8 +56,8 @@
       self.source = source
     }
 
-    /// Creates a system language model for a specific use case, optionally distinguished by
-    /// whether it is the static `.default` singleton.
+    /// Creates a system language model for a specific use case, optionally distinguished by whether
+    /// it is the static `.default` singleton.
     internal convenience init(
       useCase: SystemLanguageModel.UseCase,
       guardrails: SystemLanguageModel.Guardrails,
@@ -273,7 +273,8 @@
   extension SystemLanguageModel {
     /// The availability status of a system language model.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.Availability`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/availability)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.Availability`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/availability)
     @frozen
     public enum Availability: Sendable, Equatable {
       /// The model is ready for use.
@@ -284,7 +285,8 @@
 
       /// Reasons why a system language model may be unavailable.
       ///
-      /// - SeeAlso: [`SystemLanguageModel.Availability.UnavailableReason`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/availability/unavailablereason)
+      /// - SeeAlso:
+      ///   [`SystemLanguageModel.Availability.UnavailableReason`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/availability/unavailablereason)
       public enum UnavailableReason: Sendable, Equatable, Hashable {
         /// The device does not support the model.
         case deviceNotEligible
@@ -303,7 +305,8 @@
   extension SystemLanguageModel {
     /// The intended use case for a system language model.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.UseCase`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/usecase)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.UseCase`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/usecase)
     public struct UseCase: Sendable, Equatable {
       /// Internal identifier of the use case.
       internal enum Kind: String, Sendable, Equatable, Hashable {
@@ -332,7 +335,8 @@
   extension SystemLanguageModel {
     /// Safety guardrail settings for a system language model.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.Guardrails`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/guardrails)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.Guardrails`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/guardrails)
     public struct Guardrails: Sendable {
       /// Internal identifier of the guardrails mode.
       internal enum Kind: String, Sendable, Equatable, Hashable {
@@ -363,7 +367,8 @@
   extension SystemLanguageModel {
     /// A model architecture variant of the system language model.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.Variant`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/variant)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.Variant`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/variant)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, *)
     @available(watchOS, unavailable)
     @available(tvOS, unavailable)
@@ -384,7 +389,8 @@
   extension SystemLanguageModel {
     /// Errors that can occur when interacting with the system language model.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.Error`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/error)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.Error`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/error)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, *)
     @available(watchOS, unavailable)
     @available(tvOS, unavailable)
@@ -428,7 +434,8 @@
   extension SystemLanguageModel {
     /// An executor for the system language model that always throws upon execution in this fake.
     ///
-    /// - SeeAlso: [`SystemLanguageModel.Executor`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/executor)
+    /// - SeeAlso:
+    ///   [`SystemLanguageModel.Executor`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/executor)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, *)
     @available(watchOS, unavailable)
     @available(tvOS, unavailable)

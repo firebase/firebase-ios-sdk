@@ -16,7 +16,8 @@
   extension Transcript {
     /// A mutable view over the conversation history in a transcript.
     ///
-    /// - SeeAlso: [`Transcript.HistoryView`](https://developer.apple.com/documentation/foundationmodels/transcript/historyview)
+    /// - SeeAlso:
+    ///   [`Transcript.HistoryView`](https://developer.apple.com/documentation/foundationmodels/transcript/historyview)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct HistoryView: MutableCollection, RandomAccessCollection,
@@ -142,7 +143,8 @@
   extension Transcript.HistoryView {
     /// A position in a transcript history view.
     ///
-    /// - SeeAlso: [`Transcript.HistoryView.Index`](https://developer.apple.com/documentation/foundationmodels/transcript/historyview/index)
+    /// - SeeAlso:
+    ///   [`Transcript.HistoryView.Index`](https://developer.apple.com/documentation/foundationmodels/transcript/historyview/index)
     public struct Index: Comparable, Hashable, Sendable, Strideable {
       /// The distance between two indices.
       public typealias Stride = Int

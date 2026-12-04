@@ -22,7 +22,8 @@
   extension Transcript {
     /// A model response recorded in a transcript.
     ///
-    /// - SeeAlso: [`Transcript.Response`](https://developer.apple.com/documentation/foundationmodels/transcript/response)
+    /// - SeeAlso:
+    ///   [`Transcript.Response`](https://developer.apple.com/documentation/foundationmodels/transcript/response)
     public struct Response: Sendable, Identifiable, Equatable {
       /// The unique identifier of the response.
       public var id: String
@@ -116,7 +117,8 @@
   extension Transcript {
     /// A model reasoning record within a transcript.
     ///
-    /// - SeeAlso: [`Transcript.Reasoning`](https://developer.apple.com/documentation/foundationmodels/transcript/reasoning)
+    /// - SeeAlso:
+    ///   [`Transcript.Reasoning`](https://developer.apple.com/documentation/foundationmodels/transcript/reasoning)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct Reasoning: Sendable, Identifiable, Equatable {

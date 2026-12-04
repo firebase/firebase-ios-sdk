@@ -26,8 +26,8 @@ extension CodeExecutionResult {
     /// Code execution failed. `output` contains the stderr and stdout, if any.
     case failed
 
-    /// Code execution ran for too long, and was cancelled. There may or may not be a partial `output`
-    /// present.
+    /// Code execution ran for too long, and was cancelled. There may or may not be a partial
+    /// `output` present.
     case deadlineExceeded
 
     /// Unrecognized case.

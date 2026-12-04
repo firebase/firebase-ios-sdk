@@ -216,7 +216,8 @@
         #expect(decodedTranscript == transcript)
       }
 
-      /// Wraps a `Transcript.DataAttachment`, which doesn't conform to `DataAttachmentRepresentable`.
+      /// Wraps a `Transcript.DataAttachment`, which doesn't conform to
+      /// `DataAttachmentRepresentable`.
       private struct RawDataPayload: DataAttachmentRepresentable {
         var attachment: Transcript.DataAttachment
 

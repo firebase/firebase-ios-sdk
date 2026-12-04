@@ -290,8 +290,8 @@
       ///   - request: The generation request from the Foundation Models session.
       ///   - isAtToolCallingTurnLimit: Whether the session has reached the maximum number of
       ///     tool-calling turns for the current prompt.
-      /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if a function call has no name or
-      ///   if the request doesn't allow it (see `functionCallRejectionReason`).
+      /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if a function call has no name or if
+      ///   the request doesn't allow it (see `functionCallRejectionReason`).
       static func validateFunctionCalls(
         in parts: [Part],
         for request: LanguageModelExecutorGenerationRequest,
@@ -332,11 +332,11 @@
       /// Returns the reason to reject a function call from Gemini, or `nil` if the session can run
       /// it.
       ///
-      /// `LanguageModelSession` runs any tool call that names one of the session's tools, even
-      /// when the tool calling mode is `disallowed` or the tool isn't enabled for the request.
-      /// Gemini sometimes returns a function call when it's told not to call functions, or for a
-      /// function that the request doesn't declare, so the executor only passes on function calls
-      /// to the request's enabled tools while function calling is enabled.
+      /// `LanguageModelSession` runs any tool call that names one of the session's tools, even when
+      /// the tool calling mode is `disallowed` or the tool isn't enabled for the request. Gemini
+      /// sometimes returns a function call when it's told not to call functions, or for a function
+      /// that the request doesn't declare, so the executor only passes on function calls to the
+      /// request's enabled tools while function calling is enabled.
       ///
       /// - Parameters:
       ///   - name: The name of the function that Gemini called.

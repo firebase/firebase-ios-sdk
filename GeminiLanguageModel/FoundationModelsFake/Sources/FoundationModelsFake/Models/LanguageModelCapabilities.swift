@@ -15,8 +15,8 @@
 #if compiler(>=6.4)
   /// A set of capabilities supported by a language model.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`LanguageModelCapabilities`](https://developer.apple.com/documentation/foundationmodels/languagemodelcapabilities).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -45,7 +45,8 @@
   extension LanguageModelCapabilities {
     /// A capability that a language model can support.
     ///
-    /// - SeeAlso: [`LanguageModelCapabilities.Capability`](https://developer.apple.com/documentation/foundationmodels/languagemodelcapabilities/capability)
+    /// - SeeAlso:
+    ///   [`LanguageModelCapabilities.Capability`](https://developer.apple.com/documentation/foundationmodels/languagemodelcapabilities/capability)
     public struct Capability: Sendable, Hashable {
       /// The kinds of capability a language model can declare.
       enum Kind: Sendable, Hashable {

@@ -23,8 +23,8 @@
 
   /// A protocol for composing dynamic language model instructions and tools.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`DynamicInstructions`](https://developer.apple.com/documentation/foundationmodels/dynamicinstructions).
   @_typeEraser(AnyDynamicInstructions)
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
@@ -103,8 +103,8 @@
 
   /// An empty dynamic instructions value that produces no content or tools.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`EmptyDynamicInstructions`](https://developer.apple.com/documentation/foundationmodels/emptydynamicinstructions).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -125,8 +125,8 @@
 
   /// A type-erased wrapper for dynamic instructions values.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`AnyDynamicInstructions`](https://developer.apple.com/documentation/foundationmodels/anydynamicinstructions).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)

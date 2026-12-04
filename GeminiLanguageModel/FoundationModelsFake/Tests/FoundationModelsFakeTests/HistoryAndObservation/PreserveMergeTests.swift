@@ -22,9 +22,9 @@
   /// matching Apple's framework.
   ///
   /// Every case throws `transcriptMutationWhileResponding` (or the error of the event that can't be
-  /// applied on its own). `.revertTranscript` restores the pre-call transcript; `.preserveTranscript`
-  /// keeps the external write and appends the call's events to it: `respond` appends the whole
-  /// turn, and a stream appends only the event it was applying.
+  /// applied on its own). `.revertTranscript` restores the pre-call transcript;
+  /// `.preserveTranscript` keeps the external write and appends the call's events to it: `respond`
+  /// appends the whole turn, and a stream appends only the event it was applying.
   @Suite("External writes under each error-handling policy")
   struct PreserveMergeTests {
     // MARK: - Fixtures
@@ -146,9 +146,9 @@
       return session
     }
 
-    /// Runs `call`, waits for `entered` (and, if given, for the transcript to reach
-    /// `readyCount` entries), writes `value`, opens `release`, and returns the call's result with
-    /// the transcripts before the call and after the write.
+    /// Runs `call`, waits for `entered` (and, if given, for the transcript to reach `readyCount`
+    /// entries), writes `value`, opens `release`, and returns the call's result with the
+    /// transcripts before the call and after the write.
     static func writeDuringCall(
       session: LanguageModelSession,
       entered: Signal,

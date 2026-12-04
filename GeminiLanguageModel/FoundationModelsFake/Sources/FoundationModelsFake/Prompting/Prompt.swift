@@ -21,8 +21,8 @@
 
   /// A structured prompt containing text, structured data, or attachments.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Prompt`](https://developer.apple.com/documentation/foundationmodels/prompt).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -165,8 +165,8 @@
 
   /// A type that can be converted into a prompt for a language model.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`PromptRepresentable`](https://developer.apple.com/documentation/foundationmodels/promptrepresentable).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -206,8 +206,8 @@
 
   /// A result builder that constructs prompts from representable components.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`PromptBuilder`](https://developer.apple.com/documentation/foundationmodels/promptbuilder).
   @resultBuilder
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)

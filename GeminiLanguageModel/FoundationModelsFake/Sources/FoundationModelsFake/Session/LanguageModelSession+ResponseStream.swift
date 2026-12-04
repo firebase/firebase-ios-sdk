@@ -18,7 +18,8 @@
   extension LanguageModelSession {
     /// An asynchronous sequence of partial response snapshots produced during model generation.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ResponseStream`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ResponseStream`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream)
     public struct ResponseStream<Content> where Content: Generable {
       /// The backing storage for this response stream.
       internal let controller: StreamController<Content>
@@ -35,8 +36,8 @@
         self.consumerToken = StreamConsumerToken(controller: controller)
       }
 
-      /// Creates a pre-resolved response stream that yields a single snapshot and returns `response`
-      /// from `collect()`.
+      /// Creates a pre-resolved response stream that yields a single snapshot and returns
+      /// `response` from `collect()`.
       ///
       /// - Parameters:
       ///   - response: The resolved response.
@@ -72,7 +73,8 @@
   extension LanguageModelSession.ResponseStream {
     /// An intermediate snapshot of content and metadata emitted by a response stream.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ResponseStream.Snapshot`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream/snapshot)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ResponseStream.Snapshot`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream/snapshot)
     public struct Snapshot {
       /// The partially generated content received up to this snapshot.
       public var content: Content.PartiallyGenerated
@@ -119,7 +121,8 @@
   extension LanguageModelSession.ResponseStream {
     /// An asynchronous iterator that yields partial snapshots from a response stream.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ResponseStream.AsyncIterator`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream/asynciterator)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ResponseStream.AsyncIterator`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/responsestream/asynciterator)
     public struct AsyncIterator: AsyncIteratorProtocol {
       /// The type of snapshot yielded by the iterator.
       public typealias Element = LanguageModelSession.ResponseStream<Content>.Snapshot
@@ -189,8 +192,8 @@
   // MARK: - Internal stream controller
 
   extension LanguageModelSession {
-    /// The consumer side's hold on a stream: every copy of a `ResponseStream` and every iterator made
-    /// from it share one token, and the driver task never references it.
+    /// The consumer side's hold on a stream: every copy of a `ResponseStream` and every iterator
+    /// made from it share one token, and the driver task never references it.
     ///
     /// When the last copy is released while generation is still running, the token's `deinit`
     /// cancels generation, as Apple's session does: the session cancels the executor, applies the
@@ -420,8 +423,8 @@
         mutex.withLock { $0.isFinishing = true }
       }
 
-      /// Cancels generation because the consumer released every copy of the stream, unless the final
-      /// turn's executor has already returned or the stream has ended.
+      /// Cancels generation because the consumer released every copy of the stream, unless the
+      /// final turn's executor has already returned or the stream has ended.
       func consumerReleased() {
         let shouldCancel = mutex.withLock { state in
           !state.isFinishing && state.finalResult == nil

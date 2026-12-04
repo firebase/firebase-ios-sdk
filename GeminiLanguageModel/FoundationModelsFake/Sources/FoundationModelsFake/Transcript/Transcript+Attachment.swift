@@ -42,7 +42,8 @@
   extension Transcript {
     /// An attachment in a transcript, such as an image or arbitrary binary data.
     ///
-    /// - SeeAlso: [`Transcript.Attachment`](https://developer.apple.com/documentation/foundationmodels/transcript/attachment)
+    /// - SeeAlso:
+    ///   [`Transcript.Attachment`](https://developer.apple.com/documentation/foundationmodels/transcript/attachment)
     @nonexhaustive
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
@@ -82,7 +83,8 @@
     #if compiler(>=6.4.2)
       /// A data attachment that stores raw bytes, a uniform type identifier, and metadata.
       ///
-      /// - SeeAlso: [`Transcript.DataAttachment`](https://developer.apple.com/documentation/foundationmodels/transcript/dataattachment)
+      /// - SeeAlso:
+      ///   [`Transcript.DataAttachment`](https://developer.apple.com/documentation/foundationmodels/transcript/dataattachment)
       @available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *)
       @available(tvOS, unavailable)
       public struct DataAttachment: Sendable, Equatable {
@@ -131,8 +133,8 @@
   #if compiler(>=6.4.2)
     /// A type that can represent and convert to a transcript data attachment.
     ///
-    /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-    /// > only. For the production API, see
+    /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+    /// > testing only. For the production API, see
     /// > [`DataAttachmentRepresentable`](https://developer.apple.com/documentation/foundationmodels/dataattachmentrepresentable).
     @available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *)
     @available(tvOS, unavailable)
@@ -151,7 +153,8 @@
   extension Transcript {
     /// An image attachment in a transcript.
     ///
-    /// - SeeAlso: [`Transcript.ImageAttachment`](https://developer.apple.com/documentation/foundationmodels/transcript/imageattachment)
+    /// - SeeAlso:
+    ///   [`Transcript.ImageAttachment`](https://developer.apple.com/documentation/foundationmodels/transcript/imageattachment)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct ImageAttachment: Sendable, Equatable {
@@ -591,9 +594,9 @@
 
       /// Creates a transparent 1×1 image.
       ///
-      /// Tries a bitmap context first and a data provider second; both only fail when Core
-      /// Graphics can't allocate 4 bytes, so the final trap is unreachable in practice and runs
-      /// at most once because the result is cached in ``placeholderImage``.
+      /// Tries a bitmap context first and a data provider second; both only fail when Core Graphics
+      /// can't allocate 4 bytes, so the final trap is unreachable in practice and runs at most once
+      /// because the result is cached in ``placeholderImage``.
       ///
       /// - Returns: A transparent 1×1 RGBA image.
       private static func makePlaceholderImage() -> CGImage {

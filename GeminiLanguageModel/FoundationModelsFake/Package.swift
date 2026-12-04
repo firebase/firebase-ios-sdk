@@ -39,8 +39,8 @@ let swiftSettings: [SwiftSetting] = [
 /// with a newer deployment target, so it doesn't hit this. Disabling availability checking inside
 /// the fake keeps the attributes identical to Apple's.
 ///
-/// With checking disabled, Swift no longer rules out `@available(*, unavailable)` overloads, so
-/// the fake marks those `@_disfavoredOverload` to keep them from being chosen.
+/// With checking disabled, Swift no longer rules out `@available(*, unavailable)` overloads, so the
+/// fake marks those `@_disfavoredOverload` to keep them from being chosen.
 let availabilityExemptSwiftSettings: [SwiftSetting] =
   swiftSettings + [.unsafeFlags(["-Xfrontend", "-disable-availability-checking"])]
 

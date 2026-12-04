@@ -42,8 +42,8 @@
 
     /// Returns a Boolean value that indicates whether two schemas are equivalent.
     ///
-    /// `GenerationSchema` isn't `Equatable`, so transcript types that hold schemas compare them
-    /// by their serialized form.
+    /// `GenerationSchema` isn't `Equatable`, so transcript types that hold schemas compare them by
+    /// their serialized form.
     ///
     /// - Parameter other: The schema to compare with.
     /// - Returns: `true` if both schemas produce identical JSON.

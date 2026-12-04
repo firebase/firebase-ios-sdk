@@ -20,8 +20,8 @@ import Foundation
 extension FunctionCallingConfig {
   /// Function calling mode.
   package enum Mode: Codable, Sendable, Equatable, Hashable {
-    /// Default model behavior, model decides to predict either a function call or a natural language
-    /// response.
+    /// Default model behavior, model decides to predict either a function call or a natural
+    /// language response.
     case auto
 
     /// Model is constrained to always predicting a function call only. If "allowed_function_names"

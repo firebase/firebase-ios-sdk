@@ -133,8 +133,8 @@
     /// Converts this schema to Apple's JSON schema format.
     ///
     /// Named objects and unions are hoisted into a root-level `$defs` and referenced with
-    /// `{"$ref": "#/$defs/Name"}`; a reference back to the root is `{"$ref": "#"}`. Enumerations are
-    /// always inlined. Only definitions reachable from the root are emitted.
+    /// `{"$ref": "#/$defs/Name"}`; a reference back to the root is `{"$ref": "#"}`. Enumerations
+    /// are always inlined. Only definitions reachable from the root are emitted.
     ///
     /// - Returns: The JSON schema.
     func jsonSchema() -> JSONSchemaNode {
@@ -211,8 +211,8 @@
     ///
     /// - Parameters:
     ///   - schema: The schema.
-    ///   - isRoot: Whether the schema is the root or a `$defs` entry, which carry their `title`
-    ///     and `description`. Inlined enumerations lose both.
+    ///   - isRoot: Whether the schema is the root or a `$defs` entry, which carry their `title` and
+    ///     `description`. Inlined enumerations lose both.
     /// - Returns: The JSON object members.
     mutating func body(of schema: GenerationSchema, isRoot: Bool) -> [JSONSchemaNode.Member] {
       var members: [JSONSchemaNode.Member] = []

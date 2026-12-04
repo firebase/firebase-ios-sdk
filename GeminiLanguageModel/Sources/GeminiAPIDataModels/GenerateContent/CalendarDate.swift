@@ -24,8 +24,7 @@ import Foundation
 /// * A full date, with non-zero year, month, and day values.
 /// * A month and day, with a zero year (for example, an anniversary).
 /// * A year on its own, with a zero month and a zero day.
-/// * A year and month, with a zero day (for example, a credit card expiration
-///   date).
+/// * A year and month, with a zero day (for example, a credit card expiration date).
 ///
 /// Related types:
 ///

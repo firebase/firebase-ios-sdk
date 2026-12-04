@@ -88,8 +88,8 @@ extension Candidate {
     /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
     case escalation
 
-    /// Indicates that token generation stopped because the user account is limited or disabled due to
-    /// Prohibited Use Policy (PUP) violations.
+    /// Indicates that token generation stopped because the user account is limited or disabled due
+    /// to Prohibited Use Policy (PUP) violations.
     ///
     /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
     case pupLimitedDisabled

@@ -39,7 +39,8 @@
     #if compiler(>=6.4.2)
       /// A transcript entry that contains arbitrary binary data and a uniform type identifier.
       ///
-      /// - SeeAlso: [`Transcript.DataEntry`](https://developer.apple.com/documentation/foundationmodels/transcript/dataentry)
+      /// - SeeAlso:
+      ///   [`Transcript.DataEntry`](https://developer.apple.com/documentation/foundationmodels/transcript/dataentry)
       @available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *)
       @available(tvOS, unavailable)
       public struct DataEntry: Sendable, Identifiable, Equatable, CustomStringConvertible {
@@ -98,8 +99,8 @@
   #if compiler(>=6.4.2)
     /// A type that can convert to and from a transcript data entry.
     ///
-    /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-    /// > only. For the production API, see
+    /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+    /// > testing only. For the production API, see
     /// > [`DataEntryRepresentable`](https://developer.apple.com/documentation/foundationmodels/dataentryrepresentable).
     @available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *)
     @available(tvOS, unavailable)
@@ -115,8 +116,8 @@
     }
   #endif  // compiler(>=6.4.2)
 
-  /// Compares two `GeneratedContent` metadata values for structural equality,
-  /// ignoring key ordering differences introduced by JSON round-tripping.
+  /// Compares two `GeneratedContent` metadata values for structural equality, ignoring key ordering
+  /// differences introduced by JSON round-tripping.
   internal func metadataEquals(_ lhs: GeneratedContent, _ rhs: GeneratedContent) -> Bool {
     if lhs == rhs {
       return true

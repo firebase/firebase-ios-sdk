@@ -20,8 +20,8 @@ import Foundation
 extension PromptFeedback {
   /// The reason why the prompt was blocked.
   package enum BlockReason: Codable, Sendable, Equatable, Hashable {
-    /// Prompt was blocked due to safety reasons. Inspect `safety_ratings` to understand which safety
-    /// category blocked it.
+    /// Prompt was blocked due to safety reasons. Inspect `safety_ratings` to understand which
+    /// safety category blocked it.
     case safety
 
     /// Prompt was blocked due to unknown reasons.

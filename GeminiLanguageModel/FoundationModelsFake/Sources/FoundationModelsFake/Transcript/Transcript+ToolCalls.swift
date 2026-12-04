@@ -22,7 +22,8 @@
   extension Transcript {
     /// A collection of tool calls requested by a model.
     ///
-    /// - SeeAlso: [`Transcript.ToolCalls`](https://developer.apple.com/documentation/foundationmodels/transcript/toolcalls)
+    /// - SeeAlso:
+    ///   [`Transcript.ToolCalls`](https://developer.apple.com/documentation/foundationmodels/transcript/toolcalls)
     public struct ToolCalls: Sendable, Identifiable, Equatable {
       /// The unique identifier of the tool calls collection.
       public var id: String
@@ -98,7 +99,8 @@
   extension Transcript {
     /// A call to a specific tool requested by the model.
     ///
-    /// - SeeAlso: [`Transcript.ToolCall`](https://developer.apple.com/documentation/foundationmodels/transcript/toolcall)
+    /// - SeeAlso:
+    ///   [`Transcript.ToolCall`](https://developer.apple.com/documentation/foundationmodels/transcript/toolcall)
     public struct ToolCall: Sendable, Identifiable, Equatable {
       /// The unique identifier of the tool call.
       public var id: String
@@ -122,9 +124,9 @@
 
       /// The arguments' JSON text as read from a serialized transcript, if any.
       ///
-      /// Keeping the original argument text means a decoded transcript re-encodes and describes
-      /// its arguments exactly as they were written, even though the decoded ``arguments`` lose
-      /// their key order. Setting ``arguments`` clears it.
+      /// Keeping the original argument text means a decoded transcript re-encodes and describes its
+      /// arguments exactly as they were written, even though the decoded ``arguments`` lose their
+      /// key order. Setting ``arguments`` clears it.
       var rawArguments: String?
 
       /// The JSON text that represents the arguments in descriptions and serialized transcripts.
@@ -192,7 +194,8 @@
   extension Transcript {
     /// The output produced by running a tool.
     ///
-    /// - SeeAlso: [`Transcript.ToolOutput`](https://developer.apple.com/documentation/foundationmodels/transcript/tooloutput)
+    /// - SeeAlso:
+    ///   [`Transcript.ToolOutput`](https://developer.apple.com/documentation/foundationmodels/transcript/tooloutput)
     public struct ToolOutput: Sendable, Identifiable, Equatable {
       /// The unique identifier of the tool output.
       public var id: String

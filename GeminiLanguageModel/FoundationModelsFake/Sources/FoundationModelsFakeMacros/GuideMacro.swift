@@ -18,8 +18,8 @@ import SwiftSyntaxMacros
 
 /// Implements `@Guide`, which annotates a stored property of a `@Generable` type.
 ///
-/// The macro expands to nothing: `@Generable` reads the description and guides from the
-/// attribute. It only checks that it's attached to a stored instance property.
+/// The macro expands to nothing: `@Generable` reads the description and guides from the attribute.
+/// It only checks that it's attached to a stored instance property.
 struct GuideMacro: PeerMacro {
   /// Validates the attachment of `@Guide` and adds no peers.
   ///

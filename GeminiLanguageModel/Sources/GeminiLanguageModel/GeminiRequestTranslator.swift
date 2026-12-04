@@ -33,8 +33,8 @@
     ///     tool-calling turns for the current prompt. If `true`, the request tells Gemini not to
     ///     call functions.
     /// - Returns: A `GenerateContentRequest` configured for the Gemini API.
-    /// - Throws: An error if transcript or schema translation fails, or if the request specifies
-    ///   an unrecognized tool calling mode.
+    /// - Throws: An error if transcript or schema translation fails, or if the request specifies an
+    ///   unrecognized tool calling mode.
     static func translate(
       _ request: LanguageModelExecutorGenerationRequest,
       isAtToolCallingTurnLimit: Bool
@@ -95,15 +95,14 @@
     /// A request that enables no tools disables function calling, whatever the tool calling mode
     /// is. The session enables no tools with the `disallowed` tool calling mode, and can also
     /// disable every tool for a request, for example with a `LanguageModelSession.DynamicProfile`.
-    /// A transcript with earlier tool calls would then refer to functions that the request
-    /// doesn't declare. If the transcript has tool calls, this returns the tool definitions from
-    /// the most recent instructions entry that lists tools, so that the request declares them
-    /// with function calling disabled, matching the final request after the turn limit is
-    /// reached.
+    /// A transcript with earlier tool calls would then refer to functions that the request doesn't
+    /// declare. If the transcript has tool calls, this returns the tool definitions from the most
+    /// recent instructions entry that lists tools, so that the request declares them with function
+    /// calling disabled, matching the final request after the turn limit is reached.
     ///
-    /// Instructions entries only list the tools whose schema is included in instructions, from
-    /// the session's tools when the entry was added. Function calling is disabled, so any
-    /// function call is rejected whether or not its function is declared.
+    /// Instructions entries only list the tools whose schema is included in instructions, from the
+    /// session's tools when the entry was added. Function calling is disabled, so any function call
+    /// is rejected whether or not its function is declared.
     ///
     /// - Parameter request: The generation request from the Foundation Models session.
     /// - Returns: The tool definitions to declare as functions, or an empty array if the request
@@ -131,8 +130,8 @@
     /// Returns the number of tool-calling turns since the most recent prompt in a transcript.
     ///
     /// A tool-calling turn is a model response that calls one or more tools. The session records
-    /// each one as a single `Transcript.Entry.toolCalls` entry, so parallel tool calls count as
-    /// one turn. Each prompt starts a new count.
+    /// each one as a single `Transcript.Entry.toolCalls` entry, so parallel tool calls count as one
+    /// turn. Each prompt starts a new count.
     ///
     /// - Parameter transcript: The transcript of the session.
     /// - Returns: The number of tool-calling turns since the most recent prompt.
@@ -154,8 +153,8 @@
     /// Translates an optional `GenerationSchema` into a Gemini `GenerationConfig`.
     ///
     /// - Parameter schema: An optional generation schema specifying structured output constraints.
-    /// - Returns: A `GenerationConfig` configured with response schema, or `nil` if `schema`
-    ///   is `nil`.
+    /// - Returns: A `GenerationConfig` configured with response schema, or `nil` if `schema` is
+    ///   `nil`.
     /// - Throws: An error if encoding the schema fails or if an unsupported generation guide is
     ///   detected.
     static func translateGenerationConfig(schema: GenerationSchema?) throws -> GenerationConfig? {
@@ -188,8 +187,8 @@
     /// disabled, so that one untranslatable tool doesn't drop the declarations of the others.
     ///
     /// - Parameter toolDefinitions: The tool definitions to declare as functions.
-    /// - Returns: A list containing a single `Tool` with the translatable function declarations,
-    ///   or `nil` if none of the tool definitions can be translated.
+    /// - Returns: A list containing a single `Tool` with the translatable function declarations, or
+    ///   `nil` if none of the tool definitions can be translated.
     static func translateToolsBestEffort(
       _ toolDefinitions: [Transcript.ToolDefinition]
     ) -> [GeminiAPIDataModels.Tool]? {

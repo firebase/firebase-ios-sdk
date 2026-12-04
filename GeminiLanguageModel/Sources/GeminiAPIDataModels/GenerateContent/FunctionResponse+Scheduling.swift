@@ -24,8 +24,8 @@ extension FunctionResponse {
     /// Only add the result to the conversation context, do not interrupt or trigger generation.
     case silent
 
-    /// Add the result to the conversation context, and prompt to generate output without interrupting
-    /// ongoing generation.
+    /// Add the result to the conversation context, and prompt to generate output without
+    /// interrupting ongoing generation.
     case whenIdle
 
     /// Add the result to the conversation context, interrupt ongoing generation and prompt to

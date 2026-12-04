@@ -34,7 +34,8 @@
 
   // MARK: - Test Support Types
 
-  /// Thread-safe event log used by `DynamicProfileTests` to verify ordering of hooks and transforms.
+  /// Thread-safe event log used by `DynamicProfileTests` to verify ordering of hooks and
+  /// transforms.
   final class ProfileEventLog: Sendable {
     /// Mutex guarding the recorded events.
     private let entries = Mutex<[String]>([])
@@ -414,7 +415,8 @@
     }
   }
 
-  /// A minimal profile whose `body` is `Never` to test `AnyDynamicProfile` and `Profile` primitives.
+  /// A minimal profile whose `body` is `Never` to test `AnyDynamicProfile` and `Profile`
+  /// primitives.
   struct ErasedContainerProfile: LanguageModelSession.DynamicProfile {
     /// The type-erased child profile.
     let erased: LanguageModelSession.AnyDynamicProfile
