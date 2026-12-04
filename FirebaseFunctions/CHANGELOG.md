@@ -4,12 +4,12 @@
   `FirebaseDataDecoder`. (#17116)
 - [changed] Cloud Functions no longer depends on `GTMSessionFetcher`. Apps that
   import `GTMSessionFetcher` directly must declare it as a dependency.
-- [changed] When a callable function's URL redirects to a different origin,
-  credentials (the Auth, FCM, and App Check tokens) are only sent to the
-  redirect target if it's the project's default endpoint,
-  `https://<region>-<project-id>.cloudfunctions.net`, or a `googleapis.com` or
-  `google.com` host. If you use a custom domain, configure the final URL rather
-  than relying on a redirect.
+- [changed] If a callable function's URL is a custom domain, configure the
+  callable with the function's final URL rather than a URL that redirects to it.
+  Callable requests include the Auth, FCM, and App Check tokens for the
+  configured URL, the project's default endpoint
+  (`https://<region>-<project-id>.cloudfunctions.net`), and `googleapis.com` and
+  `google.com` hosts.
 - [changed] Cancelling the task that awaits `HTTPSCallable.call()` now cancels
   the HTTP request, and the call throws `CancellationError`.
 
