@@ -140,8 +140,20 @@ for spec in "${test_specs[@]}"; do
 done
 
 # SPM: make the checked-in test schemes available, then run each one.
+# Remove the schemes this script added when it exits, so a local run leaves
+# .swiftpm as it was. CI runs scripts/setup_spm_tests.sh first, so it adds none.
 mkdir -p .swiftpm/xcode/xcshareddata/xcschemes
-cp "${scripts_dir}"/spm_test_schemes/* .swiftpm/xcode/xcshareddata/xcschemes/
+copied_schemes=()
+for scheme_path in "${scripts_dir}"/spm_test_schemes/*; do
+  dest_path=".swiftpm/xcode/xcshareddata/xcschemes/$(basename "$scheme_path")"
+  if [[ ! -f "$dest_path" ]]; then
+    copied_schemes+=("$dest_path")
+  fi
+  cp "$scheme_path" "$dest_path"
+done
+if [[ ${#copied_schemes[@]} -gt 0 ]]; then
+  trap 'rm -f "${copied_schemes[@]}"' EXIT
+fi
 for scheme in "${spm_schemes[@]}"; do
   RunTests "spm-${scheme}" -scheme "$scheme"
   spm_results+=("$RESULT_BUNDLE")

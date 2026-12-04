@@ -54,8 +54,7 @@ def load_tests(result_bundle):
   def walk(node, suite):
     node_type = node.get('nodeType')
     if node_type == 'Test Case':
-      identifier = node.get('nodeIdentifier') or '%s/%s' % (suite,
-                                                            node.get('name'))
+      identifier = node.get('nodeIdentifier') or f"{suite}/{node.get('name')}"
       tests[identifier] = node.get('result', 'unknown')
       return
     if node_type == 'Test Suite':
@@ -95,8 +94,7 @@ def load_allowlist(filename):
       pattern, _, reason = line.partition('#')
       pattern = pattern.strip()
       if not reason.strip():
-        sys.exit('%s:%d: allowlist entry needs a "# reason"' %
-                 (filename, number))
+        sys.exit(f'{filename}:{number}: allowlist entry needs a "# reason"')
       entries.append((pattern, reason.strip()))
   return entries
 
@@ -136,10 +134,10 @@ def main():
   # would report every test as a gap, so stop instead.
   for name, tests in (('CocoaPods', cocoapods), ('SPM', spm)):
     if not count(tests, ('Passed',)):
-      print('error: no %s test passed, so the %s run probably failed '
-            'before running tests. Results:' % (name, name))
+      print(f'error: no {name} test passed, so the {name} run probably '
+            'failed before running tests. Results:')
       for identifier, result in sorted(tests.items()):
-        print('- %s: %s' % (identifier, result))
+        print(f'- {identifier}: {result}')
       return 2
 
   missing, skipped, allowed = [], [], []
@@ -168,37 +166,39 @@ def main():
   lines.append('| | Tests | Ran | Skipped | Failed |')
   lines.append('|---|---|---|---|---|')
   for name, tests in (('CocoaPods', cocoapods), ('SPM', spm)):
-    lines.append('| %s | %d | %d | %d | %d |' %
-                 (name, len(tests), count(tests, RAN),
-                  count(tests, ('Skipped',)), count(tests, ('Failed',))))
+    ran, skips, fails = (count(tests, RAN), count(tests, ('Skipped',)),
+                         count(tests, ('Failed',)))
+    lines.append(f'| {name} | {len(tests)} | {ran} | {skips} | {fails} |')
   lines.append('')
 
   def section(title, items):
-    lines.append('%s: %d' % (title, len(items)))
+    lines.append(f'{title}: {len(items)}')
     for item in items:
-      lines.append('- %s' % item)
+      lines.append(f'- {item}')
     lines.append('')
 
   section('Ran with CocoaPods but missing from SPM', missing)
   section('Ran with CocoaPods but skipped with SPM', skipped)
   section('Allowed differences',
-          ['%s (%s): %s' % entry for entry in allowed])
+          [f'{i} ({result}): {reason}' for i, result, reason in allowed])
   section('Only run with SPM', spm_only)
   section('Test failures (not counted as gaps)',
-          ['%s: %s' % entry for entry in failures])
+          [f'{side}: {i}' for side, i in failures])
   if unused:
     section('Allowlist entries that matched nothing', unused)
 
   ok = not missing and not skipped
-  lines.append('Result: %s' % (
-      'OK, every test that ran with CocoaPods also ran with SPM.' if ok else
-      'FAILED, %d test(s) ran with CocoaPods but not with SPM.' %
-      (len(missing) + len(skipped))))
+  if ok:
+    lines.append('Result: OK, every test that ran with CocoaPods also ran '
+                 'with SPM.')
+  else:
+    lines.append(f'Result: FAILED, {len(missing) + len(skipped)} test(s) ran '
+                 'with CocoaPods but not with SPM.')
   report = '\n'.join(lines)
   print(report)
   if args.markdown:
     with open(args.markdown, 'a', encoding='utf-8') as fd:
-      fd.write('## CocoaPods vs SPM test reconciliation\n\n%s\n' % report)
+      fd.write(f'\n## CocoaPods vs SPM test reconciliation\n\n{report}\n')
   return 0 if ok else 1
 
 
