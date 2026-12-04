@@ -813,6 +813,7 @@ static FIRApp *sDefaultApp;
     @"FIRStorage" : @"fire-str",
     @"FIRVertexAIComponent" : @"fire-vertex",
     @"FIRDataConnectComponent" : @"fire-dc",
+    @"FIRSQLComponent" : @"fire-sql",
   };
   for (NSString *className in swiftLibraries.allKeys) {
     Class klass = NSClassFromString(className);

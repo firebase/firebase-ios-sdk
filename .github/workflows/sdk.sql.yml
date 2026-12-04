@@ -1,0 +1,37 @@
+name: sdk.sql
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+    - 'FirebaseSQL**'
+    - '.github/workflows/sdk.sql.yml'
+    - '.github/workflows/_spm.yml'
+    - '.github/workflows/_cocoapods.yml'
+    - 'FirebaseAuth/Interop/*.h'
+    - 'FirebaseAppCheck/Interop/*.h'
+    - 'Gemfile*'
+    - '!**/CHANGELOG.md'
+
+  schedule:
+    # Run every day at 2am (PDT) / 5am (EDT) - cron uses UTC times
+    - cron:  '0 9 * * *'
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
+
+jobs:
+  spm-unit:
+    uses: ./.github/workflows/_spm.yml
+    with:
+      target: FirebaseSQLUnit
+
+  pod_lib_lint:
+    uses: ./.github/workflows/_cocoapods.yml
+    with:
+      product: FirebaseSQL
+      supports_swift6: true
