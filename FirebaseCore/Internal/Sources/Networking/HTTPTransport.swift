@@ -50,6 +50,12 @@ public protocol HTTPTransport: Sendable {
               policy: HTTPRequestPolicy,
               progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
     -> (Data, HTTPURLResponse)
+
+  /// Whether `upload(_:from:policy:progress:)` sends `request` with `body` on a background
+  /// session, which the system continues outside the app's process. `FirebaseHTTPClient` doesn't
+  /// hold a background task for those uploads, as GTMSessionFetcher didn't.
+  func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                               policy: HTTPRequestPolicy) -> Bool
 }
 
 /// Sends requests on one ephemeral `URLSession` that requires TLS 1.2 or later.
@@ -122,6 +128,11 @@ public final class URLSessionTransport: HTTPTransport {
     }
     let headerNames = (request.allHTTPHeaderFields ?? [:]).keys
     return !headerNames.contains { RedirectPolicy.isCredentialHeader($0) }
+  }
+
+  public func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                                      policy: HTTPRequestPolicy) -> Bool {
+    Self.usesBackgroundSession(for: request, body: body, policy: policy)
   }
 
   /// Returns the background session and its delegate, creating them on first use. Each

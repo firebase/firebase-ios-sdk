@@ -110,6 +110,12 @@ public extension HTTPTransport {
     progress(HTTPTransferProgress(completedBytes: bodyLength, expectedBytes: bodyLength))
     return result
   }
+
+  /// A transport without its own implementation has no background session.
+  func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                               policy: HTTPRequestPolicy) -> Bool {
+    false
+  }
 }
 
 enum HTTPDownloadFiles {
