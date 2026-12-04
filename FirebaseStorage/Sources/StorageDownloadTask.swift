@@ -208,7 +208,7 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
       } else {
         let data = try await StorageHTTPService.shared.data(
           for: request, storage: storage, maxRetryTime: storage.maxDownloadRetryTime,
-          progress: progress
+          retryClock: .startsWithFirstFailure, progress: progress
         )
         fetchDidSucceed(with: data, generation: generation)
       }

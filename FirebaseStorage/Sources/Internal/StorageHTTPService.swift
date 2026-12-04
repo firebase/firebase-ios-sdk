@@ -66,23 +66,38 @@ actor StorageHTTPService {
     (client, initialRetryInterval)
   }
 
+  /// When the retry time limit of a request starts.
+  enum RetryClock: Sendable {
+    /// When the first attempt starts, so the limit bounds the whole operation. For requests with
+    /// small responses, such as getting metadata.
+    case startsWithFirstAttempt
+
+    /// When the first attempt fails. For downloads: the first attempt takes as long as the body
+    /// takes to arrive, which depends on the object's size, so a download that takes longer than
+    /// the limit can still be retried. Retries start over, so the clock never restarts.
+    case startsWithFirstFailure
+  }
+
   /// Sends `request` for `storage` and returns the response body.
   ///
   /// - Parameters:
   ///   - request: The request, without the headers that `StorageTokenAuthorizer` adds.
   ///   - storage: The `Storage` instance that the request is for.
-  ///   - maxRetryTime: The time, in seconds, after the first attempt when the last retry may
-  ///     start.
+  ///   - maxRetryTime: The time, in seconds, after the start of `retryClock` when the last retry
+  ///     may start.
+  ///   - retryClock: When the retry time limit starts.
   ///   - progress: Called as the response body arrives. A retry starts over from zero.
   /// - Throws: The error of the last attempt: an `HTTPStatusError` for a status code of 300 or
   ///   more, the transport error, or the error of `StorageTokenAuthorizer`. If the request was
-  ///   retried, the error's `userInfo` also holds the number of retries and the time they took.
-  ///   Throws `CancellationError` if the calling task is cancelled.
+  ///   retried, the error's `userInfo` also holds the number of retries and the time since the
+  ///   first attempt. Throws `CancellationError` if the calling task is cancelled.
   nonisolated func data(for request: URLRequest, storage: Storage,
                         maxRetryTime: TimeInterval,
+                        retryClock: RetryClock = .startsWithFirstAttempt,
                         progress: (@Sendable (HTTPTransferProgress) -> Void)? = nil) async throws
     -> Data {
-    try await send(request, storage: storage, maxRetryTime: maxRetryTime) {
+    try await send(request, storage: storage, maxRetryTime: maxRetryTime,
+                   retryClock: retryClock) {
       authorizedRequest, client, policy in
       let body: Data
       let response: HTTPURLResponse
@@ -106,19 +121,21 @@ actor StorageHTTPService {
   ///     with the request and headers saved in it. If the server rejects those credentials with
   ///     HTTP 401 or 403, the download starts over with fresh tokens. Retries start over too.
   ///   - storage: The `Storage` instance that the request is for.
-  ///   - maxRetryTime: The time, in seconds, after the first attempt when the last retry may
-  ///     start.
+  ///   - maxRetryTime: The time, in seconds, after the first failure when the last retry may
+  ///     start. The time the first attempt takes doesn't count, so a download that takes longer
+  ///     than `maxRetryTime` can still be retried.
   ///   - progress: Called as the response body arrives.
-  /// - Throws: The errors of `data(for:storage:maxRetryTime:progress:)`, with the start of an
-  ///   error body in the `HTTPStatusError`. Throws `HTTPDownloadCancellation`, with resume data
-  ///   when the download can be resumed, if the calling task is cancelled.
+  /// - Throws: The errors of `data(for:storage:maxRetryTime:retryClock:progress:)`, with the start
+  ///   of an error body in the `HTTPStatusError`. Throws `HTTPDownloadCancellation`, with resume
+  ///   data when the download can be resumed, if the calling task is cancelled.
   nonisolated func download(for request: URLRequest, resumeData: Data?, storage: Storage,
                             maxRetryTime: TimeInterval,
                             progress: @escaping @Sendable (HTTPTransferProgress) -> Void)
     async throws -> URL {
     // Only the first attempt resumes the download.
     var pendingResumeData = resumeData
-    return try await send(request, storage: storage, maxRetryTime: maxRetryTime) {
+    return try await send(request, storage: storage, maxRetryTime: maxRetryTime,
+                          retryClock: .startsWithFirstFailure) {
       authorizedRequest, client, policy in
       let resumeData = pendingResumeData
       pendingResumeData = nil
@@ -149,6 +166,7 @@ actor StorageHTTPService {
   ///   errors.
   private nonisolated func send<Value>(_ request: URLRequest, storage: Storage,
                                        maxRetryTime: TimeInterval,
+                                       retryClock: RetryClock,
                                        attempt: (URLRequest, FirebaseHTTPClient,
                                                  HTTPRequestPolicy) async throws -> Value)
     async throws -> Value {
@@ -158,11 +176,16 @@ actor StorageHTTPService {
     // the emulator.
     let policy = HTTPRequestPolicy(allowsInsecureHTTP: storage.usesEmulator,
                                    allowsLoopbackHTTP: true)
-    var backoff = RetryBackoff(
-      maxRetryTime: maxRetryTime,
-      maxInterval: Storage.computeRetryInterval(fromRetryTime: maxRetryTime),
-      initialInterval: configuration.initialRetryInterval ?? RetryBackoff.randomInitialInterval()
-    )
+    let startTime = ProcessInfo.processInfo.systemUptime
+    func makeBackoff() -> RetryBackoff {
+      RetryBackoff(
+        maxRetryTime: maxRetryTime,
+        maxInterval: Storage.computeRetryInterval(fromRetryTime: maxRetryTime),
+        initialInterval: configuration.initialRetryInterval ?? RetryBackoff.randomInitialInterval()
+      )
+    }
+    // The backoff's clock starts when it's created.
+    var backoff = retryClock == .startsWithFirstAttempt ? makeBackoff() : nil
     while true {
       let failure: NSError
       var retryAfter: TimeInterval?
@@ -180,10 +203,13 @@ actor StorageHTTPService {
       } catch {
         failure = error as NSError
       }
+      var failureBackoff = backoff ?? makeBackoff()
       guard Self.isRetryable(failure),
-            let delay = backoff.nextDelay(suggestedDelay: retryAfter) else {
-        throw Self.error(failure, after: backoff)
+            let delay = failureBackoff.nextDelay(suggestedDelay: retryAfter) else {
+        throw Self.error(failure, after: failureBackoff,
+                         elapsedTime: ProcessInfo.processInfo.systemUptime - startTime)
       }
+      backoff = failureBackoff
       try await RetryBackoff.sleep(for: delay)
     }
   }
@@ -234,12 +260,16 @@ actor StorageHTTPService {
 
   /// Returns `error` with the number of retries and the time they took in its `userInfo`, if
   /// `backoff` allowed any retries.
-  private static func error(_ error: NSError, after backoff: RetryBackoff) -> NSError {
+  ///
+  /// - Parameter elapsedTime: The time to report, in seconds. Defaults to the time since `backoff`
+  ///   was created.
+  private static func error(_ error: NSError, after backoff: RetryBackoff,
+                            elapsedTime: TimeInterval? = nil) -> NSError {
     guard backoff.retryCount > 0 else {
       return error
     }
     var userInfo = error.userInfo
-    userInfo[elapsedTimeKey] = backoff.elapsedTime
+    userInfo[elapsedTimeKey] = elapsedTime ?? backoff.elapsedTime
     userInfo[numberOfRetriesKey] = backoff.retryCount
     return NSError(domain: error.domain, code: error.code, userInfo: userInfo)
   }
