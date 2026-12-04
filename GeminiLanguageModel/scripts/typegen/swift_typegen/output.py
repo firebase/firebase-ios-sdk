@@ -67,12 +67,26 @@ def write_files(
   return written_files
 
 
-def run_swift_format(paths: list[str], verbose: bool = False) -> None:
-  """Formats files in place with `swift format`, if `swift` can be found.
+def _resolve_formatter() -> tuple[list[str], str] | None:
+  """Returns the formatter command prefix and display name, if available."""
+  # Prefer the Google-internal `swift-format` binary over Xcode's bundled
+  # `swift format`: it is based on a newer nightly build of `swift-format`
+  # and supports newer options such as `reflowComments`.
+  if swift_format_bin := shutil.which("swift-format"):
+    return [swift_format_bin, "format", "-i"], "swift-format"
+  if swift_bin := shutil.which("swift"):
+    return [swift_bin, "format", "-i"], "swift format"
+  return None
 
-  Prints a warning (regardless of verbosity) if `swift` cannot be
-  found or `swift format` fails, since unformatted output will differ from
-  committed sources.
+
+def run_swift_format(paths: list[str], verbose: bool = False) -> None:
+  """Formats files in place with `swift-format` or `swift format`.
+
+  Prefers the Google-internal `swift-format` binary (a newer nightly
+  build) when available on `PATH`, falling back to `swift format` (logging
+  a notice that `swift-format` is preferred). Prints a warning (regardless
+  of verbosity) if neither tool is found or formatting fails, since
+  unformatted output will differ from committed sources.
 
   Args:
       paths: Swift files to format.
@@ -80,29 +94,36 @@ def run_swift_format(paths: list[str], verbose: bool = False) -> None:
   """
   if not paths:
     return
-  swift_bin = shutil.which("swift")
-  if not swift_bin:
+  formatter = _resolve_formatter()
+  if formatter is None:
     print(
-        "Warning: `swift` not found on PATH; generated files were not"
-        " formatted."
+        "Warning: neither `swift-format` nor `swift` found on PATH;"
+        " generated files were not formatted."
     )
     return
+  cmd, tool_name = formatter
+  if tool_name == "swift format":
+    print(
+        "Note: `swift-format` not found on PATH; falling back to"
+        " `swift format` (formatting with Google-internal `swift-format`"
+        " is preferred)."
+    )
   try:
     res = subprocess.run(
-        [swift_bin, "format", "-i"] + paths,
+        cmd + paths,
         capture_output=True,
         text=True,
         check=False,
     )
   except OSError as e:
-    print(f"Warning: `swift format` could not be executed: {e}")
+    print(f"Warning: `{tool_name}` could not be executed: {e}")
     return
   if res.returncode == 0:
     if verbose:
-      print(f"Formatted {len(paths)} files with `swift format`.")
+      print(f"Formatted {len(paths)} files with `{tool_name}`.")
   else:
     print(
-        f"Warning: `swift format` exited with status {res.returncode}:"
+        f"Warning: `{tool_name}` exited with status {res.returncode}:"
         f" {res.stderr.strip()}"
     )
 
