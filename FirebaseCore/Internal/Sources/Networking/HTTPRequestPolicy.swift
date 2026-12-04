@@ -27,7 +27,8 @@ public struct HTTPRequestPolicy: Sendable {
   public var allowsLoopbackHTTP: Bool
 
   /// Whether the request asks the system for time to finish if the app moves to the background.
-  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions.
+  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions. Uploads that run on a
+  /// background session never hold a background task.
   public var holdsBackgroundTask: Bool
 
   /// The hosts, including their subdomains, that keep receiving credential headers after a

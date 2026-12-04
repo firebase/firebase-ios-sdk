@@ -183,6 +183,46 @@ class FirebaseHTTPClientTests: XCTestCase {
     #endif
   }
 
+  func testUploadsOnABackgroundSessionDoNotHoldABackgroundTask() async throws {
+    // GTMSessionFetcher didn't either: the system continues these uploads outside the app.
+    let application = FakeBackgroundTaskApplication()
+    let transport = BackgroundRoutingTransport(runsOnBackgroundSession: true)
+
+    _ = try await makeClient(transport: transport, application: application)
+      .upload(URLRequest(url: url), from: .data(Data("body".utf8)), progress: { _ in })
+
+    XCTAssertTrue(application.begunIdentifiers.isEmpty)
+    XCTAssertEqual(transport.uploadCount, 1)
+  }
+
+  func testOtherUploadsHoldABackgroundTask() async throws {
+    let application = FakeBackgroundTaskApplication()
+    let transport = BackgroundRoutingTransport(runsOnBackgroundSession: false)
+
+    _ = try await makeClient(transport: transport, application: application)
+      .upload(URLRequest(url: url), from: .data(Data("body".utf8)), progress: { _ in })
+
+    XCTAssertEqual(application.begunIdentifiers, [1])
+    XCTAssertEqual(application.endedIdentifiers, [1])
+  }
+
+  func testURLSessionTransportReportsItsBackgroundSessionRoute() throws {
+    let transport = URLSessionTransport()
+    let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("upload")
+    let background = HTTPRequestPolicy(usesBackgroundSession: true)
+    var credentialed = URLRequest(url: url)
+    credentialed.setValue("Firebase token", forHTTPHeaderField: "Authorization")
+
+    XCTAssertTrue(transport.runsOnBackgroundSession(URLRequest(url: url), body: .file(fileURL),
+                                                    policy: background))
+    XCTAssertFalse(transport.runsOnBackgroundSession(URLRequest(url: url), body: .file(fileURL),
+                                                     policy: HTTPRequestPolicy()))
+    XCTAssertFalse(transport.runsOnBackgroundSession(URLRequest(url: url),
+                                                     body: .data(Data()), policy: background))
+    XCTAssertFalse(transport.runsOnBackgroundSession(credentialed, body: .file(fileURL),
+                                                     policy: background))
+  }
+
   // MARK: - Helpers
 
   private func makeClient(transport: any HTTPTransport,
@@ -231,6 +271,42 @@ private final class RecordingTransport: HTTPTransport, @unchecked Sendable {
     let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                    headerFields: nil)!
     return (body, response)
+  }
+}
+
+/// Answers every request with HTTP 200, counts uploads, and reports a fixed background-session
+/// route for them.
+private final class BackgroundRoutingTransport: HTTPTransport, @unchecked Sendable {
+  private let routesToBackgroundSession: Bool
+  private let uploads = UnfairLock(0)
+
+  init(runsOnBackgroundSession: Bool) {
+    routesToBackgroundSession = runsOnBackgroundSession
+  }
+
+  var uploadCount: Int {
+    uploads.value()
+  }
+
+  func data(for request: URLRequest,
+            policy: HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse) {
+    let response = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200,
+                                                 httpVersion: "HTTP/1.1", headerFields: nil))
+    return (Data(), response)
+  }
+
+  func upload(_ request: URLRequest,
+              from body: HTTPUploadBody,
+              policy: HTTPRequestPolicy,
+              progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
+    -> (Data, HTTPURLResponse) {
+    uploads.withLock { $0 += 1 }
+    return try await data(for: request, policy: policy)
+  }
+
+  func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                               policy: HTTPRequestPolicy) -> Bool {
+    routesToBackgroundSession
   }
 }
 

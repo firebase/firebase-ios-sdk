@@ -99,7 +99,8 @@ public final class FirebaseHTTPClient: Sendable {
   ///
   /// The request gets the same `User-Agent` and the same `policy` checks as in
   /// `data(for:policy:)`. Uploads from files run on a background session when `policy` asks for
-  /// one and the request has no credential headers.
+  /// one and the request has no credential headers. Those uploads don't hold a background task,
+  /// because the system continues them outside the app's process.
   ///
   /// - Throws: A `URLError` for transport failures and for requests that `policy` doesn't allow,
   ///   or `CancellationError` if the calling task is cancelled.
@@ -109,7 +110,9 @@ public final class FirebaseHTTPClient: Sendable {
                      progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
     -> (Data, HTTPURLResponse) {
     let request = try prepared(request, policy: policy)
-    return try await holdingBackgroundTask(if: policy.holdsBackgroundTask) {
+    let holdsBackgroundTask = policy.holdsBackgroundTask &&
+      !transport.runsOnBackgroundSession(request, body: body, policy: policy)
+    return try await holdingBackgroundTask(if: holdsBackgroundTask) {
       try await transport.upload(request, from: body, policy: policy, progress: progress)
     }
   }
