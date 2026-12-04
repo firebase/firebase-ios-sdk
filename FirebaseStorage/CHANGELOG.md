@@ -32,9 +32,6 @@
   asking the server how much it received, and retry that request if it fails.
 - [changed] When an upload stops retrying, its error now describes the last
   failure, such as its HTTP status code, and includes the number of retries.
-- [changed] The request that starts an upload follows the same rule for
-  redirects as the other requests. The requests that send the upload's bytes
-  carry no credentials.
 
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`
