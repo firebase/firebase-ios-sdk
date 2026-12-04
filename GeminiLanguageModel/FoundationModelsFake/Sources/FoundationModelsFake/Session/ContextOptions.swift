@@ -15,8 +15,8 @@
 #if compiler(>=6.4)
   /// Options for configuring context behavior during model generation.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`ContextOptions`](https://developer.apple.com/documentation/foundationmodels/contextoptions).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -44,7 +44,8 @@
   extension ContextOptions {
     /// The level of reasoning effort requested from a model.
     ///
-    /// - SeeAlso: [`ContextOptions.ReasoningLevel`](https://developer.apple.com/documentation/foundationmodels/contextoptions/reasoninglevel)
+    /// - SeeAlso:
+    ///   [`ContextOptions.ReasoningLevel`](https://developer.apple.com/documentation/foundationmodels/contextoptions/reasoninglevel)
     public enum ReasoningLevel: Sendable, Equatable {
       /// A light reasoning effort level.
       case light

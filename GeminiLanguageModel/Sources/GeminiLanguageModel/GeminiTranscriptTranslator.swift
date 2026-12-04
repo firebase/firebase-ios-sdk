@@ -57,9 +57,8 @@
       /// executor records as a separate signature-only `.reasoning` entry. Round-tripping it as a
       /// stand-alone `Part` with no data is rejected by the Gemini Enterprise Agent Platform, so
       /// the signature is re-attached to the last part of the current model turn instead (normally
-      /// the response text; a function call part if the signature arrived after the call). If
-      /// there is no suitable part, an empty thought part carries the signature so the part has
-      /// data.
+      /// the response text; a function call part if the signature arrived after the call). If there
+      /// is no suitable part, an empty thought part carries the signature so the part has data.
       ///
       /// - Parameter signature: The opaque thought signature to round-trip.
       func attachTrailingSignature(_ signature: String) {
@@ -321,11 +320,11 @@
 
     /// Extracts the Gemini parts for the segments of a prompt entry.
     ///
-    /// Segment order is preserved: each contiguous, non-empty run of text segments becomes one
-    /// text part and each image attachment becomes one inline data part. A labeled image is
-    /// preceded by a text part containing its label in square brackets (for example,
-    /// `[barcode-image]`). A prompt that would otherwise produce no parts (for example, a prompt
-    /// containing only empty text) produces a single empty text part.
+    /// Segment order is preserved: each contiguous, non-empty run of text segments becomes one text
+    /// part and each image attachment becomes one inline data part. A labeled image is preceded by
+    /// a text part containing its label in square brackets (for example, `[barcode-image]`). A
+    /// prompt that would otherwise produce no parts (for example, a prompt containing only empty
+    /// text) produces a single empty text part.
     ///
     /// - Parameters:
     ///   - segments: The prompt segments to translate.

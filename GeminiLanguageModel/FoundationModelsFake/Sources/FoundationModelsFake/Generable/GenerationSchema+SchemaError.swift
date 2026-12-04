@@ -22,7 +22,8 @@
   extension GenerationSchema {
     /// An error that occurs during schema validation or construction.
     ///
-    /// - SeeAlso: [`GenerationSchema.SchemaError`](https://developer.apple.com/documentation/foundationmodels/generationschema/schemaerror)
+    /// - SeeAlso:
+    ///   [`GenerationSchema.SchemaError`](https://developer.apple.com/documentation/foundationmodels/generationschema/schemaerror)
     @nonexhaustive
     public enum SchemaError: Error, LocalizedError {
       /// An error indicating that multiple types share the same name in a schema.
@@ -51,7 +52,8 @@
   extension GenerationSchema.SchemaError {
     /// Contextual information associated with a schema error.
     ///
-    /// - SeeAlso: [`GenerationSchema.SchemaError.Context`](https://developer.apple.com/documentation/foundationmodels/generationschema/schemaerror/context)
+    /// - SeeAlso:
+    ///   [`GenerationSchema.SchemaError.Context`](https://developer.apple.com/documentation/foundationmodels/generationschema/schemaerror/context)
     public struct Context: Sendable {
       /// A textual description of the schema error context.
       public let debugDescription: String

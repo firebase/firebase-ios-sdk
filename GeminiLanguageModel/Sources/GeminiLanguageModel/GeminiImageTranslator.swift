@@ -166,8 +166,8 @@
       ///
       /// The data is sent unchanged when it's in a pass-through format, its primary image is its
       /// first image, `orientation` is `.up`, and the first image has no embedded non-default
-      /// orientation. Otherwise, the first image is decoded, rotated to its display orientation, and
-      /// re-encoded as JPEG.
+      /// orientation. Otherwise, the first image is decoded, rotated to its display orientation,
+      /// and re-encoded as JPEG.
       ///
       /// `orientation` must be resolved the way `Transcript.ImageAttachment` resolves it: an
       /// explicit orientation if one was given, or else the first image's embedded orientation. An
@@ -308,9 +308,9 @@
 
       /// Creates an 8-bit opaque RGB bitmap context.
       ///
-      /// The preferred color space is used when it's a standard-range, non-HDR RGB color space (such
-      /// as sRGB or Display P3). Otherwise, including for extended-range and HDR color spaces, which
-      /// can't be represented in an 8-bit JPEG, sRGB is used.
+      /// The preferred color space is used when it's a standard-range, non-HDR RGB color space
+      /// (such as sRGB or Display P3). Otherwise, including for extended-range and HDR color
+      /// spaces, which can't be represented in an 8-bit JPEG, sRGB is used.
       ///
       /// - Parameters:
       ///   - width: The width of the context, in pixels.

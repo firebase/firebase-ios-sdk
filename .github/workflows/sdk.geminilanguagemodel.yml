@@ -24,6 +24,9 @@ jobs:
     name: check-data-models
     if: (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    env:
+      SWIFT_FORMAT_SHA: 48dd21a196e5001c573445fef09a8e6debad124a
+      SWIFT_SYNTAX_SHA: 97aab4a5105eab392191fc664abd202ed1d7a313
     defaults:
       run:
         working-directory: GeminiLanguageModel/scripts/typegen
@@ -40,6 +43,66 @@ jobs:
 
     - name: Run typegen unit tests
       run: .venv/bin/python -m unittest discover -s tests -t . -v
+
+    # TODO: Remove the `SWIFT_FORMAT_SHA` / `SWIFT_SYNTAX_SHA` env vars above and these
+    # `swift-format` setup/cache/build steps once `reflowComments` is available in a tagged
+    # Swift release on the runner (`swift format`).
+    - name: Set up swift-format cache key and path
+      id: swift-format-setup
+      run: |
+        SWIFT_VERSION_HASH="$(swift --version | sha256sum | cut -d' ' -f1)"
+        {
+          echo "swift-version-hash=$SWIFT_VERSION_HASH"
+          echo "bin-dir=$RUNNER_TEMP/swift-format-bin"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Cache swift-format binary
+      id: cache-swift-format
+      uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+      with:
+        path: ${{ steps.swift-format-setup.outputs.bin-dir }}
+        key: ${{ runner.os }}-swift-format-${{ env.SWIFT_FORMAT_SHA }}-swift-syntax-${{ env.SWIFT_SYNTAX_SHA }}-${{ steps.swift-format-setup.outputs.swift-version-hash }}
+
+    - name: Build swift-format
+      if: steps.cache-swift-format.outputs.cache-hit != 'true'
+      run: |
+        set -euo pipefail
+        SRC_DIR="$RUNNER_TEMP/swift-format-src"
+        BIN_DIR="$RUNNER_TEMP/swift-format-bin"
+        trap 'rm -rf "$SRC_DIR"' EXIT
+        rm -rf "$SRC_DIR"
+        git clone https://github.com/swiftlang/swift-format.git "$SRC_DIR"
+        git -C "$SRC_DIR" checkout "$SWIFT_FORMAT_SHA"
+        python3 - "$SRC_DIR/Package.swift" "$SWIFT_SYNTAX_SHA" <<'EOF'
+        import pathlib
+        import sys
+
+        pkg_path = pathlib.Path(sys.argv[1])
+        rev = sys.argv[2]
+        text = pkg_path.read_text(encoding="utf-8")
+        target = 'branch: "main"'
+        count = text.count(target)
+        if count != 1:
+          raise SystemExit(
+              f"Expected 1 occurrence of {target!r} in {pkg_path}, found {count}"
+          )
+        pkg_path.write_text(
+            text.replace(target, f'revision: "{rev}"', 1), encoding="utf-8"
+        )
+        EOF
+        swift build --package-path "$SRC_DIR" -c release --product swift-format
+        BUILD_BIN_DIR="$(swift build --package-path "$SRC_DIR" -c release --show-bin-path)"
+        mkdir -p "$BIN_DIR"
+        cp "$BUILD_BIN_DIR/swift-format" "$BIN_DIR/swift-format"
+        chmod +x "$BIN_DIR/swift-format"
+
+    - name: Add swift-format to PATH
+      run: echo "$RUNNER_TEMP/swift-format-bin" >> "$GITHUB_PATH"
+
+    - name: Verify swift-format
+      run: |
+        command -v swift-format
+        swift-format --version
 
     - name: Check generated data models are up to date
       # Regeneration from the checked-in OpenAPI 3.0 spec is deterministic, so

@@ -25,9 +25,9 @@ extension FunctionDeclaration {
     /// conversation.
     case blocking
 
-    /// If set, the system will not wait to receive the function response. Instead, it will attempt to
-    /// handle function responses as they become available while maintaining the conversation between
-    /// the user and the model.
+    /// If set, the system will not wait to receive the function response. Instead, it will attempt
+    /// to handle function responses as they become available while maintaining the conversation
+    /// between the user and the model.
     case nonBlocking
 
     /// Unrecognized case.

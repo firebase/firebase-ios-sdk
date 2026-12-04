@@ -26,8 +26,8 @@
   /// The transcript JSON form of `Transcript.Segment`.
   ///
   /// Segments are `{"type": "text", "id", "text"}`,
-  /// `{"type": "structure", "id", "structure": {"source", "content"}}` with the content embedded
-  /// as JSON, or `{"type": "attachment", "id", "attachment": {"type": "image", "data", "label"?}}`.
+  /// `{"type": "structure", "id", "structure": {"source", "content"}}` with the content embedded as
+  /// JSON, or `{"type": "attachment", "id", "attachment": {"type": "image", "data", "label"?}}`.
   struct TranscriptCodableSegment: Codable {
     /// The segment this value wraps.
     var segment: Transcript.Segment
@@ -96,8 +96,8 @@
     /// Encodes the segment into the given encoder.
     ///
     /// - Parameter encoder: The encoder to write data to.
-    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded,
-    ///   or an encoding error.
+    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded, or
+    ///   an encoding error.
     func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       switch segment {
@@ -128,8 +128,8 @@
   /// The fake keeps the attachment's URL rather than re-encoding every image: `data:` URLs and
   /// remote URLs are written verbatim (remote URLs are never fetched), `file:` URLs are read and
   /// embedded as a `data:` URL whose MIME type is sniffed from the bytes, and on Apple platforms
-  /// in-memory images are encoded as JPEG `data:` URLs. Decoding rejects `file:` URLs and
-  /// yields an attachment backed by the decoded URL.
+  /// in-memory images are encoded as JPEG `data:` URLs. Decoding rejects `file:` URLs and yields an
+  /// attachment backed by the decoded URL.
   ///
   /// File images are read whole with no size limit, so encode transcripts only with images you
   /// trust.
@@ -221,8 +221,8 @@
     /// Encodes the attachment into the given encoder.
     ///
     /// - Parameter encoder: The encoder to write data to.
-    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded,
-    ///   or an encoding error.
+    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded, or
+    ///   an encoding error.
     func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       switch content {

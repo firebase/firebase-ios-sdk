@@ -264,8 +264,7 @@
       #expect(partial.street == "Main")
     }
 
-    /// The partial form of an enum with associated values decodes the case and its partial
-    /// payload.
+    /// The partial form of an enum with associated values decodes the case and its partial payload.
     @Test
     func partiallyGeneratedEnum() throws {
       let content = try GeneratedContent(json: #"{"type": "rectangle", "width": 2"#)

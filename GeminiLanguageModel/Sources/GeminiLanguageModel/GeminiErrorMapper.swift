@@ -193,8 +193,8 @@
     /// Checks the given response chunk for guardrail violations or model refusals.
     ///
     /// - Parameter chunk: The response chunk from the Gemini API.
-    /// - Throws: `LanguageModelError.guardrailViolation` or `LanguageModelError.refusal` if a
-    ///   block reason or refusal finish reason is present.
+    /// - Throws: `LanguageModelError.guardrailViolation` or `LanguageModelError.refusal` if a block
+    ///   reason or refusal finish reason is present.
     static func checkGuardrails(in chunk: GenerateContentResponse) throws {
       if let promptFeedback = chunk.promptFeedback,
         let blockReason = promptFeedback.blockReason

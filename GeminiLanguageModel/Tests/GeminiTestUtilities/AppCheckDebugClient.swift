@@ -29,8 +29,8 @@
 /// (such as executing `swift test` directly from the command line).
 ///
 /// This client directly queries the Firebase App Check REST API
-/// (`projects/{projectID}/apps/{appID}:exchangeDebugToken`) using standard `URLSession` and
-/// retains tokens in-memory.
+/// (`projects/{projectID}/apps/{appID}:exchangeDebugToken`) using standard `URLSession` and retains
+/// tokens in-memory.
 ///
 /// Unlike the production SDK, token persistence relies on in-memory storage instead of Keychain.
 /// Exchanged tokens are cached with their TTL and automatically refreshed when nearing expiration.

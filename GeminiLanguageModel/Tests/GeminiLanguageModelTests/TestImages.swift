@@ -254,8 +254,8 @@
     /// Encoder availability varies by platform and between devices, simulators, and virtual
     /// machines (for example, HEIC requires a HEVC encoder), so tests that encode fixtures should
     /// filter their arguments with this. A type can be listed by
-    /// `CGImageDestinationCopyTypeIdentifiers()` even when encoding it fails, so this encodes a
-    /// 1x1 image to check.
+    /// `CGImageDestinationCopyTypeIdentifiers()` even when encoding it fails, so this encodes a 1x1
+    /// image to check.
     ///
     /// - Parameter type: The image format, such as `.heic`.
     /// - Returns: `true` if a 1x1 image can be encoded as `type`.
@@ -390,8 +390,8 @@
 
     /// Redraws an image into a 16-bit floating-point bitmap with the given color space.
     ///
-    /// Use this to create images in extended-range or HDR color spaces, such as those produced
-    /// by camera capture or half-float pixel buffers.
+    /// Use this to create images in extended-range or HDR color spaces, such as those produced by
+    /// camera capture or half-float pixel buffers.
     ///
     /// - Parameters:
     ///   - image: The image to redraw.

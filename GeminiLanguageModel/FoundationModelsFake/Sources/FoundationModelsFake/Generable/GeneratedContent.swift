@@ -15,8 +15,8 @@
 #if compiler(>=6.4)
   /// Content produced by a language model or provided as structured input.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`GeneratedContent`](https://developer.apple.com/documentation/foundationmodels/generatedcontent).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -248,7 +248,8 @@
   extension GeneratedContent {
     /// The kinds of values that generated content can represent.
     ///
-    /// - SeeAlso: [`GeneratedContent.Kind`](https://developer.apple.com/documentation/foundationmodels/generatedcontent/kind)
+    /// - SeeAlso:
+    ///   [`GeneratedContent.Kind`](https://developer.apple.com/documentation/foundationmodels/generatedcontent/kind)
     public enum Kind: Equatable, Sendable {
       /// A null value.
       case null

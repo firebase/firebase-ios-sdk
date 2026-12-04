@@ -204,8 +204,8 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
     )
   }
 
-  /// An asynchronous iterator over Server-Sent Events decoded into
-  /// `GenerateContentResponse` chunks.
+  /// An asynchronous iterator over Server-Sent Events decoded into `GenerateContentResponse`
+  /// chunks.
   package struct AsyncIterator: AsyncIteratorProtocol {
     private var linesIterator: HTTPAsyncLineSequence.AsyncIterator
     private let response: HTTPURLResponse

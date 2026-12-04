@@ -28,7 +28,8 @@
       /// The root schema, which `{"$ref": "#"}` refers to.
       let root: DynamicGenerationSchema
 
-      /// The named schemas (the named types in the root's tree and the dependencies), keyed by name.
+      /// The named schemas (the named types in the root's tree and the dependencies), keyed by
+      /// name.
       let definitions: [String: DynamicGenerationSchema]
     }
 
@@ -36,8 +37,8 @@
     ///
     /// Validation reports, in this order: dependencies whose names collide with each other or with
     /// a named type in the root's tree, objects with duplicate property names, unions or
-    /// enumerations with no choices, and references to names that aren't defined. Dependencies
-    /// that nothing references are dropped when the schema is encoded.
+    /// enumerations with no choices, and references to names that aren't defined. Dependencies that
+    /// nothing references are dropped when the schema is encoded.
     ///
     /// - Parameters:
     ///   - root: The root schema.
@@ -102,7 +103,8 @@
 
       // Encoding refers back to the root by its name, so an unnamed root (such as an untitled
       // object) that's referenced with `{"$ref": "#"}` would be inlined forever.
-      if (rootName ?? "").isEmpty, ([root] + dependencies).contains(where: \.containsRootReference) {
+      if (rootName ?? "").isEmpty, ([root] + dependencies).contains(where: \.containsRootReference)
+      {
         throw DecodedSchemaError(
           debugDescription: "The root schema is referenced with \"#\" but has no title."
         )

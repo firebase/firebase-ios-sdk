@@ -87,31 +87,100 @@ class TestOutput(unittest.TestCase):
 class TestSwiftFormat(unittest.TestCase):
 
   @mock.patch("swift_typegen.output.subprocess.run")
-  @mock.patch(
-      "swift_typegen.output.shutil.which", return_value="/usr/bin/swift"
-  )
-  def test_run_swift_format_invokes_swift_format_in_place(self, which, run):
+  @mock.patch("swift_typegen.output.shutil.which")
+  def test_run_swift_format_prefers_swift_format_binary(self, which, run):
+    which.side_effect = lambda name: (
+        "/usr/local/bin/swift-format"
+        if name == "swift-format"
+        else "/usr/bin/swift"
+    )
     run.return_value = subprocess.CompletedProcess(
         args=[], returncode=0, stdout="", stderr=""
     )
-    output.run_swift_format(["A.swift", "B.swift"])
-    which.assert_called_once_with("swift")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      output.run_swift_format(["A.swift", "B.swift"], verbose=True)
+    which.assert_called_once_with("swift-format")
+    run.assert_called_once()
+    self.assertEqual(
+        run.call_args.args[0],
+        ["/usr/local/bin/swift-format", "format", "-i", "A.swift", "B.swift"],
+    )
+    self.assertIn("Formatted 2 files with `swift-format`.", out.getvalue())
+
+  @mock.patch("swift_typegen.output.subprocess.run")
+  @mock.patch("swift_typegen.output.shutil.which")
+  def test_run_swift_format_falls_back_to_swift(self, which, run):
+    which.side_effect = lambda name: (
+        "/usr/bin/swift" if name == "swift" else None
+    )
+    run.return_value = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout="", stderr=""
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      output.run_swift_format(["A.swift", "B.swift"], verbose=True)
+    self.assertEqual(
+        which.call_args_list,
+        [mock.call("swift-format"), mock.call("swift")],
+    )
     run.assert_called_once()
     self.assertEqual(
         run.call_args.args[0],
         ["/usr/bin/swift", "format", "-i", "A.swift", "B.swift"],
     )
+    self.assertIn(
+        "falling back to `swift format` (formatting with Google-internal"
+        " `swift-format` is preferred)",
+        out.getvalue(),
+    )
+    self.assertIn("Formatted 2 files with `swift format`.", out.getvalue())
+
+  @mock.patch("swift_typegen.output.subprocess.run")
+  @mock.patch(
+      "swift_typegen.output.shutil.which",
+      return_value="/usr/local/bin/swift-format",
+  )
+  def test_run_swift_format_silent_when_not_verbose(self, _, run):
+    run.return_value = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout="", stderr=""
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      output.run_swift_format(["A.swift"])
+    run.assert_called_once()
+    self.assertEqual(out.getvalue(), "")
 
   @mock.patch("swift_typegen.output.shutil.which", return_value=None)
   def test_run_swift_format_warns_when_missing(self, _):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
       output.run_swift_format(["A.swift"])
-    self.assertIn("`swift` not found on PATH", out.getvalue())
+    self.assertIn(
+        "neither `swift-format` nor `swift` found on PATH", out.getvalue()
+    )
+
+  @mock.patch(
+      "swift_typegen.output.subprocess.run",
+      side_effect=OSError("Permission denied"),
+  )
+  @mock.patch(
+      "swift_typegen.output.shutil.which",
+      return_value="/usr/local/bin/swift-format",
+  )
+  def test_run_swift_format_warns_on_oserror(self, _, _run):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+      output.run_swift_format(["A.swift"])
+    self.assertIn(
+        "`swift-format` could not be executed: Permission denied",
+        out.getvalue(),
+    )
 
   @mock.patch("swift_typegen.output.subprocess.run")
   @mock.patch(
-      "swift_typegen.output.shutil.which", return_value="/usr/bin/swift"
+      "swift_typegen.output.shutil.which",
+      return_value="/usr/local/bin/swift-format",
   )
   def test_run_swift_format_warns_on_failure(self, _, run):
     run.return_value = subprocess.CompletedProcess(
@@ -120,7 +189,9 @@ class TestSwiftFormat(unittest.TestCase):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
       output.run_swift_format(["A.swift"])
-    self.assertIn("exited with status 1: bad input", out.getvalue())
+    self.assertIn(
+        "`swift-format` exited with status 1: bad input", out.getvalue()
+    )
 
   @mock.patch("swift_typegen.output.shutil.which")
   def test_run_swift_format_skips_empty_paths(self, which):

@@ -1,0 +1,57 @@
+// Google-internal `swift-format` is preferred over toolchain `swift format`, which currently
+// ignores `reflowComments` until a release adds support.
+{
+  "reflowComments" : {
+    "commentPragmas" : [
+      "^\\s*(\\(--\\s*)?LINT\\.(IfChange|ThenChange)(\\([^)]*\\))?",
+      "^\\s*(\\(--\\s*)?NOLINT(NEXTLINE|BEGIN|END)?\\b",
+      "^\\s*nolinters:",
+      "^\\s*(MARK|flint|swiftlint|periphery|sourcery):"
+    ],
+    "docComments" : "always",
+    "regularComments" : "onlyLinesOverLength"
+  },
+  "rules" : {
+    "AlwaysUseLowerCamelCase" : true,
+    "AmbiguousTrailingClosureOverload" : true,
+    "DoNotUseSemicolons" : true,
+    "DontRepeatTypeInStaticProperties" : true,
+    "FileScopedDeclarationPrivacy" : true,
+    "FullyIndirectEnum" : true,
+    "GroupNumericLiterals" : true,
+    "IdentifiersMustBeASCII" : true,
+    "NoAccessLevelOnExtensionDeclaration" : true,
+    "NoAssignmentInExpressions" : true,
+    "NoBlockComments" : true,
+    "NoCasesWithOnlyFallthrough" : true,
+    "NoEmptyTrailingClosureParentheses" : true,
+    "NoLabelsInCasePatterns" : true,
+    "NoParensAroundConditions" : true,
+    "NoPlaygroundLiterals" : true,
+    "NoVoidReturnOnFunctionSignature" : true,
+    "OneCasePerLine" : true,
+    "OneVariableDeclarationPerLine" : true,
+    "OnlyOneTrailingClosureArgument" : true,
+    "OrderedImports" : true,
+    "ReturnVoidInsteadOfEmptyTuple" : true,
+    // Uncomment once toolchain `swift format` supports `SwiftTestingNamingConventions`
+    // (requires Swift Testing tests to follow raw-identifier naming).
+    // "SwiftTestingNamingConventions" : true,
+    "TypeNamesShouldBeCapitalized" : true,
+    "UseExplicitNilCheckInConditions" : true,
+    "UseLetInEveryBoundCaseVariable" : true,
+    "UseShorthandTypeNames" : true,
+    "UseSingleLinePropertyGetter" : true,
+    "UseSynthesizedInitializer" : true,
+    "UseTripleSlashForDocumentationComments" : true
+  },
+  // These options take effect once `SwiftTestingNamingConventions` is enabled in `rules`
+  // (requires Swift Testing tests to follow raw-identifier naming).
+  "swiftTestingNamingConventions" : {
+    "forbidSuiteDescription" : true,
+    "forbidSuiteWithoutParameters" : true,
+    "forbidTestDescription" : true,
+    "requireRawIdentifierTestNames" : true
+  },
+  "version" : 1
+}
