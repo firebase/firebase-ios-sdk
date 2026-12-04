@@ -15,7 +15,7 @@
   spend retrying: no retry starts once that time has passed since the first
   failure. The time a download spends receiving data before it fails doesn't
   count, so a large download can still be retried. Downloads also get fresh
-  tokens for every retry and follow the same rule for redirects.
+  tokens for every retry.
 - [changed] Resuming a paused download to a file now gets fresh Auth and App
   Check tokens and starts over if the server rejects the credentials that were
   saved when the download paused, for example because they expired. Resumed
