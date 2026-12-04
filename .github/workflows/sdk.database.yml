@@ -39,6 +39,13 @@ jobs:
     with:
       target: ${{  matrix.target }}
 
+  spm-integration:
+    uses: ./.github/workflows/_spm.yml
+    with:
+      target: DatabaseIntegration
+      platforms: '["iOS"]'
+      setup_command: scripts/run_database_emulator.sh start
+
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
     with:
