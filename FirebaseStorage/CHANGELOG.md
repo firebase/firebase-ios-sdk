@@ -8,9 +8,6 @@
   instances that have already sent requests.
 - [changed] These operations now get fresh Auth and App Check tokens for every
   retry, so a token that expires while an operation is retried is replaced.
-- [changed] When one of these requests redirects to a different origin,
-  credentials such as the Auth and App Check tokens are only sent to the
-  redirect target if it's a `googleapis.com` or `google.com` host.
 
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`
