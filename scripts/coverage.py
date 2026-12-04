@@ -49,6 +49,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -106,7 +107,8 @@ def xcode_version():
 
 def deployment_target_flags():
   """Returns the deployment targets that scripts/build.sh uses for SPM."""
-  major = int(xcode_version().split()[1].split('.')[0])
+  match = re.match(r'Xcode (\d+)', xcode_version())
+  major = int(match.group(1)) if match else 0
   return [
       'IPHONEOS_DEPLOYMENT_TARGET=15.0',
       'TVOS_DEPLOYMENT_TARGET=15.0',
@@ -168,9 +170,9 @@ def read_coverage(config, derived_data):
   report = json.loads(run(command + files))
 
   measured = {}
+  repo_root = os.path.realpath(REPO_ROOT)
   for entry in report['data'][0]['files']:
-    path = os.path.relpath(os.path.realpath(entry['filename']),
-                           os.path.realpath(REPO_ROOT))
+    path = os.path.relpath(os.path.realpath(entry['filename']), repo_root)
     lines = entry['summary']['lines']
     measured[path] = {'lines': lines['count'], 'covered': lines['covered']}
   measured = {path: value for path, value in measured.items()
@@ -319,9 +321,9 @@ def main():
   if args.from_derived_data:
     current = read_coverage(config, os.path.abspath(args.from_derived_data))
   else:
-    derived_data = tempfile.mkdtemp(prefix='coverage-')
-    run_tests(config, derived_data, args.destination, args.xcodebuild_arg)
-    current = read_coverage(config, derived_data)
+    with tempfile.TemporaryDirectory(prefix='coverage-') as derived_data:
+      run_tests(config, derived_data, args.destination, args.xcodebuild_arg)
+      current = read_coverage(config, derived_data)
   if args.out:
     write_json(args.out, current)
 
@@ -342,7 +344,7 @@ def main():
   print('\n'.join(lines))
   if args.markdown:
     with open(args.markdown, 'a', encoding='utf-8') as fd:
-      fd.write('## Line coverage: {}\n\n```\n{}\n```\n'.format(
+      fd.write('\n## Line coverage: {}\n\n```\n{}\n```\n'.format(
           os.path.splitext(os.path.basename(args.baseline))[0],
           '\n'.join(lines)))
   return 0 if ok else 1
