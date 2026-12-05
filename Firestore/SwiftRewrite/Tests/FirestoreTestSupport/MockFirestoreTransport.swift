@@ -1,3 +1,4 @@
+import FirestoreTransport
 import Foundation
 
 /// Byte-level deterministic mock transport used by `JSONSpecOracleTests`.

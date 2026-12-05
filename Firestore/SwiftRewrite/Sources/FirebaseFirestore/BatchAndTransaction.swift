@@ -202,13 +202,12 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     if wasCommitted {
       throwIllegalState("A write batch can no longer be used after commit has been called.")
     }
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     let fs = firestore
     if let err {
       if let completionBox {
         fs.dispatchUserCallback {
-          let done = completionBox.value as? (Error?) -> Void
-          done?(err)
+          completionBox.value(err)
         }
       }
       return
@@ -217,8 +216,7 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
       if batchMutations.isEmpty {
         if let completionBox {
           fs.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
         return
@@ -234,16 +232,14 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
               nil
             }
           fs.dispatchUserCallback {
-            let cb = completionBox.value as? (Error?) -> Void
-            cb?(mapped)
+            completionBox.value(mapped)
           }
         }
       } catch {
         guard let completionBox else { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
-          let done = completionBox.value as? (Error?) -> Void
-          done?(mapped)
+          completionBox.value(mapped)
         }
       }
     }

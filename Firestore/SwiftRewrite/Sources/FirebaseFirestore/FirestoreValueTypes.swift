@@ -275,8 +275,8 @@ public final class FieldValue: NSObject, @unchecked Sendable {
   enum Kind: Sendable {
     case delete
     case serverTimestamp
-    case arrayUnion([AnySendableBox])
-    case arrayRemove([AnySendableBox])
+    case arrayUnion([UncheckedSendableBox<Any>])
+    case arrayRemove([UncheckedSendableBox<Any>])
     case doubleIncrement(Double)
     case integerIncrement(Int64)
     case doubleMinimum(Double)
@@ -316,12 +316,12 @@ public final class FieldValue: NSObject, @unchecked Sendable {
 
   @objc(fieldValueForArrayUnion:)
   public class func arrayUnion(_ elements: [Any]) -> FieldValue {
-    FieldValue(.arrayUnion(elements.map(AnySendableBox.init)))
+    FieldValue(.arrayUnion(elements.map(UncheckedSendableBox.init)))
   }
 
   @objc(fieldValueForArrayRemove:)
   public class func arrayRemove(_ elements: [Any]) -> FieldValue {
-    FieldValue(.arrayRemove(elements.map(AnySendableBox.init)))
+    FieldValue(.arrayRemove(elements.map(UncheckedSendableBox.init)))
   }
 
   @objc(fieldValueForDoubleIncrement:)
@@ -423,17 +423,21 @@ public final class FieldValue: NSObject, @unchecked Sendable {
   }
 }
 
-/// Internal box carrying validated Foundation/Swift values across `@objc` boundaries.
-struct AnySendableBox: @unchecked Sendable {
-  let value: Any
+/// Typed sendable wrapper for Objective-C values and callback closures whose cross-thread access
+/// is synchronized by the owning Firestore dispatch queue or immutable value contract.
+struct UncheckedSendableBox<Value>: @unchecked Sendable {
+  // SAFETY: Closures are invoked exclusively on `FirestoreSettings.dispatchQueue` or the dedicated
+  // transaction worker queue; boxed Foundation values are immutable at the point of capture.
+  let value: Value
 }
 
 // MARK: - Public Composite & Field Filters
 
 @objc(FIRFilter)
 public final class Filter: NSObject, @unchecked Sendable {
+  // SAFETY: `storage` is immutable after initialization.
   enum Storage: Sendable {
-    case field(FirestoreCore.FieldPath, FilterOperator, AnySendableBox)
+    case field(FirestoreCore.FieldPath, FilterOperator, UncheckedSendableBox<Any>)
     case and([Filter])
     case or([Filter])
   }
@@ -456,32 +460,32 @@ public final class Filter: NSObject, @unchecked Sendable {
   // String field overloads
   @objc(filterWhereField:isEqualTo:)
   public class func whereField(_ field: String, isEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .equal, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .equal, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:isNotEqualTo:)
   public class func whereField(_ field: String, isNotEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .notEqual, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .notEqual, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:isLessThan:)
   public class func whereField(_ field: String, isLessThan value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .lessThan, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .lessThan, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:isLessThanOrEqualTo:)
   public class func whereField(_ field: String, isLessThanOrEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .lessThanOrEqual, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .lessThanOrEqual, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:isGreaterThan:)
   public class func whereField(_ field: String, isGreaterThan value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .greaterThan, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .greaterThan, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:isGreaterThanOrEqualTo:)
   public class func whereField(_ field: String, isGreaterOrEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .greaterThanOrEqual, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .greaterThanOrEqual, UncheckedSendableBox(value: value)))
   }
 
   public class func whereField(_ field: String, isGreaterThanOrEqualTo value: Any) -> Filter {
@@ -490,53 +494,53 @@ public final class Filter: NSObject, @unchecked Sendable {
 
   @objc(filterWhereField:arrayContains:)
   public class func whereField(_ field: String, arrayContains value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .arrayContains, AnySendableBox(value: value)))
+    Filter(.field(parseDottedFieldPath(field), .arrayContains, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereField:arrayContainsAny:)
   public class func whereField(_ field: String, arrayContainsAny values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .arrayContainsAny, AnySendableBox(value: values)))
+    Filter(.field(parseDottedFieldPath(field), .arrayContainsAny, UncheckedSendableBox(value: values)))
   }
 
   @objc(filterWhereField:in:)
   public class func whereField(_ field: String, in values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .in, AnySendableBox(value: values)))
+    Filter(.field(parseDottedFieldPath(field), .in, UncheckedSendableBox(value: values)))
   }
 
   @objc(filterWhereField:notIn:)
   public class func whereField(_ field: String, notIn values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .notIn, AnySendableBox(value: values)))
+    Filter(.field(parseDottedFieldPath(field), .notIn, UncheckedSendableBox(value: values)))
   }
 
   // FieldPath overloads
   @objc(filterWhereFieldPath:isEqualTo:)
   public class func whereField(_ path: FieldPath, isEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .equal, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .equal, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:isNotEqualTo:)
   public class func whereField(_ path: FieldPath, isNotEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .notEqual, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .notEqual, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:isLessThan:)
   public class func whereField(_ path: FieldPath, isLessThan value: Any) -> Filter {
-    Filter(.field(path.corePath, .lessThan, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .lessThan, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:isLessThanOrEqualTo:)
   public class func whereField(_ path: FieldPath, isLessThanOrEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .lessThanOrEqual, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .lessThanOrEqual, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:isGreaterThan:)
   public class func whereField(_ path: FieldPath, isGreaterThan value: Any) -> Filter {
-    Filter(.field(path.corePath, .greaterThan, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .greaterThan, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:isGreaterThanOrEqualTo:)
   public class func whereField(_ path: FieldPath, isGreaterOrEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .greaterThanOrEqual, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .greaterThanOrEqual, UncheckedSendableBox(value: value)))
   }
 
   public class func whereField(_ path: FieldPath, isGreaterThanOrEqualTo value: Any) -> Filter {
@@ -545,22 +549,22 @@ public final class Filter: NSObject, @unchecked Sendable {
 
   @objc(filterWhereFieldPath:arrayContains:)
   public class func whereField(_ path: FieldPath, arrayContains value: Any) -> Filter {
-    Filter(.field(path.corePath, .arrayContains, AnySendableBox(value: value)))
+    Filter(.field(path.corePath, .arrayContains, UncheckedSendableBox(value: value)))
   }
 
   @objc(filterWhereFieldPath:arrayContainsAny:)
   public class func whereField(_ path: FieldPath, arrayContainsAny values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .arrayContainsAny, AnySendableBox(value: values)))
+    Filter(.field(path.corePath, .arrayContainsAny, UncheckedSendableBox(value: values)))
   }
 
   @objc(filterWhereFieldPath:in:)
   public class func whereField(_ path: FieldPath, in values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .in, AnySendableBox(value: values)))
+    Filter(.field(path.corePath, .in, UncheckedSendableBox(value: values)))
   }
 
   @objc(filterWhereFieldPath:notIn:)
   public class func whereField(_ path: FieldPath, notIn values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .notIn, AnySendableBox(value: values)))
+    Filter(.field(path.corePath, .notIn, UncheckedSendableBox(value: values)))
   }
 
   @objc(andFilterWithFilters:)

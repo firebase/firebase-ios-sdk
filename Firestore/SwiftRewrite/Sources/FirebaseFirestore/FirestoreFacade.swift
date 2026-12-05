@@ -342,7 +342,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     completion: ((Error?) -> Void)? = nil
   ) {
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
       do {
         let indexes = try Self.parseIndexConfigurationJSON(json)
@@ -352,16 +352,14 @@ public final class Firestore: NSObject, @unchecked Sendable {
         }
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       }
@@ -649,18 +647,17 @@ public final class Firestore: NSObject, @unchecked Sendable {
     withOptions options: TransactionOptions? = nil,
     _ updateBlock: @escaping (Transaction, NSErrorPointer) -> Any?
   ) async throws -> Any? {
-    let box = AnySendableBox(value: updateBlock)
+    let box = UncheckedSendableBox(value: updateBlock)
     let engine = try ensureEngine()
     let maxAttempts = options?.maxAttempts ?? 5
     do {
-      let resultBox: AnySendableBox? = try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
+      let resultBox: UncheckedSendableBox<Any>? = try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
         let tx = Transaction(firestore: self, context: ctx)
-        let (result, userError): (AnySendableBox?, NSError?) = await withCheckedContinuation { cont in
+        let (result, userError): (UncheckedSendableBox<Any>?, NSError?) = await withCheckedContinuation { cont in
           self.transactionWorkerQueue.async {
-            let block = box.value as! (Transaction, NSErrorPointer) -> Any?
             var err: NSError? = nil
-            let value = block(tx, &err)
-            cont.resume(returning: (value.map(AnySendableBox.init), err))
+            let value = box.value(tx, &err)
+            cont.resume(returning: (value.map(UncheckedSendableBox.init), err))
           }
         }
         if let userError {
@@ -689,22 +686,19 @@ public final class Firestore: NSObject, @unchecked Sendable {
   ) {
     markStarted()
     let selfRef = self
-    let blockBox = AnySendableBox(value: updateBlock)
-    let completionBox = AnySendableBox(value: completion)
+    let blockBox = UncheckedSendableBox(value: updateBlock)
+    let completionBox = UncheckedSendableBox(value: completion)
     Task {
-      let block = blockBox.value as! (Transaction, NSErrorPointer) -> Any?
       do {
-        let result = try await selfRef.runTransaction(withOptions: options, block)
-        let resultBox = result.map(AnySendableBox.init)
+        let result = try await selfRef.runTransaction(withOptions: options, blockBox.value)
+        let resultBox = result.map(UncheckedSendableBox<Any>.init)
         selfRef.dispatchUserCallback {
-          let done = completionBox.value as! (Any?, Error?) -> Void
-          done(resultBox?.value, nil)
+          completionBox.value(resultBox?.value, nil)
         }
       } catch {
         let mapped = error
         selfRef.dispatchUserCallback {
-          let done = completionBox.value as! (Any?, Error?) -> Void
-          done(nil, mapped)
+          completionBox.value(nil, mapped)
         }
       }
     }
@@ -749,15 +743,14 @@ public final class Firestore: NSObject, @unchecked Sendable {
   ) -> LoadBundleTask {
     let task = LoadBundleTask(firestore: self)
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     Task {
       do {
         let progress = try await selfRef.loadBundle(bundleData)
         task.complete(progress: progress)
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
-            done?(progress, nil)
+            completionBox.value(progress, nil)
           }
         }
       } catch {
@@ -765,8 +758,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
         task.fail()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
-            done?(nil, mapped)
+            completionBox.value(nil, mapped)
           }
         }
       }
@@ -788,17 +780,15 @@ public final class Firestore: NSObject, @unchecked Sendable {
   ) -> LoadBundleTask {
     let task = LoadBundleTask(firestore: self)
     let selfRef = self
-    let streamBox = AnySendableBox(value: bundleStream)
-    let completionBox = completion.map(AnySendableBox.init)
+    let streamBox = UncheckedSendableBox(value: bundleStream)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     Task {
       do {
-        let stream = streamBox.value as! InputStream
-        let progress = try await selfRef.loadBundle(stream)
+        let progress = try await selfRef.loadBundle(streamBox.value)
         task.complete(progress: progress)
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
-            done?(progress, nil)
+            completionBox.value(progress, nil)
           }
         }
       } catch {
@@ -806,8 +796,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
         task.fail()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
-            done?(nil, mapped)
+            completionBox.value(nil, mapped)
           }
         }
       }
@@ -878,22 +867,20 @@ public final class Firestore: NSObject, @unchecked Sendable {
   @objc(enableNetworkWithCompletion:)
   public func enableNetwork(completion: ((Error?) -> Void)? = nil) {
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
       do {
         try await selfRef.enableNetworkDirect()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
       } catch {
         let mapped = error
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       }
@@ -917,22 +904,20 @@ public final class Firestore: NSObject, @unchecked Sendable {
   @objc(disableNetworkWithCompletion:)
   public func disableNetwork(completion: ((Error?) -> Void)? = nil) {
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
       do {
         try await selfRef.disableNetworkDirect()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
       } catch {
         let mapped = error
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       }
@@ -952,19 +937,17 @@ public final class Firestore: NSObject, @unchecked Sendable {
   @objc(waitForPendingWritesWithCompletion:)
   public func waitForPendingWrites(completion: @escaping (Error?) -> Void) {
     let selfRef = self
-    let completionBox = AnySendableBox(value: completion)
+    let completionBox = UncheckedSendableBox(value: completion)
     Task {
       do {
         try await selfRef.waitForPendingWrites()
         selfRef.dispatchUserCallback {
-          let done = completionBox.value as! (Error?) -> Void
-          done(nil)
+          completionBox.value(nil)
         }
       } catch {
         let mapped = error
         selfRef.dispatchUserCallback {
-          let done = completionBox.value as! (Error?) -> Void
-          done(mapped)
+          completionBox.value(mapped)
         }
       }
     }
@@ -1000,22 +983,20 @@ public final class Firestore: NSObject, @unchecked Sendable {
   @objc(terminateWithCompletion:)
   public func terminate(completion: ((Error?) -> Void)? = nil) {
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
       do {
         try await selfRef.terminateDirect()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
       } catch {
         let mapped = error
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       }
@@ -1060,22 +1041,20 @@ public final class Firestore: NSObject, @unchecked Sendable {
   @objc(clearPersistenceWithCompletion:)
   public func clearPersistence(completion: ((Error?) -> Void)? = nil) {
     let selfRef = self
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     Task {
       do {
         try await selfRef.clearPersistence()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(nil)
+            completionBox.value(nil)
           }
         }
       } catch {
         let mapped = error
         if let completionBox {
           selfRef.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       }

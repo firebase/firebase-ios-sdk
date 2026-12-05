@@ -1,4 +1,5 @@
 import FirestoreCore
+import FirestoreTestSupport
 import FirestoreTransport
 import Foundation
 import Network

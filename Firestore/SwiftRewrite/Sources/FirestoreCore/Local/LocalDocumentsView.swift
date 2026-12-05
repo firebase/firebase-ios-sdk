@@ -1,6 +1,13 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/local/local_documents_view.{h,cc}
+//   Android: firebase-firestore/.../local/LocalDocumentsView.java
+//   Web:     packages/firestore/src/local/local_documents_view.ts
+// Swift divergence: synchronous actor-isolated class inside `LocalStore` (no async wrappers
+// around `libsqlite3` calls).
+
 import Foundation
 
-/// Merges `RemoteDocumentCache` and `DocumentOverlayCache` (mirrors `local/local_documents_view.cc`).
+/// Merges `RemoteDocumentCache` and `DocumentOverlayCache` to produce the local view of documents.
 final class LocalDocumentsView {
   let remoteDocumentCache: any RemoteDocumentCache
   let mutationQueue: any MutationQueue
@@ -35,21 +42,42 @@ final class LocalDocumentsView {
     return docs
   }
 
-  func getDocumentsMatchingQuery(_ query: Query) throws -> [DocumentKey: MutableDocument] {
+  /// Returns matching local documents for `query`, optionally restricted to documents whose
+  /// remote `readTime > sinceReadTime` (plus any locally overlaid documents in the collection).
+  func getDocumentsMatchingQuery(
+    _ query: Query,
+    sinceReadTime: SnapshotVersion = .zero
+  ) throws -> [DocumentKey: MutableDocument] {
     if query.isDocumentQuery {
       let key = DocumentKey(path: query.path)
       let doc = try getDocument(key)
       return doc.isFoundDocument ? [key: doc] : [:]
     } else if let cg = query.collectionGroup {
-      var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(cg, sinceReadTime: .zero)
+      var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(cg, sinceReadTime: sinceReadTime)
       let overlays = try overlayCache.getOverlays(inCollectionGroup: cg, sinceBatchID: -1)
+      try populateMissingBaseDocuments(for: overlays, into: &docs)
       applyOverlays(overlays, into: &docs)
       return docs.filter { query.matches($0.value) }
     } else {
-      var docs = try remoteDocumentCache.getDocumentsInCollection(query.path, sinceReadTime: .zero)
+      var docs = try remoteDocumentCache.getDocumentsInCollection(query.path, sinceReadTime: sinceReadTime)
       let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
+      try populateMissingBaseDocuments(for: overlays, into: &docs)
       applyOverlays(overlays, into: &docs)
       return docs.filter { query.matches($0.value) }
+    }
+  }
+
+  /// Ensures base remote documents are loaded for any overlaid key not returned by a delta
+  /// `sinceReadTime` query, so patch overlays apply onto the true base document.
+  private func populateMissingBaseDocuments(
+    for overlays: [DocumentKey: Overlay],
+    into docs: inout [DocumentKey: MutableDocument]
+  ) throws {
+    let missingKeys = overlays.keys.filter { docs[$0] == nil }
+    guard !missingKeys.isEmpty else { return }
+    let baseDocs = try remoteDocumentCache.getAll(missingKeys)
+    for (k, d) in baseDocs {
+      docs[k] = d
     }
   }
 
@@ -149,42 +177,5 @@ final class LocalDocumentsView {
       try overlayCache.saveOverlays(largestBatchID: batchID, overlays: muts)
     }
     return docs
-  }
-}
-
-/// Executes queries using composite indexes when available, falling back to `LocalDocumentsView`
-/// (mirrors `local/query_engine.cc`).
-final class QueryEngine {
-  let backend: any PersistenceBackend
-
-  init(backend: any PersistenceBackend) {
-    self.backend = backend
-  }
-
-  func getDocumentsMatchingQuery(
-    _ query: Query,
-    localDocuments: LocalDocumentsView,
-    user: User
-  ) throws -> [MutableDocument] {
-    let target = query.toTarget()
-    var matchedDocs: [MutableDocument]
-    if let indexedKeys = try backend.documentsMatchingIndex(for: target, user: user) {
-      let fetched = try localDocuments.getDocuments(indexedKeys)
-      matchedDocs = fetched.values.filter { query.matches($0) }
-    } else {
-      let fetched = try localDocuments.getDocumentsMatchingQuery(query)
-      matchedDocs = Array(fetched.values)
-    }
-
-    matchedDocs.sort { query.compare($0, $1) == .ascending }
-
-    if let limit = query.limit, matchedDocs.count > limit {
-      if query.limitType == .last {
-        matchedDocs = Array(matchedDocs.suffix(limit))
-      } else {
-        matchedDocs = Array(matchedDocs.prefix(limit))
-      }
-    }
-    return matchedDocs
   }
 }

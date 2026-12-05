@@ -58,6 +58,16 @@ let package = Package(
         .swiftLanguageMode(.v6),
       ]
     ),
+    .target(
+      name: "FirestoreTestSupport",
+      dependencies: [
+        "FirestoreTransport",
+      ],
+      path: "Tests/FirestoreTestSupport",
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+      ]
+    ),
     .testTarget(
       name: "PublicAPIIntegrationTests",
       dependencies: [
@@ -72,6 +82,7 @@ let package = Package(
       dependencies: [
         "FirestoreCore",
         "FirestoreTransport",
+        "FirestoreTestSupport",
         "FirebaseFirestore",
       ],
       swiftSettings: [

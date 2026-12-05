@@ -99,8 +99,9 @@ public enum LevelDBMigrationCoordinator {
           .sorted { $0.batchID < $1.batchID }
         guard !pending.isEmpty else { continue }
 
-        let queue = SQLiteMutationQueue(sqlite: sqlite, uid: uid, serializer: serializer)
-        let remoteDocs = SQLiteRemoteDocumentCache(sqlite: sqlite, serializer: serializer)
+        let localSerializer = LocalSerializer(remoteSerializer: serializer)
+        let queue = SQLiteMutationQueue(sqlite: sqlite, uid: uid, localSerializer: localSerializer)
+        let remoteDocs = SQLiteRemoteDocumentCache(sqlite: sqlite, localSerializer: localSerializer)
         let overlayCache = SQLiteDocumentOverlayCache(sqlite: sqlite, uid: uid, serializer: serializer)
         let localDocs = LocalDocumentsView(
           remoteDocumentCache: remoteDocs,

@@ -346,8 +346,23 @@ public final class LocalStore {
     )
   }
 
-  public func executeQuery(_ query: Query) throws -> [MutableDocument] {
-    try queryEngine.getDocumentsMatchingQuery(query, localDocuments: localDocuments, user: currentUser)
+  public func executeQuery(_ query: Query, usePreviousResults: Bool = true) throws -> [MutableDocument] {
+    var lastLimboFreeVersion: SnapshotVersion = .zero
+    var remoteKeys: Set<DocumentKey> = []
+    if usePreviousResults,
+      let targetData = try backend.targetCache.targetData(for: query.toTarget()),
+      targetData.lastLimboFreeSnapshotVersion != .zero
+    {
+      lastLimboFreeVersion = targetData.lastLimboFreeSnapshotVersion
+      remoteKeys = try backend.targetCache.matchingKeys(forTargetID: targetData.targetID)
+    }
+    return try queryEngine.getDocumentsMatchingQuery(
+      query,
+      lastLimboFreeSnapshotVersion: lastLimboFreeVersion,
+      remoteKeys: remoteKeys,
+      localDocuments: localDocuments,
+      user: currentUser
+    )
   }
 
   public func queryCanonicalID(_ query: Query) throws -> String {
@@ -450,6 +465,7 @@ public final class LocalStore {
         var updated = existing
         updated.resumeToken = Data()
         updated.snapshotVersion = namedQuery.readTime
+        updated.lastLimboFreeSnapshotVersion = namedQuery.readTime
         try backend.targetCache.updateTargetData(updated)
         try backend.targetCache.removeMatchingKeys(forTargetID: updated.targetID)
         try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: updated.targetID)
@@ -467,7 +483,14 @@ public final class LocalStore {
   }
 }
 
-/// Snapshot of internal sync state exposed for locked spec-test assertions (`expectedState`).
+/// Optional observer for write acknowledgements and rejections (defaults to `nil` in production
+/// so normal apps incur zero diagnostic memory overhead).
+public protocol WriteAcknowledgementObserver: Sendable {
+  func didAcknowledge(keys: [DocumentKey])
+  func didReject(keys: [DocumentKey])
+}
+
+/// Snapshot of internal sync state exposed for spec-test assertions (`expectedState`).
 public struct SyncEngineDiagnostics: Sendable, Equatable {
   public var activeTargets: [Int32: Data]
   public var activeTargetReadTimes: [Int32: SnapshotVersion]
@@ -476,8 +499,6 @@ public struct SyncEngineDiagnostics: Sendable, Equatable {
   public var numOutstandingWrites: Int
   public var watchStreamRequestCount: Int
   public var writeStreamRequestCount: Int
-  public var acknowledgedKeys: [DocumentKey]
-  public var rejectedKeys: [DocumentKey]
 
   public init(
     activeTargets: [Int32: Data] = [:],
@@ -486,9 +507,7 @@ public struct SyncEngineDiagnostics: Sendable, Equatable {
     enqueuedLimboDocs: Set<DocumentKey> = [],
     numOutstandingWrites: Int = 0,
     watchStreamRequestCount: Int = 0,
-    writeStreamRequestCount: Int = 0,
-    acknowledgedKeys: [DocumentKey] = [],
-    rejectedKeys: [DocumentKey] = []
+    writeStreamRequestCount: Int = 0
   ) {
     self.activeTargets = activeTargets
     self.activeTargetReadTimes = activeTargetReadTimes
@@ -497,8 +516,6 @@ public struct SyncEngineDiagnostics: Sendable, Equatable {
     self.numOutstandingWrites = numOutstandingWrites
     self.watchStreamRequestCount = watchStreamRequestCount
     self.writeStreamRequestCount = writeStreamRequestCount
-    self.acknowledgedKeys = acknowledgedKeys
-    self.rejectedKeys = rejectedKeys
   }
 }
 
@@ -625,6 +642,11 @@ public actor FirestoreEngine {
   }
 
   private let queueLabel: String
+  private let workerExecutor: FirestoreWorkerExecutor
+
+  public nonisolated var unownedExecutor: UnownedSerialExecutor {
+    workerExecutor.asUnownedSerialExecutor()
+  }
 
   public let databaseID: DatabaseID
   private let serializer: FirestoreSerializer
@@ -635,6 +657,7 @@ public actor FirestoreEngine {
   private let authProvider: (any AuthTokenProvider)?
   private let appCheckProvider: (any AppCheckTokenProvider)?
   private let metadataProvider: (any FirebaseMetadataProvider)?
+  private let writeObserver: (any WriteAcknowledgementObserver)?
   public let maxConcurrentLimboResolutions: Int
 
   // SyncEngine & RemoteStore state
@@ -646,8 +669,6 @@ public actor FirestoreEngine {
 
   private var nextListenerToken: Int32 = 1
   private var nextLimboTargetID: Int32 = 1  // Odd target IDs (1, 3, 5, ...) mirroring TargetIdGenerator
-  private var processedTransportEvents: Int = 0
-  private var transportEventWaiters: [(id: Int32, target: Int, cont: CheckedContinuation<Void, Never>)] = []
 
   // Separate Target tracking (targetID -> TargetData) from Query View tracking (queryCanonicalID -> ActiveQueryView)
   // so mirror queries (e.g. limitToFirst & limitToLast with same Target) share one TargetID!
@@ -671,8 +692,6 @@ public actor FirestoreEngine {
   private var writeCompletions: [Int32: @Sendable (GRPCStatus?) -> Void] = [:]
   private var sessionWriteBatchIDs: [User: Set<Int32>] = [:]
   private var inFlightBatchIDs: [Int32] = []
-  private var acknowledgedKeys: [DocumentKey] = []
-  private var rejectedKeys: [DocumentKey] = []
 
   // One-shot read & write waiters (100% actor-isolated, zero `@unchecked Sendable`)
   private struct OneShotRead {
@@ -711,10 +730,12 @@ public actor FirestoreEngine {
     authProvider: (any AuthTokenProvider)? = nil,
     appCheckProvider: (any AppCheckTokenProvider)? = nil,
     metadataProvider: (any FirebaseMetadataProvider)? = nil,
+    writeObserver: (any WriteAcknowledgementObserver)? = nil,
     maxConcurrentLimboResolutions: Int = 100,
     queueLabel: String = "com.google.firebase.firestore.engine"
   ) throws {
     self.queueLabel = queueLabel
+    self.workerExecutor = FirestoreWorkerExecutor(label: queueLabel)
     self.databaseID = databaseID
     self.serializer = FirestoreSerializer(databaseID: databaseID)
     self.transport = transport
@@ -723,6 +744,7 @@ public actor FirestoreEngine {
     self.authProvider = authProvider
     self.appCheckProvider = appCheckProvider
     self.metadataProvider = metadataProvider
+    self.writeObserver = writeObserver
     self.maxConcurrentLimboResolutions = maxConcurrentLimboResolutions
     switch persistenceMode {
     case .sqlite(let url):
@@ -1572,22 +1594,8 @@ public actor FirestoreEngine {
         let commitMuts = try await tx.buildCommitMutations()
         if commitMuts.isEmpty { return value }
         let reqBytes = try serializer.encodeCommitRequestBytes(mutations: commitMuts)
-        do {
-          _ = try await transport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
-          return value
-        } catch let tErr as TransportError {
-          if case .unimplemented = tErr {
-            let nonVerify = commitMuts.filter { if case .verify = $0 { return false }; return true }
-            if !nonVerify.isEmpty {
-              _ = try localStore.writeLocally(
-                nonVerify,
-                writeTime: Timestamp(seconds: Int64(clock.now().timeIntervalSince1970), nanoseconds: 0)
-              )
-            }
-            return value
-          }
-          throw tErr
-        }
+        _ = try await transport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
+        return value
       } catch let status as GRPCStatus {
         lastError = status
         let retriable = Self.isRetryableTransactionStatus(status.code)
@@ -1610,99 +1618,49 @@ public actor FirestoreEngine {
 
   private func lookupForTransaction(keys: [DocumentKey], metadata: GRPCMetadata) async throws -> [MutableDocument] {
     let reqBytes = serializer.encodeBatchGetDocumentsRequestBytes(keys: keys)
-    do {
-      let stream = try await transport.openServerStream(
-        path: Self.batchGetRPCPath,
-        request: reqBytes,
-        metadata: metadata
-      )
-      var foundByKey: [DocumentKey: MutableDocument] = [:]
-      for await ev in stream.incoming {
-        switch ev {
-        case .initialHeaders:
+    let stream = try await transport.openServerStream(
+      path: Self.batchGetRPCPath,
+      request: reqBytes,
+      metadata: metadata
+    )
+    var foundByKey: [DocumentKey: MutableDocument] = [:]
+    for await ev in stream.incoming {
+      switch ev {
+      case .initialHeaders:
+        break
+      case .message(let bytes):
+        switch try serializer.decodeBatchGetDocumentsResponseBytes(bytes) {
+        case .found(let d):
+          foundByKey[d.key] = d
+        case .missing(let k):
+          foundByKey[k] = MutableDocument(key: k, state: .noDocument, version: .zero)
+        case .empty:
           break
-        case .message(let bytes):
-          switch try serializer.decodeBatchGetDocumentsResponseBytes(bytes) {
-          case .found(let d):
-            foundByKey[d.key] = d
-          case .missing(let k):
-            foundByKey[k] = MutableDocument(key: k, state: .noDocument, version: .zero)
-          case .empty:
-            break
-          }
-        case .closed(let status):
-          if !status.isOK {
-            throw status
-          }
+        }
+      case .closed(let status):
+        if !status.isOK {
+          throw status
         }
       }
-      return keys.map { foundByKey[$0] ?? MutableDocument(key: $0, state: .noDocument, version: .zero) }
-    } catch let tErr as TransportError {
-      if case .unimplemented = tErr {
-        let local = try localStore.localDocuments.getDocuments(keys)
-        return keys.map { local[$0] ?? MutableDocument(key: $0, state: .noDocument, version: .zero) }
-      }
-      throw tErr
     }
+    return keys.map { foundByKey[$0] ?? MutableDocument(key: $0, state: .noDocument, version: .zero) }
   }
 
   public func diagnostics() -> SyncEngineDiagnostics {
-    let acks = acknowledgedKeys
-    let rejs = rejectedKeys
-    acknowledgedKeys.removeAll()
-    rejectedKeys.removeAll()
-    return SyncEngineDiagnostics(
+    SyncEngineDiagnostics(
       activeTargets: sentWatchTargets,
       activeTargetReadTimes: sentWatchTargetReadTimes,
       activeLimboDocs: Set(limboTargetsByKey.keys),
       enqueuedLimboDocs: Set(enqueuedLimboDocs),
       numOutstandingWrites: inFlightBatchIDs.count,
       watchStreamRequestCount: watchStreamRequestCount,
-      writeStreamRequestCount: writeStreamRequestCount,
-      acknowledgedKeys: acks,
-      rejectedKeys: rejs
+      writeStreamRequestCount: writeStreamRequestCount
     )
-  }
-
-  public func waitForProcessedTransportEvents(_ count: Int) async {
-    if processedTransportEvents >= count || isTerminated { return }
-    let waiterID = nextListenerToken
-    nextListenerToken += 1
-    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-      transportEventWaiters.append((id: waiterID, target: count, cont: cont))
-      Task { [weak self] in
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        await self?.timeoutTransportWaiter(id: waiterID)
-      }
-    }
-  }
-
-  private func timeoutTransportWaiter(id: Int32) {
-    if let idx = transportEventWaiters.firstIndex(where: { $0.id == id }) {
-      let w = transportEventWaiters.remove(at: idx)
-      w.cont.resume()
-    }
-  }
-
-  private func markTransportEventProcessed() {
-    processedTransportEvents += 1
-    var remaining: [(id: Int32, target: Int, cont: CheckedContinuation<Void, Never>)] = []
-    for w in transportEventWaiters {
-      if processedTransportEvents >= w.target {
-        w.cont.resume()
-      } else {
-        remaining.append(w)
-      }
-    }
-    transportEventWaiters = remaining
   }
 
   public func terminate() async {
     isTerminated = true
     userGeneration += 1
-    let waiters = transportEventWaiters
-    transportEventWaiters.removeAll()
-    for w in waiters { w.cont.resume() }
     let reads = oneShotReads
     oneShotReads.removeAll()
     oneShotPendingMeta.removeAll()
@@ -1825,7 +1783,6 @@ public actor FirestoreEngine {
   }
 
   private func handleWatchEvent(_ event: TransportEvent) async {
-    defer { markTransportEventProcessed() }
     guard !isTerminated else { return }
     switch event {
     case .initialHeaders:
@@ -1979,6 +1936,7 @@ public actor FirestoreEngine {
       if isMismatch {
         td.resumeToken = Data()
         td.snapshotVersion = .zero
+        td.lastLimboFreeSnapshotVersion = .zero
       } else if !tc.resumeToken.isEmpty {
         td.resumeToken = tc.resumeToken
         if version > td.snapshotVersion { td.snapshotVersion = version }
@@ -2002,7 +1960,9 @@ public actor FirestoreEngine {
       let isPendingReset = tid.map { remoteEvent.targetMismatches.contains($0) } ?? false
 
       var docChanges = qv.view.computeDocumentChanges(resolvedDocs)
-      if docChanges.needsRefill, let refilled = try? localStore.executeQuery(qv.view.query) {
+      if docChanges.needsRefill,
+        let refilled = try? localStore.executeQuery(qv.view.query, usePreviousResults: false)
+      {
         let refillMap = Dictionary(uniqueKeysWithValues: refilled.map { ($0.key, $0) })
         docChanges = qv.view.computeDocumentChanges(refillMap, previousChanges: docChanges)
       }
@@ -2015,6 +1975,19 @@ public actor FirestoreEngine {
           } else {
             await removeLimboRef(key: key, targetID: tid)
           }
+        }
+        // Advance `lastLimboFreeSnapshotVersion` whenever a target is synced with zero limbo
+        // documents so subsequent `QueryEngine` executions skip full collection scans.
+        if !isPendingReset,
+          version != .zero,
+          qv.view.syncState == .synced,
+          qv.view.limboDocuments.isEmpty,
+          var td = activeTargetDataByID[tid],
+          version > td.lastLimboFreeSnapshotVersion
+        {
+          td.lastLimboFreeSnapshotVersion = version
+          activeTargetDataByID[tid] = td
+          try? localStore.backend.targetCache.updateTargetData(td)
         }
       }
 
@@ -2140,7 +2113,6 @@ public actor FirestoreEngine {
   }
 
   private func handleWriteEvent(_ event: TransportEvent) async {
-    defer { markTransportEventProcessed() }
     guard !isTerminated else { return }
     switch event {
     case .initialHeaders:
@@ -2163,7 +2135,7 @@ public actor FirestoreEngine {
       let results = resp.writeResults
       if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
         if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
-          acknowledgedKeys.append(contentsOf: batch.keys.sorted())
+          writeObserver?.didAcknowledge(keys: batch.keys.sorted())
         }
         let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
         try? localStore.acknowledgeBatch(
@@ -2187,7 +2159,7 @@ public actor FirestoreEngine {
       if DatastoreErrorClassifier.isPermanentWriteError(status.code), let batchID = firstInFlight {
         if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
           if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
-            rejectedKeys.append(contentsOf: batch.keys.sorted())
+            writeObserver?.didReject(keys: batch.keys.sorted())
           }
           let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
           try? localStore.rejectBatch(batchID: batchID, pinnedViewKeys: viewKeys)

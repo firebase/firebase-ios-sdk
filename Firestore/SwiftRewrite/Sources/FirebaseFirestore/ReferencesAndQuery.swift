@@ -309,7 +309,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
 
   func enqueueMutation(_ mutation: Mutation, completion: ((Error?) -> Void)?) {
     let fs = firestore
-    let completionBox = completion.map(AnySendableBox.init)
+    let completionBox = completion.map(UncheckedSendableBox.init)
     fs.enqueueOperation {
       do {
         let engine = try fs.ensureEngine()
@@ -322,16 +322,14 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               nil
             }
           fs.dispatchUserCallback {
-            let done = completionBox.value as? (Error?) -> Void
-            done?(mapped)
+            completionBox.value(mapped)
           }
         }
       } catch {
         guard let completionBox else { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
-          let done = completionBox.value as? (Error?) -> Void
-          done?(mapped)
+          completionBox.value(mapped)
         }
       }
     }
@@ -379,21 +377,19 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   ) {
     let selfRef = self
     let fs = firestore
-    let completionBox = AnySendableBox(value: completion)
+    let completionBox = UncheckedSendableBox(value: completion)
     if source == .cache {
       fs.enqueueOperation {
         do {
           let snap = try await selfRef.getDocumentDirect(source: .cache)
           fs.dispatchUserCallback {
-            let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
-            done(snap, nil)
+            completionBox.value(snap, nil)
           }
         } catch {
           if fs.isTerminated { return }
           let mapped = error
           fs.dispatchUserCallback {
-            let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
-            done(nil, mapped)
+            completionBox.value(nil, mapped)
           }
         }
       }
@@ -406,15 +402,13 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
             let snap = try await selfRef.getDocumentDirect(source: source)
             if fs.isTerminated { return }
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
-              done(snap, nil)
+              completionBox.value(snap, nil)
             }
           } catch {
             if fs.isTerminated { return }
             let mapped = error
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
-              done(nil, mapped)
+              completionBox.value(nil, mapped)
             }
           }
         }
@@ -451,7 +445,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     let fs = firestore
     let docKey = key
     let box = ListenerTokenBox()
-    let listenerBox = AnySendableBox(value: listener)
+    let listenerBox = UncheckedSendableBox(value: listener)
     let includeMetadataChanges = options.includeMetadataChanges
     let listenSource = options.source.coreSource
     fs.enqueueOperation {
@@ -468,8 +462,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
               guard !box.isRemoved else { return }
-              let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
-              cb(nil, mapped)
+              listenerBox.value(nil, mapped)
             }
           case .success(let viewSnap):
             let found = viewSnap.documents.first(where: { $0.key == docKey })
@@ -485,8 +478,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
             )
             fs.dispatchUserCallback {
               guard !box.isRemoved else { return }
-              let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
-              cb(snap, nil)
+              listenerBox.value(snap, nil)
             }
           }
         }
@@ -497,8 +489,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
           guard !box.isRemoved else { return }
-          let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
-          cb(nil, mapped)
+          listenerBox.value(nil, mapped)
         }
       }
     }
@@ -527,9 +518,9 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           continuation.yield(snap)
         }
       }
-      let regBox = AnySendableBox(value: reg)
+      let regBox = UncheckedSendableBox<any ListenerRegistration>(value: reg)
       continuation.onTermination = { _ in
-        (regBox.value as! any ListenerRegistration).remove()
+        regBox.value.remove()
       }
     }
   }
@@ -1120,21 +1111,19 @@ open class Query: NSObject, @unchecked Sendable {
     validateLimitToLastOrThrow()
     let selfRef = self
     let fs = firestore
-    let completionBox = AnySendableBox(value: completion)
+    let completionBox = UncheckedSendableBox(value: completion)
     if source == .cache {
       fs.enqueueOperation {
         do {
           let snap = try await selfRef.getDocumentsDirect(source: .cache)
           fs.dispatchUserCallback {
-            let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
-            done(snap, nil)
+            completionBox.value(snap, nil)
           }
         } catch {
           if fs.isTerminated { return }
           let mapped = error
           fs.dispatchUserCallback {
-            let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
-            done(nil, mapped)
+            completionBox.value(nil, mapped)
           }
         }
       }
@@ -1147,15 +1136,13 @@ open class Query: NSObject, @unchecked Sendable {
             let snap = try await selfRef.getDocumentsDirect(source: source)
             if fs.isTerminated { return }
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
-              done(snap, nil)
+              completionBox.value(snap, nil)
             }
           } catch {
             if fs.isTerminated { return }
             let mapped = error
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
-              done(nil, mapped)
+              completionBox.value(nil, mapped)
             }
           }
         }
@@ -1191,11 +1178,10 @@ open class Query: NSObject, @unchecked Sendable {
   ) -> any ListenerRegistration {
     validateLimitToLastOrThrow()
     if let validationError {
-      let listenerBox = AnySendableBox(value: listener)
+      let listenerBox = UncheckedSendableBox(value: listener)
       let err = validationError
       firestore.dispatchUserCallback {
-        let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
-        cb(nil, err)
+        listenerBox.value(nil, err)
       }
       return TokenListenerRegistration {}
     }
@@ -1203,7 +1189,7 @@ open class Query: NSObject, @unchecked Sendable {
     let q = self
     let core = coreQuery
     let box = ListenerTokenBox()
-    let listenerBox = AnySendableBox(value: listener)
+    let listenerBox = UncheckedSendableBox(value: listener)
     let includeMetadataChanges = options.includeMetadataChanges
     let listenSource = options.source.coreSource
     fs.enqueueOperation {
@@ -1220,15 +1206,13 @@ open class Query: NSObject, @unchecked Sendable {
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
               guard !box.isRemoved else { return }
-              let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
-              cb(nil, mapped)
+              listenerBox.value(nil, mapped)
             }
           case .success(let viewSnap):
             let snap = QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap)
             fs.dispatchUserCallback {
               guard !box.isRemoved else { return }
-              let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
-              cb(snap, nil)
+              listenerBox.value(snap, nil)
             }
           }
         }
@@ -1239,8 +1223,7 @@ open class Query: NSObject, @unchecked Sendable {
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
           guard !box.isRemoved else { return }
-          let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
-          cb(nil, mapped)
+          listenerBox.value(nil, mapped)
         }
       }
     }
@@ -1269,9 +1252,9 @@ open class Query: NSObject, @unchecked Sendable {
           continuation.yield(snap)
         }
       }
-      let regBox = AnySendableBox(value: reg)
+      let regBox = UncheckedSendableBox<any ListenerRegistration>(value: reg)
       continuation.onTermination = { _ in
-        (regBox.value as! any ListenerRegistration).remove()
+        regBox.value.remove()
       }
     }
   }

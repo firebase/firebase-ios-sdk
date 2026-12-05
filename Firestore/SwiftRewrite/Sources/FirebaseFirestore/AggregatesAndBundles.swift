@@ -123,7 +123,7 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
   ) {
     let selfRef = self
     let fs = query.firestore
-    let completionBox = AnySendableBox(value: completion)
+    let completionBox = UncheckedSendableBox(value: completion)
     // Serialize initiation on `operationQueue` (so disableNetwork -> aggregation -> enableNetwork
     // observes the offline state in FIFO order), then run the network RPC off-queue so a stalled
     // server never blocks subsequent local reads/writes.
@@ -135,8 +135,7 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
             description: "Failed to get aggregate query result because the client is offline."
           )
           fs.dispatchUserCallback {
-            let done = completionBox.value as! (AggregateQuerySnapshot?, Error?) -> Void
-            done(nil, err)
+            completionBox.value(nil, err)
           }
           return
         }
@@ -144,23 +143,20 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
           do {
             let snap = try await selfRef.aggregation(source: source)
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (AggregateQuerySnapshot?, Error?) -> Void
-              done(snap, nil)
+              completionBox.value(snap, nil)
             }
           } catch {
             if fs.isTerminated { return }
             let mapped = error
             fs.dispatchUserCallback {
-              let done = completionBox.value as! (AggregateQuerySnapshot?, Error?) -> Void
-              done(nil, mapped)
+              completionBox.value(nil, mapped)
             }
           }
         }
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
-          let done = completionBox.value as! (AggregateQuerySnapshot?, Error?) -> Void
-          done(nil, mapped)
+          completionBox.value(nil, mapped)
         }
       }
     }
@@ -290,7 +286,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   private weak var firestore: Firestore?
   private let lock = NSLock()
   private var nextHandle: LoadBundleObserverHandle = 1
-  private var observers: [LoadBundleObserverHandle: AnySendableBox] = [:]
+  private var observers: [LoadBundleObserverHandle: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = [:]
   private var finalProgress: LoadBundleTaskProgress?
 
   init(firestore: Firestore) {
@@ -301,7 +297,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   @discardableResult
   @objc(addObserver:)
   public func addObserver(_ observer: @escaping (LoadBundleTaskProgress) -> Void) -> LoadBundleObserverHandle {
-    let box = AnySendableBox(value: observer)
+    let box = UncheckedSendableBox(value: observer)
     let (handle, finished): (LoadBundleObserverHandle, LoadBundleTaskProgress?) = {
       lock.lock()
       defer { lock.unlock() }
@@ -334,7 +330,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   }
 
   func complete(progress: LoadBundleTaskProgress) {
-    let toNotify: [AnySendableBox] = {
+    let toNotify: [UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = {
       lock.lock()
       defer { lock.unlock() }
       finalProgress = progress
@@ -358,10 +354,12 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
     complete(progress: progress)
   }
 
-  private func dispatchObserver(_ box: AnySendableBox, progress: LoadBundleTaskProgress) {
+  private func dispatchObserver(
+    _ box: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>,
+    progress: LoadBundleTaskProgress
+  ) {
     let invoke: @Sendable () -> Void = {
-      let cb = box.value as! (LoadBundleTaskProgress) -> Void
-      cb(progress)
+      box.value(progress)
     }
     if let fs = firestore {
       fs.dispatchUserCallback(invoke)

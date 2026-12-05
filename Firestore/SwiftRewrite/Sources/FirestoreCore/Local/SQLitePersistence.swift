@@ -1,5 +1,48 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/local/leveldb_persistence.{h,cc}
+//   Android: firebase-firestore/.../local/SQLitePersistence.java, EncodedPath.java
+//   Web:     packages/firestore/src/local/indexeddb_persistence.ts
+// Swift divergence: native Apple SQLite3 WAL persistence (`libsqlite3`) with exclusive locking
+// and `SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION`, plus a non-cooperative
+// serial `DispatchQueue` executor (`FirestoreWorkerExecutor`) so synchronous disk I/O never blocks
+// Swift Concurrency's cooperative thread pool.
+
+import Dispatch
 import Foundation
 import SQLite3
+
+/// Serial actor executor backed by a dedicated non-cooperative `DispatchQueue` so synchronous
+/// `libsqlite3` disk I/O never starves Swift Concurrency's cooperative thread pool.
+///
+/// Uses `DispatchSerialQueue` directly on iOS 17+/macOS 14+/tvOS 17+/visionOS 1+ and a
+/// `SerialExecutor` wrapper over a serial `DispatchQueue` on iOS 15-16/macOS 11-13.
+final class FirestoreWorkerExecutor: SerialExecutor {
+  private let queue: DispatchQueue
+
+  init(label: String) {
+    if #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *) {
+      self.queue = DispatchSerialQueue(label: label, qos: .userInitiated)
+    } else {
+      self.queue = DispatchQueue(label: label, qos: .userInitiated)
+    }
+  }
+
+  func enqueue(_ job: UnownedJob) {
+    let executor = asUnownedSerialExecutor()
+    queue.async {
+      job.runSynchronously(on: executor)
+    }
+  }
+
+  func asUnownedSerialExecutor() -> UnownedSerialExecutor {
+    if #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *),
+      let serialQueue = queue as? DispatchSerialQueue
+    {
+      return serialQueue.asUnownedSerialExecutor()
+    }
+    return UnownedSerialExecutor(ordinary: self)
+  }
+}
 
 public enum SQLiteError: Error, Sendable, Equatable {
   case openFailed(code: Int32, message: String)
@@ -111,6 +154,9 @@ private final class TraceBox {
 /// Core SQLite persistence layer configured per `swift-prototype-architecture-contract.md`.
 /// Designed to be owned strictly inside the `WorkerQueue`-isolated engine actor.
 public final class SQLitePersistence {
+  internal static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+  internal static let maxBatchChunkSize = 500
+
   public let fileURL: URL?
   private var db: OpaquePointer?
   internal var rawDB: OpaquePointer? { db }
@@ -137,7 +183,7 @@ public final class SQLitePersistence {
     self.db = opened
 
     try configurePragmas(isInMemory: fileURL == nil)
-    try createSchema()
+    try SQLiteSchema(persistence: self).runMigrations()
     if let fileURL {
       excludeFromBackup(fileURL)
     }
@@ -219,152 +265,105 @@ public final class SQLitePersistence {
     try execute("PRAGMA foreign_keys = OFF;")
   }
 
-  private func createSchema() throws {
-    // Standard rowid tables for BLOB payloads (remote_documents, document_overlays, mutations)
-    // to avoid SQLite WITHOUT ROWID B-tree bloat on multi-KB document blobs.
-    // `collection_path` is stored as an exact-equality column BEFORE `read_time_seconds` so
-    // delta queries seek directly in O(Δ) rather than scanning every doc/tombstone in the collection.
-    let ddl = """
-      CREATE TABLE IF NOT EXISTS remote_documents (
-        path TEXT NOT NULL PRIMARY KEY,
-        collection_path TEXT NOT NULL,
-        collection_group TEXT NOT NULL,
-        document_type INTEGER NOT NULL,
-        read_time_seconds INTEGER NOT NULL,
-        read_time_nanos INTEGER NOT NULL,
-        contents BLOB
-      );
-      CREATE INDEX IF NOT EXISTS idx_remote_docs_collection
-        ON remote_documents (collection_path, read_time_seconds, read_time_nanos, path);
-      CREATE INDEX IF NOT EXISTS idx_remote_docs_collection_live
-        ON remote_documents (collection_path, document_type, read_time_seconds, read_time_nanos, path);
-      CREATE INDEX IF NOT EXISTS idx_remote_docs_group
-        ON remote_documents (collection_group, read_time_seconds, read_time_nanos, path);
-
-      CREATE TABLE IF NOT EXISTS document_overlays (
-        uid TEXT NOT NULL,
-        collection_path TEXT NOT NULL,
-        document_id TEXT NOT NULL,
-        collection_group TEXT NOT NULL,
-        largest_batch_id INTEGER NOT NULL,
-        overlay_mutation BLOB NOT NULL,
-        PRIMARY KEY (uid, collection_path, document_id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_overlays_collection
-        ON document_overlays (uid, collection_path, largest_batch_id);
-      CREATE INDEX IF NOT EXISTS idx_overlays_collection_group
-        ON document_overlays (uid, collection_group, largest_batch_id, collection_path, document_id);
-      CREATE INDEX IF NOT EXISTS idx_overlays_batch
-        ON document_overlays (uid, largest_batch_id);
-
-      CREATE TABLE IF NOT EXISTS mutation_queues (
-        uid TEXT NOT NULL PRIMARY KEY,
-        last_acknowledged_batch_id INTEGER NOT NULL,
-        last_stream_token BLOB NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS mutations (
-        uid TEXT NOT NULL,
-        batch_id INTEGER NOT NULL,
-        mutations BLOB NOT NULL,
-        PRIMARY KEY (uid, batch_id)
-      );
-
-      CREATE TABLE IF NOT EXISTS document_mutations (
-        uid TEXT NOT NULL,
-        path TEXT NOT NULL,
-        batch_id INTEGER NOT NULL,
-        PRIMARY KEY (uid, path, batch_id)
-      ) WITHOUT ROWID;
-
-      CREATE TABLE IF NOT EXISTS collection_parents (
-        collection_id TEXT NOT NULL,
-        parent TEXT NOT NULL,
-        PRIMARY KEY (collection_id, parent)
-      ) WITHOUT ROWID;
-
-      CREATE TABLE IF NOT EXISTS targets (
-        target_id INTEGER NOT NULL PRIMARY KEY,
-        canonical_id TEXT NOT NULL,
-        snapshot_version_seconds INTEGER NOT NULL,
-        snapshot_version_nanos INTEGER NOT NULL,
-        resume_token BLOB NOT NULL,
-        last_listen_sequence_number INTEGER NOT NULL,
-        target_proto BLOB NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_targets_canonical_id ON targets (canonical_id);
-
-      CREATE TABLE IF NOT EXISTS target_globals (
-        highest_target_id INTEGER NOT NULL,
-        highest_listen_sequence_number INTEGER NOT NULL,
-        last_remote_snapshot_version_seconds INTEGER NOT NULL,
-        last_remote_snapshot_version_nanos INTEGER NOT NULL,
-        target_count INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS target_documents (
-        target_id INTEGER NOT NULL,
-        path TEXT NOT NULL,
-        sequence_number INTEGER NOT NULL,
-        PRIMARY KEY (target_id, path)
-      ) WITHOUT ROWID;
-      CREATE INDEX IF NOT EXISTS idx_target_documents_doc_target
-        ON target_documents (path, target_id);
-
-      CREATE TABLE IF NOT EXISTS index_configuration (
-        index_id INTEGER PRIMARY KEY,
-        collection_group TEXT NOT NULL,
-        index_proto BLOB NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_index_configuration_group
-        ON index_configuration (collection_group);
-
-      CREATE TABLE IF NOT EXISTS index_state (
-        index_id INTEGER NOT NULL,
-        uid TEXT NOT NULL,
-        sequence_number INTEGER NOT NULL,
-        read_time_seconds INTEGER NOT NULL,
-        read_time_nanos INTEGER NOT NULL,
-        document_key TEXT NOT NULL,
-        largest_batch_id INTEGER NOT NULL,
-        PRIMARY KEY (index_id, uid)
-      ) WITHOUT ROWID;
-
-      CREATE TABLE IF NOT EXISTS index_entries (
-        index_id INTEGER NOT NULL,
-        uid TEXT NOT NULL,
-        array_value BLOB NOT NULL,
-        directional_value BLOB NOT NULL,
-        document_key TEXT NOT NULL,
-        PRIMARY KEY (index_id, uid, array_value, directional_value, document_key)
-      ) WITHOUT ROWID;
-      CREATE INDEX IF NOT EXISTS idx_index_entries_doc_key
-        ON index_entries (uid, document_key, index_id);
-
-      CREATE TABLE IF NOT EXISTS bundles (
-        bundle_id TEXT PRIMARY KEY,
-        create_time_seconds INTEGER NOT NULL,
-        create_time_nanos INTEGER NOT NULL,
-        schema_version INTEGER NOT NULL,
-        total_documents INTEGER NOT NULL,
-        total_bytes INTEGER NOT NULL
-      ) WITHOUT ROWID;
-
-      CREATE TABLE IF NOT EXISTS named_queries (
-        name TEXT PRIMARY KEY,
-        read_time_seconds INTEGER NOT NULL,
-        read_time_nanos INTEGER NOT NULL,
-        bundled_query_json BLOB NOT NULL
-      ) WITHOUT ROWID;
-      """
-    try execute(ddl)
-
-    // Ensure singleton target_globals row exists (matching Android SQLiteSchema.java:420-429).
-    if try querySingleString("SELECT COUNT(*) FROM target_globals;") == "0" {
-      try execute(
-        "INSERT INTO target_globals (highest_target_id, highest_listen_sequence_number, last_remote_snapshot_version_seconds, last_remote_snapshot_version_nanos, target_count) VALUES (0, 0, 0, 0, 0);"
-      )
+  /// Returns the current SQLite schema version from `PRAGMA user_version`.
+  public func schemaVersion() throws -> Int32 {
+    guard let raw = try querySingleString("PRAGMA user_version;"), let ver = Int32(raw) else {
+      return 0
     }
+    return ver
+  }
+
+  /// Reads a value from the `globals` table (for example, `"session_token"`).
+  public func getGlobal(name: String) throws -> Data? {
+    guard let db else { return nil }
+    let sql = "SELECT value FROM globals WHERE name = ?1;"
+    var stmt: OpaquePointer?
+    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+    guard rc == SQLITE_OK, let stmt else {
+      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    }
+    defer { sqlite3_finalize(stmt) }
+    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
+    if sqlite3_step(stmt) == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) {
+      return Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
+    }
+    return nil
+  }
+
+  /// Writes a value into the `globals` table (for example, `"session_token"`).
+  public func setGlobal(name: String, value: Data) throws {
+    guard let db else { return }
+    let sql = """
+      INSERT INTO globals (name, value) VALUES (?1, ?2)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value;
+      """
+    var stmt: OpaquePointer?
+    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+    guard rc == SQLITE_OK, let stmt else {
+      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    }
+    defer { sqlite3_finalize(stmt) }
+    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
+    value.withUnsafeBytes { raw in
+      _ = sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), Self.transientDestructor)
+    }
+    let step = sqlite3_step(stmt)
+    guard step == SQLITE_DONE else {
+      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    }
+  }
+
+  /// Returns whether a named data migration has already been recorded in `data_migrations`.
+  public func hasDataMigration(_ name: String) throws -> Bool {
+    guard let db else { return false }
+    let sql = "SELECT 1 FROM data_migrations WHERE migration_name = ?1 LIMIT 1;"
+    var stmt: OpaquePointer?
+    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+    guard rc == SQLITE_OK, let stmt else {
+      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    }
+    defer { sqlite3_finalize(stmt) }
+    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
+    return sqlite3_step(stmt) == SQLITE_ROW
+  }
+
+  /// Records a completed data migration in `data_migrations`.
+  public func recordDataMigration(_ name: String) throws {
+    guard let db else { return }
+    let sql = "INSERT OR IGNORE INTO data_migrations (migration_name) VALUES (?1);"
+    var stmt: OpaquePointer?
+    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+    guard rc == SQLITE_OK, let stmt else {
+      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    }
+    defer { sqlite3_finalize(stmt) }
+    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
+    let step = sqlite3_step(stmt)
+    guard step == SQLITE_DONE else {
+      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    }
+  }
+
+  /// Returns the `detail` lines from `EXPLAIN QUERY PLAN <sql>` on the open connection.
+  public func explainQueryPlan(_ sql: String) throws -> [String] {
+    guard let db else {
+      throw SQLiteError.prepareFailed(code: SQLITE_MISUSE, message: "Database closed", sql: sql)
+    }
+    let explainSQL = "EXPLAIN QUERY PLAN \(sql)"
+    var stmt: OpaquePointer?
+    let rc = sqlite3_prepare_v2(db, explainSQL, -1, &stmt, nil)
+    guard rc == SQLITE_OK, let stmt else {
+      throw SQLiteError.prepareFailed(
+        code: rc, message: String(cString: sqlite3_errmsg(db)), sql: explainSQL)
+    }
+    defer { sqlite3_finalize(stmt) }
+    var details: [String] = []
+    while sqlite3_step(stmt) == SQLITE_ROW {
+      if let cstr = sqlite3_column_text(stmt, 3) {
+        details.append(String(cString: cstr))
+      }
+    }
+    return details
   }
 
   public func execute(_ sql: String) throws {

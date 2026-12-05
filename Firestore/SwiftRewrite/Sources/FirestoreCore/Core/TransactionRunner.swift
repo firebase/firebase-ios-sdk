@@ -29,14 +29,6 @@ public actor TransactionContext {
     self.localLookup = localLookup
   }
 
-  public init() {
-    self.databaseID = DatabaseID(projectID: "test-project", databaseID: "(default)")
-    self.serializer = FirestoreSerializer(databaseID: self.databaseID)
-    self.transport = MockFirestoreTransport()
-    self.metadata = GRPCMetadata()
-    self.localLookup = nil
-  }
-
   public func lookup(_ keys: [DocumentKey]) async throws -> [MutableDocument] {
     if !mutations.isEmpty {
       throw GRPCStatus(
