@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// `PhoneAuthProvider` is iOS only.
+#if os(iOS)
+
 @testable import FirebaseAuth
 import Foundation
 
@@ -32,3 +35,5 @@ public class PhoneAuthProviderFake: PhoneAuthProvider, @unchecked Sendable {
     }
   }
 }
+
+#endif  // os(iOS)
