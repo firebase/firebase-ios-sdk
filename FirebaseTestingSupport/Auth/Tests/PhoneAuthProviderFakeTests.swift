@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// `PhoneAuthProvider`, and so `PhoneAuthProviderFake`, is iOS only.
+#if os(iOS)
+
 @testable import FirebaseAuth
 @testable import FirebaseAuthTestingSupport
 import FirebaseCore
@@ -63,3 +66,5 @@ class PhoneAuthProviderFakeTests: XCTestCase {
     wait(for: [handlerExpectation, completionExpectation], timeout: 0.5)
   }
 }
+
+#endif  // os(iOS)
