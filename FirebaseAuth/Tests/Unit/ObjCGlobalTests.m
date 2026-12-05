@@ -15,6 +15,12 @@
 #import <XCTest/XCTest.h>
 
 @import FirebaseAuth;
+#if SWIFT_PACKAGE
+// With SPM, the declarations that exist only in the Objective-C public headers (for example,
+// `FIRAuthErrorDomain`) are in the `FirebaseAuthInternal` module, which `@import FirebaseAuth`
+// doesn't import. CocoaPods' `FirebaseAuth` module includes them.
+@import FirebaseAuthInternal;
+#endif
 
 @interface ObjCAPIGlobalTests : XCTestCase
 @end
