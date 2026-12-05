@@ -1602,6 +1602,17 @@ func firestoreTargets() -> [Target] {
           .swiftLanguageMode(.v6),
         ]
       ),
+      .testTarget(
+        name: "FirebaseSwiftFirestoreInteropTests",
+        dependencies: [
+          "FirebaseFirestore",
+          "FirebaseCore",
+        ],
+        path: "Firestore/SwiftRewrite/Tests/FirebaseCoreInteropTests",
+        swiftSettings: [
+          .swiftLanguageMode(.v6),
+        ]
+      ),
     ]
   }
 

@@ -57,6 +57,10 @@ final class FirebaseAuthTokenAdapter: FirestoreCore.AuthTokenProvider, @unchecke
   }
 
   func invalidateToken() async {
+    setForceNextRefresh()
+  }
+
+  private func setForceNextRefresh() {
     lock.lock()
     forceNextRefresh = true
     lock.unlock()
@@ -88,6 +92,10 @@ final class FirebaseAppCheckTokenAdapter: FirestoreCore.AppCheckTokenProvider, @
   }
 
   func invalidateToken() async {
+    setForceNextRefresh()
+  }
+
+  private func setForceNextRefresh() {
     lock.lock()
     forceNextRefresh = true
     lock.unlock()

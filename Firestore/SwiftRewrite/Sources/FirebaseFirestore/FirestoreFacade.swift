@@ -113,8 +113,9 @@ public final class Firestore: NSObject, @unchecked Sendable {
       appCheckProvider: _appCheckProvider
     )
     if let nwTransport = transport as? NWConnectionHTTP2Transport {
+      let weakHolder = engine
       Task {
-        await nwTransport.setReachabilityObserver { [weak engine] isReachable in
+        await nwTransport.setReachabilityObserver { [weak engine = weakHolder] isReachable in
           await engine?.handleNetworkReachabilityChange(isReachable: isReachable)
         }
       }
