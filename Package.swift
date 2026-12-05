@@ -93,6 +93,7 @@ let packageTraits = Set<Trait>([
 #endif // compiler(>=6.3)
 
 let shouldUseSourceFirestore = Context.environment["FIREBASE_SOURCE_FIRESTORE"] != nil
+let shouldUseSwiftFirestore = Context.environment["FIREBASE_SWIFT_FIRESTORE"] != nil
 
 let package = Package(
   name: "Firebase",
@@ -1512,6 +1513,22 @@ func grpcDependency() -> Package.Dependency {
 }
 
 func firestoreWrapperTarget() -> Target {
+  if shouldUseSwiftFirestore {
+    return .target(
+      name: "FirebaseFirestoreTarget",
+      dependencies: [
+        .target(
+          name: "FirebaseFirestore",
+          condition: firestoreTraitDependencyCondition(
+            platforms: [.iOS, .tvOS, .macOS, .visionOS, .watchOS, .macCatalyst]
+          )
+        ),
+      ],
+      path: "SwiftPM-PlatformExclude/FirebaseFirestoreWrap",
+      cSettings: [.define("FIRESTORE_TRAIT_ENABLED", firestoreTraitBuildSettingCondition())]
+    )
+  }
+
   if shouldUseSourceFirestore {
     return .target(
       name: "FirebaseFirestoreTarget",
@@ -1543,6 +1560,51 @@ func firestoreWrapperTarget() -> Target {
 }
 
 func firestoreTargets() -> [Target] {
+  if shouldUseSwiftFirestore {
+    return [
+      .target(
+        name: "FirestoreTransport",
+        dependencies: [],
+        path: "Firestore/SwiftRewrite/Sources/FirestoreTransport",
+        swiftSettings: [
+          .swiftLanguageMode(.v6),
+        ],
+        linkerSettings: [
+          .linkedFramework("Network"),
+          .linkedFramework("Security"),
+        ]
+      ),
+      .target(
+        name: "FirestoreCore",
+        dependencies: [
+          "FirestoreTransport",
+        ],
+        path: "Firestore/SwiftRewrite/Sources/FirestoreCore",
+        swiftSettings: [
+          .swiftLanguageMode(.v6),
+        ],
+        linkerSettings: [
+          .linkedLibrary("sqlite3"),
+        ]
+      ),
+      .target(
+        name: "FirebaseFirestore",
+        dependencies: [
+          "FirestoreCore",
+          "FirestoreTransport",
+          "FirebaseCore",
+          "FirebaseCoreExtension",
+          "FirebaseAuthInterop",
+          "FirebaseAppCheckInterop",
+        ],
+        path: "Firestore/SwiftRewrite/Sources/FirebaseFirestore",
+        swiftSettings: [
+          .swiftLanguageMode(.v6),
+        ]
+      ),
+    ]
+  }
+
   if shouldUseSourceFirestore {
     return [
       .target(
@@ -1575,6 +1637,7 @@ func firestoreTargets() -> [Target] {
           "Source/CMakeLists.txt",
           "Source/Resources/",
           "Swift/",
+          "SwiftRewrite/",
           "core/CMakeLists.txt",
           "core/src/util/config_detected.h.in",
           "core/test/",
@@ -1640,6 +1703,7 @@ func firestoreTargets() -> [Target] {
           "README.md",
           "Source/",
           "Swift/Source/Resources/",
+          "SwiftRewrite/",
           "core/",
           "fuzzing/",
           "test.sh",

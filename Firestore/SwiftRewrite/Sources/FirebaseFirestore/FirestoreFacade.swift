@@ -1,0 +1,324 @@
+import FirestoreCore
+import FirestoreTransport
+import Foundation
+
+/// Option A backwards-compatible public API facade (`@objc(FIRFirestoreSettings)`).
+@objc(FIRFirestoreSettings)
+public final class FirestoreSettings: NSObject, @unchecked Sendable {
+  @objc public var host: String = "firestore.googleapis.com"
+  @objc public var isSSLEnabled: Bool = true
+  @objc public var isPersistenceEnabled: Bool = true
+  public var persistenceDirectoryURL: URL? = nil
+
+  public override init() {
+    super.init()
+  }
+}
+
+/// Option A backwards-compatible public API facade (`@objc(FIRFirestore)`).
+/// Keeps Objective-C / React Native / FlutterFire / Swift callers source-compatible while
+/// delegating all core logic to pure-Swift `FirestoreCore` on `FirestoreEngine`.
+@objc(FIRFirestore)
+public final class Firestore: NSObject, @unchecked Sendable {
+  public let databaseID: DatabaseID
+  public let workerQueue: WorkerQueue
+
+  private let lock = NSLock()
+  private var _settings: FirestoreSettings
+  private var _engine: FirestoreEngine?
+  private var _transportOverride: (any FirestoreTransport)?
+  private var _authProvider: (any FirestoreCore.AuthTokenProvider)?
+  private var _appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)?
+  private var _resolvedPersistenceFileURL: URL?
+
+  @objc public var settings: FirestoreSettings {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return _settings
+    }
+    set {
+      lock.lock()
+      defer { lock.unlock() }
+      precondition(_engine == nil, "Firestore instance has already been started and its settings can no longer be changed.")
+      _settings = newValue
+    }
+  }
+
+  public init(
+    projectID: String,
+    databaseID: String = "(default)",
+    settings: FirestoreSettings = FirestoreSettings(),
+    transport: (any FirestoreTransport)? = nil,
+    authProvider: (any FirestoreCore.AuthTokenProvider)? = nil,
+    appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil
+  ) {
+    self.databaseID = DatabaseID(projectID: projectID, databaseID: databaseID)
+    self.workerQueue = WorkerQueue()
+    self._settings = settings
+    self._transportOverride = transport
+    self._authProvider = authProvider
+    self._appCheckProvider = appCheckProvider
+    super.init()
+  }
+
+  @objc(useEmulatorWithHost:port:)
+  public func useEmulator(withHost host: String, port: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    precondition(_engine == nil, "Cannot call useEmulator(withHost:port:) after Firestore has already been started.")
+    _settings.host = "\(host):\(port)"
+    _settings.isSSLEnabled = false
+  }
+
+  func ensureEngine() throws -> FirestoreEngine {
+    lock.lock()
+    defer { lock.unlock() }
+    if let existing = _engine {
+      return existing
+    }
+    let transport: any FirestoreTransport
+    if let override = _transportOverride {
+      transport = override
+    } else {
+      let (host, port) = Self.parseHostAndPort(_settings.host, defaultPort: _settings.isSSLEnabled ? 443 : 8080)
+      transport = NWConnectionHTTP2Transport(
+        configuration: HTTP2TransportConfiguration(
+          host: host,
+          port: port,
+          useTLS: _settings.isSSLEnabled
+        )
+      )
+    }
+    let persistenceMode: PersistenceMode
+    if _settings.isPersistenceEnabled {
+      let baseDir =
+        _settings.persistenceDirectoryURL
+        ?? FileManager.default.temporaryDirectory
+          .appendingPathComponent("firestore-swift-sdk", isDirectory: true)
+      try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+      let safeName = "\(databaseID.projectID)_\(databaseID.databaseID)"
+        .replacingOccurrences(of: "/", with: "_")
+      let fileURL = baseDir.appendingPathComponent("\(safeName).sqlite3")
+      _resolvedPersistenceFileURL = fileURL
+      persistenceMode = .sqlite(fileURL: fileURL)
+    } else {
+      persistenceMode = .memory(eagerGC: true)
+    }
+    let engine = try FirestoreEngine(
+      databaseID: databaseID,
+      persistenceMode: persistenceMode,
+      transport: transport,
+      authProvider: _authProvider,
+      appCheckProvider: _appCheckProvider
+    )
+    if let nwTransport = transport as? NWConnectionHTTP2Transport {
+      Task {
+        await nwTransport.setReachabilityObserver { [weak engine] isReachable in
+          await engine?.handleNetworkReachabilityChange(isReachable: isReachable)
+        }
+      }
+    }
+    _engine = engine
+    return engine
+  }
+
+  private static func parseHostAndPort(_ rawHost: String, defaultPort: UInt16) -> (String, UInt16) {
+    if let colon = rawHost.lastIndex(of: ":"),
+      let port = UInt16(rawHost[rawHost.index(after: colon)...])
+    {
+      return (String(rawHost[..<colon]), port)
+    }
+    return (rawHost, defaultPort)
+  }
+
+  // MARK: References & Queries
+
+  @objc(collectionWithPath:)
+  public func collection(_ collectionPath: String) -> CollectionReference {
+    let rp = (try? ResourcePath.parse(collectionPath)) ?? ResourcePath(canonical: collectionPath)
+    precondition(
+      rp.segments.count % 2 == 1,
+      "Invalid collection reference. Collection references must have an odd number of segments, but \(rp.canonicalString) has \(rp.segments.count)."
+    )
+    return CollectionReference(firestore: self, path: rp)
+  }
+
+  @objc(documentWithPath:)
+  public func document(_ documentPath: String) -> DocumentReference {
+    let rp = (try? ResourcePath.parse(documentPath)) ?? ResourcePath(canonical: documentPath)
+    precondition(
+      rp.segments.count % 2 == 0 && !rp.segments.isEmpty,
+      "Invalid document reference. Document references must have an even number of segments, but \(rp.canonicalString) has \(rp.segments.count)."
+    )
+    return DocumentReference(firestore: self, key: DocumentKey(path: rp))
+  }
+
+  @objc(collectionGroupWithID:)
+  public func collectionGroup(_ collectionID: String) -> Query {
+    precondition(
+      !collectionID.isEmpty && !collectionID.contains("/"),
+      "Invalid collection ID (\(collectionID)). Collection IDs must not be empty or contain '/'."
+    )
+    return Query(firestore: self, coreQuery: FirestoreCore.Query(path: ResourcePath([]), collectionGroup: collectionID))
+  }
+
+  // MARK: Batches & Transactions
+
+  @objc public func batch() -> WriteBatch {
+    WriteBatch(firestore: self)
+  }
+
+  public func runTransaction<T: Sendable>(
+    withOptions options: TransactionOptions? = nil,
+    _ updateBlock: @escaping @Sendable (Transaction) async throws -> T
+  ) async throws -> T {
+    let engine = try ensureEngine()
+    let maxAttempts = options?.maxAttempts ?? 5
+    do {
+      return try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
+        let tx = Transaction(firestore: self, context: ctx)
+        let result = try await updateBlock(tx)
+        try await tx.flushPendingOps()
+        return result
+      }
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  // MARK: Bundles
+
+  @discardableResult
+  public func loadBundle(_ bundleData: Data) async throws -> LoadBundleTaskProgress {
+    let engine = try ensureEngine()
+    do {
+      let progress = try await engine.loadBundle(bundleData)
+      return LoadBundleTaskProgress(progress)
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  public func getQuery(named name: String) async throws -> Query? {
+    let engine = try ensureEngine()
+    do {
+      guard let coreQuery = try await engine.namedQuery(named: name) else {
+        return nil
+      }
+      return Query(firestore: self, coreQuery: coreQuery)
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  // MARK: Network, Lifecycle & Persistence
+
+  public func enableNetwork() async throws {
+    let engine = try ensureEngine()
+    do {
+      try await engine.enableNetwork()
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  public func disableNetwork() async throws {
+    let engine = try ensureEngine()
+    do {
+      try await engine.disableNetwork()
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  public func waitForPendingWrites() async throws {
+    let engine = try ensureEngine()
+    do {
+      try await engine.waitForPendingWrites()
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  public func terminate() async throws {
+    let engineToTerminate: FirestoreEngine? = {
+      lock.lock()
+      defer { lock.unlock() }
+      let e = _engine
+      _engine = nil
+      return e
+    }()
+    if let engineToTerminate {
+      await engineToTerminate.terminate()
+    }
+  }
+
+  public func clearPersistence() async throws {
+    let fileURL: URL? = {
+      lock.lock()
+      defer { lock.unlock() }
+      if _engine != nil {
+        return nil
+      }
+      if let resolved = _resolvedPersistenceFileURL {
+        return resolved
+      }
+      if _settings.isPersistenceEnabled {
+        let baseDir =
+          _settings.persistenceDirectoryURL
+          ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("firestore-swift-sdk", isDirectory: true)
+        let safeName = "\(databaseID.projectID)_\(databaseID.databaseID)"
+          .replacingOccurrences(of: "/", with: "_")
+        return baseDir.appendingPathComponent("\(safeName).sqlite3")
+      }
+      return nil
+    }()
+    let isRunning: Bool = {
+      lock.lock()
+      defer { lock.unlock() }
+      return _engine != nil
+    }()
+    if isRunning {
+      throw FirestoreErrorCode.failedPrecondition.makeNSError(
+        description: "Persistence cannot be cleared while the client is running. Call terminate() first."
+      )
+    }
+    guard let fileURL else { return }
+    let fm = FileManager.default
+    for suffix in ["", "-wal", "-shm"] {
+      let target = URL(fileURLWithPath: fileURL.path + suffix)
+      if fm.fileExists(atPath: target.path) {
+        try fm.removeItem(at: target)
+      }
+    }
+  }
+
+  @discardableResult
+  @objc(addSnapshotsInSyncListener:)
+  public func addSnapshotsInSyncListener(_ listener: @escaping @Sendable () -> Void) -> any ListenerRegistration {
+    let fs = self
+    let box = ListenerTokenBox()
+    let task = Task {
+      if let engine = try? fs.ensureEngine(),
+        let token = try? await engine.addSnapshotsInSyncListener(listener)
+      {
+        if box.setTokenOrAlreadyRemoved(token) {
+          try? await engine.removeSnapshotsInSyncListener(token: token)
+        }
+      }
+    }
+    return TokenListenerRegistration {
+      if let token = box.markRemoved() {
+        Task {
+          if let engine = try? fs.ensureEngine() {
+            try? await engine.removeSnapshotsInSyncListener(token: token)
+          }
+        }
+      } else {
+        task.cancel()
+      }
+    }
+  }
+}

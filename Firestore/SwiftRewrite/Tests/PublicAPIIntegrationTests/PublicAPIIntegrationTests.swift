@@ -1,0 +1,635 @@
+import FirebaseFirestore
+import Foundation
+import XCTest
+
+/// Representative port of shipping `firebase-ios-sdk/Firestore/Example/Tests/Integration/API/`
+/// exercising ONLY `import FirebaseFirestore` (public Swift + `@objc(FIR...)` API surface)
+/// against the live Cloud Firestore Emulator over `NWConnectionHTTP2Transport`.
+final class PublicAPIIntegrationTests: XCTestCase {
+  private var createdInstances: [Firestore] = []
+  private var tempDirs: [URL] = []
+
+  override func tearDown() async throws {
+    for fs in createdInstances {
+      try? await fs.terminate()
+    }
+    createdInstances.removeAll()
+    for dir in tempDirs {
+      try? FileManager.default.removeItem(at: dir)
+    }
+    tempDirs.removeAll()
+  }
+
+  private func emulatorHostAndPort() throws -> (String, Int) {
+    guard let raw = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
+      throw XCTSkip("FIRESTORE_EMULATOR_HOST not set")
+    }
+    let parts = raw.split(separator: ":")
+    let host = String(parts[0])
+    let port = parts.count == 2 ? (Int(parts[1]) ?? 8080) : 8080
+    return (host, port)
+  }
+
+  private func makeFirestore(
+    projectID: String? = nil,
+    persistenceEnabled: Bool = true
+  ) throws -> Firestore {
+    let (host, port) = try emulatorHostAndPort()
+    let pid = projectID ?? "demo-pub-\(UUID().uuidString.prefix(8).lowercased())"
+    let settings = FirestoreSettings()
+    settings.isPersistenceEnabled = persistenceEnabled
+    if persistenceEnabled {
+      let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fs-pub-int-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      settings.persistenceDirectoryURL = dir
+      tempDirs.append(dir)
+    }
+    let fs = Firestore(projectID: pid, settings: settings)
+    fs.useEmulator(withHost: host, port: port)
+    createdInstances.append(fs)
+    return fs
+  }
+
+  // MARK: - 1. Option A @objc(FIR...) Runtime Metadata & Selectors
+
+  func testOptionAObjCRuntimeClassNamesAndSelectors() {
+    XCTAssertEqual(NSStringFromClass(Firestore.self), "FIRFirestore")
+    XCTAssertEqual(NSStringFromClass(FirestoreSettings.self), "FIRFirestoreSettings")
+    XCTAssertEqual(NSStringFromClass(CollectionReference.self), "FIRCollectionReference")
+    XCTAssertEqual(NSStringFromClass(DocumentReference.self), "FIRDocumentReference")
+    XCTAssertEqual(NSStringFromClass(Query.self), "FIRQuery")
+    XCTAssertEqual(NSStringFromClass(DocumentSnapshot.self), "FIRDocumentSnapshot")
+    XCTAssertEqual(NSStringFromClass(QueryDocumentSnapshot.self), "FIRQueryDocumentSnapshot")
+    XCTAssertEqual(NSStringFromClass(QuerySnapshot.self), "FIRQuerySnapshot")
+    XCTAssertEqual(NSStringFromClass(SnapshotMetadata.self), "FIRSnapshotMetadata")
+    XCTAssertEqual(NSStringFromClass(DocumentChange.self), "FIRDocumentChange")
+    XCTAssertEqual(NSStringFromClass(FieldValue.self), "FIRFieldValue")
+    XCTAssertEqual(NSStringFromClass(Filter.self), "FIRFilter")
+    XCTAssertEqual(NSStringFromClass(WriteBatch.self), "FIRWriteBatch")
+    XCTAssertEqual(NSStringFromClass(Transaction.self), "FIRTransaction")
+    XCTAssertEqual(NSStringFromClass(TransactionOptions.self), "FIRTransactionOptions")
+    XCTAssertEqual(NSStringFromClass(AggregateField.self), "FIRAggregateField")
+    XCTAssertEqual(NSStringFromClass(AggregateQuery.self), "FIRAggregateQuery")
+    XCTAssertEqual(NSStringFromClass(AggregateQuerySnapshot.self), "FIRAggregateQuerySnapshot")
+    XCTAssertEqual(NSStringFromClass(LoadBundleTaskProgress.self), "FIRLoadBundleTaskProgress")
+
+    let fs = Firestore(projectID: "demo-objc")
+    XCTAssertTrue(fs.responds(to: NSSelectorFromString("collectionWithPath:")))
+    XCTAssertTrue(fs.responds(to: NSSelectorFromString("documentWithPath:")))
+    XCTAssertTrue(fs.responds(to: NSSelectorFromString("collectionGroupWithID:")))
+    XCTAssertTrue(fs.responds(to: NSSelectorFromString("useEmulatorWithHost:port:")))
+    XCTAssertTrue(fs.responds(to: NSSelectorFromString("batch")))
+
+    let col = fs.collection("cities")
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("documentWithAutoID")))
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("documentWithPath:")))
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("queryWhereField:isEqualTo:")))
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("queryOrderedByField:descending:")))
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("queryLimitedTo:")))
+    XCTAssertTrue(col.responds(to: NSSelectorFromString("queryLimitedToLast:")))
+
+    XCTAssertTrue(FieldValue.responds(to: NSSelectorFromString("fieldValueForDelete")))
+    XCTAssertTrue(FieldValue.responds(to: NSSelectorFromString("fieldValueForServerTimestamp")))
+    XCTAssertTrue(FieldValue.responds(to: NSSelectorFromString("fieldValueForArrayUnion:")))
+    XCTAssertTrue(FieldValue.responds(to: NSSelectorFromString("fieldValueForIntegerIncrement:")))
+    XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForCount")))
+    XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForSumOfField:")))
+    XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForAverageOfField:")))
+  }
+
+  // MARK: - 2. CRUD, Merge, MergeFields, Dotted Update, Delete, Types (FIRDatabaseTests / FIRTypeTests / FIRFieldsTests)
+
+  func testCRUDMergeMergeFieldsDottedUpdateAndDelete() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("cities")
+    let doc = col.document("sf")
+
+    XCTAssertEqual(doc.documentID, "sf")
+    XCTAssertEqual(doc.path, "cities/sf")
+    XCTAssertEqual(doc.parent.collectionID, "cities")
+    XCTAssertEqual(col.document().documentID.count, 20)
+
+    // Non-existent doc
+    let missing = try await doc.getDocument(source: .server)
+    XCTAssertFalse(missing.exists)
+    XCTAssertNil(missing.data())
+
+    // Updating non-existent doc fails with NOT_FOUND
+    do {
+      try await doc.updateData(["name": "San Francisco"])
+      XCTFail("Expected updateData on missing document to fail")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.notFound.rawValue)
+    }
+
+    // Set + overwrite
+    try await doc.setData([
+      "name": "San Francisco",
+      "state": "CA",
+      "meta": ["population": 800_000, "coastal": true],
+    ])
+    let snap1 = try await doc.getDocument(source: .server)
+    XCTAssertTrue(snap1.exists)
+    XCTAssertEqual(snap1["name"] as? String, "San Francisco")
+    XCTAssertEqual(snap1["meta.population"] as? Int64, 800_000)
+    XCTAssertEqual(snap1["meta.coastal"] as? Bool, true)
+
+    // Merge: true preserves untouched fields
+    try await doc.setData(["country": "USA", "meta": ["population": 870_000]], merge: true)
+    let snap2 = try await doc.getDocument(source: .server)
+    XCTAssertEqual(snap2["name"] as? String, "San Francisco")
+    XCTAssertEqual(snap2["country"] as? String, "USA")
+    XCTAssertEqual(snap2["meta.population"] as? Int64, 870_000)
+    XCTAssertEqual(snap2["meta.coastal"] as? Bool, true)
+
+    // MergeFields updates only specified fields
+    try await doc.setData(
+      ["name": "Ignored", "state": "California", "extra": 123],
+      mergeFields: ["state"]
+    )
+    let snap3 = try await doc.getDocument(source: .server)
+    XCTAssertEqual(snap3["name"] as? String, "San Francisco")
+    XCTAssertEqual(snap3["state"] as? String, "California")
+    XCTAssertNil(snap3["extra"])
+
+    // Dotted updateData + FieldPath with literal dot + FieldValue.delete()
+    try await doc.updateData([
+      "meta.population": 880_000,
+      FieldPath(["a.b", "c"]): "literal-dot",
+      "country": FieldValue.delete(),
+    ])
+    let snap4 = try await doc.getDocument(source: .server)
+    XCTAssertEqual(snap4["meta.population"] as? Int64, 880_000)
+    XCTAssertEqual(snap4[FieldPath(["a.b", "c"])] as? String, "literal-dot")
+    XCTAssertNil(snap4["country"])
+
+    // Delete
+    try await doc.delete()
+    let deleted = try await doc.getDocument(source: .server)
+    XCTAssertFalse(deleted.exists)
+  }
+
+  func testAllFirestoreValueTypesRoundTrip() async throws {
+    let db = try makeFirestore()
+    let otherRef = db.collection("other").document("target")
+    let doc = db.collection("types").document("all")
+    let ts = Timestamp(seconds: 1_700_000_123, nanoseconds: 456_000_000)
+    let bytes = Data([0x00, 0x01, 0xFE, 0xFF])
+    let gp = GeoPoint(latitude: 37.7749, longitude: -122.4194)
+    let vec = FieldValue.vector([1.5, -2.25, 3.0])
+
+    try await doc.setData([
+      "nullVal": NSNull(),
+      "boolTrue": true,
+      "boolFalse": false,
+      "intVal": Int64(42),
+      "doubleVal": 3.14159,
+      "stringVal": "hello 🌍",
+      "bytesVal": bytes,
+      "timestampVal": ts,
+      "geoVal": gp,
+      "refVal": otherRef,
+      "vecVal": vec,
+      "arrayVal": [1, "two", true, NSNull()],
+      "nestedMap": ["k": "v"],
+    ])
+
+    let snap = try await doc.getDocument(source: .server)
+    XCTAssertTrue(snap["nullVal"] is NSNull)
+    XCTAssertEqual(snap["boolTrue"] as? Bool, true)
+    XCTAssertEqual(snap["boolFalse"] as? Bool, false)
+    XCTAssertEqual(snap["intVal"] as? Int64, 42)
+    XCTAssertEqual(snap["doubleVal"] as? Double ?? 0, 3.14159, accuracy: 1e-9)
+    XCTAssertEqual(snap["stringVal"] as? String, "hello 🌍")
+    XCTAssertEqual(snap["bytesVal"] as? Data, bytes)
+    XCTAssertEqual(snap["timestampVal"] as? Timestamp, ts)
+    XCTAssertEqual(snap["geoVal"] as? GeoPoint, gp)
+    XCTAssertEqual((snap["refVal"] as? DocumentReference)?.path, "other/target")
+    XCTAssertEqual((snap["vecVal"] as? VectorValue)?.array, [1.5, -2.25, 3.0])
+    XCTAssertEqual(snap["nestedMap.k"] as? String, "v")
+  }
+
+  // MARK: - 3. WriteBatch (FIRWriteBatchTests)
+
+  func testWriteBatchAtomicCommitAndFailure() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("batches")
+    let d1 = col.document("d1")
+    let d2 = col.document("d2")
+    let d3 = col.document("d3")
+
+    // Empty batch succeeds
+    try await db.batch().commit()
+
+    // Seed d2 & d3
+    try await d2.setData(["v": 1, "keep": true])
+    try await d3.setData(["bye": true])
+
+    let batch = db.batch()
+    batch.setData(["created": true], forDocument: d1)
+    batch.setData(["v": 2], forDocument: d2, merge: true)
+    batch.updateData(["extra": "ok"], forDocument: d2)
+    batch.deleteDocument(d3)
+    try await batch.commit()
+
+    let s1 = try await d1.getDocument(source: .server)
+    let s2 = try await d2.getDocument(source: .server)
+    let s3 = try await d3.getDocument(source: .server)
+    XCTAssertEqual(s1["created"] as? Bool, true)
+    XCTAssertEqual(s2["v"] as? Int64, 2)
+    XCTAssertEqual(s2["keep"] as? Bool, true)
+    XCTAssertEqual(s2["extra"] as? String, "ok")
+    XCTAssertFalse(s3.exists)
+
+    // Atomic failure when updating missing doc in batch
+    let badBatch = db.batch()
+    badBatch.setData(["shouldNotCommit": true], forDocument: d1)
+    badBatch.updateData(["x": 1], forDocument: col.document("does-not-exist"))
+    do {
+      try await badBatch.commit()
+      XCTFail("Expected failing batch to throw")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.notFound.rawValue)
+    }
+    let s1After = try await d1.getDocument(source: .server)
+    XCTAssertNil(s1After["shouldNotCommit"])
+  }
+
+  // MARK: - 4. Transactions (FIRDatabaseTests transaction slice)
+
+  func testTransactionReadModifyWriteAndReadAfterWriteGuard() async throws {
+    let db = try makeFirestore()
+    let counterRef = db.collection("counters").document("c1")
+    let logRef = db.collection("counters").document("log")
+    try await counterRef.setData(["count": 10])
+
+    let newCount: Int64 = try await db.runTransaction { tx in
+      let snap = try await tx.getDocument(counterRef)
+      let current = (snap["count"] as? Int64) ?? 0
+      let updated = current + 5
+      tx.updateData(["count": updated], forDocument: counterRef)
+      tx.setData(["last": updated], forDocument: logRef)
+      return updated
+    }
+    XCTAssertEqual(newCount, 15)
+
+    let afterCounter = try await counterRef.getDocument(source: .server)
+    let afterLog = try await logRef.getDocument(source: .server)
+    XCTAssertEqual(afterCounter["count"] as? Int64, 15)
+    XCTAssertEqual(afterLog["last"] as? Int64, 15)
+
+    // Read-after-write inside transaction must throw invalidArgument
+    do {
+      _ = try await db.runTransaction(withOptions: TransactionOptions(maxAttempts: 1)) { tx in
+        tx.setData(["x": 1], forDocument: logRef)
+        _ = try await tx.getDocument(counterRef)
+        return 0
+      }
+      XCTFail("Expected read-after-write to fail")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.invalidArgument.rawValue)
+    }
+  }
+
+  // MARK: - 5. FieldValue Transforms & ServerTimestampBehavior (FIRArrayTransform / FIRNumericTransform / FIRServerTimestampTests)
+
+  func testFieldValueTransformsAndServerTimestampBehaviors() async throws {
+    let db = try makeFirestore()
+    let doc = db.collection("transforms").document("t1")
+
+    try await doc.setData([
+      "tags": ["a", "b"],
+      "count": 10,
+      "score": 1.5,
+      "ts": FieldValue.serverTimestamp(),
+    ])
+    let s1 = try await doc.getDocument(source: .server)
+    let firstTS = try XCTUnwrap(s1["ts"] as? Timestamp)
+    XCTAssertGreaterThan(firstTS.seconds, 1_500_000_000)
+
+    try await doc.updateData([
+      "tags": FieldValue.arrayUnion(["b", "c", "d"]),
+      "count": FieldValue.increment(Int64(5)),
+      "score": FieldValue.increment(2.25),
+    ])
+    let s2 = try await doc.getDocument(source: .server)
+    XCTAssertEqual(s2["tags"] as? [String], ["a", "b", "c", "d"])
+    XCTAssertEqual(s2["count"] as? Int64, 15)
+    XCTAssertEqual(s2["score"] as? Double ?? 0, 3.75, accuracy: 1e-9)
+
+    try await doc.updateData([
+      "tags": FieldValue.arrayRemove(["b", "d"])
+    ])
+    let s3 = try await doc.getDocument(source: .server)
+    XCTAssertEqual(s3["tags"] as? [String], ["a", "c"])
+
+    // Verify ServerTimestampBehavior (.none / .estimate / .previous) while offline!
+    try await db.disableNetwork()
+    doc.updateData(["ts": FieldValue.serverTimestamp()], completion: nil)
+    try await Task.sleep(nanoseconds: 100_000_000)
+
+    let pendingSnap = try await doc.getDocument(source: .cache)
+    XCTAssertTrue(pendingSnap.metadata.hasPendingWrites)
+    XCTAssertTrue(pendingSnap.get("ts", serverTimestampBehavior: .none) is NSNull)
+    let estimated = pendingSnap.get("ts", serverTimestampBehavior: .estimate) as? Timestamp
+    XCTAssertNotNil(estimated)
+    let previous = pendingSnap.get("ts", serverTimestampBehavior: .previous) as? Timestamp
+    XCTAssertEqual(previous, firstTS)
+
+    try await db.enableNetwork()
+    try await db.waitForPendingWrites()
+    let committedSnap = try await doc.getDocument(source: .server)
+    let secondTS = try XCTUnwrap(committedSnap["ts"] as? Timestamp)
+    XCTAssertGreaterThanOrEqual(secondTS, firstTS)
+  }
+
+  // MARK: - 6. Queries, Composite Filters, CollectionGroup & Cursors (FIRQueryTests / FIRCursorTests)
+
+  func testQueriesFiltersCollectionGroupAndCursors() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("cities")
+
+    let seed: [(String, [String: Any])] = [
+      ("sf", ["name": "San Francisco", "state": "CA", "pop": 870, "tags": ["west", "tech"]]),
+      ("la", ["name": "Los Angeles", "state": "CA", "pop": 3900, "tags": ["west", "film"]]),
+      ("nyc", ["name": "New York", "state": "NY", "pop": 8400, "tags": ["east", "finance"]]),
+      ("bos", ["name": "Boston", "state": "MA", "pop": 680, "tags": ["east", "tech"]]),
+      ("sea", ["name": "Seattle", "state": "WA", "pop": 740, "tags": ["west", "tech"]]),
+    ]
+    let batch = db.batch()
+    for (id, data) in seed {
+      batch.setData(data, forDocument: col.document(id))
+    }
+    try await batch.commit()
+
+    // Filter + order + limit
+    let westTech = try await col
+      .whereField("tags", arrayContains: "tech")
+      .order(by: "pop", descending: true)
+      .getDocuments(source: .server)
+    XCTAssertEqual(westTech.documents.map(\.documentID), ["sf", "sea", "bos"])
+
+    // Composite OR filter
+    let caOrNy = try await col
+      .whereFilter(
+        Filter.orFilter([
+          Filter.whereField("state", isEqualTo: "NY"),
+          Filter.whereField("state", isEqualTo: "MA"),
+        ])
+      )
+      .order(by: "pop")
+      .getDocuments(source: .server)
+    XCTAssertEqual(caOrNy.documents.map(\.documentID), ["bos", "nyc"])
+
+    // `in` and `arrayContainsAny`
+    let inStates = try await col
+      .whereField("state", in: ["WA", "NY"])
+      .getDocuments(source: .server)
+    XCTAssertEqual(Set(inStates.documents.map(\.documentID)), ["sea", "nyc"])
+
+    // limit(toLast:)
+    let top2Asc = try await col
+      .order(by: "pop")
+      .limit(toLast: 2)
+      .getDocuments(source: .server)
+    XCTAssertEqual(top2Asc.documents.map(\.documentID), ["la", "nyc"])
+
+    // Cursor pagination with start(afterDocument:) and end(at:)
+    let page1 = try await col.order(by: "pop").limit(to: 2).getDocuments(source: .server)
+    XCTAssertEqual(page1.documents.map(\.documentID), ["bos", "sea"])
+    let page2 = try await col.order(by: "pop").start(afterDocument: page1.documents.last!).limit(to: 2).getDocuments(source: .server)
+    XCTAssertEqual(page2.documents.map(\.documentID), ["sf", "la"])
+    let bounded = try await col.order(by: "pop").start(at: [740]).end(before: [3900]).getDocuments(source: .server)
+    XCTAssertEqual(bounded.documents.map(\.documentID), ["sea", "sf"])
+
+    // Document ID filter
+    let byID = try await col
+      .whereField(FieldPath.documentID(), in: ["sf", "bos"])
+      .getDocuments(source: .server)
+    XCTAssertEqual(Set(byID.documents.map(\.documentID)), ["sf", "bos"])
+
+    // Collection group query across subcollections
+    let sub1 = col.document("sf").collection("landmarks").document("ggb")
+    let sub2 = col.document("nyc").collection("landmarks").document("sol")
+    try await sub1.setData(["name": "Golden Gate", "kind": "bridge"])
+    try await sub2.setData(["name": "Statue of Liberty", "kind": "monument"])
+
+    let allLandmarks = try await db.collectionGroup("landmarks")
+      .order(by: "name")
+      .getDocuments(source: .server)
+    XCTAssertEqual(allLandmarks.documents.map(\.documentID), ["ggb", "sol"])
+  }
+
+  // MARK: - 7. FirestoreSource & Real-Time Listeners / AsyncSequence (FIRFirestoreSourceTests / FIRListenerRegistrationTests)
+
+  func testFirestoreSourceAndRealtimeSnapshotsAsyncStream() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("stream_items")
+    let doc = col.document("item1")
+
+    // Cache miss throws unavailable
+    do {
+      _ = try await doc.getDocument(source: .cache)
+      XCTFail("Expected cache miss to throw unavailable")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.unavailable.rawValue)
+    }
+
+    // Listen via AsyncThrowingStream on a second client pointing at same Emulator project
+    let db2 = try makeFirestore(projectID: db.databaseID.projectID, persistenceEnabled: false)
+    let streamTask = Task<[Int64], any Error> {
+      var observed: [Int64] = []
+      for try await snap in db2.collection("stream_items").order(by: "seq").snapshots() {
+        let seqs = snap.documents.compactMap { $0["seq"] as? Int64 }
+        if !seqs.isEmpty {
+          observed = seqs
+          if seqs == [1, 2] { break }
+        }
+      }
+      return observed
+    }
+
+    try await Task.sleep(nanoseconds: 200_000_000)
+    try await col.document("a").setData(["seq": 1])
+    try await col.document("b").setData(["seq": 2])
+    let observed = try await streamTask.value
+    XCTAssertEqual(observed, [1, 2])
+
+    // Populate cache then go offline: .cache and .default succeed, .server fails with unavailable
+    let onlineSnap = try await col.document("a").getDocument(source: .server)
+    XCTAssertFalse(onlineSnap.metadata.isFromCache)
+
+    try await db.disableNetwork()
+    let cachedSnap = try await col.document("a").getDocument(source: .cache)
+    XCTAssertTrue(cachedSnap.metadata.isFromCache)
+    XCTAssertEqual(cachedSnap["seq"] as? Int64, 1)
+
+    let defaultOfflineSnap = try await col.document("a").getDocument(source: .default)
+    XCTAssertTrue(defaultOfflineSnap.metadata.isFromCache)
+
+    do {
+      _ = try await col.document("a").getDocument(source: .server)
+      XCTFail("Expected .server get while offline to throw unavailable")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.unavailable.rawValue)
+    }
+    try await db.enableNetwork()
+  }
+
+  // MARK: - 8. Aggregates & Bundles (FIRAggregateTests / FIRBundlesTests)
+
+  func testAggregateQueryAndBundlesPublicAPI() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("sales")
+    try await col.document("s1").setData(["region": "west", "amount": 10])
+    try await col.document("s2").setData(["region": "west", "amount": 20])
+    try await col.document("s3").setData(["region": "west", "amount": 30])
+    try await col.document("s4").setData(["region": "east", "amount": 999])
+
+    let westQuery = col.whereField("region", isEqualTo: "west")
+    let countSnap = try await westQuery.count.aggregation(source: .server)
+    XCTAssertEqual(countSnap.count, NSNumber(value: 3))
+
+    let sumField = AggregateField.sum("amount")
+    let avgField = AggregateField.average("amount")
+    let aggSnap = try await westQuery
+      .aggregate([.count(), sumField, avgField])
+      .aggregation(source: .server)
+    XCTAssertEqual(aggSnap.count, NSNumber(value: 3))
+    XCTAssertEqual(aggSnap.value(forField: sumField) as? Int64, 60)
+    XCTAssertEqual(aggSnap.value(forField: avgField) as? Double ?? 0, 20.0, accuracy: 1e-9)
+
+    // Public loadBundle + getQuery(named:)
+    let pid = db.databaseID.projectID
+    func frame(_ json: String) -> Data {
+      let bytes = Data(json.utf8)
+      return Data("\(bytes.count)".utf8) + bytes
+    }
+    let namedQueryJSON = """
+    {"namedQuery":{"name":"featured","readTime":"2026-01-01T00:00:05Z","bundledQuery":{"parent":"projects/\(pid)/databases/(default)/documents","structuredQuery":{"from":[{"collectionId":"articles"}]},"limitType":"FIRST"}}}
+    """
+    let docMetaJSON = """
+    {"documentMetadata":{"name":"projects/\(pid)/databases/(default)/documents/articles/a1","readTime":"2026-01-01T00:00:05Z","exists":true,"queries":["featured"]}}
+    """
+    let docJSON = """
+    {"document":{"name":"projects/\(pid)/databases/(default)/documents/articles/a1","fields":{"title":{"stringValue":"Swift Native"}},"createTime":"2026-01-01T00:00:01Z","updateTime":"2026-01-01T00:00:04Z"}}
+    """
+    let body = frame(namedQueryJSON) + frame(docMetaJSON) + frame(docJSON)
+    let metaJSON = """
+    {"metadata":{"id":"pub-bundle-1","createTime":"2026-01-01T00:00:05Z","version":1,"totalDocuments":1,"totalBytes":\(body.count)}}
+    """
+    let bundleData = frame(metaJSON) + body
+
+    let progress = try await db.loadBundle(bundleData)
+    XCTAssertEqual(progress.state, .success)
+    XCTAssertEqual(progress.documentsLoaded, 1)
+
+    let rawNamedQ = try await db.getQuery(named: "featured")
+    let namedQ = try XCTUnwrap(rawNamedQ)
+    let cachedDocs = try await namedQ.getDocuments(source: .cache)
+    XCTAssertEqual(cachedDocs.count, 1)
+    XCTAssertEqual(cachedDocs.documents.first?["title"] as? String, "Swift Native")
+  }
+
+  // MARK: - 9. Direct FirestoreValue Codable Support (@DocumentID, @ServerTimestamp, @ExplicitNull)
+
+  private struct Address: Codable, Equatable, Sendable {
+    var city: String
+    var zipCode: Int
+  }
+
+  private struct Player: Codable, Equatable, Sendable {
+    @DocumentID var id: String?
+    var displayName: String
+    var health: Int64
+    var ratio: Double
+    var location: GeoPoint
+    var embedding: VectorValue
+    var avatarBytes: Data
+    var address: Address
+    @ExplicitNull var nickname: String?
+    @ServerTimestamp var createdAt: Date?
+  }
+
+  func testDirectCodableRoundTripWithPropertyWrappers() async throws {
+    let db = try makeFirestore()
+    let col = db.collection("players")
+
+    let input = Player(
+      id: "ignored-on-write",
+      displayName: "Ada",
+      health: 100,
+      ratio: 0.75,
+      location: GeoPoint(latitude: 51.5074, longitude: -0.1278),
+      embedding: VectorValue([0.1, 0.2, 0.3]),
+      avatarBytes: Data([0xDE, 0xAD, 0xBE, 0xEF]),
+      address: Address(city: "London", zipCode: 10001),
+      nickname: nil,
+      createdAt: nil
+    )
+
+    let ref = try await col.addDocument(from: input)
+
+    // Verify @DocumentID was NOT written as a field, @ExplicitNull WAS written as NSNull, and @ServerTimestamp resolved.
+    let rawSnap = try await ref.getDocument(source: .server)
+    XCTAssertNil(rawSnap["id"])
+    XCTAssertTrue(rawSnap["nickname"] is NSNull)
+    XCTAssertTrue(rawSnap["createdAt"] is Timestamp)
+
+    let decoded = try await ref.getDocument(as: Player.self, source: .server)
+    XCTAssertEqual(decoded.id, ref.documentID)
+    XCTAssertEqual(decoded.displayName, "Ada")
+    XCTAssertEqual(decoded.health, 100)
+    XCTAssertEqual(decoded.ratio, 0.75, accuracy: 1e-9)
+    XCTAssertEqual(decoded.location, input.location)
+    XCTAssertEqual(decoded.embedding, input.embedding)
+    XCTAssertEqual(decoded.avatarBytes, input.avatarBytes)
+    XCTAssertEqual(decoded.address, input.address)
+    XCTAssertNil(decoded.nickname)
+    XCTAssertNotNil(decoded.createdAt)
+
+    // Snake-case encoding/decoding strategy
+    struct Profile: Codable, Equatable {
+      var firstName: String
+      var loginCount: Int
+    }
+    let snakeEnc = Firestore.Encoder()
+    snakeEnc.keyEncodingStrategy = .convertToSnakeCase
+    let snakeDec = Firestore.Decoder()
+    snakeDec.keyDecodingStrategy = .convertFromSnakeCase
+
+    let profRef = db.collection("profiles").document("p1")
+    try await profRef.setData(from: Profile(firstName: "Grace", loginCount: 7), encoder: snakeEnc)
+    let rawProf = try await profRef.getDocument(source: .server)
+    XCTAssertEqual(rawProf["first_name"] as? String, "Grace")
+    XCTAssertEqual(rawProf["login_count"] as? Int64, 7)
+    let decodedProf = try await profRef.getDocument(as: Profile.self, source: .server, decoder: snakeDec)
+    XCTAssertEqual(decodedProf, Profile(firstName: "Grace", loginCount: 7))
+
+    // @DocumentID conflict with explicit field throws DecodingError
+    let conflictRef = db.collection("players").document("conflict")
+    try await conflictRef.setData([
+      "id": "real-field-conflict",
+      "displayName": "Bad",
+      "health": 1,
+      "ratio": 1.0,
+      "location": GeoPoint(latitude: 0, longitude: 0),
+      "embedding": VectorValue([1.0]),
+      "avatarBytes": Data(),
+      "address": ["city": "X", "zipCode": 1],
+      "nickname": NSNull(),
+    ])
+    do {
+      _ = try await conflictRef.getDocument(as: Player.self, source: .server)
+      XCTFail("Expected @DocumentID conflict to throw DecodingError")
+    } catch is DecodingError {
+      // Expected!
+    }
+  }
+}
