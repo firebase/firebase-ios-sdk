@@ -27,20 +27,30 @@ public struct HTTPRequestPolicy: Sendable {
   public var allowsLoopbackHTTP: Bool
 
   /// Whether the request asks the system for time to finish if the app moves to the background.
-  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions.
+  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions. Uploads that run on a
+  /// background session never hold a background task.
   public var holdsBackgroundTask: Bool
 
   /// The hosts, including their subdomains, that keep receiving credential headers after a
   /// redirect to a different origin. Credential headers are removed for every other origin.
   public var trustedRedirectHosts: Set<String>
 
+  /// Whether an upload from a file runs on a background `URLSession`, which the system continues
+  /// while the app is suspended.
+  ///
+  /// Background sessions follow redirects without asking, so uploads with credential headers
+  /// never use one. Transports without a background session ignore this.
+  public var usesBackgroundSession: Bool
+
   public init(allowsInsecureHTTP: Bool = false,
               allowsLoopbackHTTP: Bool = false,
               holdsBackgroundTask: Bool = true,
-              trustedRedirectHosts: Set<String> = HTTPRequestPolicy.defaultTrustedRedirectHosts) {
+              trustedRedirectHosts: Set<String> = HTTPRequestPolicy.defaultTrustedRedirectHosts,
+              usesBackgroundSession: Bool = false) {
     self.allowsInsecureHTTP = allowsInsecureHTTP
     self.allowsLoopbackHTTP = allowsLoopbackHTTP
     self.holdsBackgroundTask = holdsBackgroundTask
     self.trustedRedirectHosts = trustedRedirectHosts
+    self.usesBackgroundSession = usesBackgroundSession
   }
 }
