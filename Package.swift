@@ -598,6 +598,7 @@ func packageTargets() -> [Target] {
       name: "AuthUnitObjC",
       dependencies: [
         "FirebaseAuth",
+        "FirebaseAuthInternal",
         "FirebaseCore",
       ],
       path: "FirebaseAuth/Tests/Unit",
