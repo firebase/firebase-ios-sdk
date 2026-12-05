@@ -46,7 +46,11 @@ class PhoneAuthProviderFakeTests: XCTestCase {
     let handlerExpectation = expectation(description: "Handler called")
     fakePhoneAuthProvider.verifyPhoneNumberHandler = { completion in
       handlerExpectation.fulfill()
-      completion("test-id", nil)
+      // `completion` is main actor-isolated. The test calls `verifyPhoneNumber`, and so this
+      // handler, on the main thread.
+      MainActor.assumeIsolated {
+        completion("test-id", nil)
+      }
     }
 
     let completionExpectation = expectation(description: "Completion called")
