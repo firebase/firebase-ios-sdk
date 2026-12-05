@@ -1085,6 +1085,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                       completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
                         XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
                         XCTAssertNil(error);
+                        NSTimeInterval start = [[NSDate date] timeIntervalSince1970];
                         [configFetch
                             fetchConfigWithExpirationDuration:0
                                             completionHandler:^(FIRRemoteConfigFetchStatus status,
@@ -1097,12 +1098,15 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                                                     FIRRemoteConfigErrorDomain);
                                               XCTAssertEqual(error.code,
                                                              FIRRemoteConfigErrorThrottled);
-                                              // The first backoff interval is 2 minutes, +/- 50%.
+                                              // The first backoff interval is 2 minutes, +/- 50%,
+                                              // so the end time is 1 or 3 minutes after the SDK
+                                              // handled the response, which was between `start` and
+                                              // `now`.
                                               NSTimeInterval endTime =
                                                   [error.userInfo
                                                           [FIRRemoteConfigThrottledEndTimeInSecondsKey]
                                                       doubleValue];
-                                              XCTAssertGreaterThan(endTime, now + 59);
+                                              XCTAssertGreaterThanOrEqual(endTime, start + 60);
                                               XCTAssertLessThanOrEqual(endTime, now + 180);
                                               XCTAssertEqual(
                                                   settings.exponentialBackoffRetryInterval, 120);
