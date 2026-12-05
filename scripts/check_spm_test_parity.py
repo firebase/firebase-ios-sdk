@@ -58,6 +58,8 @@ CATEGORIES = collections.OrderedDict([
     ('cocoapods', 'tests CocoaPods packaging itself; removed with CocoaPods'),
     ('gap', 'compiled only by CocoaPods today; must be ported to SPM'),
     ('dead', 'compiled by nothing; pending deletion or revival'),
+    ('not-ported', 'compiled only by CocoaPods; deliberately not ported, and '
+                   'removed with its CocoaPods jobs'),
     ('phase6', 'Firestore tests built by the CocoaPods Firestore workspace; '
                'deferred to Phase 6'),
 ])

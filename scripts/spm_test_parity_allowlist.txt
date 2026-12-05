@@ -17,6 +17,8 @@
 #   gap               Compiled only by CocoaPods today; must be ported to SPM
 #                     before CocoaPods CI is removed for the product.
 #   dead              Compiled by nothing; pending deletion or revival.
+#   not-ported        Compiled only by CocoaPods; deliberately not ported, and
+#                     removed with its CocoaPods jobs.
 #   phase6            Firestore tests built by the CocoaPods Firestore
 #                     workspace; ported in Phase 6.
 #
@@ -49,11 +51,11 @@ FirebaseCombineSwift/Tests/Unit/Auth/  # dead: Combine Auth tests compiled by no
 FirebaseCombineSwift/Tests/Unit/AuthBackend+Combine.swift  # dead: Combine Auth test helper; pending deletion
 FirebaseCombineSwift/Tests/Unit/Bundle+Tests.swift  # dead: Combine Auth test helper; pending deletion
 FirebaseCombineSwift/Tests/Unit/GKLocalPlayer+Tests.swift  # dead: Combine Auth test helper; pending deletion
-FirebaseCombineSwift/Tests/Unit/Credentials.swift  # gap: FirebaseCombineSwift unit test spec (Storage)
-FirebaseCombineSwift/Tests/Unit/FirebaseApp+Tests.swift  # gap: FirebaseCombineSwift unit test spec (Storage)
-FirebaseCombineSwift/Tests/Unit/Storage/  # gap: FirebaseCombineSwift unit test spec
-FirebaseCombineSwift/Tests/Unit/Firestore/  # phase6: FirebaseCombineSwift unit test spec (Firestore)
-FirebaseCombineSwift/Tests/Integration/  # gap: StorageCombine integration test spec
+FirebaseCombineSwift/Tests/Unit/Credentials.swift  # not-ported: Combine support is ending
+FirebaseCombineSwift/Tests/Unit/FirebaseApp+Tests.swift  # not-ported: Combine support is ending
+FirebaseCombineSwift/Tests/Unit/Storage/  # not-ported: Combine support is ending
+FirebaseCombineSwift/Tests/Unit/Firestore/  # not-ported: Combine support is ending
+FirebaseCombineSwift/Tests/Integration/  # not-ported: Combine support is ending
 
 # Core
 FirebaseCore/Tests/SwiftUnit/  # gap: FirebaseCore swift-unit test spec; no SPM target
