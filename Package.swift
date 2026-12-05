@@ -867,7 +867,8 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
-    // In-App Messaging supports only iOS and tvOS, so these test targets build only there.
+    // In-App Messaging supports only iOS and tvOS, so CI builds and runs these test targets only on
+    // those platforms.
     .testTarget(
       name: "FirebaseInAppMessagingUnit",
       dependencies: [
