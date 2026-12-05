@@ -41,10 +41,16 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     strategy:
       matrix:
-        target: [FirebaseFunctionsIntegration, FirebaseFunctionsObjCIntegration, FunctionsCombineUnit]
+        include:
+          - target: FirebaseFunctionsIntegration
+            platforms: '["iOS", "tvOS", "macOS"]'
+          - target: FirebaseFunctionsObjCIntegration
+            platforms: '["iOS", "tvOS", "macOS"]'
+          - target: FunctionsCombineUnit
+            platforms: '["iOS"]'
     with:
       target: ${{ matrix.target }}
-      platforms: '["iOS"]'
+      platforms: ${{ matrix.platforms }}
       setup_command: FirebaseFunctions/Backend/start.sh synchronous
 
   spm-unit:
