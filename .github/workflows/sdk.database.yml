@@ -44,6 +44,13 @@ jobs:
       # TODO: Remove when Database stops warning about its own deprecation.
       ignore_deprecation_warnings: true
 
+  spm-integration:
+    uses: ./.github/workflows/_spm.yml
+    with:
+      target: DatabaseIntegration
+      platforms: '["iOS"]'
+      setup_command: scripts/run_database_emulator.sh start
+
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
     with:

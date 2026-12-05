@@ -83,6 +83,15 @@ Simplify your iOS development, grow your user base, and monetize more effectivel
     int_tests.platforms = {:ios => ios_deployment_target, :osx => osx_deployment_target, :tvos => tvos_deployment_target}
     int_tests.scheme = { :code_coverage => true }
     int_tests.requires_app_host = true
+    int_tests.app_host_name = 'FirebaseDatabase/IntegrationTestHost'
+    int_tests.dependency 'FirebaseDatabase/IntegrationTestHost'
+    # CocoaPods doesn't link a unit test bundle against pods that its app spec
+    # host already links, expecting the host to provide their symbols. A host
+    # doesn't export the symbols of the dynamic frameworks that `pod gen` builds,
+    # so link FirebaseDatabase into the tests directly.
+    int_tests.pod_target_xcconfig = {
+      'OTHER_LDFLAGS' => '$(inherited) -framework "FirebaseDatabase"',
+    }
     int_tests.source_files = [
       'FirebaseDatabase/Tests/Integration/*.[mh]',
       'FirebaseDatabase/Tests/Helpers/*.[mh]',
@@ -93,5 +102,26 @@ Simplify your iOS development, grow your user base, and monetize more effectivel
     ]
     int_tests.dependency 'OCMock'
     int_tests.resources = 'FirebaseDatabase/Tests/Resources/GoogleService-Info.plist'
+  end
+
+  # The app host that CocoaPods generates doesn't adopt the UIScene life cycle,
+  # which apps built with the iOS 27 SDK must, so the integration tests use this
+  # one instead.
+  s.app_spec 'IntegrationTestHost' do |app_spec|
+    app_spec.platforms = {:ios => ios_deployment_target, :osx => osx_deployment_target, :tvos => tvos_deployment_target}
+    # Under Integration/, which the SPM test target excludes, and outside the
+    # integration test spec's source_files, which aren't recursive.
+    app_spec.source_files = 'FirebaseDatabase/Tests/Integration/AppHost/*.m'
+    # The app can't share the framework's bundle identifier.
+    app_spec.pod_target_xcconfig = {
+      'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseDatabase.IntegrationTestHost',
+    }
+    scene_manifest = {
+      'UIApplicationSceneManifest' => {
+        'UIApplicationSupportsMultipleScenes' => false,
+      },
+    }
+    app_spec.ios.info_plist = scene_manifest
+    app_spec.tvos.info_plist = scene_manifest
   end
 end

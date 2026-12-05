@@ -117,6 +117,13 @@
       }
         timeout:kFirebaseTestTimeout];
 
+  if (self.actualPathsAndEvents.count < self.lookingFor.count) {
+    // Report what did arrive instead of reading past the end of the received events.
+    XCTFail(@"Expected %lu events, received %lu: %@", (unsigned long)self.lookingFor.count,
+            (unsigned long)self.actualPathsAndEvents.count, self.actualPathsAndEvents);
+    return;
+  }
+
   for (int i = 0; i < self.lookingFor.count; ++i) {
     FTupleEventTypeString* target = [self.lookingFor objectAtIndex:i];
     FTupleEventTypeString* recvd = [self.actualPathsAndEvents objectAtIndex:i];

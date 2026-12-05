@@ -92,7 +92,7 @@
   XCTAssertEqualObjects(byNuggets, expected, @"Correct by-nugget ordering.");
 }
 
-- (void)testCanUsaAFallbackThenDefineTheSpecifiedIndex {
+- (void)testCanUseAFallbackThenDefineTheSpecifiedIndex {
   FTupleFirebase *tuple = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = tuple.one, *writer = tuple.two;
 
@@ -118,7 +118,9 @@
 
   NSDictionary *expected =
       @{@"d" : @{@"order" : @3, @"foo" : @"hello"}, @"a" : @{@"order" : @2, @"foo" : @1}};
-  XCTAssertEqualObjects(snaps[0], expected, @"Got correct result");
+  // Use firstObject and check counts before indexing, so that a missing event fails the test
+  // instead of crashing it.
+  XCTAssertEqualObjects(snaps.firstObject, expected, @"Got correct result");
 
   [self waitForCompletionOf:[writer child:@"e"] setValue:foo_e];
 
@@ -132,7 +134,9 @@
   [self waitForRoundTrip:reader];
   XCTAssertEqual(snaps.count, (NSUInteger)2, @"Should have gotten another event.");
   expected = @{@"f" : foo_f, @"d" : @{@"order" : @3, @"foo" : @"hello"}};
-  XCTAssertEqualObjects(snaps[1], expected, @"Correct event.");
+  if (snaps.count >= 2) {
+    XCTAssertEqualObjects(snaps[1], expected, @"Correct event.");
+  }
 }
 
 - (void)testSnapshotsAreIteratedInOrder {
@@ -274,18 +278,23 @@
 
   WAIT_FOR(fooSnaps.count == 1 && orderSnaps.count == 1);
 
+  // Use firstObject and check counts before indexing, so that a missing event fails the test
+  // instead of crashing it.
   NSDictionary *expected = @{@"b" : @{@"order" : @0}, @"c" : @{@"order" : @1, @"foo" : @NO}};
-  XCTAssertEqualObjects(fooSnaps[0], expected, @"");
+  XCTAssertEqualObjects(fooSnaps.firstObject, expected, @"");
 
   expected = @{
     @"d" : @{@"order" : @3, @"foo" : @"hello"},
     @"a" : @{@"order" : @2, @"foo" : @2},
   };
-  XCTAssertEqualObjects(orderSnaps[0], expected, @"");
+  XCTAssertEqualObjects(orderSnaps.firstObject, expected, @"");
 
   [[writer child:@"a"] setValue:@{@"order" : @-1, @"foo" : @1}];
 
   WAIT_FOR(fooSnaps.count == 2 && orderSnaps.count == 2);
+  if (fooSnaps.count < 2 || orderSnaps.count < 2) {
+    return;
+  }
 
   expected = @{
     @"a" : @{@"order" : @-1, @"foo" : @1},
@@ -461,8 +470,10 @@
     @"three" : @{@"index" : @3, @"value" : @"three"}
   };
 
+  // Use firstObject and check counts before indexing, so that a missing event fails the test
+  // instead of crashing it.
   XCTAssertEqual(snapshots.count, (NSUInteger)1);
-  XCTAssertEqualObjects(snapshots[0], expected);
+  XCTAssertEqualObjects(snapshots.firstObject, expected);
 
   done = NO;
   [[writer child:@"one/index"] setValue:@4];
@@ -474,7 +485,9 @@
     @"three" : @{@"index" : @3, @"value" : @"three"}
   };
   XCTAssertEqual(snapshots.count, (NSUInteger)2);
-  XCTAssertEqualObjects(snapshots[1], expected);
+  if (snapshots.count >= 2) {
+    XCTAssertEqualObjects(snapshots[1], expected);
+  }
 }
 
 - (void)testServerRespectsKeyIndex {

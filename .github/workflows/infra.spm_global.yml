@@ -98,7 +98,9 @@ jobs:
         timeout_minutes: 30
         max_attempts: 3
         retry_wait_seconds: 120
-        command: scripts/build.sh Firebase-Package iOS ${{ matrix.test }}
+        # DatabaseIntegration needs the Realtime Database emulator. It runs in
+        # sdk.database.yml, which starts the emulator.
+        command: scripts/build.sh Firebase-Package iOS ${{ matrix.test }} -skip-testing:DatabaseIntegration
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ failure() }}
       with:
