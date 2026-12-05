@@ -12,6 +12,10 @@
   `google.com` hosts.
 - [changed] Cancelling the task that awaits `HTTPSCallable.call()` now cancels
   the HTTP request, and the call throws `CancellationError`.
+- [changed] Streaming callable functions (`Callable.stream(_:)`) now use the
+  same network session as other callable requests. Streams send the standard
+  Firebase User-Agent and keep cookies in Firebase's own cookie storage rather
+  than `HTTPCookieStorage.shared`.
 
 # 13.1.0
 - [fixed] Fixed callable streams failing with "Unexpected format for streamed
