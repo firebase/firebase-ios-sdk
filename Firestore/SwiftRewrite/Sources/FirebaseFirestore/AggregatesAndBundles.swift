@@ -43,6 +43,17 @@ public final class AggregateField: NSObject, @unchecked Sendable {
     AggregateField(.average(fieldPath))
   }
 
+  var displayLabel: String {
+    switch kind {
+    case .count:
+      return "count()"
+    case .sum(let fp):
+      return "sum(\(fp.serverFormatString))"
+    case .average(let fp):
+      return "avg(\(fp.serverFormatString))"
+    }
+  }
+
   func toCoreField(alias: String) -> FirestoreCore.AggregateField {
     switch kind {
     case .count:
@@ -75,6 +86,10 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  public func getAggregation(source: AggregateSource) async throws -> AggregateQuerySnapshot {
+    try await aggregation(source: source)
+  }
+
   public func aggregation(source: AggregateSource = .server) async throws -> AggregateQuerySnapshot {
     let engine = try query.firestore.ensureEngine()
     var coreFields: [FirestoreCore.AggregateField] = []
@@ -98,6 +113,24 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
       throw FirestoreErrorMapper.map(error)
     }
   }
+
+  @objc(aggregationWithSource:completion:)
+  public func aggregation(
+    source: AggregateSource,
+    completion: @escaping (AggregateQuerySnapshot?, Error?) -> Void
+  ) {
+    let selfRef = self
+    let completionBox = AnySendableBox(value: completion)
+    query.firestore.enqueueOperation {
+      let done = completionBox.value as! (AggregateQuerySnapshot?, Error?) -> Void
+      do {
+        let snap = try await selfRef.aggregation(source: source)
+        done(snap, nil)
+      } catch {
+        done(nil, error)
+      }
+    }
+  }
 }
 
 @objc(FIRAggregateQuerySnapshot)
@@ -118,18 +151,38 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
   }
 
   @objc public var count: NSNumber {
-    if let alias = aliasByKind[.count], case .integer(let n) = coreSnapshot.results[alias] {
+    guard let alias = aliasByKind[.count] else {
+      NSException(
+        name: .invalidArgumentException,
+        reason: "'count()' was not requested in the aggregation query.",
+        userInfo: nil
+      ).raise()
+      return NSNumber(value: 0)
+    }
+    if case .integer(let n) = coreSnapshot.results[alias] {
       return NSNumber(value: n)
     }
     return NSNumber(value: 0)
   }
 
   @objc(valueForAggregateField:)
-  public func value(forField aggregateField: AggregateField) -> Any {
-    guard let alias = aliasByKind[aggregateField.kind], let raw = coreSnapshot.results[alias] else {
+  public func get(_ aggregateField: AggregateField) -> Any {
+    guard let alias = aliasByKind[aggregateField.kind] else {
+      NSException(
+        name: .invalidArgumentException,
+        reason: "'\(aggregateField.displayLabel)' was not requested in the aggregation query.",
+        userInfo: nil
+      ).raise()
+      return NSNull()
+    }
+    guard let raw = coreSnapshot.results[alias] else {
       return NSNull()
     }
     return UserDataConverter.toSwiftValue(raw, firestore: query.query.firestore)
+  }
+
+  public func value(forField aggregateField: AggregateField) -> Any {
+    get(aggregateField)
   }
 }
 

@@ -590,7 +590,7 @@ enum UserDataConverter {
     if raw is NSNull {
       return .null
     }
-    if let b = raw as? Bool {
+    if type(of: raw) == Bool.self, let b = raw as? Bool {
       return .boolean(b)
     }
     if let num = raw as? NSNumber {
@@ -794,8 +794,8 @@ enum UserDataConverter {
       if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
       return .null
     }
-    // Check Swift Bool BEFORE NSNumber because Bool bridges to NSNumber on Apple platforms.
-    if let b = raw as? Bool {
+    // Check Swift Bool (exact dynamic type, not NSNumber(value: 0/1)) BEFORE NSNumber.
+    if type(of: raw) == Bool.self, let b = raw as? Bool {
       if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
       return .boolean(b)
     }
@@ -934,9 +934,9 @@ enum UserDataConverter {
     case .boolean(let b):
       return b
     case .integer(let i):
-      return i
+      return NSNumber(value: i)
     case .double(let d):
-      return d
+      return NSNumber(value: d)
     case .timestamp(let ts):
       return toPublicTimestamp(ts)
     case .serverTimestamp(let localWriteTime, let previousValue):

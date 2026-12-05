@@ -119,7 +119,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   @objc(setData:completion:)
   public func setData(
     _ documentData: [String: Any],
-    completion: (@Sendable (Error?) -> Void)? = nil
+    completion: ((Error?) -> Void)? = nil
   ) {
     do {
       let parsed = try UserDataConverter.parseSetData(documentData, databaseID: firestore.databaseID)
@@ -136,7 +136,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   public func setData(
     _ documentData: [String: Any],
     merge: Bool,
-    completion: (@Sendable (Error?) -> Void)? = nil
+    completion: ((Error?) -> Void)? = nil
   ) {
     if !merge {
       setData(documentData, completion: completion)
@@ -163,7 +163,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   public func setData(
     _ documentData: [String: Any],
     mergeFields: [Any],
-    completion: (@Sendable (Error?) -> Void)? = nil
+    completion: ((Error?) -> Void)? = nil
   ) {
     do {
       let parsed = try UserDataConverter.parseMergeData(
@@ -201,7 +201,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   @objc(updateData:completion:)
   public func updateData(
     _ fields: [AnyHashable: Any],
-    completion: (@Sendable (Error?) -> Void)? = nil
+    completion: ((Error?) -> Void)? = nil
   ) {
     do {
       let (data, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: firestore.databaseID)
@@ -224,24 +224,27 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   }
 
   @objc(deleteDocumentWithCompletion:)
-  public func delete(completion: (@Sendable (Error?) -> Void)? = nil) {
+  public func delete(completion: ((Error?) -> Void)? = nil) {
     enqueueMutation(.delete(key: key, precondition: .none), completion: completion)
   }
 
-  private func enqueueMutation(_ mutation: Mutation, completion: (@Sendable (Error?) -> Void)?) {
+  func enqueueMutation(_ mutation: Mutation, completion: ((Error?) -> Void)?) {
     let fs = firestore
-    Task {
+    let completionBox = completion.map(AnySendableBox.init)
+    fs.enqueueOperation {
       do {
         let engine = try fs.ensureEngine()
         _ = try await engine.write([mutation]) { status in
+          let done = completionBox?.value as? (Error?) -> Void
           if let status, status.code != .ok {
-            completion?(FirestoreErrorMapper.map(status))
+            done?(FirestoreErrorMapper.map(status))
           } else {
-            completion?(nil)
+            done?(nil)
           }
         }
       } catch {
-        completion?(FirestoreErrorMapper.map(error))
+        let done = completionBox?.value as? (Error?) -> Void
+        done?(FirestoreErrorMapper.map(error))
       }
     }
   }
@@ -250,6 +253,11 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
 
   @discardableResult
   public func getDocument(source: FirestoreSource = .default) async throws -> DocumentSnapshot {
+    await firestore.drainPendingOperations()
+    return try await getDocumentDirect(source: source)
+  }
+
+  private func getDocumentDirect(source: FirestoreSource) async throws -> DocumentSnapshot {
     let engine = try firestore.ensureEngine()
     do {
       let (doc, isFromCache) = try await engine.getDocument(key: key, source: source.coreSource)
@@ -271,15 +279,17 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   @objc(getDocumentWithSource:completion:)
   public func getDocument(
     source: FirestoreSource = .default,
-    completion: @escaping @Sendable (DocumentSnapshot?, Error?) -> Void
+    completion: @escaping (DocumentSnapshot?, Error?) -> Void
   ) {
     let selfRef = self
-    Task {
+    let completionBox = AnySendableBox(value: completion)
+    firestore.enqueueOperation {
+      let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
       do {
-        let snap = try await selfRef.getDocument(source: source)
-        completion(snap, nil)
+        let snap = try await selfRef.getDocumentDirect(source: source)
+        done(snap, nil)
       } catch {
-        completion(nil, error)
+        done(nil, error)
       }
     }
   }
@@ -298,17 +308,32 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     includeMetadataChanges: Bool,
     listener: @escaping (DocumentSnapshot?, Error?) -> Void
   ) -> any ListenerRegistration {
+    addSnapshotListener(
+      options: SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: .default),
+      listener: listener
+    )
+  }
+
+  @discardableResult
+  @objc(addSnapshotListenerWithOptions:listener:)
+  public dynamic func addSnapshotListener(
+    options: SnapshotListenOptions,
+    listener: @escaping (DocumentSnapshot?, Error?) -> Void
+  ) -> any ListenerRegistration {
     let fs = firestore
     let docKey = key
     let box = ListenerTokenBox()
     let listenerBox = AnySendableBox(value: listener)
-    let task = Task {
+    let includeMetadataChanges = options.includeMetadataChanges
+    let listenSource = options.source.coreSource
+    fs.enqueueOperation {
+      if box.isRemoved { return }
       do {
         let engine = try fs.ensureEngine()
         let token = try await engine.listen(
           to: FirestoreCore.Query(path: docKey.path),
           includeMetadataChanges: includeMetadataChanges,
-          source: .default
+          source: listenSource
         ) { result in
           let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
           switch result {
@@ -340,13 +365,11 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     return TokenListenerRegistration {
       let maybeToken = box.markRemoved()
       if let token = maybeToken {
-        Task {
+        fs.enqueueOperation {
           if let engine = try? fs.ensureEngine() {
             try? await engine.unlisten(token: token)
           }
         }
-      } else {
-        task.cancel()
       }
     }
   }
@@ -385,6 +408,12 @@ final class ListenerTokenBox: @unchecked Sendable {
   private let lock = NSLock()
   private var token: Int32?
   private var removed = false
+
+  var isRemoved: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return removed
+  }
 
   /// Returns `true` if already removed before the token arrived.
   func setTokenOrAlreadyRemoved(_ token: Int32) -> Bool {
@@ -718,6 +747,12 @@ open class Query: NSObject, @unchecked Sendable {
   @discardableResult
   public func getDocuments(source: FirestoreSource = .default) async throws -> QuerySnapshot {
     if let validationError { throw validationError }
+    await firestore.drainPendingOperations()
+    return try await getDocumentsDirect(source: source)
+  }
+
+  private func getDocumentsDirect(source: FirestoreSource) async throws -> QuerySnapshot {
+    if let validationError { throw validationError }
     let engine = try firestore.ensureEngine()
     do {
       let viewSnap = try await engine.getDocuments(query: coreQuery, source: source.coreSource)
@@ -730,15 +765,17 @@ open class Query: NSObject, @unchecked Sendable {
   @objc(getDocumentsWithSource:completion:)
   public func getDocuments(
     source: FirestoreSource = .default,
-    completion: @escaping @Sendable (QuerySnapshot?, Error?) -> Void
+    completion: @escaping (QuerySnapshot?, Error?) -> Void
   ) {
     let selfRef = self
-    Task {
+    let completionBox = AnySendableBox(value: completion)
+    firestore.enqueueOperation {
+      let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
       do {
-        let snap = try await selfRef.getDocuments(source: source)
-        completion(snap, nil)
+        let snap = try await selfRef.getDocumentsDirect(source: source)
+        done(snap, nil)
       } catch {
-        completion(nil, error)
+        done(nil, error)
       }
     }
   }
@@ -757,6 +794,18 @@ open class Query: NSObject, @unchecked Sendable {
     includeMetadataChanges: Bool,
     listener: @escaping (QuerySnapshot?, Error?) -> Void
   ) -> any ListenerRegistration {
+    addSnapshotListener(
+      options: SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: .default),
+      listener: listener
+    )
+  }
+
+  @discardableResult
+  @objc(addSnapshotListenerWithOptions:listener:)
+  public dynamic func addSnapshotListener(
+    options: SnapshotListenOptions,
+    listener: @escaping (QuerySnapshot?, Error?) -> Void
+  ) -> any ListenerRegistration {
     if let validationError {
       listener(nil, validationError)
       return TokenListenerRegistration {}
@@ -766,13 +815,16 @@ open class Query: NSObject, @unchecked Sendable {
     let core = coreQuery
     let box = ListenerTokenBox()
     let listenerBox = AnySendableBox(value: listener)
-    let task = Task {
+    let includeMetadataChanges = options.includeMetadataChanges
+    let listenSource = options.source.coreSource
+    fs.enqueueOperation {
+      if box.isRemoved { return }
       do {
         let engine = try fs.ensureEngine()
         let token = try await engine.listen(
           to: core,
           includeMetadataChanges: includeMetadataChanges,
-          source: .default
+          source: listenSource
         ) { result in
           let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
           switch result {
@@ -793,13 +845,11 @@ open class Query: NSObject, @unchecked Sendable {
     return TokenListenerRegistration {
       let maybeToken = box.markRemoved()
       if let token = maybeToken {
-        Task {
+        fs.enqueueOperation {
           if let engine = try? fs.ensureEngine() {
             try? await engine.unlisten(token: token)
           }
         }
-      } else {
-        task.cancel()
       }
     }
   }
@@ -875,13 +925,14 @@ public final class CollectionReference: Query, @unchecked Sendable {
   @objc(addDocumentWithData:completion:)
   public func addDocument(
     data: [String: Any],
-    completion: (@Sendable (Error?) -> Void)? = nil
+    completion: ((Error?) -> Void)? = nil
   ) -> DocumentReference {
     let ref = document()
     ref.setData(data, completion: completion)
     return ref
   }
 
+  @discardableResult
   public func addDocument(data: [String: Any]) async throws -> DocumentReference {
     let ref = document()
     try await ref.setData(data)

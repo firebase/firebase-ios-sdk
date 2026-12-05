@@ -1480,31 +1480,29 @@ private struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContai
 extension DocumentReference {
   public func setData<T: Encodable>(
     from value: T,
-    encoder: Firestore.Encoder = Firestore.Encoder()
-  ) async throws {
+    encoder: Firestore.Encoder = Firestore.Encoder(),
+    completion: ((Error?) -> Void)? = nil
+  ) throws {
     let parsed = try encoder.encodeToParsedData(
       value,
       databaseID: firestore.databaseID,
       allowDelete: false,
       collectMask: false
     )
-    let engine = try firestore.ensureEngine()
-    do {
-      try await engine.writeAndWait([
-        .set(key: key, data: parsed.data, precondition: .none, transforms: parsed.transforms)
-      ])
-    } catch {
-      throw FirestoreErrorMapper.map(error)
-    }
+    enqueueMutation(
+      .set(key: key, data: parsed.data, precondition: .none, transforms: parsed.transforms),
+      completion: completion
+    )
   }
 
   public func setData<T: Encodable>(
     from value: T,
     merge: Bool,
-    encoder: Firestore.Encoder = Firestore.Encoder()
-  ) async throws {
+    encoder: Firestore.Encoder = Firestore.Encoder(),
+    completion: ((Error?) -> Void)? = nil
+  ) throws {
     if !merge {
-      try await setData(from: value, encoder: encoder)
+      try setData(from: value, encoder: encoder, completion: completion)
       return
     }
     let parsed = try encoder.encodeToParsedData(
@@ -1513,20 +1511,26 @@ extension DocumentReference {
       allowDelete: true,
       collectMask: true
     )
-    let engine = try firestore.ensureEngine()
-    do {
-      try await engine.writeAndWait([
-        .patch(
-          key: key,
-          data: parsed.data,
-          mask: parsed.fieldMask ?? [],
-          precondition: .none,
-          transforms: parsed.transforms
-        )
-      ])
-    } catch {
-      throw FirestoreErrorMapper.map(error)
-    }
+    enqueueMutation(
+      .patch(
+        key: key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      ),
+      completion: completion
+    )
+  }
+
+  public func setData<T: Encodable>(
+    from value: T,
+    mergeFields: [Any],
+    encoder: Firestore.Encoder = Firestore.Encoder(),
+    completion: ((Error?) -> Void)? = nil
+  ) throws {
+    let encoded = try encoder.encode(value)
+    setData(encoded, mergeFields: mergeFields, completion: completion)
   }
 
   public func getDocument<T: Decodable>(
@@ -1540,12 +1544,14 @@ extension DocumentReference {
 }
 
 extension CollectionReference {
+  @discardableResult
   public func addDocument<T: Encodable>(
     from value: T,
-    encoder: Firestore.Encoder = Firestore.Encoder()
-  ) async throws -> DocumentReference {
+    encoder: Firestore.Encoder = Firestore.Encoder(),
+    completion: ((Error?) -> Void)? = nil
+  ) throws -> DocumentReference {
     let ref = document()
-    try await ref.setData(from: value, encoder: encoder)
+    try ref.setData(from: value, encoder: encoder, completion: completion)
     return ref
   }
 }
@@ -1606,6 +1612,17 @@ extension WriteBatch {
     }
     return self
   }
+
+  @discardableResult
+  public func setData<T: Encodable>(
+    from value: T,
+    forDocument document: DocumentReference,
+    mergeFields: [Any],
+    encoder: Firestore.Encoder = Firestore.Encoder()
+  ) throws -> WriteBatch {
+    let encoded = try encoder.encode(value)
+    return setData(encoded, forDocument: document, mergeFields: mergeFields)
+  }
 }
 
 extension Transaction {
@@ -1629,5 +1646,16 @@ extension Transaction {
       transforms: parsed.transforms
     )
     return self
+  }
+
+  @discardableResult
+  public func setData<T: Encodable>(
+    from value: T,
+    forDocument document: DocumentReference,
+    mergeFields: [Any],
+    encoder: Firestore.Encoder = Firestore.Encoder()
+  ) throws -> Transaction {
+    let encoded = try encoder.encode(value)
+    return setData(encoded, forDocument: document, mergeFields: mergeFields)
   }
 }

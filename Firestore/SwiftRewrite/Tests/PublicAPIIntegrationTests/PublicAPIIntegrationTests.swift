@@ -574,7 +574,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
       createdAt: nil
     )
 
-    let ref = try await col.addDocument(from: input)
+    let ref = try col.addDocument(from: input)
+    try await db.waitForPendingWrites()
 
     // Verify @DocumentID was NOT written as a field, @ExplicitNull WAS written as NSNull, and @ServerTimestamp resolved.
     let rawSnap = try await ref.getDocument(source: .server)
@@ -605,14 +606,15 @@ final class PublicAPIIntegrationTests: XCTestCase {
     snakeDec.keyDecodingStrategy = .convertFromSnakeCase
 
     let profRef = db.collection("profiles").document("p1")
-    try await profRef.setData(from: Profile(firstName: "Grace", loginCount: 7), encoder: snakeEnc)
+    try profRef.setData(from: Profile(firstName: "Grace", loginCount: 7), encoder: snakeEnc)
+    try await db.waitForPendingWrites()
     let rawProf = try await profRef.getDocument(source: .server)
     XCTAssertEqual(rawProf["first_name"] as? String, "Grace")
     XCTAssertEqual(rawProf["login_count"] as? Int64, 7)
     let decodedProf = try await profRef.getDocument(as: Profile.self, source: .server, decoder: snakeDec)
     XCTAssertEqual(decodedProf, Profile(firstName: "Grace", loginCount: 7))
 
-    // @DocumentID conflict with explicit field throws DecodingError
+    // @DocumentID ignores conflicting fields and populates from document reference (matching shipping SDK)
     let conflictRef = db.collection("players").document("conflict")
     try await conflictRef.setData([
       "id": "real-field-conflict",
@@ -624,12 +626,9 @@ final class PublicAPIIntegrationTests: XCTestCase {
       "avatarBytes": Data(),
       "address": ["city": "X", "zipCode": 1],
       "nickname": NSNull(),
+      "createdAt": NSNull(),
     ])
-    do {
-      _ = try await conflictRef.getDocument(as: Player.self, source: .server)
-      XCTFail("Expected @DocumentID conflict to throw DecodingError")
-    } catch is DecodingError {
-      // Expected!
-    }
+    let decodedConflict = try await conflictRef.getDocument(as: Player.self, source: .server)
+    XCTAssertEqual(decodedConflict.id, "conflict")
   }
 }
