@@ -1,4 +1,8 @@
-import FirestoreCore
+#if canImport(FirebaseCore)
+internal import FirestoreCore
+#else
+public import FirestoreCore
+#endif
 import Foundation
 
 // MARK: - Codable Errors
@@ -149,22 +153,19 @@ extension ServerTimestamp: Sendable where Value: Sendable {}
 
 /// Encodes `nil` explicitly as Firestore `null` rather than omitting the key.
 @propertyWrapper
-public struct ExplicitNull<Value: Codable>: Codable {
+public struct ExplicitNull<Value> {
   public var wrappedValue: Value?
 
   public init(wrappedValue: Value?) {
     self.wrappedValue = wrappedValue
   }
+}
 
-  public init(from decoder: any Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if container.decodeNil() {
-      self.wrappedValue = nil
-    } else {
-      self.wrappedValue = try container.decode(Value.self)
-    }
-  }
+extension ExplicitNull: Equatable where Value: Equatable {}
+extension ExplicitNull: Hashable where Value: Hashable {}
+extension ExplicitNull: Sendable where Value: Sendable {}
 
+extension ExplicitNull: Encodable where Value: Encodable {
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.singleValueContainer()
     if let val = wrappedValue {
@@ -175,9 +176,16 @@ public struct ExplicitNull<Value: Codable>: Codable {
   }
 }
 
-extension ExplicitNull: Equatable where Value: Equatable {}
-extension ExplicitNull: Hashable where Value: Hashable {}
-extension ExplicitNull: Sendable where Value: Sendable {}
+extension ExplicitNull: Decodable where Value: Decodable {
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if container.decodeNil() {
+      self.wrappedValue = nil
+    } else {
+      self.wrappedValue = try container.decode(Value.self)
+    }
+  }
+}
 
 // MARK: - Pass-through Codable Conformances for Native Firestore Types
 
@@ -352,6 +360,31 @@ extension FieldValue: Encodable {
 
 extension Firestore {
   public final class Encoder: @unchecked Sendable {
+    public enum DateEncodingStrategy {
+      case timestamp
+      case deferredToDate
+      case secondsSince1970
+      case millisecondsSince1970
+      case iso8601
+      case formatted(DateFormatter)
+      case custom((Date, any Swift.Encoder) throws -> Void)
+    }
+
+    public enum DataEncodingStrategy {
+      case blob
+      case deferredToData
+      case base64
+      case custom((Data, any Swift.Encoder) throws -> Void)
+    }
+
+    public enum NonConformingFloatEncodingStrategy {
+      case `throw`
+      case convertToString(positiveInfinity: String, negativeInfinity: String, nan: String)
+    }
+
+    public var dateEncodingStrategy: DateEncodingStrategy = .timestamp
+    public var dataEncodingStrategy: DataEncodingStrategy = .blob
+    public var nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw
     public var keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy = .useDefaultKeys
     public var userInfo: [CodingUserInfoKey: Any] = [:]
 
@@ -368,7 +401,10 @@ extension Firestore {
         allowDelete: allowDelete,
         collectMask: collectMask,
         passthroughMode: false,
-        keyEncodingStrategy: keyEncodingStrategy
+        keyEncodingStrategy: keyEncodingStrategy,
+        dateEncodingStrategy: dateEncodingStrategy,
+        dataEncodingStrategy: dataEncodingStrategy,
+        nonConformingFloatEncodingStrategy: nonConformingFloatEncodingStrategy
       )
       let encoder = _FirestoreValueEncoder(state: state, codingPath: [], userInfo: userInfo)
       try encoder.encodeValue(value)
@@ -397,7 +433,10 @@ extension Firestore {
         allowDelete: true,
         collectMask: false,
         passthroughMode: true,
-        keyEncodingStrategy: keyEncodingStrategy
+        keyEncodingStrategy: keyEncodingStrategy,
+        dateEncodingStrategy: dateEncodingStrategy,
+        dataEncodingStrategy: dataEncodingStrategy,
+        nonConformingFloatEncodingStrategy: nonConformingFloatEncodingStrategy
       )
       let encoder = _FirestoreValueEncoder(state: state, codingPath: [], userInfo: userInfo)
       try encoder.encodeValue(value)
@@ -419,6 +458,31 @@ extension Firestore {
   }
 
   public final class Decoder: @unchecked Sendable {
+    public enum DateDecodingStrategy {
+      case timestamp
+      case deferredToDate
+      case secondsSince1970
+      case millisecondsSince1970
+      case iso8601
+      case formatted(DateFormatter)
+      case custom((any Swift.Decoder) throws -> Date)
+    }
+
+    public enum DataDecodingStrategy {
+      case blob
+      case deferredToData
+      case base64
+      case custom((any Swift.Decoder) throws -> Data)
+    }
+
+    public enum NonConformingFloatDecodingStrategy {
+      case `throw`
+      case convertFromString(positiveInfinity: String, negativeInfinity: String, nan: String)
+    }
+
+    public var dateDecodingStrategy: DateDecodingStrategy = .timestamp
+    public var dataDecodingStrategy: DataDecodingStrategy = .blob
+    public var nonConformingFloatDecodingStrategy: NonConformingFloatDecodingStrategy = .throw
     public var keyDecodingStrategy: JSONDecoder.KeyDecodingStrategy = .useDefaultKeys
     public var userInfo: [CodingUserInfoKey: Any] = [:]
 
@@ -448,6 +512,9 @@ extension Firestore {
         documentReference: reference,
         serverTimestampBehavior: .none,
         keyDecodingStrategy: keyDecodingStrategy,
+        dateDecodingStrategy: dateDecodingStrategy,
+        dataDecodingStrategy: dataDecodingStrategy,
+        nonConformingFloatDecodingStrategy: nonConformingFloatDecodingStrategy,
         hasExplicitField: true,
         passthroughRefs: passthroughRefs
       )
@@ -469,6 +536,9 @@ extension Firestore {
         documentReference: documentReference,
         serverTimestampBehavior: serverTimestampBehavior,
         keyDecodingStrategy: keyDecodingStrategy,
+        dateDecodingStrategy: dateDecodingStrategy,
+        dataDecodingStrategy: dataDecodingStrategy,
+        nonConformingFloatDecodingStrategy: nonConformingFloatDecodingStrategy,
         hasExplicitField: true,
         passthroughRefs: [:]
       )
@@ -485,6 +555,9 @@ final class _FirestoreEncodeState {
   let collectMask: Bool
   let passthroughMode: Bool
   let keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy
+  let dateEncodingStrategy: Firestore.Encoder.DateEncodingStrategy
+  let dataEncodingStrategy: Firestore.Encoder.DataEncodingStrategy
+  let nonConformingFloatEncodingStrategy: Firestore.Encoder.NonConformingFloatEncodingStrategy
   var mask: Set<FirestoreCore.FieldPath> = []
   var transforms: [FieldTransform] = []
 
@@ -493,13 +566,19 @@ final class _FirestoreEncodeState {
     allowDelete: Bool,
     collectMask: Bool,
     passthroughMode: Bool,
-    keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy
+    keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy,
+    dateEncodingStrategy: Firestore.Encoder.DateEncodingStrategy = .timestamp,
+    dataEncodingStrategy: Firestore.Encoder.DataEncodingStrategy = .blob,
+    nonConformingFloatEncodingStrategy: Firestore.Encoder.NonConformingFloatEncodingStrategy = .throw
   ) {
     self.databaseID = databaseID
     self.allowDelete = allowDelete
     self.collectMask = collectMask
     self.passthroughMode = passthroughMode
     self.keyEncodingStrategy = keyEncodingStrategy
+    self.dateEncodingStrategy = dateEncodingStrategy
+    self.dataEncodingStrategy = dataEncodingStrategy
+    self.nonConformingFloatEncodingStrategy = nonConformingFloatEncodingStrategy
   }
 
   func convertKey(_ key: any CodingKey, codingPath: [any CodingKey]) -> String {
@@ -727,11 +806,36 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return
     }
     if let date = value as? Date {
-      box(.timestamp(toCoreTimestamp(Timestamp(date: date))))
+      switch state.dateEncodingStrategy {
+      case .timestamp:
+        box(.timestamp(toCoreTimestamp(Timestamp(date: date))))
+      case .deferredToDate:
+        try date.encode(to: self)
+      case .secondsSince1970:
+        box(.double(date.timeIntervalSince1970))
+      case .millisecondsSince1970:
+        box(.double(date.timeIntervalSince1970 * 1000.0))
+      case .iso8601:
+        let fmt = ISO8601DateFormatter()
+        box(.string(fmt.string(from: date)))
+      case .formatted(let formatter):
+        box(.string(formatter.string(from: date)))
+      case .custom(let closure):
+        try closure(date, self)
+      }
       return
     }
     if let data = value as? Data {
-      box(.bytes(data))
+      switch state.dataEncodingStrategy {
+      case .blob:
+        box(.bytes(data))
+      case .deferredToData:
+        try data.encode(to: self)
+      case .base64:
+        box(.string(data.base64EncodedString()))
+      case .custom(let closure):
+        try closure(data, self)
+      }
       return
     }
     if let url = value as? URL {
@@ -1013,6 +1117,9 @@ final class _FirestoreValueDecoder: Swift.Decoder {
   let documentReference: DocumentReference?
   let serverTimestampBehavior: ServerTimestampBehavior
   let keyDecodingStrategy: JSONDecoder.KeyDecodingStrategy
+  let dateDecodingStrategy: Firestore.Decoder.DateDecodingStrategy
+  let dataDecodingStrategy: Firestore.Decoder.DataDecodingStrategy
+  let nonConformingFloatDecodingStrategy: Firestore.Decoder.NonConformingFloatDecodingStrategy
   let hasExplicitFieldAtCurrentPath: Bool
   let passthroughRefs: [DocumentReferenceValue: DocumentReference]
 
@@ -1024,6 +1131,9 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     documentReference: DocumentReference?,
     serverTimestampBehavior: ServerTimestampBehavior,
     keyDecodingStrategy: JSONDecoder.KeyDecodingStrategy,
+    dateDecodingStrategy: Firestore.Decoder.DateDecodingStrategy = .timestamp,
+    dataDecodingStrategy: Firestore.Decoder.DataDecodingStrategy = .blob,
+    nonConformingFloatDecodingStrategy: Firestore.Decoder.NonConformingFloatDecodingStrategy = .throw,
     hasExplicitField: Bool,
     passthroughRefs: [DocumentReferenceValue: DocumentReference]
   ) {
@@ -1034,8 +1144,32 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     self.documentReference = documentReference
     self.serverTimestampBehavior = serverTimestampBehavior
     self.keyDecodingStrategy = keyDecodingStrategy
+    self.dateDecodingStrategy = dateDecodingStrategy
+    self.dataDecodingStrategy = dataDecodingStrategy
+    self.nonConformingFloatDecodingStrategy = nonConformingFloatDecodingStrategy
     self.hasExplicitFieldAtCurrentPath = hasExplicitField
     self.passthroughRefs = passthroughRefs
+  }
+
+  func makeChild(
+    value: FirestoreValue,
+    codingPath: [any CodingKey],
+    hasExplicitField: Bool
+  ) -> _FirestoreValueDecoder {
+    _FirestoreValueDecoder(
+      value: value,
+      codingPath: codingPath,
+      userInfo: userInfo,
+      firestore: firestore,
+      documentReference: documentReference,
+      serverTimestampBehavior: serverTimestampBehavior,
+      keyDecodingStrategy: keyDecodingStrategy,
+      dateDecodingStrategy: dateDecodingStrategy,
+      dataDecodingStrategy: dataDecodingStrategy,
+      nonConformingFloatDecodingStrategy: nonConformingFloatDecodingStrategy,
+      hasExplicitField: hasExplicitField,
+      passthroughRefs: passthroughRefs
+    )
   }
 
   func resolveServerTimestamp(_ v: FirestoreValue) -> FirestoreValue {
@@ -1087,15 +1221,60 @@ final class _FirestoreValueDecoder: Swift.Decoder {
 
   func decodeValue<T: Decodable>(_ type: T.Type) throws -> T {
     if type == Date.self {
-      let ts = try unboxTimestamp()
-      return ts.dateValue() as! T
+      switch dateDecodingStrategy {
+      case .timestamp:
+        let ts = try unboxTimestamp()
+        return ts.dateValue() as! T
+      case .deferredToDate:
+        return try Date(from: self) as! T
+      case .secondsSince1970:
+        let secs = try _FirestoreSingleValueDecodingContainer(decoder: self).decode(Double.self)
+        return Date(timeIntervalSince1970: secs) as! T
+      case .millisecondsSince1970:
+        let ms = try _FirestoreSingleValueDecodingContainer(decoder: self).decode(Double.self)
+        return Date(timeIntervalSince1970: ms / 1000.0) as! T
+      case .iso8601:
+        let str = try _FirestoreSingleValueDecodingContainer(decoder: self).decode(String.self)
+        let fmt = ISO8601DateFormatter()
+        guard let date = fmt.date(from: str) else {
+          throw DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: codingPath, debugDescription: "Invalid ISO8601 date string: \(str)")
+          )
+        }
+        return date as! T
+      case .formatted(let formatter):
+        let str = try _FirestoreSingleValueDecodingContainer(decoder: self).decode(String.self)
+        guard let date = formatter.date(from: str) else {
+          throw DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: codingPath, debugDescription: "Date string does not match formatter: \(str)")
+          )
+        }
+        return date as! T
+      case .custom(let closure):
+        return try closure(self) as! T
+      }
     }
     if type == Data.self {
-      if case .bytes(let d) = value { return d as! T }
-      throw DecodingError.typeMismatch(
-        Data.self,
-        DecodingError.Context(codingPath: codingPath, debugDescription: "Expected bytes Data, found \(value).")
-      )
+      switch dataDecodingStrategy {
+      case .blob:
+        if case .bytes(let d) = value { return d as! T }
+        throw DecodingError.typeMismatch(
+          Data.self,
+          DecodingError.Context(codingPath: codingPath, debugDescription: "Expected bytes Data, found \(value).")
+        )
+      case .deferredToData:
+        return try Data(from: self) as! T
+      case .base64:
+        let str = try _FirestoreSingleValueDecodingContainer(decoder: self).decode(String.self)
+        guard let d = Data(base64Encoded: str) else {
+          throw DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: codingPath, debugDescription: "Invalid base64 data string.")
+          )
+        }
+        return d as! T
+      case .custom(let closure):
+        return try closure(self) as! T
+      }
     }
     if type == URL.self {
       if case .string(let s) = value, let url = URL(string: s) { return url as! T }
@@ -1176,30 +1355,10 @@ private struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
 
   private func childDecoder(forKey key: Key, required: Bool = true) throws -> _FirestoreValueDecoder {
     if let found = lookup(key) {
-      return _FirestoreValueDecoder(
-        value: found,
-        codingPath: codingPath + [key],
-        userInfo: decoder.userInfo,
-        firestore: decoder.firestore,
-        documentReference: decoder.documentReference,
-        serverTimestampBehavior: decoder.serverTimestampBehavior,
-        keyDecodingStrategy: decoder.keyDecodingStrategy,
-        hasExplicitField: true,
-        passthroughRefs: decoder.passthroughRefs
-      )
+      return decoder.makeChild(value: found, codingPath: codingPath + [key], hasExplicitField: true)
     }
     if !required {
-      return _FirestoreValueDecoder(
-        value: .null,
-        codingPath: codingPath + [key],
-        userInfo: decoder.userInfo,
-        firestore: decoder.firestore,
-        documentReference: decoder.documentReference,
-        serverTimestampBehavior: decoder.serverTimestampBehavior,
-        keyDecodingStrategy: decoder.keyDecodingStrategy,
-        hasExplicitField: false,
-        passthroughRefs: decoder.passthroughRefs
-      )
+      return decoder.makeChild(value: .null, codingPath: codingPath + [key], hasExplicitField: false)
     }
     throw DecodingError.keyNotFound(
       key,
@@ -1306,29 +1465,9 @@ private struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
   func superDecoder() throws -> any Swift.Decoder {
     let superKey = _StringCodingKey(stringValue: "super")
     if let found = map[RawUTF8Key("super")] {
-      return _FirestoreValueDecoder(
-        value: found,
-        codingPath: codingPath + [superKey],
-        userInfo: decoder.userInfo,
-        firestore: decoder.firestore,
-        documentReference: decoder.documentReference,
-        serverTimestampBehavior: decoder.serverTimestampBehavior,
-        keyDecodingStrategy: decoder.keyDecodingStrategy,
-        hasExplicitField: true,
-        passthroughRefs: decoder.passthroughRefs
-      )
+      return decoder.makeChild(value: found, codingPath: codingPath + [superKey], hasExplicitField: true)
     }
-    return _FirestoreValueDecoder(
-      value: .null,
-      codingPath: codingPath + [superKey],
-      userInfo: decoder.userInfo,
-      firestore: decoder.firestore,
-      documentReference: decoder.documentReference,
-      serverTimestampBehavior: decoder.serverTimestampBehavior,
-      keyDecodingStrategy: decoder.keyDecodingStrategy,
-      hasExplicitField: false,
-      passthroughRefs: decoder.passthroughRefs
-    )
+    return decoder.makeChild(value: .null, codingPath: codingPath + [superKey], hasExplicitField: false)
   }
 
   func superDecoder(forKey key: Key) throws -> any Swift.Decoder {
@@ -1354,16 +1493,10 @@ private struct _FirestoreUnkeyedDecodingContainer: UnkeyedDecodingContainer {
     }
     let idx = currentIndex
     currentIndex += 1
-    return _FirestoreValueDecoder(
+    return decoder.makeChild(
       value: array[idx],
       codingPath: codingPath + [_StringCodingKey(intValue: idx)],
-      userInfo: decoder.userInfo,
-      firestore: decoder.firestore,
-      documentReference: decoder.documentReference,
-      serverTimestampBehavior: decoder.serverTimestampBehavior,
-      keyDecodingStrategy: decoder.keyDecodingStrategy,
-      hasExplicitField: true,
-      passthroughRefs: decoder.passthroughRefs
+      hasExplicitField: true
     )
   }
 
@@ -1567,11 +1700,31 @@ extension DocumentReference {
 
   public func getDocument<T: Decodable>(
     as type: T.Type,
+    with serverTimestampBehavior: ServerTimestampBehavior = .none,
+    decoder: Firestore.Decoder = .init(),
     source: FirestoreSource = .default,
-    decoder: Firestore.Decoder = Firestore.Decoder()
+    completion: @escaping (Result<T, Error>) -> Void
+  ) {
+    getDocument(source: source) { snapshot, error in
+      guard let snapshot else {
+        completion(.failure(error ?? FirestoreErrorCode.unknown.makeNSError(description: "Unknown getDocument error.")))
+        return
+      }
+      let result = Result {
+        try snapshot.data(as: T.self, with: serverTimestampBehavior, decoder: decoder)
+      }
+      completion(result)
+    }
+  }
+
+  public func getDocument<T: Decodable>(
+    as type: T.Type,
+    with serverTimestampBehavior: ServerTimestampBehavior = .none,
+    decoder: Firestore.Decoder = .init(),
+    source: FirestoreSource = .default
   ) async throws -> T {
     let snap = try await getDocument(source: source)
-    return try snap.data(as: type, decoder: decoder)
+    return try snap.data(as: type, with: serverTimestampBehavior, decoder: decoder)
   }
 }
 
@@ -1617,43 +1770,58 @@ extension WriteBatch {
   @discardableResult
   public func setData<T: Encodable>(
     from value: T,
-    forDocument document: DocumentReference,
-    merge: Bool = false,
+    forDocument doc: DocumentReference,
     encoder: Firestore.Encoder = Firestore.Encoder()
   ) throws -> WriteBatch {
     let parsed = try encoder.encodeToParsedData(
       value,
-      databaseID: document.firestore.databaseID,
-      allowDelete: merge,
-      collectMask: merge
+      databaseID: doc.firestore.databaseID,
+      allowDelete: false,
+      collectMask: false
     )
-    if merge {
-      appendParsedMutation(
-        .patch(
-          key: document.key,
-          data: parsed.data,
-          mask: parsed.fieldMask ?? [],
-          precondition: .none,
-          transforms: parsed.transforms
-        )
-      )
-    } else {
-      appendParsedMutation(
-        .set(key: document.key, data: parsed.data, precondition: .none, transforms: parsed.transforms)
-      )
-    }
+    appendParsedMutation(
+      .set(key: doc.key, data: parsed.data, precondition: .none, transforms: parsed.transforms)
+    )
     return self
   }
 
   @discardableResult
   public func setData<T: Encodable>(
     from value: T,
-    forDocument document: DocumentReference,
+    forDocument doc: DocumentReference,
+    merge: Bool,
+    encoder: Firestore.Encoder = Firestore.Encoder()
+  ) throws -> WriteBatch {
+    if !merge {
+      return try setData(from: value, forDocument: doc, encoder: encoder)
+    }
+    let parsed = try encoder.encodeToParsedData(
+      value,
+      databaseID: doc.firestore.databaseID,
+      allowDelete: true,
+      collectMask: true
+    )
+    appendParsedMutation(
+      .patch(
+        key: doc.key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      )
+    )
+    return self
+  }
+
+  @discardableResult
+  public func setData<T: Encodable>(
+    from value: T,
+    forDocument doc: DocumentReference,
     mergeFields: [Any],
     encoder: Firestore.Encoder = Firestore.Encoder()
   ) throws -> WriteBatch {
     let encoded = try encoder.encode(value)
-    return setData(encoded, forDocument: document, mergeFields: mergeFields)
+    return setData(encoded, forDocument: doc, mergeFields: mergeFields)
   }
 }
 
@@ -1661,20 +1829,19 @@ extension Transaction {
   @discardableResult
   public func setData<T: Encodable>(
     from value: T,
-    forDocument document: DocumentReference,
-    merge: Bool = false,
+    forDocument doc: DocumentReference,
     encoder: Firestore.Encoder = Firestore.Encoder()
   ) throws -> Transaction {
     let parsed = try encoder.encodeToParsedData(
       value,
-      databaseID: document.firestore.databaseID,
-      allowDelete: merge,
-      collectMask: merge
+      databaseID: doc.firestore.databaseID,
+      allowDelete: false,
+      collectMask: false
     )
     recordSet(
-      key: document.key,
+      key: doc.key,
       data: parsed.data,
-      mergeMask: merge ? (parsed.fieldMask ?? []) : nil,
+      mergeMask: nil,
       transforms: parsed.transforms
     )
     return self
@@ -1683,11 +1850,36 @@ extension Transaction {
   @discardableResult
   public func setData<T: Encodable>(
     from value: T,
-    forDocument document: DocumentReference,
+    forDocument doc: DocumentReference,
+    merge: Bool,
+    encoder: Firestore.Encoder = Firestore.Encoder()
+  ) throws -> Transaction {
+    if !merge {
+      return try setData(from: value, forDocument: doc, encoder: encoder)
+    }
+    let parsed = try encoder.encodeToParsedData(
+      value,
+      databaseID: doc.firestore.databaseID,
+      allowDelete: true,
+      collectMask: true
+    )
+    recordSet(
+      key: doc.key,
+      data: parsed.data,
+      mergeMask: parsed.fieldMask ?? [],
+      transforms: parsed.transforms
+    )
+    return self
+  }
+
+  @discardableResult
+  public func setData<T: Encodable>(
+    from value: T,
+    forDocument doc: DocumentReference,
     mergeFields: [Any],
     encoder: Firestore.Encoder = Firestore.Encoder()
   ) throws -> Transaction {
     let encoded = try encoder.encode(value)
-    return setData(encoded, forDocument: document, mergeFields: mergeFields)
+    return setData(encoded, forDocument: doc, mergeFields: mergeFields)
   }
 }

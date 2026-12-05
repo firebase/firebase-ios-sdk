@@ -1,4 +1,4 @@
-import FirestoreCore
+internal import FirestoreCore
 import Foundation
 
 // MARK: - WriteBatch
@@ -203,30 +203,48 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
       throwIllegalState("A write batch can no longer be used after commit has been called.")
     }
     let completionBox = completion.map(AnySendableBox.init)
+    let fs = firestore
     if let err {
-      let done = completionBox?.value as? (Error?) -> Void
-      done?(err)
+      if let completionBox {
+        fs.dispatchUserCallback {
+          let done = completionBox.value as? (Error?) -> Void
+          done?(err)
+        }
+      }
       return
     }
-    let fs = firestore
     fs.enqueueOperation {
-      let done = completionBox?.value as? (Error?) -> Void
       if batchMutations.isEmpty {
-        done?(nil)
+        if let completionBox {
+          fs.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
         return
       }
       do {
         let engine = try fs.ensureEngine()
         _ = try await engine.write(batchMutations) { status in
-          let cb = completionBox?.value as? (Error?) -> Void
-          if let status, status.code != .ok {
-            cb?(FirestoreErrorMapper.map(status))
-          } else {
-            cb?(nil)
+          guard let completionBox else { return }
+          let mapped: Error? =
+            if let status, status.code != .ok {
+              FirestoreErrorMapper.map(status)
+            } else {
+              nil
+            }
+          fs.dispatchUserCallback {
+            let cb = completionBox.value as? (Error?) -> Void
+            cb?(mapped)
           }
         }
       } catch {
-        done?(FirestoreErrorMapper.map(error))
+        guard let completionBox else { return }
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          let done = completionBox.value as? (Error?) -> Void
+          done?(mapped)
+        }
       }
     }
   }
@@ -323,25 +341,45 @@ public final class Transaction: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Synchronous transaction read intended for Objective-C `(Transaction, NSErrorPointer)` blocks
+  /// executing on Firestore's dedicated non-cooperative transaction worker queue.
+  /// Swift `async` transaction closures should call `try await transaction.getDocument(_:)`.
   @objc(getDocument:error:)
   public func getDocument(_ document: DocumentReference) throws -> DocumentSnapshot {
     validateDocument(document)
-    final class ResultHolder: @unchecked Sendable {
-      var result: Result<DocumentSnapshot, Error>?
+    final class LockedResultBox: @unchecked Sendable {
+      // SAFETY: All accesses to `result` are serialized by `lock`.
+      private let lock = NSLock()
+      private var result: Result<DocumentSnapshot, Error>?
+
+      func store(_ value: Result<DocumentSnapshot, Error>) {
+        lock.lock()
+        result = value
+        lock.unlock()
+      }
+
+      func load() -> Result<DocumentSnapshot, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return result
+      }
     }
     let sem = DispatchSemaphore(value: 0)
-    let holder = ResultHolder()
+    let holder = LockedResultBox()
     let selfRef = self
-    Task.detached {
+    Task.detached(priority: .userInitiated) {
       do {
-        holder.result = .success(try await selfRef.getDocument(document))
+        holder.store(.success(try await selfRef.getDocument(document)))
       } catch {
-        holder.result = .failure(error)
+        holder.store(.failure(error))
       }
       sem.signal()
     }
     sem.wait()
-    switch holder.result! {
+    guard let outcome = holder.load() else {
+      throw FirestoreErrorCode.internal.makeNSError(description: "Transaction getDocument did not produce a result.")
+    }
+    switch outcome {
     case .success(let snap): return snap
     case .failure(let err): throw err
     }

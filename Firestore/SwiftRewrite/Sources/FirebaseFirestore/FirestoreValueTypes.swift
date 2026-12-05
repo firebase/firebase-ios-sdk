@@ -1,13 +1,13 @@
 import CoreFoundation
-import FirestoreCore
-import Foundation
 #if canImport(FirebaseCore)
+internal import FirestoreCore
 @_exported import class FirebaseCore.Timestamp
+#else
+public import FirestoreCore
 #endif
+import Foundation
 
 // MARK: - Re-exported Core Value Types
-
-public let FirestoreCacheSizeUnlimited: Int64 = -1
 
 #if !canImport(FirebaseCore)
 public typealias Timestamp = FirestoreCore.Timestamp

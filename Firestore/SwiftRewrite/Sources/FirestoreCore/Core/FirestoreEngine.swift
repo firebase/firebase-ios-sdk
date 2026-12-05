@@ -33,6 +33,12 @@ public protocol AppCheckTokenProvider: Sendable {
   func invalidateToken() async
 }
 
+/// Supplies Firebase platform metadata headers (`x-firebase-client`, `x-firebase-client-log-type`,
+/// `x-firebase-gmpid`), mirroring `firebase_metadata_provider.h`.
+public protocol FirebaseMetadataProvider: Sendable {
+  func metadataHeaders() -> [(String, String)]
+}
+
 public struct FieldIndexSegment: Sendable, Equatable, Hashable {
   public enum Kind: String, Sendable, Equatable, Hashable {
     case ascending
@@ -628,10 +634,12 @@ public actor FirestoreEngine {
   private let random: any FirestoreRandomSource
   private let authProvider: (any AuthTokenProvider)?
   private let appCheckProvider: (any AppCheckTokenProvider)?
+  private let metadataProvider: (any FirebaseMetadataProvider)?
   public let maxConcurrentLimboResolutions: Int
 
   // SyncEngine & RemoteStore state
   private var networkEnabled: Bool = true
+  public var isNetworkEnabled: Bool { networkEnabled }
   private let onlineStateTracker = OnlineStateTracker()
   private var isTerminated: Bool = false
   private var userGeneration: Int = 0
@@ -702,6 +710,7 @@ public actor FirestoreEngine {
     random: any FirestoreRandomSource = SystemFirestoreRandomSource(),
     authProvider: (any AuthTokenProvider)? = nil,
     appCheckProvider: (any AppCheckTokenProvider)? = nil,
+    metadataProvider: (any FirebaseMetadataProvider)? = nil,
     maxConcurrentLimboResolutions: Int = 100,
     queueLabel: String = "com.google.firebase.firestore.engine"
   ) throws {
@@ -713,6 +722,7 @@ public actor FirestoreEngine {
     self.random = random
     self.authProvider = authProvider
     self.appCheckProvider = appCheckProvider
+    self.metadataProvider = metadataProvider
     self.maxConcurrentLimboResolutions = maxConcurrentLimboResolutions
     switch persistenceMode {
     case .sqlite(let url):
@@ -795,7 +805,11 @@ public actor FirestoreEngine {
       appCheckTok = try await appCheckProvider.token(forceRefresh: false)
     }
     guard !isTerminated, expectedGeneration == userGeneration else { return nil }
-    return serializer.requiredGRPCMetadata(authToken: authTok, appCheckToken: appCheckTok)
+    return serializer.requiredGRPCMetadata(
+      authToken: authTok,
+      appCheckToken: appCheckTok,
+      extraHeaders: metadataProvider?.metadataHeaders() ?? []
+    )
   }
 
   // MARK: - Listen / Unlisten
@@ -907,7 +921,13 @@ public actor FirestoreEngine {
         td.expectedCount = Int32(remoteKeys.count)
         activeTargetDataByID[tid] = td
       }
-      try await ensureWatchStreamAndSendTarget(td)
+      if transport.supportsAutoReconnect {
+        Task { [weak self] in
+          await self?.startWatchTargetInBackground(targetID: tid)
+        }
+      } else {
+        try await ensureWatchStreamAndSendTarget(td)
+      }
     }
     return token
   }
@@ -1259,7 +1279,13 @@ public actor FirestoreEngine {
     await emitLocalDocChanges(updatedDocs)
 
     if networkEnabled {
-      try await fillWritePipeline()
+      if transport.supportsAutoReconnect {
+        Task { [weak self] in
+          await self?.fillWritePipelineInBackground()
+        }
+      } else {
+        try await fillWritePipeline()
+      }
     }
     return batchID
   }
@@ -1449,8 +1475,16 @@ public actor FirestoreEngine {
     await closeStreams(countWriteStop: false)
     inFlightBatchIDs.removeAll()
     if networkEnabled {
-      try await reopenActiveWatchTargets()
-      try await fillWritePipeline()
+      if transport.supportsAutoReconnect {
+        Task { [weak self] in
+          guard let self else { return }
+          try? await self.reopenActiveWatchTargets()
+          await self.fillWritePipelineInBackground()
+        }
+      } else {
+        try await reopenActiveWatchTargets()
+        try await fillWritePipeline()
+      }
     }
   }
 
@@ -1584,7 +1618,10 @@ public actor FirestoreEngine {
       )
       var foundByKey: [DocumentKey: MutableDocument] = [:]
       for await ev in stream.incoming {
-        if case .message(let bytes) = ev {
+        switch ev {
+        case .initialHeaders:
+          break
+        case .message(let bytes):
           switch try serializer.decodeBatchGetDocumentsResponseBytes(bytes) {
           case .found(let d):
             foundByKey[d.key] = d
@@ -1592,6 +1629,10 @@ public actor FirestoreEngine {
             foundByKey[k] = MutableDocument(key: k, state: .noDocument, version: .zero)
           case .empty:
             break
+          }
+        case .closed(let status):
+          if !status.isOK {
+            throw status
           }
         }
       }
@@ -1682,6 +1723,35 @@ public actor FirestoreEngine {
 
   // MARK: - Internal Watch & Write Stream Plumbing
 
+  private func startWatchTargetInBackground(targetID: Int32) async {
+    guard !isTerminated, networkEnabled, let td = activeTargetDataByID[targetID] else { return }
+    do {
+      try await ensureWatchStreamAndSendTarget(td)
+    } catch {
+      guard !isTerminated, networkEnabled else { return }
+      let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
+      if hasActiveTargets {
+        if let nextState = onlineStateTracker.handleWatchStreamFailure() {
+          broadcastOnlineState(nextState)
+        }
+        scheduleWatchReconnect()
+      }
+    }
+  }
+
+  private func fillWritePipelineInBackground() async {
+    guard !isTerminated, networkEnabled else { return }
+    do {
+      try await fillWritePipeline()
+    } catch {
+      guard !isTerminated, networkEnabled else { return }
+      let hasPending = ((try? localStore.mutationQueue.allMutationBatches()) ?? []).isEmpty == false
+      if hasPending {
+        scheduleWriteReconnect()
+      }
+    }
+  }
+
   private func ensureWatchStreamAndSendTarget(_ td: TargetData) async throws {
     let gen = userGeneration
     if watchStream == nil {
@@ -1690,27 +1760,42 @@ public actor FirestoreEngine {
       }
       guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
       let stream = try await transport.openBidiStream(path: Self.listenRPCPath, metadata: md)
-      guard !isTerminated, gen == userGeneration else {
+      guard !isTerminated, gen == userGeneration, networkEnabled else {
         await stream.cancel()
         return
       }
-      watchStream = stream
-      watchReaderTask = Task { [weak self] in
-        for await ev in stream.incoming {
-          await self?.handleWatchEvent(ev)
+      if watchStream != nil {
+        await stream.cancel()
+      } else {
+        watchStream = stream
+        watchReaderTask = Task { [weak self] in
+          for await ev in stream.incoming {
+            await self?.handleWatchEvent(ev)
+          }
         }
       }
     }
+    let currentTD: TargetData
+    if let active = activeTargetDataByID[td.targetID] {
+      currentTD = active
+    } else if limboResolutionsByTarget[td.targetID] != nil {
+      currentTD = td
+    } else {
+      return
+    }
+    if sentWatchTargets[currentTD.targetID] != nil {
+      return
+    }
     if let ws = watchStream {
-      sentWatchTargets[td.targetID] = td.resumeToken
-      if td.resumeToken.isEmpty && td.snapshotVersion != .zero {
-        sentWatchTargetReadTimes[td.targetID] = td.snapshotVersion
+      sentWatchTargets[currentTD.targetID] = currentTD.resumeToken
+      if currentTD.resumeToken.isEmpty && currentTD.snapshotVersion != .zero {
+        sentWatchTargetReadTimes[currentTD.targetID] = currentTD.snapshotVersion
       } else {
-        sentWatchTargetReadTimes.removeValue(forKey: td.targetID)
+        sentWatchTargetReadTimes.removeValue(forKey: currentTD.targetID)
       }
       watchStreamRequestCount += 1
-      watchAggregator.recordPendingTargetRequest(td.targetID)
-      let reqBytes = try serializer.encodeListenAddTargetBytes(targetData: td)
+      watchAggregator.recordPendingTargetRequest(currentTD.targetID)
+      let reqBytes = try serializer.encodeListenAddTargetBytes(targetData: currentTD)
       try await ws.send(reqBytes)
     }
   }
@@ -2017,17 +2102,21 @@ public actor FirestoreEngine {
     if writeStream == nil {
       guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
       let stream = try await transport.openBidiStream(path: Self.writeRPCPath, metadata: md)
-      guard !isTerminated, gen == userGeneration else {
+      guard !isTerminated, gen == userGeneration, networkEnabled else {
         await stream.cancel()
         return
       }
-      writeStream = stream
-      writeStreamHandshakeComplete = !transport.requiresWriteStreamHandshakeAck
-      writeStreamRequestCount += 1  // Handshake request
-      try await stream.send(serializer.encodeWriteHandshakeBytes())
-      writeReaderTask = Task { [weak self] in
-        for await ev in stream.incoming {
-          await self?.handleWriteEvent(ev)
+      if writeStream != nil {
+        await stream.cancel()
+      } else {
+        writeStream = stream
+        writeStreamHandshakeComplete = !transport.requiresWriteStreamHandshakeAck
+        writeStreamRequestCount += 1  // Handshake request
+        try await stream.send(serializer.encodeWriteHandshakeBytes())
+        writeReaderTask = Task { [weak self] in
+          for await ev in stream.incoming {
+            await self?.handleWriteEvent(ev)
+          }
         }
       }
     }
@@ -2035,8 +2124,14 @@ public actor FirestoreEngine {
     // Production `firestore.googleapis.com` requires waiting for the handshake `WriteResponse`
     // and echoing its `stream_token` before sending mutation batches (`write_stream.cc`).
     guard writeStreamHandshakeComplete, let ws = writeStream else { return }
+    let refreshedBatches = try localStore.mutationQueue.allMutationBatches()
+    let refreshedSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
+    guard refreshedSlots > 0 else { return }
+    let refreshedToSend = Array(
+      refreshedBatches.filter { !inFlightBatchIDs.contains($0.batchID) }.prefix(refreshedSlots)
+    )
     let streamToken = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
-    for batch in toSend {
+    for batch in refreshedToSend {
       inFlightBatchIDs.append(batch.batchID)
       writeStreamRequestCount += 1
       let reqBytes = try serializer.encodeWriteMutationsBytes(mutations: batch.mutations, streamToken: streamToken)

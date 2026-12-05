@@ -13,8 +13,8 @@
 #import "Firestore/Source/API/FIRFirestore+Internal.h"
 #include "Firestore/core/test/unit/testutil/app_testing.h"
 
-NSString *const FIRFirestoreErrorDomain = @"FIRFirestoreErrorDomain";
-const int64_t kFIRFirestoreCacheSizeUnlimited = -1;
+// `FIRFirestoreErrorDomain` and `kFIRFirestoreCacheSizeUnlimited` come directly from
+// production `FirebaseFirestoreObjCShim`.
 
 extern "C" FIRFirestore *FSTCreateSwiftTestFirestore(const char *projectID,
                                                      const char *databaseID,

@@ -1,4 +1,4 @@
-import FirestoreCore
+internal import FirestoreCore
 import Foundation
 
 // MARK: - LocalCacheSettings

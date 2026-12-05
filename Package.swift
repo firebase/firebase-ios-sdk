@@ -1520,7 +1520,7 @@ func firestoreWrapperTarget() -> Target {
         .target(
           name: "FirebaseFirestore",
           condition: firestoreTraitDependencyCondition(
-            platforms: [.iOS, .tvOS, .macOS, .visionOS, .watchOS, .macCatalyst]
+            platforms: [.iOS, .tvOS, .macOS, .visionOS, .macCatalyst]
           )
         ),
       ],
@@ -1572,6 +1572,7 @@ func firestoreTargets() -> [Target] {
         linkerSettings: [
           .linkedFramework("Network"),
           .linkedFramework("Security"),
+          .linkedLibrary("z"),
         ]
       ),
       .target(
@@ -1588,16 +1589,26 @@ func firestoreTargets() -> [Target] {
         ]
       ),
       .target(
+        name: "FirebaseFirestoreObjCShim",
+        dependencies: [],
+        path: "Firestore/SwiftRewrite/Sources/FirebaseFirestoreObjCShim",
+        publicHeadersPath: "include"
+      ),
+      .target(
         name: "FirebaseFirestore",
         dependencies: [
           "FirestoreCore",
           "FirestoreTransport",
+          "FirebaseFirestoreObjCShim",
           "FirebaseCore",
           "FirebaseCoreExtension",
           "FirebaseAuthInterop",
           "FirebaseAppCheckInterop",
         ],
         path: "Firestore/SwiftRewrite/Sources/FirebaseFirestore",
+        resources: [
+          .copy("Resources/PrivacyInfo.xcprivacy"),
+        ],
         swiftSettings: [
           .swiftLanguageMode(.v6),
         ]
@@ -1607,11 +1618,21 @@ func firestoreTargets() -> [Target] {
         dependencies: [
           "FirebaseFirestore",
           "FirebaseCore",
+          "FirebaseCoreExtension",
+          "FirebaseAuthInterop",
         ],
         path: "Firestore/SwiftRewrite/Tests/FirebaseCoreInteropTests",
         swiftSettings: [
           .swiftLanguageMode(.v6),
         ]
+      ),
+      .testTarget(
+        name: "FirebaseSwiftFirestoreObjCModuleTests",
+        dependencies: [
+          "FirebaseFirestore",
+          "FirebaseCore",
+        ],
+        path: "Firestore/SwiftRewrite/Tests/ObjCModuleImportTests"
       ),
       .testTarget(
         name: "FirebaseSwiftFirestoreShippingAPITests",
@@ -1652,6 +1673,7 @@ func firestoreTargets() -> [Target] {
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/ObjCIntegrationBridge",
           "SwiftRewrite/Tests/ObjCIntegrationSupport",
+          "SwiftRewrite/Tests/ObjCModuleImportTests",
           "SwiftRewrite/Tests/PublicAPIIntegrationTests",
           "SwiftRewrite/Tests/ShippingExceptionCatcher",
           "SwiftRewrite/Tests/ShippingIntegrationSupport",
@@ -1715,6 +1737,7 @@ func firestoreTargets() -> [Target] {
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/ObjCIntegrationBridge",
           "SwiftRewrite/Tests/ObjCIntegrationSupport",
+          "SwiftRewrite/Tests/ObjCModuleImportTests",
           "SwiftRewrite/Tests/PublicAPIIntegrationTests",
           "SwiftRewrite/Tests/ShippingCodableSupport",
           "SwiftRewrite/Tests/ShippingExceptionCatcher",
@@ -1815,6 +1838,7 @@ func firestoreTargets() -> [Target] {
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/ObjCIntegrationBridge",
           "SwiftRewrite/Tests/ObjCIntegrationSupport/OverlayHeaders",
+          "SwiftRewrite/Tests/ObjCModuleImportTests",
           "SwiftRewrite/Tests/PublicAPIIntegrationTests",
           "SwiftRewrite/Tests/ShippingCodableSupport",
           "SwiftRewrite/Tests/ShippingExceptionCatcher",

@@ -1,9 +1,7 @@
-import FirestoreCore
-import FirestoreTransport
-import Foundation
-
-/// Cloud Firestore error domain matching `FIRFirestoreErrorDomain`.
-public let FirestoreErrorDomain = "FIRFirestoreErrorDomain"
+@_exported import FirebaseFirestoreObjCShim
+internal import FirestoreCore
+internal import FirestoreTransport
+@_exported import Foundation
 
 @inline(__always)
 func throwInvalidArgument(_ reason: String) -> Never {
@@ -43,43 +41,7 @@ func parseValidatedResourcePath(_ raw: String, kind: String) -> ResourcePath {
   }
 }
 
-/// Error codes used by Cloud Firestore, matching `FIRFirestoreErrorCode`.
-@objc(FIRFirestoreErrorCode)
-public enum FirestoreErrorCode: Int, Error, CustomNSError, Sendable, Equatable {
-  public typealias Code = FirestoreErrorCode
-
-  case OK = 0
-  case cancelled = 1
-  case unknown = 2
-  case invalidArgument = 3
-  case deadlineExceeded = 4
-  case notFound = 5
-  case alreadyExists = 6
-  case permissionDenied = 7
-  case resourceExhausted = 8
-  case failedPrecondition = 9
-  case aborted = 10
-  case outOfRange = 11
-  case unimplemented = 12
-  case `internal` = 13
-  case unavailable = 14
-  case dataLoss = 15
-  case unauthenticated = 16
-
-  public static var errorDomain: String { FirestoreErrorDomain }
-  public var errorCode: Int { rawValue }
-  public var errorUserInfo: [String: Any] { [:] }
-
-  public static func ~= (lhs: FirestoreErrorCode, rhs: any Error) -> Bool {
-    if let code = rhs as? FirestoreErrorCode {
-      return code == lhs
-    }
-    let ns = rhs as NSError
-    return ns.domain == FirestoreErrorDomain && ns.code == lhs.rawValue
-  }
-}
-
-extension FirestoreErrorCode {
+extension FirestoreErrorCode.Code {
   public func makeNSError(description: String) -> NSError {
     NSError(
       domain: FirestoreErrorDomain,
@@ -88,9 +50,17 @@ extension FirestoreErrorCode {
     )
   }
 
-  static func from(_ statusCode: GRPCStatusCode) -> FirestoreErrorCode {
-    FirestoreErrorCode(rawValue: Int(statusCode.rawValue)) ?? .unknown
+  static func from(_ statusCode: GRPCStatusCode) -> FirestoreErrorCode.Code {
+    FirestoreErrorCode.Code(rawValue: Int(statusCode.rawValue)) ?? .unknown
   }
+}
+
+/// Ensures `FirebaseFirestore-Swift.h` emits `@import FirebaseFirestoreObjCShim;` so Objective-C
+/// consumers writing `@import FirebaseFirestore;` automatically receive `FIRFirestoreErrorDomain`,
+/// `FIRFirestoreErrorCode`, and `kFIRFirestoreCacheSizeUnlimited`.
+@objc(FSTFirestoreErrorCodeBridge)
+public final class _FirestoreErrorCodeBridge: NSObject {
+  @objc public class func okErrorCode() -> FirestoreErrorCode.Code { .OK }
 }
 
 enum FirestoreErrorMapper {
@@ -99,7 +69,7 @@ enum FirestoreErrorMapper {
       return nsErr
     }
     if let status = error as? GRPCStatus {
-      return FirestoreErrorCode.from(status.code).makeNSError(description: status.message)
+      return FirestoreErrorCode.Code.from(status.code).makeNSError(description: status.message)
     }
     if let engineErr = error as? EngineError {
       switch engineErr {

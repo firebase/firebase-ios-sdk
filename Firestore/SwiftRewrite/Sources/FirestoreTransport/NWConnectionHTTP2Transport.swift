@@ -1,5 +1,8 @@
 import Foundation
 import Network
+#if canImport(UIKit) && !os(watchOS)
+import UIKit
+#endif
 
 /// Minimal client-only Swift HTTP/2 + gRPC transport over `NWConnection`.
 /// Designed specifically for Cloud Firestore's TLS-client-to-GFE (and local `h2c` emulator)
@@ -13,6 +16,9 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   private var connectivityMonitor: ConnectivityMonitor?
   private var reachabilityObserver: (@Sendable (Bool) async -> Void)?
   private var isShutDown: Bool = false
+  #if canImport(UIKit) && !os(watchOS)
+  nonisolated(unsafe) private var lifecycleObservers: [any NSObjectProtocol] = []
+  #endif
 
   public init(configuration: HTTP2TransportConfiguration) {
     self.configuration = configuration
@@ -22,6 +28,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   /// connectivity recovery or interface transitions.
   public func setReachabilityObserver(_ observer: (@Sendable (Bool) async -> Void)?) async {
     self.reachabilityObserver = observer
+    installLifecycleObserversIfNeeded()
     if configuration.enablePathMonitor && connectivityMonitor == nil && !isShutDown {
       let mon = ConnectivityMonitor()
       self.connectivityMonitor = mon
@@ -32,6 +39,31 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
         )
       }
     }
+  }
+
+  private func installLifecycleObserversIfNeeded() {
+    #if canImport(UIKit) && !os(watchOS)
+    guard lifecycleObservers.isEmpty, !isShutDown else { return }
+    let bgToken = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      Task {
+        await self?.handleAppLifecycleEvent(.didEnterBackground)
+      }
+    }
+    let fgToken = NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      Task {
+        await self?.handleAppLifecycleEvent(.willEnterForeground)
+      }
+    }
+    lifecycleObservers = [bgToken, fgToken]
+    #endif
   }
 
   /// Sends an HTTP/2 `PING` probe on the active (or newly established) connection and returns RTT.
@@ -175,6 +207,12 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   public func shutdown() async {
     isShutDown = true
     reachabilityObserver = nil
+    #if canImport(UIKit) && !os(watchOS)
+    for token in lifecycleObservers {
+      NotificationCenter.default.removeObserver(token)
+    }
+    lifecycleObservers.removeAll()
+    #endif
     if let mon = connectivityMonitor {
       connectivityMonitor = nil
       await mon.stop()

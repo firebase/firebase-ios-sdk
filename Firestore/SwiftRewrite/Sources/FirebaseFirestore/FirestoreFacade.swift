@@ -1,8 +1,9 @@
-import FirestoreCore
-import FirestoreTransport
-import Foundation
+internal import FirestoreCore
+internal import FirestoreTransport
+@_exported import Foundation
 
-/// Serial FIFO task chain ensuring callback-based Firestore API calls enter `FirestoreEngine` in strict call order.
+/// Serial FIFO task chain ensuring callback-based Firestore API initiations enter `FirestoreEngine`
+/// in strict call order without holding the queue across slow network round-trips.
 final class SerialTaskQueue: @unchecked Sendable {
   private let lock = NSLock()
   private var tail: Task<Void, Never>?
@@ -16,6 +17,21 @@ final class SerialTaskQueue: @unchecked Sendable {
     }
     tail = next
     lock.unlock()
+  }
+
+  /// Launches `operation` after all previously enqueued initiations finish, without adding
+  /// `operation` to `tail`. Used for network-bound reads so a stalled RPC never blocks
+  /// subsequent `.cache` reads, writes, or snapshot listeners.
+  func enqueueAfterPending(_ operation: @escaping @Sendable () async -> Void) {
+    let previous: Task<Void, Never>? = {
+      lock.lock()
+      defer { lock.unlock() }
+      return tail
+    }()
+    Task {
+      await previous?.value
+      await operation()
+    }
   }
 
   func drain() async {
@@ -134,20 +150,30 @@ public final class FirestoreSettings: NSObject, NSCopying, @unchecked Sendable {
 /// delegating all core logic to pure-Swift `FirestoreCore` on `FirestoreEngine`.
 @objc(FIRFirestore)
 public final class Firestore: NSObject, @unchecked Sendable {
-  public let databaseID: DatabaseID
-  public let workerQueue: WorkerQueue
+  let databaseID: DatabaseID
+  let workerQueue: WorkerQueue
+  let persistenceKey: String
   weak var _firebaseApp: AnyObject?
+  var _onTerminate: (@Sendable (String) -> Void)?
+  var _detachExternalObservers: (@Sendable () -> Void)?
 
   private let lock = NSLock()
   private let operationQueue = SerialTaskQueue()
+  private let transactionWorkerQueue = DispatchQueue(
+    label: "com.google.firebase.firestore.transaction.worker",
+    qos: .userInitiated,
+    attributes: .concurrent
+  )
   private var _settings: FirestoreSettings
   private var _engine: FirestoreEngine?
+  private var _currentUser: User
   private var _started: Bool = false
   private var _terminated: Bool = false
   private var _persistentCacheIndexManager: PersistentCacheIndexManager?
   private var _transportOverride: (any FirestoreTransport)?
   private var _authProvider: (any FirestoreCore.AuthTokenProvider)?
   private var _appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)?
+  private var _metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)?
   private var _resolvedPersistenceFileURL: URL?
 
   var isTerminated: Bool {
@@ -159,6 +185,21 @@ public final class Firestore: NSObject, @unchecked Sendable {
   func enqueueOperation(_ operation: @escaping @Sendable () async -> Void) {
     markStarted()
     operationQueue.enqueue(operation)
+  }
+
+  func enqueueAfterPendingInitiations(_ operation: @escaping @Sendable () async -> Void) {
+    markStarted()
+    operationQueue.enqueueAfterPending(operation)
+  }
+
+  var userCallbackQueue: DispatchQueue {
+    lock.lock()
+    defer { lock.unlock() }
+    return _settings.dispatchQueue
+  }
+
+  func dispatchUserCallback(_ block: @escaping @Sendable () -> Void) {
+    userCallbackQueue.async(execute: block)
   }
 
   func markStarted() {
@@ -206,21 +247,88 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
-  public init(
+  public convenience init(
     projectID: String,
     databaseID: String = "(default)",
+    settings: FirestoreSettings = FirestoreSettings()
+  ) {
+    self.init(
+      projectID: projectID,
+      databaseID: databaseID,
+      persistenceKey: "__DEFAULT__",
+      initialUser: .unauthenticated,
+      settings: settings,
+      transport: nil,
+      authProvider: nil,
+      appCheckProvider: nil,
+      metadataProvider: nil
+    )
+  }
+
+  init(
+    projectID: String,
+    databaseID: String = "(default)",
+    persistenceKey: String = "__DEFAULT__",
+    initialUser: User = .unauthenticated,
     settings: FirestoreSettings = FirestoreSettings(),
     transport: (any FirestoreTransport)? = nil,
     authProvider: (any FirestoreCore.AuthTokenProvider)? = nil,
-    appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil
+    appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil,
+    metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)? = nil
   ) {
     self.databaseID = DatabaseID(projectID: projectID, databaseID: databaseID)
     self.workerQueue = WorkerQueue()
+    self.persistenceKey = persistenceKey
+    self._currentUser = initialUser
     self._settings = settings
     self._transportOverride = transport
     self._authProvider = authProvider
     self._appCheckProvider = appCheckProvider
+    self._metadataProvider = metadataProvider
     super.init()
+  }
+
+  deinit {
+    _detachExternalObservers?()
+  }
+
+  /// Synchronously queues a user switch (called from `FIRAuthStateDidChangeInternalNotification`)
+  /// so subsequent cache reads or writes observe the new user immediately without cross-user leaks.
+  func handleAuthUserChange(_ user: User) {
+    let existingEngine: FirestoreEngine? = {
+      lock.lock()
+      defer { lock.unlock() }
+      _currentUser = user
+      return _engine
+    }()
+    guard let existingEngine else { return }
+    let authProv = _authProvider
+    operationQueue.enqueue {
+      await authProv?.invalidateToken()
+      try? await existingEngine.handleUserChange(user)
+    }
+  }
+
+  /// Detaches observers and engine without retaining `self` in the async termination task,
+  /// allowing `FirebaseApp.delete()` to release `Firestore` synchronously while SQLite and sockets close.
+  func detachAndTerminateForAppDeletion() {
+    let (engineToTerminate, detachObservers): (FirestoreEngine?, (@Sendable () -> Void)?) = {
+      lock.lock()
+      defer { lock.unlock() }
+      _terminated = true
+      let e = _engine
+      _engine = nil
+      let d = _detachExternalObservers
+      _detachExternalObservers = nil
+      _onTerminate = nil
+      return (e, d)
+    }()
+    detachObservers?()
+    if let engineToTerminate {
+      Task {
+        await engineToTerminate.terminate()
+      }
+    }
   }
 
   @objc(enableLogging:)
@@ -236,16 +344,26 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = completion.map(AnySendableBox.init)
     enqueueOperation {
-      let done = completionBox?.value as? (Error?) -> Void
       do {
         let indexes = try Self.parseIndexConfigurationJSON(json)
         let engine = try selfRef.ensureEngine()
         for idx in indexes {
           try await engine.addCompositeIndex(idx)
         }
-        done?(nil)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
       } catch {
-        done?(FirestoreErrorMapper.map(error))
+        let mapped = FirestoreErrorMapper.map(error)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
+          }
+        }
       }
     }
   }
@@ -370,14 +488,12 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
     let persistenceMode: PersistenceMode
     if _settings.usesPersistentCache {
-      let baseDir =
-        _settings.persistenceDirectoryURL
-        ?? FileManager.default.temporaryDirectory
-          .appendingPathComponent("firestore-swift-sdk", isDirectory: true)
-      try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
-      let safeName = "\(databaseID.projectID)_\(databaseID.databaseID)"
-        .replacingOccurrences(of: "/", with: "_")
-      let fileURL = baseDir.appendingPathComponent("\(safeName).sqlite3")
+      let fileURL = resolvePersistenceFileURLLocked()
+      var parentDir = fileURL.deletingLastPathComponent()
+      try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+      var resourceValues = URLResourceValues()
+      resourceValues.isExcludedFromBackup = true
+      try? parentDir.setResourceValues(resourceValues)
       _resolvedPersistenceFileURL = fileURL
       persistenceMode = .sqlite(fileURL: fileURL)
     } else {
@@ -386,9 +502,11 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let engine = try FirestoreEngine(
       databaseID: databaseID,
       persistenceMode: persistenceMode,
+      initialUser: _currentUser,
       transport: transport,
       authProvider: _authProvider,
-      appCheckProvider: _appCheckProvider
+      appCheckProvider: _appCheckProvider,
+      metadataProvider: _metadataProvider
     )
     if let nwTransport = transport as? NWConnectionHTTP2Transport {
       let weakHolder = engine
@@ -400,6 +518,42 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
     _engine = engine
     return engine
+  }
+
+  private static func sanitizePathComponent(_ raw: String) -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.()"))
+    var out = ""
+    out.reserveCapacity(raw.count)
+    for scalar in raw.unicodeScalars {
+      if allowed.contains(scalar) {
+        out.unicodeScalars.append(scalar)
+      } else {
+        out.append("_")
+      }
+    }
+    return out.isEmpty ? "_default_" : out
+  }
+
+  /// Path 3A beta persistence isolation:
+  /// `Library/Application Support/firestore/<sanitizedAppName>/<projectID>/<databaseID>/sqlite_beta/main.sqlite3`
+  /// Leaves any shipping `13.3.0` LevelDB `main/` directory untouched for safe downgrade.
+  private func resolvePersistenceFileURLLocked() -> URL {
+    if let customDir = _settings.persistenceDirectoryURL {
+      let safeName =
+        "\(Self.sanitizePathComponent(persistenceKey))_\(Self.sanitizePathComponent(databaseID.projectID))_\(Self.sanitizePathComponent(databaseID.databaseID))"
+      return customDir.appendingPathComponent("\(safeName).sqlite3")
+    }
+    let appSupport =
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        .appendingPathComponent("Library/Application Support", isDirectory: true)
+    return appSupport
+      .appendingPathComponent("firestore", isDirectory: true)
+      .appendingPathComponent(Self.sanitizePathComponent(persistenceKey), isDirectory: true)
+      .appendingPathComponent(Self.sanitizePathComponent(databaseID.projectID), isDirectory: true)
+      .appendingPathComponent(Self.sanitizePathComponent(databaseID.databaseID), isDirectory: true)
+      .appendingPathComponent("sqlite_beta", isDirectory: true)
+      .appendingPathComponent("main.sqlite3")
   }
 
   private static func parseHostAndPort(_ rawHost: String, defaultPort: UInt16) -> (String, UInt16) {
@@ -502,7 +656,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
       let resultBox: AnySendableBox? = try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
         let tx = Transaction(firestore: self, context: ctx)
         let (result, userError): (AnySendableBox?, NSError?) = await withCheckedContinuation { cont in
-          DispatchQueue.global(qos: .userInitiated).async {
+          self.transactionWorkerQueue.async {
             let block = box.value as! (Transaction, NSErrorPointer) -> Any?
             var err: NSError? = nil
             let value = block(tx, &err)
@@ -539,12 +693,19 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let completionBox = AnySendableBox(value: completion)
     Task {
       let block = blockBox.value as! (Transaction, NSErrorPointer) -> Any?
-      let done = completionBox.value as! (Any?, Error?) -> Void
       do {
         let result = try await selfRef.runTransaction(withOptions: options, block)
-        done(result, nil)
+        let resultBox = result.map(AnySendableBox.init)
+        selfRef.dispatchUserCallback {
+          let done = completionBox.value as! (Any?, Error?) -> Void
+          done(resultBox?.value, nil)
+        }
       } catch {
-        done(nil, error)
+        let mapped = error
+        selfRef.dispatchUserCallback {
+          let done = completionBox.value as! (Any?, Error?) -> Void
+          done(nil, mapped)
+        }
       }
     }
   }
@@ -573,6 +734,86 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   // MARK: Bundles
+
+  @discardableResult
+  @objc(loadBundle:)
+  public func loadBundle(_ bundleData: Data) -> LoadBundleTask {
+    loadBundle(bundleData, completion: nil)
+  }
+
+  @discardableResult
+  @objc(loadBundle:completion:)
+  public func loadBundle(
+    _ bundleData: Data,
+    completion: ((LoadBundleTaskProgress?, Error?) -> Void)?
+  ) -> LoadBundleTask {
+    let task = LoadBundleTask(firestore: self)
+    let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      do {
+        let progress = try await selfRef.loadBundle(bundleData)
+        task.complete(progress: progress)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
+            done?(progress, nil)
+          }
+        }
+      } catch {
+        let mapped = FirestoreErrorMapper.map(error)
+        task.fail()
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
+            done?(nil, mapped)
+          }
+        }
+      }
+    }
+    return task
+  }
+
+  @discardableResult
+  @objc(loadBundleStream:)
+  public func loadBundle(_ bundleStream: InputStream) -> LoadBundleTask {
+    loadBundle(bundleStream, completion: nil)
+  }
+
+  @discardableResult
+  @objc(loadBundleStream:completion:)
+  public func loadBundle(
+    _ bundleStream: InputStream,
+    completion: ((LoadBundleTaskProgress?, Error?) -> Void)?
+  ) -> LoadBundleTask {
+    let task = LoadBundleTask(firestore: self)
+    let selfRef = self
+    let streamBox = AnySendableBox(value: bundleStream)
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      do {
+        let stream = streamBox.value as! InputStream
+        let progress = try await selfRef.loadBundle(stream)
+        task.complete(progress: progress)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
+            done?(progress, nil)
+          }
+        }
+      } catch {
+        let mapped = FirestoreErrorMapper.map(error)
+        task.fail()
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (LoadBundleTaskProgress?, Error?) -> Void
+            done?(nil, mapped)
+          }
+        }
+      }
+    }
+    return task
+  }
 
   @discardableResult
   public func loadBundle(_ bundleData: Data) async throws -> LoadBundleTaskProgress {
@@ -639,12 +880,22 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = completion.map(AnySendableBox.init)
     enqueueOperation {
-      let done = completionBox?.value as? (Error?) -> Void
       do {
         try await selfRef.enableNetworkDirect()
-        done?(nil)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
       } catch {
-        done?(error)
+        let mapped = error
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
+          }
+        }
       }
     }
   }
@@ -668,12 +919,22 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = completion.map(AnySendableBox.init)
     enqueueOperation {
-      let done = completionBox?.value as? (Error?) -> Void
       do {
         try await selfRef.disableNetworkDirect()
-        done?(nil)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
       } catch {
-        done?(error)
+        let mapped = error
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
+          }
+        }
       }
     }
   }
@@ -693,12 +954,18 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = AnySendableBox(value: completion)
     Task {
-      let done = completionBox.value as! (Error?) -> Void
       do {
         try await selfRef.waitForPendingWrites()
-        done(nil)
+        selfRef.dispatchUserCallback {
+          let done = completionBox.value as! (Error?) -> Void
+          done(nil)
+        }
       } catch {
-        done(error)
+        let mapped = error
+        selfRef.dispatchUserCallback {
+          let done = completionBox.value as! (Error?) -> Void
+          done(mapped)
+        }
       }
     }
   }
@@ -709,14 +976,22 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   private func terminateDirect() async throws {
-    let engineToTerminate: FirestoreEngine? = {
+    let (engineToTerminate, onTerminate, detachObservers): (
+      FirestoreEngine?, (@Sendable (String) -> Void)?, (@Sendable () -> Void)?
+    ) = {
       lock.lock()
       defer { lock.unlock() }
       _terminated = true
       let e = _engine
       _engine = nil
-      return e
+      let cb = _onTerminate
+      _onTerminate = nil
+      let detach = _detachExternalObservers
+      _detachExternalObservers = nil
+      return (e, cb, detach)
     }()
+    detachObservers?()
+    onTerminate?(databaseID.databaseID)
     if let engineToTerminate {
       await engineToTerminate.terminate()
     }
@@ -727,12 +1002,22 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = completion.map(AnySendableBox.init)
     enqueueOperation {
-      let done = completionBox?.value as? (Error?) -> Void
       do {
         try await selfRef.terminateDirect()
-        done?(nil)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
       } catch {
-        done?(error)
+        let mapped = error
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
+          }
+        }
       }
     }
   }
@@ -747,14 +1032,8 @@ public final class Firestore: NSObject, @unchecked Sendable {
       if let resolved = _resolvedPersistenceFileURL {
         return resolved
       }
-      if _settings.isPersistenceEnabled {
-        let baseDir =
-          _settings.persistenceDirectoryURL
-          ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("firestore-swift-sdk", isDirectory: true)
-        let safeName = "\(databaseID.projectID)_\(databaseID.databaseID)"
-          .replacingOccurrences(of: "/", with: "_")
-        return baseDir.appendingPathComponent("\(safeName).sqlite3")
+      if _settings.usesPersistentCache {
+        return resolvePersistenceFileURLLocked()
       }
       return nil
     }()
@@ -783,12 +1062,22 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let selfRef = self
     let completionBox = completion.map(AnySendableBox.init)
     Task {
-      let done = completionBox?.value as? (Error?) -> Void
       do {
         try await selfRef.clearPersistence()
-        done?(nil)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(nil)
+          }
+        }
       } catch {
-        done?(error)
+        let mapped = error
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
+          }
+        }
       }
     }
   }
@@ -800,7 +1089,13 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let box = ListenerTokenBox()
     let task = Task {
       if let engine = try? fs.ensureEngine(),
-        let token = try? await engine.addSnapshotsInSyncListener(listener)
+        let token = try? await engine.addSnapshotsInSyncListener({
+          fs.dispatchUserCallback {
+            if !box.isRemoved {
+              listener()
+            }
+          }
+        })
       {
         if box.setTokenOrAlreadyRemoved(token) {
           try? await engine.removeSnapshotsInSyncListener(token: token)

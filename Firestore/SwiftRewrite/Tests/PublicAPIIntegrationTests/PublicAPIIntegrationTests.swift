@@ -1,9 +1,9 @@
-import FirebaseFirestore
+@testable import FirebaseFirestore
 import Foundation
 import XCTest
 
 /// Representative port of shipping `firebase-ios-sdk/Firestore/Example/Tests/Integration/API/`
-/// exercising ONLY `import FirebaseFirestore` (public Swift + `@objc(FIR...)` API surface)
+/// exercising ONLY `@testable import FirebaseFirestore` (public Swift + `@objc(FIR...)` API surface)
 /// against the live Cloud Firestore Emulator over `NWConnectionHTTP2Transport`.
 final class PublicAPIIntegrationTests: XCTestCase {
   private var createdInstances: [Firestore] = []
@@ -611,7 +611,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     let rawProf = try await profRef.getDocument(source: .server)
     XCTAssertEqual(rawProf["first_name"] as? String, "Grace")
     XCTAssertEqual(rawProf["login_count"] as? Int64, 7)
-    let decodedProf = try await profRef.getDocument(as: Profile.self, source: .server, decoder: snakeDec)
+    let decodedProf = try await profRef.getDocument(as: Profile.self, decoder: snakeDec, source: .server)
     XCTAssertEqual(decodedProf, Profile(firstName: "Grace", loginCount: 7))
 
     // @DocumentID ignores conflicting fields and populates from document reference (matching shipping SDK)

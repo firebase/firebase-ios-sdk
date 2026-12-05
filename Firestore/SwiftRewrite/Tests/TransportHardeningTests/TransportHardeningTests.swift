@@ -1,7 +1,9 @@
 import FirestoreCore
 import FirestoreTransport
 import Foundation
+import Network
 import XCTest
+import zlib
 
 private final class LockedBox<Value>: @unchecked Sendable {
   private let lock = NSLock()
@@ -409,6 +411,217 @@ final class TransportHardeningTests: XCTestCase {
     XCTAssertEqual(decoded.results[0].key, DocumentKey(canonical: "cities/sf"))
     XCTAssertEqual(decoded.results[0].data.value(for: FieldPath(["name"])), .string("San Francisco"))
     XCTAssertEqual(decoded.executionTime, Timestamp(seconds: 1_700_000_099, nanoseconds: 0))
+  }
+
+  // MARK: - 7. R1.6: BatchGetDocuments stream errors propagate in transactions
+
+  func testBatchGetDocumentsStreamErrorPropagatesInTransaction() async throws {
+    final class FailingBatchGetTransport: FirestoreTransport, Sendable {
+      let requiresWriteStreamHandshakeAck = false
+      let supportsAutoReconnect = false
+
+      func unaryCall(path: String, request: Data, metadata: GRPCMetadata) async throws -> (response: Data, headers: GRPCMetadata, trailers: GRPCMetadata) {
+        throw TransportError.unimplemented("test")
+      }
+
+      func openServerStream(path: String, request: Data, metadata: GRPCMetadata) async throws -> any TransportServerStream {
+        final class DeniedStream: TransportServerStream, Sendable {
+          let incoming: AsyncStream<TransportEvent>
+          init() {
+            let (stream, cont) = AsyncStream<TransportEvent>.makeStream()
+            self.incoming = stream
+            cont.yield(.initialHeaders(GRPCMetadata()))
+            cont.yield(.closed(GRPCStatus(code: .permissionDenied, message: "Missing or insufficient permissions.")))
+            cont.finish()
+          }
+          func cancel() async {}
+        }
+        return DeniedStream()
+      }
+
+      func openBidiStream(path: String, metadata: GRPCMetadata) async throws -> any TransportBidiStream {
+        throw TransportError.unimplemented("test")
+      }
+
+      func shutdown() async {}
+    }
+
+    let dbID = DatabaseID(projectID: "demo-txerr", databaseID: "(default)")
+    let engine = try FirestoreEngine(
+      databaseID: dbID,
+      persistenceMode: .memory(eagerGC: true),
+      transport: FailingBatchGetTransport()
+    )
+    defer { Task { await engine.terminate() } }
+
+    do {
+      _ = try await engine.runTransaction(maxAttempts: 1) { ctx in
+        _ = try await ctx.lookup([DocumentKey(canonical: "restricted/doc1")])
+        return true
+      }
+      XCTFail("Expected BatchGetDocuments PERMISSION_DENIED to propagate out of runTransaction")
+    } catch let status as GRPCStatus {
+      XCTAssertEqual(status.code, .permissionDenied)
+    }
+  }
+
+  // MARK: - 8. R1.7: HTTP/2 trailerless DATA(END_STREAM) and compressed == 1 handling
+
+  func testHTTP2TrailerlessDataEndStreamAndCompressedFlagHandling() async throws {
+    // Helper to encode a raw HTTP/2 frame.
+    @Sendable func h2Frame(type: UInt8, flags: UInt8, streamID: UInt32, payload: Data) -> Data {
+      var out = Data()
+      let len = payload.count
+      out.append(UInt8((len >> 16) & 0xFF))
+      out.append(UInt8((len >> 8) & 0xFF))
+      out.append(UInt8(len & 0xFF))
+      out.append(type)
+      out.append(flags)
+      var beSID = (streamID & 0x7FFF_FFFF).bigEndian
+      withUnsafeBytes(of: &beSID) { out.append(contentsOf: $0) }
+      out.append(payload)
+      return out
+    }
+
+    // Helper to encode literal header without indexing (HPACK RFC 7541 §6.2.2)
+    @Sendable func hpackLiteral(_ name: String, _ value: String) -> Data {
+      var d = Data([0x00])
+      let nb = Data(name.utf8)
+      let vb = Data(value.utf8)
+      d.append(UInt8(nb.count))
+      d.append(nb)
+      d.append(UInt8(vb.count))
+      d.append(vb)
+      return d
+    }
+
+    enum ServerMode: Sendable {
+      case trailerlessEndStream
+      case compressedWithoutEncoding
+      case compressedValidGzip(Data)
+    }
+
+    func runRawH2Probe(mode: ServerMode) async throws -> Result<Data, GRPCStatus> {
+      let listener = try NWListener(using: .tcp, on: .any)
+      let readySem = DispatchSemaphore(value: 0)
+      listener.stateUpdateHandler = { state in
+        if case .ready = state { readySem.signal() }
+      }
+      listener.newConnectionHandler = { conn in
+        conn.start(queue: .global(qos: .userInitiated))
+        // Send empty server SETTINGS first, then read client preface + request frames and respond on stream 1.
+        let serverSettings = h2Frame(type: 0x4, flags: 0x0, streamID: 0, payload: Data())
+        conn.send(content: serverSettings, completion: .contentProcessed { _ in })
+
+        @Sendable func drainAndRespond() {
+          conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+            guard let data, !data.isEmpty else { return }
+            // Once client HEADERS for stream 1 arrive (any data after 24-byte preface), send response.
+            if data.count >= 24 {
+              var resp = Data()
+              switch mode {
+              case .trailerlessEndStream:
+                // Indexed `:status: 200` = 0x88, END_HEADERS = 0x4
+                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: Data([0x88])))
+                // Empty uncompressed gRPC message + DATA(END_STREAM = 0x1), NO trailing HEADERS!
+                resp.append(h2Frame(type: 0x0, flags: 0x1, streamID: 1, payload: Data([0, 0, 0, 0, 0])))
+              case .compressedWithoutEncoding:
+                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: Data([0x88])))
+                // gRPC frame with compressed == 1 and bogus gzip bytes, no grpc-encoding header!
+                let body = Data([0x01, 0, 0, 0, 4, 0x1F, 0x8B, 0x08, 0x00])
+                resp.append(h2Frame(type: 0x0, flags: 0x0, streamID: 1, payload: body))
+                var trailers = Data()
+                trailers.append(hpackLiteral("grpc-status", "0"))
+                resp.append(h2Frame(type: 0x1, flags: 0x5, streamID: 1, payload: trailers))
+              case .compressedValidGzip(let gzBytes):
+                var hdrs = Data([0x88])
+                hdrs.append(hpackLiteral("grpc-encoding", "gzip"))
+                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: hdrs))
+                var frame = Data([0x01])
+                var beLen = UInt32(gzBytes.count).bigEndian
+                withUnsafeBytes(of: &beLen) { frame.append(contentsOf: $0) }
+                frame.append(gzBytes)
+                resp.append(h2Frame(type: 0x0, flags: 0x0, streamID: 1, payload: frame))
+                var trailers = Data()
+                trailers.append(hpackLiteral("grpc-status", "0"))
+                resp.append(h2Frame(type: 0x1, flags: 0x5, streamID: 1, payload: trailers))
+              }
+              conn.send(content: resp, completion: .contentProcessed { _ in })
+            } else {
+              drainAndRespond()
+            }
+          }
+        }
+        drainAndRespond()
+      }
+      listener.start(queue: .global(qos: .userInitiated))
+      defer { listener.cancel() }
+      XCTAssertEqual(readySem.wait(timeout: .now() + 3.0), .success)
+      let port = try XCTUnwrap(listener.port?.rawValue)
+
+      let transport = NWConnectionHTTP2Transport(
+        configuration: HTTP2TransportConfiguration(host: "127.0.0.1", port: port, useTLS: false, enablePathMonitor: false)
+      )
+      defer { Task { await transport.shutdown() } }
+
+      do {
+        let (resp, _, _) = try await transport.unaryCall(
+          path: "/test.Service/Method",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
+        return .success(resp)
+      } catch let status as GRPCStatus {
+        return .failure(status)
+      }
+    }
+
+    // 1. Trailerless DATA(END_STREAM) on HTTP 200 MUST fail (never .ok).
+    let r1 = try await runRawH2Probe(mode: .trailerlessEndStream)
+    switch r1 {
+    case .success:
+      XCTFail("Trailerless DATA(END_STREAM) must fail with gRPC error, not .ok")
+    case .failure(let status):
+      XCTAssertEqual(status.code, .internal)
+    }
+
+    // 2. Compressed flag == 1 without grpc-encoding header MUST be rejected cleanly.
+    let r2 = try await runRawH2Probe(mode: .compressedWithoutEncoding)
+    switch r2 {
+    case .success:
+      XCTFail("Compressed gRPC frame without grpc-encoding must be rejected")
+    case .failure(let status):
+      XCTAssertEqual(status.code, .internal)
+    }
+
+    // 3. Valid gzip payload with `grpc-encoding: gzip` MUST decompress cleanly!
+    let plainBytes = Data("hello-gzip".utf8)
+    var z = z_stream()
+    XCTAssertEqual(
+      deflateInit2_(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)),
+      Z_OK
+    )
+    var gzBuf = [UInt8](repeating: 0, count: 256)
+    let gzCount: Int = plainBytes.withUnsafeBytes { inRaw in
+      gzBuf.withUnsafeMutableBufferPointer { outBuf in
+        z.next_in = UnsafeMutablePointer(mutating: inRaw.bindMemory(to: Bytef.self).baseAddress!)
+        z.avail_in = uInt(plainBytes.count)
+        z.next_out = outBuf.baseAddress
+        z.avail_out = uInt(outBuf.count)
+        XCTAssertEqual(deflate(&z, Z_FINISH), Z_STREAM_END)
+        let produced = outBuf.count - Int(z.avail_out)
+        deflateEnd(&z)
+        return produced
+      }
+    }
+    let validGzip = Data(gzBuf[0..<gzCount])
+    let r3 = try await runRawH2Probe(mode: .compressedValidGzip(validGzip))
+    switch r3 {
+    case .success(let payload):
+      XCTAssertEqual(String(data: payload, encoding: .utf8), "hello-gzip")
+    case .failure(let status):
+      XCTFail("Valid gzip gRPC frame should have decompressed cleanly, got error: \(status)")
+    }
   }
 
   private func waitUntil(timeoutSeconds: Double = 6.0, _ label: String, predicate: @Sendable () -> Bool) async throws {

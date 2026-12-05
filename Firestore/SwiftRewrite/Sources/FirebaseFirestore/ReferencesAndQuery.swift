@@ -1,5 +1,5 @@
-import FirestoreCore
-import FirestoreTransport
+internal import FirestoreCore
+internal import FirestoreTransport
 import Foundation
 
 final class TokenListenerRegistration: NSObject, ListenerRegistration, @unchecked Sendable {
@@ -314,16 +314,25 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       do {
         let engine = try fs.ensureEngine()
         _ = try await engine.write([mutation]) { status in
-          let done = completionBox?.value as? (Error?) -> Void
-          if let status, status.code != .ok {
-            done?(FirestoreErrorMapper.map(status))
-          } else {
-            done?(nil)
+          guard let completionBox else { return }
+          let mapped: Error? =
+            if let status, status.code != .ok {
+              FirestoreErrorMapper.map(status)
+            } else {
+              nil
+            }
+          fs.dispatchUserCallback {
+            let done = completionBox.value as? (Error?) -> Void
+            done?(mapped)
           }
         }
       } catch {
-        let done = completionBox?.value as? (Error?) -> Void
-        done?(FirestoreErrorMapper.map(error))
+        guard let completionBox else { return }
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          let done = completionBox.value as? (Error?) -> Void
+          done?(mapped)
+        }
       }
     }
   }
@@ -369,14 +378,46 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     completion: @escaping (DocumentSnapshot?, Error?) -> Void
   ) {
     let selfRef = self
+    let fs = firestore
     let completionBox = AnySendableBox(value: completion)
-    firestore.enqueueOperation {
-      let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
-      do {
-        let snap = try await selfRef.getDocumentDirect(source: source)
-        done(snap, nil)
-      } catch {
-        done(nil, error)
+    if source == .cache {
+      fs.enqueueOperation {
+        do {
+          let snap = try await selfRef.getDocumentDirect(source: .cache)
+          fs.dispatchUserCallback {
+            let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
+            done(snap, nil)
+          }
+        } catch {
+          if fs.isTerminated { return }
+          let mapped = error
+          fs.dispatchUserCallback {
+            let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
+            done(nil, mapped)
+          }
+        }
+      }
+    } else {
+      fs.enqueueOperation {
+        if fs.isTerminated { return }
+        // Launch network read in a detached task so `operationQueue` is never held across RPC awaits.
+        Task {
+          do {
+            let snap = try await selfRef.getDocumentDirect(source: source)
+            if fs.isTerminated { return }
+            fs.dispatchUserCallback {
+              let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
+              done(snap, nil)
+            }
+          } catch {
+            if fs.isTerminated { return }
+            let mapped = error
+            fs.dispatchUserCallback {
+              let done = completionBox.value as! (DocumentSnapshot?, Error?) -> Void
+              done(nil, mapped)
+            }
+          }
+        }
       }
     }
   }
@@ -422,10 +463,14 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           includeMetadataChanges: includeMetadataChanges,
           source: listenSource
         ) { result in
-          let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
           switch result {
           case .failure(let status):
-            cb(nil, FirestoreErrorMapper.map(status))
+            let mapped = FirestoreErrorMapper.map(status)
+            fs.dispatchUserCallback {
+              guard !box.isRemoved else { return }
+              let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
+              cb(nil, mapped)
+            }
           case .success(let viewSnap):
             let found = viewSnap.documents.first(where: { $0.key == docKey })
             let meta = SnapshotMetadata(
@@ -438,15 +483,23 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               document: found,
               metadata: meta
             )
-            cb(snap, nil)
+            fs.dispatchUserCallback {
+              guard !box.isRemoved else { return }
+              let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
+              cb(snap, nil)
+            }
           }
         }
         if box.setTokenOrAlreadyRemoved(token) {
           try? await engine.unlisten(token: token)
         }
       } catch {
-        let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
-        cb(nil, FirestoreErrorMapper.map(error))
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          guard !box.isRemoved else { return }
+          let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
+          cb(nil, mapped)
+        }
       }
     }
     return TokenListenerRegistration {
@@ -1066,14 +1119,46 @@ open class Query: NSObject, @unchecked Sendable {
   ) {
     validateLimitToLastOrThrow()
     let selfRef = self
+    let fs = firestore
     let completionBox = AnySendableBox(value: completion)
-    firestore.enqueueOperation {
-      let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
-      do {
-        let snap = try await selfRef.getDocumentsDirect(source: source)
-        done(snap, nil)
-      } catch {
-        done(nil, error)
+    if source == .cache {
+      fs.enqueueOperation {
+        do {
+          let snap = try await selfRef.getDocumentsDirect(source: .cache)
+          fs.dispatchUserCallback {
+            let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
+            done(snap, nil)
+          }
+        } catch {
+          if fs.isTerminated { return }
+          let mapped = error
+          fs.dispatchUserCallback {
+            let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
+            done(nil, mapped)
+          }
+        }
+      }
+    } else {
+      fs.enqueueOperation {
+        if fs.isTerminated { return }
+        // Launch network read in a detached task so `operationQueue` is never held across RPC awaits.
+        Task {
+          do {
+            let snap = try await selfRef.getDocumentsDirect(source: source)
+            if fs.isTerminated { return }
+            fs.dispatchUserCallback {
+              let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
+              done(snap, nil)
+            }
+          } catch {
+            if fs.isTerminated { return }
+            let mapped = error
+            fs.dispatchUserCallback {
+              let done = completionBox.value as! (QuerySnapshot?, Error?) -> Void
+              done(nil, mapped)
+            }
+          }
+        }
       }
     }
   }
@@ -1106,7 +1191,12 @@ open class Query: NSObject, @unchecked Sendable {
   ) -> any ListenerRegistration {
     validateLimitToLastOrThrow()
     if let validationError {
-      listener(nil, validationError)
+      let listenerBox = AnySendableBox(value: listener)
+      let err = validationError
+      firestore.dispatchUserCallback {
+        let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
+        cb(nil, err)
+      }
       return TokenListenerRegistration {}
     }
     let fs = firestore
@@ -1125,20 +1215,33 @@ open class Query: NSObject, @unchecked Sendable {
           includeMetadataChanges: includeMetadataChanges,
           source: listenSource
         ) { result in
-          let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
           switch result {
           case .failure(let status):
-            cb(nil, FirestoreErrorMapper.map(status))
+            let mapped = FirestoreErrorMapper.map(status)
+            fs.dispatchUserCallback {
+              guard !box.isRemoved else { return }
+              let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
+              cb(nil, mapped)
+            }
           case .success(let viewSnap):
-            cb(QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap), nil)
+            let snap = QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap)
+            fs.dispatchUserCallback {
+              guard !box.isRemoved else { return }
+              let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
+              cb(snap, nil)
+            }
           }
         }
         if box.setTokenOrAlreadyRemoved(token) {
           try? await engine.unlisten(token: token)
         }
       } catch {
-        let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
-        cb(nil, FirestoreErrorMapper.map(error))
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          guard !box.isRemoved else { return }
+          let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
+          cb(nil, mapped)
+        }
       }
     }
     return TokenListenerRegistration {

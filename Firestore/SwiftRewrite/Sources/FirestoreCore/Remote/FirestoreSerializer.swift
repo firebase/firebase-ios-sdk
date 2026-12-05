@@ -1015,7 +1015,8 @@ public struct FirestoreSerializer: Sendable {
   public func requiredGRPCMetadata(
     authToken: String?,
     appCheckToken: String?,
-    gmpAppID: String? = nil
+    gmpAppID: String? = nil,
+    extraHeaders: [(String, String)] = []
   ) -> GRPCMetadata {
     var md = GRPCMetadata([
       ("google-cloud-resource-prefix", databaseName),
@@ -1030,6 +1031,9 @@ public struct FirestoreSerializer: Sendable {
     }
     if let gmpAppID, !gmpAppID.isEmpty {
       md.append(name: "x-firebase-gmpid", value: gmpAppID)
+    }
+    for (name, value) in extraHeaders where !value.isEmpty {
+      md.append(name: name, value: value)
     }
     return md
   }

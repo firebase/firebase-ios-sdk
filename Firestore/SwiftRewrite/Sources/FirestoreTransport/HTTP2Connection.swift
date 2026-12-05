@@ -2,6 +2,7 @@ import Dispatch
 import Foundation
 import Network
 import Security
+import zlib
 
 /// HTTP/2 frame type constants (RFC 7540 / RFC 9113).
 private enum H2FrameType: UInt8 {
@@ -59,6 +60,7 @@ actor HTTP2Connection {
     var sendWindow: Int
     var unackedRecvBytes: Int = 0
     var receivedInitialHeaders: Bool = false
+    var grpcEncoding: String? = nil
     var httpStatus: Int = 200
     var finished: Bool = false
   }
@@ -695,19 +697,58 @@ actor HTTP2Connection {
       if streams[streamID] != nil {
         if start < end {
           streams[streamID]?.frameBuffer.append(Data(payload[start..<end]))
+          var streamFailed = false
           while let decoded = try streams[streamID]?.frameBuffer.decodeNext(
             maxMessageBytes: configuration.maxInboundMessageBytes
           ) {
-            streams[streamID]?.continuation.yield(.message(decoded.payload))
+            let payloadToYield: Data
+            if decoded.compressed {
+              let enc = streams[streamID]?.grpcEncoding
+              if enc == "gzip" {
+                do {
+                  payloadToYield = try Self.decompressGzip(
+                    decoded.payload,
+                    maxOutputBytes: configuration.maxInboundMessageBytes
+                  )
+                } catch let status as GRPCStatus {
+                  finishStream(streamID: streamID, status: status)
+                  streamFailed = true
+                  break
+                }
+              } else if let enc, !enc.isEmpty, enc != "identity" {
+                finishStream(
+                  streamID: streamID,
+                  status: GRPCStatus(code: .unimplemented, message: "Unsupported grpc-encoding '\(enc)'")
+                )
+                streamFailed = true
+                break
+              } else {
+                finishStream(
+                  streamID: streamID,
+                  status: GRPCStatus(
+                    code: .internal,
+                    message: "Received gRPC compressed frame without matching grpc-encoding header"
+                  )
+                )
+                streamFailed = true
+                break
+              }
+            } else {
+              payloadToYield = decoded.payload
+            }
+            streams[streamID]?.continuation.yield(.message(payloadToYield))
+          }
+          if streamFailed {
+            return
           }
         }
         if (flags & H2Flag.endStream) != 0 {
           if let st = streams[streamID], !st.finished {
-            let status = GRPCStatus(
-              code: Self.grpcCodeFromHTTPStatus(st.httpStatus),
-              message: st.httpStatus == 200 ? "" : "HTTP \(st.httpStatus)"
-            )
-            finishStream(streamID: streamID, status: status)
+            // Per gRPC-over-HTTP/2 spec, DATA(END_STREAM) without trailing HEADERS carrying
+            // `grpc-status` is a protocol failure (never `.ok`, even when HTTP status was 200).
+            let code: GRPCStatusCode = st.httpStatus == 200 ? .internal : Self.grpcCodeFromHTTPStatus(st.httpStatus)
+            let msg = st.httpStatus == 200 ? "Missing grpc-status trailer on DATA(END_STREAM)" : "HTTP \(st.httpStatus)"
+            finishStream(streamID: streamID, status: GRPCStatus(code: code, message: msg))
           }
         }
       }
@@ -802,6 +843,7 @@ actor HTTP2Connection {
       if let statusStr = metadata.firstValue(for: ":status"), let httpCode = Int(statusStr) {
         st.httpStatus = httpCode
       }
+      st.grpcEncoding = metadata.firstValue(for: "grpc-encoding")?.lowercased()
       st.continuation.yield(.initialHeaders(metadata))
       streams[block.streamID] = st
 
@@ -858,7 +900,7 @@ actor HTTP2Connection {
 
   private static func grpcCodeFromHTTPStatus(_ status: Int) -> GRPCStatusCode {
     switch status {
-    case 200: return .ok
+    case 200: return .internal
     case 400: return .internal
     case 401: return .unauthenticated
     case 403: return .permissionDenied
@@ -866,6 +908,63 @@ actor HTTP2Connection {
     case 429, 502, 503, 504: return .unavailable
     default: return .unknown
     }
+  }
+
+  /// Bounds-checked gzip decompression (`zlib` `16 + MAX_WBITS`) enforcing `maxOutputBytes`.
+  private static func decompressGzip(_ input: Data, maxOutputBytes: Int) throws -> Data {
+    guard !input.isEmpty else {
+      throw GRPCStatus(code: .internal, message: "Empty gzip-compressed gRPC frame")
+    }
+    var stream = z_stream()
+    let initRC = inflateInit2_(&stream, MAX_WBITS + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+    guard initRC == Z_OK else {
+      throw GRPCStatus(code: .internal, message: "Failed to initialize gzip decoder (rc=\(initRC))")
+    }
+    defer { inflateEnd(&stream) }
+
+    var output = Data()
+    let chunkSize = 16_384
+    var chunk = [UInt8](repeating: 0, count: chunkSize)
+
+    let status: Int32 = input.withUnsafeBytes { rawIn in
+      guard let inBase = rawIn.bindMemory(to: Bytef.self).baseAddress else { return Z_DATA_ERROR }
+      stream.next_in = UnsafeMutablePointer(mutating: inBase)
+      stream.avail_in = uInt(input.count)
+      while true {
+        let rc: Int32 = chunk.withUnsafeMutableBufferPointer { outBuf in
+          stream.next_out = outBuf.baseAddress
+          stream.avail_out = uInt(chunkSize)
+          return inflate(&stream, Z_NO_FLUSH)
+        }
+        let produced = chunkSize - Int(stream.avail_out)
+        if produced > 0 {
+          if output.count + produced > maxOutputBytes {
+            return Z_MEM_ERROR
+          }
+          output.append(contentsOf: chunk[0..<produced])
+        }
+        if rc == Z_STREAM_END {
+          return Z_STREAM_END
+        }
+        if rc != Z_OK {
+          return rc
+        }
+        if stream.avail_in == 0 && produced == 0 {
+          return Z_DATA_ERROR
+        }
+      }
+    }
+
+    if status == Z_MEM_ERROR {
+      throw GRPCStatus(
+        code: .resourceExhausted,
+        message: "Decompressed gRPC message exceeded maxInboundMessageBytes (\(maxOutputBytes))"
+      )
+    }
+    guard status == Z_STREAM_END else {
+      throw GRPCStatus(code: .internal, message: "Corrupt gzip-compressed gRPC frame (zlib rc=\(status))")
+    }
+    return output
   }
 
   private func appendSetting(id: UInt16, value: UInt32, into out: inout Data) {
