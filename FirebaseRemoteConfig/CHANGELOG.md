@@ -1,3 +1,10 @@
+# Unreleased
+- [fixed] Remote Config fetches back off again when the backend responds with
+  HTTP 429, 500, 503, or 504 after an earlier successful fetch. Fetches during
+  the backoff period fail with `RemoteConfigError.throttled`
+  (`FIRRemoteConfigErrorThrottled`) instead of sending another request. Backoff
+  had stopped working in 8.0.0. (#PRNUM)
+
 # 13.3.0
 - [fixed] Fixed an issue where Remote Config returns empty data after device
   restore if the app was opened with an SDK version older than 12.6.0 before
