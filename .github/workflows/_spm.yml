@@ -117,6 +117,25 @@ on:
         required: false
         default: false
 
+      # Line coverage baseline to check against, for example
+      # `scripts/coverage_baselines/FirebaseInstallations.json`. Defaults to
+      # "" (no coverage check).
+      #
+      # When set, the macos-26 job for `coverage_platform` runs its tests with
+      # code coverage and fails if total line coverage dropped below the
+      # baseline by more than the tolerance (see scripts/coverage.py).
+      coverage_baseline:
+        type: string
+        required: false
+        default: ""
+
+      # The platform whose macos-26 job measures coverage. Must match the
+      # baseline's platform. Defaults to macOS.
+      coverage_platform:
+        type: string
+        required: false
+        default: "macOS"
+
       # Custom environment variables to inject into the jobs.
       # Expected to be a JSON-formatted string.
       # Example: '{"FIREBASE_APP_CHECK_BRANCH": "nc/target-split"}'
@@ -301,6 +320,8 @@ jobs:
         PLATFORM: ${{ matrix.platform }}
         EXTRA_FLAGS: ${{ inputs.extra_flags }}
         BACKEND: ${{ inputs.backend }}
+        # Coverage builds into its own derived data, outside the repository.
+        COVERAGE_FLAGS: ${{ inputs.coverage_baseline != '' && matrix.os == 'macos-26' && matrix.platform == inputs.coverage_platform && format('-enableCodeCoverage YES -derivedDataPath {0}/coverage-derived-data', runner.temp) || '' }}
       with:
         timeout_minutes: 15
         max_attempts: 3
@@ -313,12 +334,28 @@ jobs:
             "$TARGET" \
             "$PLATFORM" \
             ${{ (contains(inputs.buildonly_platforms, matrix.platform) || contains(inputs.buildonly_platforms, 'all')) && 'spmbuildonly' || 'spm' }} \
-            $EXTRA_FLAGS
+            $EXTRA_FLAGS $COVERAGE_FLAGS
     - name: Check for compiler warnings
       if: contains(inputs.platforms, matrix.platform)
       env:
         IGNORE_DEPRECATIONS: ${{ inputs.ignore_deprecation_warnings && '--ignore-deprecations' || '' }}
       run: scripts/check_xcodebuild_warnings.py $IGNORE_DEPRECATIONS
+    - name: Check line coverage
+      if: inputs.coverage_baseline != '' && matrix.os == 'macos-26' && matrix.platform == inputs.coverage_platform
+      env:
+        COVERAGE_BASELINE: ${{ inputs.coverage_baseline }}
+        DERIVED_DATA: ${{ runner.temp }}/coverage-derived-data
+        COVERAGE_OUT: ${{ runner.temp }}/coverage.json
+      run: |
+        scripts/coverage.py check --baseline "$COVERAGE_BASELINE" \
+          --from-derived-data "$DERIVED_DATA" --out "$COVERAGE_OUT" \
+          --markdown "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      if: ${{ always() && inputs.coverage_baseline != '' && matrix.os == 'macos-26' && matrix.platform == inputs.coverage_platform }}
+      with:
+        name: coverage-${{ inputs.target }}-${{ matrix.platform }}
+        path: ${{ runner.temp }}/coverage.json
+        if-no-files-found: ignore
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ failure() }}
       with:
