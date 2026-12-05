@@ -593,6 +593,24 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // Fakes for testing code that uses FirebaseAuth. `PhoneAuthProviderFake` is iOS only, like
+    // `PhoneAuthProvider`.
+    .target(
+      name: "FirebaseAuthTestingSupport",
+      dependencies: ["FirebaseAuth"],
+      path: "FirebaseTestingSupport/Auth/Sources",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthTestingSupportTests",
+      dependencies: ["FirebaseAuthTestingSupport"],
+      path: "FirebaseTestingSupport/Auth/Tests",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
     .target(
       name: "FirebaseAuthCombineSwift",
       dependencies: ["FirebaseAuth"],
