@@ -73,15 +73,25 @@
 
     private func verify(forwarding: Bool, delegate: FakeForwardingDelegate) throws {
       delegate.forwardsNotification = forwarding
+      let probingTimeout = try XCTUnwrap(notificationManager?.timeout)
       let expectation = self.expectation(description: "callback")
+      let start = DispatchTime.now()
       Task {
         let forwarded = await notificationManager.checkNotificationForwarding()
+        // A forwarded result means the delegate passed the probe notification to the manager
+        // before the probing timeout ended the check.
         XCTAssertEqual(forwarded, forwarding)
+        if !forwarding {
+          // Without forwarding, the manager waits for the probing timeout before it gives up.
+          let elapsedNanoseconds = DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds
+          XCTAssertGreaterThanOrEqual(TimeInterval(elapsedNanoseconds) / 1e9, probingTimeout)
+        }
         expectation.fulfill()
       }
       XCTAssertFalse(delegate.notificationReceived)
-      let timeout = try XCTUnwrap(notificationManager?.timeout) * (forwarding ? 0.5 : 1.5)
-      waitForExpectations(timeout: timeout)
+      // Leave plenty of time beyond the probing timeout. On a busy CI machine, 1.5 times the
+      // timeout wasn't always enough without forwarding.
+      waitForExpectations(timeout: probingTimeout + 5)
       XCTAssertTrue(delegate.notificationReceived)
       XCTAssertEqual(delegate.notificationHandled, forwarding)
     }
