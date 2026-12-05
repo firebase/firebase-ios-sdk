@@ -3,7 +3,7 @@
   HTTP 429, 500, 503, or 504 after an earlier successful fetch. Fetches during
   the backoff period fail with `RemoteConfigError.throttled`
   (`FIRRemoteConfigErrorThrottled`) instead of sending another request. Backoff
-  had stopped working in 8.0.0. (#PRNUM)
+  had stopped working in 8.0.0. (#17191)
 
 # 13.3.0
 - [fixed] Fixed an issue where Remote Config returns empty data after device
