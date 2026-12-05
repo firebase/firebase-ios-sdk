@@ -61,7 +61,8 @@ FirebaseCombineSwift/Tests/Integration/  # not-ported: Combine support is ending
 FirebaseCore/Tests/SwiftUnit/  # gap: FirebaseCore swift-unit test spec; no SPM target
 
 # Database
-FirebaseDatabase/Tests/Integration/  # gap: FirebaseDatabase integration test spec (emulator)
+FirebaseDatabase/Tests/Integration/*.m  # gap: FirebaseDatabase Objective-C integration test spec (emulator); SPM runs the Swift tests in DatabaseIntegration
+FirebaseDatabase/Tests/Integration/AppHost/  # gap: app host for the FirebaseDatabase integration test spec
 
 # Functions
 FirebaseFunctions/Tests/ObjCIntegration/ObjCPPAPITests.mm  # gap: excluded from FirebaseFunctionsObjCIntegration; compile-only ObjC++ API test
