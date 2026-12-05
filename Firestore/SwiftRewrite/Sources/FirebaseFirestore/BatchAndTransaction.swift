@@ -3,6 +3,8 @@ import Foundation
 
 // MARK: - WriteBatch
 
+/// A write batch used to perform multiple writes as a single atomic unit.
+// SAFETY: All mutable write accumulation and commit flags are protected by an internal `NSLock`.
 @objc(FIRWriteBatch)
 public final class WriteBatch: NSObject, @unchecked Sendable {
   private let firestore: Firestore
@@ -248,6 +250,8 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
 
 // MARK: - TransactionOptions & Transaction
 
+/// Options to customize transaction execution, such as maximum retry attempts.
+// SAFETY: `maxAttempts` is configured before passing options to `runTransaction`, matching ObjC `NSCopying` semantics.
 @objc(FIRTransactionOptions)
 public final class TransactionOptions: NSObject, NSCopying, @unchecked Sendable {
   private var _maxAttempts: Int = 5
@@ -292,6 +296,8 @@ public final class TransactionOptions: NSObject, NSCopying, @unchecked Sendable 
   }
 }
 
+/// Provides methods to read and write data within an atomic Firestore transaction.
+// SAFETY: All reads and writes delegate through the actor-isolated `TransactionContext` and synchronized `NSLock`.
 @objc(FIRTransaction)
 public final class Transaction: NSObject, @unchecked Sendable {
   let firestore: Firestore
@@ -343,6 +349,7 @@ public final class Transaction: NSObject, @unchecked Sendable {
   @objc(getDocument:error:)
   public func getDocument(_ document: DocumentReference) throws -> DocumentSnapshot {
     validateDocument(document)
+    // SAFETY: `value` is written once and read after synchronization under an internal `NSLock`.
     final class LockedResultBox: @unchecked Sendable {
       // SAFETY: All accesses to `result` are serialized by `lock`.
       private let lock = NSLock()

@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/local/memory_persistence.{h,cc}, memory_*_cache.{h,cc}
+//   Android: firebase-firestore/.../local/MemoryPersistence.java, Memory*Cache.java
+//   Web:     packages/firestore/src/local/memory_persistence.ts
+// Swift divergence: consolidates lightweight in-memory cache implementations behind
+// `PersistenceBackend` for memory-only mode and eager/LRU GC.
+
 import Foundation
 
 /// In-memory persistence backend mirroring Android `MemoryPersistence` / `Memory*Cache`.

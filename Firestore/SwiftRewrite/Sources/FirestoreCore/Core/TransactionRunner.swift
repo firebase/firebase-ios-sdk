@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/core/transaction.{h,cc}, transaction_runner.{h,cc}
+//   Android: firebase-firestore/.../core/Transaction.java, TransactionRunner.java
+//   Web:     packages/firestore/src/core/transaction.ts, transaction_runner.ts
+// Swift divergence: Swift 6 `actor TransactionContext` enforces read-before-write invariants
+// and per-document version preconditions without explicit locks.
+
 import FirestoreTransport
 import Foundation
 

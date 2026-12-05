@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/bundle/bundle_reader.{h,cc}, bundle_serializer.{h,cc}
+//   Android: firebase-firestore/.../bundle/BundleReader.java, BundleSerializer.java
+//   Web:     packages/firestore/src/core/bundle_impl.ts
+// Swift divergence: single-pass length-prefixed JSON bundle parser using `JSONSerialization`
+// with exact nanosecond RFC 3339 timestamp parsing (avoiding `Date` double precision loss).
+
 import Foundation
 
 public enum BundleError: Error, Sendable, Equatable {

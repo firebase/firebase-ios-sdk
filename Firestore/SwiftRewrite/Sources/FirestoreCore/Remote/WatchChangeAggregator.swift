@@ -1,279 +1,29 @@
-import FirestoreTransport
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/remote/watch_change_aggregator.{h,cc}, target_state.{h,cc}
+//   Android: firebase-firestore/.../remote/WatchChangeAggregator.java, TargetState.java
+//   Web:     packages/firestore/src/remote/watch_change.ts
+// Swift divergence: `TargetMetadataProvider` and `QueryPurpose` are modeled cleanly alongside
+// actor-isolated closure overloads used inside `FirestoreClient`.
+
 import Foundation
 
-/// Mirrors `google.firestore.v1.TargetChange.TargetChangeType`.
-enum WatchTargetChangeType: Int32, Sendable, Equatable {
-  case noChange = 0
-  case add = 1
-  case remove = 2
-  case current = 3
-  case reset = 4
+/// Mirrors `local/query_purpose.h` (`QueryPurpose`).
+enum QueryPurpose: Sendable, Equatable {
+  case listen
+  case existenceFilterMismatch
+  case existenceFilterMismatchBloom
+  case limboResolution
 }
 
-/// Mirrors `remote/remote_store.cc`, `remote/remote_event.cc`, `remote/target_state.cc`,
-/// and `remote/online_state_tracker.cc`.
-enum WatchChange: Sendable {
-  case documentChange(
-    updatedTargets: [Int32],
-    removedTargets: [Int32],
-    key: DocumentKey,
-    document: MutableDocument?
-  )
-  case watchTargetChange(
-    type: WatchTargetChangeType,
-    targetIDs: [Int32],
-    resumeToken: Data,
-    cause: GRPCStatus?,
-    readTime: SnapshotVersion
-  )
-  case existenceFilter(
-    targetID: Int32,
-    count: Int32,
-    bloomFilter: BloomFilter?
-  )
+/// Supplies active target metadata and cached remote keys to `WatchChangeAggregator`
+/// (mirrors `TargetMetadataProvider` in `watch_change_aggregator.h`).
+protocol TargetMetadataProvider: AnyObject {
+  func targetData(forTarget targetID: Int32) -> TargetData?
+  func remoteKeys(forTarget targetID: Int32) -> Set<DocumentKey>
+  func isLimboTarget(_ targetID: Int32) -> Bool
 }
 
-struct RemoteEvent: Sendable {
-  let snapshotVersion: SnapshotVersion
-  let targetChanges: [Int32: TargetChange]
-  let targetMismatches: Set<Int32>
-  let documentUpdates: [DocumentKey: MutableDocument]
-  let resolvedLimboDocuments: Set<DocumentKey>
-}
-
-extension FirestoreSerializer {
-  func decodeListenResponseBytes(_ data: Data) throws -> WatchChange? {
-    var r = ProtobufReader(data)
-    var decoded: WatchChange? = nil
-
-    while let (fn, wt) = try r.nextTag() {
-      switch fn {
-      case 2:  // target_change (`TargetChange`)
-        try r.expectWireType(wt, .lengthDelimited)
-        var tc = try r.readSubmessage()
-        var typeRaw: Int32 = 0
-        var targetIDs: [Int32] = []
-        var cause: GRPCStatus? = nil
-        var resumeToken = Data()
-        var readTime: SnapshotVersion = .zero
-        while let (tfn, twt) = try tc.nextTag() {
-          switch tfn {
-          case 1:  // target_change_type
-            try tc.expectWireType(twt, .varint)
-            typeRaw = try tc.readInt32()
-          case 2:  // target_ids (packed or unpacked)
-            try tc.readRepeatedInt32(wireType: twt, into: &targetIDs)
-          case 3:  // cause (`google.rpc.Status`)
-            try tc.expectWireType(twt, .lengthDelimited)
-            var st = try tc.readSubmessage()
-            var code: Int32 = 0
-            var msg = ""
-            while let (sfn, swt) = try st.nextTag() {
-              switch sfn {
-              case 1:
-                try st.expectWireType(swt, .varint)
-                code = try st.readInt32()
-              case 2:
-                try st.expectWireType(swt, .lengthDelimited)
-                msg = try st.readString()
-              default:
-                try st.skip(wireType: swt)
-              }
-            }
-            if code != 0 {
-              cause = GRPCStatus(code: GRPCStatusCode(rawValue: code) ?? .unknown, message: msg)
-            }
-          case 4:  // resume_token
-            try tc.expectWireType(twt, .lengthDelimited)
-            resumeToken = try tc.readBytes()
-          case 6:  // read_time
-            try tc.expectWireType(twt, .lengthDelimited)
-            var ts = try tc.readSubmessage()
-            readTime = try readTimestamp(from: &ts)
-          default:
-            try tc.skip(wireType: twt)
-          }
-        }
-        if let type = WatchTargetChangeType(rawValue: typeRaw) {
-          decoded = .watchTargetChange(
-            type: type,
-            targetIDs: targetIDs,
-            resumeToken: resumeToken,
-            cause: cause,
-            readTime: readTime
-          )
-        }
-
-      case 3:  // document_change (`DocumentChange`)
-        try r.expectWireType(wt, .lengthDelimited)
-        var dc = try r.readSubmessage()
-        var doc: MutableDocument? = nil
-        var targetIDs: [Int32] = []
-        var removedTargetIDs: [Int32] = []
-        while let (dfn, dwt) = try dc.nextTag() {
-          switch dfn {
-          case 1:  // document
-            try dc.expectWireType(dwt, .lengthDelimited)
-            var docSub = try dc.readSubmessage()
-            doc = try readDocument(from: &docSub)
-          case 5:  // target_ids
-            try dc.readRepeatedInt32(wireType: dwt, into: &targetIDs)
-          case 6:  // removed_target_ids
-            try dc.readRepeatedInt32(wireType: dwt, into: &removedTargetIDs)
-          default:
-            try dc.skip(wireType: dwt)
-          }
-        }
-        if let doc {
-          decoded = .documentChange(
-            updatedTargets: targetIDs,
-            removedTargets: removedTargetIDs,
-            key: doc.key,
-            document: doc
-          )
-        }
-
-      case 4:  // document_delete (`DocumentDelete`)
-        try r.expectWireType(wt, .lengthDelimited)
-        var dd = try r.readSubmessage()
-        var name = ""
-        var readTime: SnapshotVersion = .zero
-        var removedTargetIDs: [Int32] = []
-        while let (dfn, dwt) = try dd.nextTag() {
-          switch dfn {
-          case 1:
-            try dd.expectWireType(dwt, .lengthDelimited)
-            name = try dd.readString()
-          case 4:
-            try dd.expectWireType(dwt, .lengthDelimited)
-            var ts = try dd.readSubmessage()
-            readTime = try readTimestamp(from: &ts)
-          case 6:
-            try dd.readRepeatedInt32(wireType: dwt, into: &removedTargetIDs)
-          default:
-            try dd.skip(wireType: dwt)
-          }
-        }
-        let key = try decodeKey(name)
-        let noDoc = MutableDocument(key: key, state: .noDocument, version: readTime, readTime: readTime)
-        decoded = .documentChange(
-          updatedTargets: [],
-          removedTargets: removedTargetIDs,
-          key: key,
-          document: noDoc
-        )
-
-      case 5:  // filter (`ExistenceFilter`)
-        try r.expectWireType(wt, .lengthDelimited)
-        var ef = try r.readSubmessage()
-        var targetID: Int32 = 0
-        var count: Int32 = 0
-        var bloom: BloomFilter? = nil
-        while let (efn, ewt) = try ef.nextTag() {
-          switch efn {
-          case 1:
-            try ef.expectWireType(ewt, .varint)
-            targetID = try ef.readInt32()
-          case 2:
-            try ef.expectWireType(ewt, .varint)
-            count = try ef.readInt32()
-          case 3:  // unchanged_names (`BloomFilter`)
-            try ef.expectWireType(ewt, .lengthDelimited)
-            var bf = try ef.readSubmessage()
-            var bitmap = Data()
-            var padding: Int32 = 0
-            var hashCount: Int32 = 0
-            while let (bfn, bwt) = try bf.nextTag() {
-              switch bfn {
-              case 1:  // bits (`BitSequence`)
-                try bf.expectWireType(bwt, .lengthDelimited)
-                var bs = try bf.readSubmessage()
-                while let (sfn, swt) = try bs.nextTag() {
-                  switch sfn {
-                  case 1:
-                    try bs.expectWireType(swt, .lengthDelimited)
-                    bitmap = try bs.readBytes()
-                  case 2:
-                    try bs.expectWireType(swt, .varint)
-                    padding = try bs.readInt32()
-                  default:
-                    try bs.skip(wireType: swt)
-                  }
-                }
-              case 2:
-                try bf.expectWireType(bwt, .varint)
-                hashCount = try bf.readInt32()
-              default:
-                try bf.skip(wireType: bwt)
-              }
-            }
-            if let parsed = try? BloomFilter(bitmap: bitmap, padding: padding, hashCount: hashCount),
-              parsed.bitCount > 0
-            {
-              bloom = parsed
-            }
-          default:
-            try ef.skip(wireType: ewt)
-          }
-        }
-        decoded = .existenceFilter(targetID: targetID, count: count, bloomFilter: bloom)
-
-      case 6:  // document_remove (`DocumentRemove`)
-        try r.expectWireType(wt, .lengthDelimited)
-        var dr = try r.readSubmessage()
-        var name = ""
-        var removedTargetIDs: [Int32] = []
-        while let (dfn, dwt) = try dr.nextTag() {
-          switch dfn {
-          case 1:
-            try dr.expectWireType(dwt, .lengthDelimited)
-            name = try dr.readString()
-          case 2:
-            try dr.readRepeatedInt32(wireType: dwt, into: &removedTargetIDs)
-          default:
-            try dr.skip(wireType: dwt)
-          }
-        }
-        let key = try decodeKey(name)
-        decoded = .documentChange(
-          updatedTargets: [],
-          removedTargets: removedTargetIDs,
-          key: key,
-          document: nil
-        )
-
-      default:
-        try r.skip(wireType: wt)
-      }
-    }
-    return decoded
-  }
-
-  func encodeListenAddTargetBytes(targetData: TargetData) throws -> Data {
-    var w = ProtobufWriter()
-    w.writeString(fieldNumber: 1, value: databaseName)
-    try w.writeMessage(fieldNumber: 2) { tw in
-      try writeTarget(
-        target: targetData.target,
-        targetID: targetData.targetID,
-        resumeToken: targetData.resumeToken,
-        readTime: targetData.resumeToken.isEmpty ? targetData.snapshotVersion : .zero,
-        expectedCount: targetData.expectedCount,
-        to: &tw
-      )
-    }
-    return w.data
-  }
-
-  func encodeListenRemoveTargetBytes(targetID: Int32) -> Data {
-    var w = ProtobufWriter()
-    w.writeString(fieldNumber: 1, value: databaseName)
-    w.writeInt32(fieldNumber: 3, value: targetID, emitDefault: true)
-    return w.data
-  }
-}
-
-/// Mirrors `remote/target_state.cc`.
+/// Per-target Watch stream state machine (mirrors `remote/target_state.cc`).
 struct TargetState {
   var outstandingResponses: Int = 0
   var documentChanges: [DocumentKey: DocumentChange.ChangeType] = [:]
@@ -340,12 +90,13 @@ struct TargetState {
   }
 }
 
-/// Mirrors `remote/remote_event.cc`'s `WatchChangeAggregator` 1:1.
+/// Aggregates streaming `WatchChange` messages into atomic `RemoteEvent` snapshots
+/// (mirrors `remote/watch_change_aggregator.cc` 1:1).
 final class WatchChangeAggregator {
   private var targetStates: [Int32: TargetState] = [:]
   private var pendingDocumentUpdates: [DocumentKey: MutableDocument] = [:]
   private var pendingDocumentTargetMappings: [DocumentKey: Set<Int32>] = [:]
-  private var pendingTargetResets: Set<Int32> = []
+  private var pendingTargetResets: [Int32: QueryPurpose] = [:]
 
   func recordPendingTargetRequest(_ targetID: Int32) {
     var state = targetStates[targetID] ?? TargetState()
@@ -375,6 +126,9 @@ final class WatchChangeAggregator {
     _ targetID: Int32,
     targetDataProvider: (Int32) -> TargetData?
   ) -> TargetData? {
+    // INVARIANT: A target with unacknowledged ADD/REMOVE requests (`isPending`) must ignore
+    // incoming Watch updates until the server's matching `TargetChange.add`/`remove` arrives,
+    // preventing stale responses from an earlier Listen incarnation from corrupting state.
     if let state = targetStates[targetID], state.isPending {
       return nil
     }
@@ -488,6 +242,9 @@ final class WatchChangeAggregator {
     guard let td = targetDataForActiveTarget(targetID, targetDataProvider: targetDataProvider) else {
       return
     }
+    // INVARIANT: For single-document targets, `expectedCount == 0` proves the document does not
+    // exist on the server; emit a synthetic `noDocument` at version `.zero` so `LocalStore`
+    // evicts any stale cached copy without advancing the document's version.
     if td.target.isDocumentQuery {
       if expectedCount == 0 {
         let key = DocumentKey(path: td.target.path)
@@ -507,6 +264,10 @@ final class WatchChangeAggregator {
       remoteKeysProvider: remoteKeysProvider
     )
     if Int32(currentSize) != expectedCount {
+      // INVARIANT: A BloomFilter has zero false negatives, so any locally cached key missing from
+      // `bloomFilter` is guaranteed removed on the server. Only if removing those keys brings
+      // the local count to exact parity with `expectedCount` do we avoid a full target reset;
+      // otherwise a false positive hid a deletion and we must reset with `.existenceFilterMismatchBloom`.
       var bloomSuccess = false
       if let bloomFilter {
         let existingKeys = remoteKeysProvider(targetID)
@@ -532,7 +293,9 @@ final class WatchChangeAggregator {
           targetDataProvider: targetDataProvider,
           remoteKeysProvider: remoteKeysProvider
         )
-        pendingTargetResets.insert(targetID)
+        pendingTargetResets[targetID] = (bloomFilter != nil)
+          ? .existenceFilterMismatchBloom
+          : .existenceFilterMismatch
       }
     }
   }
@@ -551,6 +314,9 @@ final class WatchChangeAggregator {
         let td = targetDataForActiveTarget(tid, targetDataProvider: targetDataProvider)
       else { continue }
 
+      // INVARIANT: Once a single-document target becomes `current` without delivering the
+      // document (and without it already in `remoteKeys`), synthesize a `noDocument` at
+      // `snapshotVersion` to resolve limbo or missing-document listeners deterministically.
       if state.current && td.target.isDocumentQuery {
         let key = DocumentKey(path: td.target.path)
         if pendingDocumentUpdates[key] == nil && !remoteKeysProvider(tid).contains(key) {
@@ -590,7 +356,7 @@ final class WatchChangeAggregator {
     let event = RemoteEvent(
       snapshotVersion: snapshotVersion,
       targetChanges: targetChanges,
-      targetMismatches: pendingTargetResets,
+      targetMismatches: Set(pendingTargetResets.keys),
       documentUpdates: pendingDocumentUpdates,
       resolvedLimboDocuments: resolvedLimboDocuments
     )
@@ -664,53 +430,5 @@ final class WatchChangeAggregator {
         remoteKeysProvider: remoteKeysProvider
       )
     }
-  }
-}
-
-/// Mirrors `remote/online_state_tracker.cc` 1:1.
-final class OnlineStateTracker {
-  private static let maxWatchStreamFailures = 1
-
-  private(set) var state: OnlineState = .unknown
-  private var watchStreamFailures: Int = 0
-  private(set) var hasOnlineStateTimer: Bool = false
-
-  /// Returns the new `OnlineState` if it changed, else `nil`.
-  func handleWatchStreamStart() -> OnlineState? {
-    guard watchStreamFailures == 0 else { return nil }
-    hasOnlineStateTimer = true
-    return setState(.unknown)
-  }
-
-  func handleOnlineStateTimeout() -> OnlineState? {
-    guard hasOnlineStateTimer else { return nil }
-    hasOnlineStateTimer = false
-    guard state == .unknown else { return nil }
-    return setState(.offline)
-  }
-
-  func handleWatchStreamFailure() -> OnlineState? {
-    if state == .online {
-      return setState(.unknown)
-    } else {
-      watchStreamFailures += 1
-      if watchStreamFailures >= Self.maxWatchStreamFailures {
-        hasOnlineStateTimer = false
-        return setState(.offline)
-      }
-      return nil
-    }
-  }
-
-  func updateState(_ newState: OnlineState) -> OnlineState? {
-    hasOnlineStateTimer = false
-    watchStreamFailures = 0
-    return setState(newState)
-  }
-
-  private func setState(_ newState: OnlineState) -> OnlineState? {
-    guard newState != state else { return nil }
-    state = newState
-    return newState
   }
 }

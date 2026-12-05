@@ -1,6 +1,8 @@
 internal import FirestoreCore
 import Foundation
 
+/// A `DocumentSnapshot` contains data read from a document in your Cloud Firestore database.
+// SAFETY: All stored document, metadata, and reference properties are immutable `let` constants.
 @objc(FIRDocumentSnapshot)
 open class DocumentSnapshot: NSObject, @unchecked Sendable {
   public let firestore: Firestore
@@ -101,6 +103,8 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
   }
 }
 
+/// A `QueryDocumentSnapshot` contains data read from a document as part of a query, guaranteed to exist.
+// SAFETY: Inherits strictly immutable `DocumentSnapshot` storage.
 @objc(FIRQueryDocumentSnapshot)
 public final class QueryDocumentSnapshot: DocumentSnapshot, @unchecked Sendable {
   init(
@@ -121,6 +125,8 @@ public final class QueryDocumentSnapshot: DocumentSnapshot, @unchecked Sendable 
   }
 }
 
+/// A `DocumentChange` represents a change to the documents matching a query.
+// SAFETY: All stored properties (`type`, `document`, `oldIndex`, `newIndex`) are immutable `let` constants.
 @objc(FIRDocumentChange)
 public final class DocumentChange: NSObject, @unchecked Sendable {
   @objc public let type: DocumentChangeType
@@ -142,6 +148,8 @@ public final class DocumentChange: NSObject, @unchecked Sendable {
   }
 }
 
+/// A `QuerySnapshot` contains zero or more `QueryDocumentSnapshot` objects representing the results of a query.
+// SAFETY: All stored snapshot fields (`query`, `documents`, `metadata`, changes) are immutable `let` constants.
 @objc(FIRQuerySnapshot)
 public final class QuerySnapshot: NSObject, @unchecked Sendable {
   @objc public let query: Query

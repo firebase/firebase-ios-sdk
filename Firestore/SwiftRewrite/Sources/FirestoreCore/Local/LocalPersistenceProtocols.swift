@@ -1,3 +1,9 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/local/persistence.h, remote_document_cache.h, mutation_queue.h, target_cache.h
+//   Android: firebase-firestore/.../local/Persistence.java, RemoteDocumentCache.java, TargetCache.java
+//   Web:     packages/firestore/src/local/persistence.ts
+// Swift divergence: synchronous protocols isolated to `FirestoreClient`'s serial actor executor.
+
 import Foundation
 
 /// Target metadata persisted in `targets` table (mirrors `local/target_data.h`).

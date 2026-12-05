@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/core/pipeline_util.{h,cc}, remote/serializer.cc (`ExecutePipeline`)
+//   Android: firebase-firestore/.../Pipeline.java
+//   Web:     packages/firestore/src/core/pipeline.ts
+// Swift divergence: encodes and decodes `ExecutePipeline` protobuf wire payloads directly via
+// `ProtobufWireCodec` on `FirestoreSerializer`.
+
 import FirestoreTransport
 import Foundation
 

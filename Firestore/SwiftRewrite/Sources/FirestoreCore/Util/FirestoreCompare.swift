@@ -1,3 +1,11 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/util/comparison.{h,cc}, model/value_util.cc
+//   Android: firebase-firestore/.../util/Util.java, model/Values.java
+//   Web:     packages/firestore/src/util/misc.ts, model/values.ts
+// Swift divergence: explicitly compares UTF-8 byte sequences (`utf8Equal`, `utf8`, `hashUTF8`)
+// and IEEE-754 bit patterns so Swift's canonical Unicode `String` equality cannot collapse
+// NFD/NFC keys or conflate `-0.0` with `+0.0`.
+
 import Foundation
 
 /// Exact Firestore comparison & equality primitives matching

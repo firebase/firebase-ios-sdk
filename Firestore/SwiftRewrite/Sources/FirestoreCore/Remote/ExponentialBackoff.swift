@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/remote/exponential_backoff.{h,cc}
+//   Android: firebase-firestore/.../util/ExponentialBackoff.java
+//   Web:     packages/firestore/src/remote/backoff.ts
+// Swift divergence: value-type `struct ExponentialBackoff` parameterized by `FirestoreRandomSource`
+// for deterministic unit testing.
+
 import Foundation
 
 /// Deterministic jittered exponential backoff mirroring

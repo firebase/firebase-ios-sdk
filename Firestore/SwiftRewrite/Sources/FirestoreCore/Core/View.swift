@@ -1,3 +1,9 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/core/view.{h,cc}
+//   Android: firebase-firestore/.../core/View.java
+//   Web:     packages/firestore/src/core/view.ts
+// Swift divergence: synchronous class owned strictly inside `FirestoreClient`'s serial actor.
+
 import Foundation
 
 public enum OnlineState: Sendable, Equatable {

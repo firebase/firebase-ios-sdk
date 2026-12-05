@@ -1,0 +1,305 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/remote/write_stream.{h,cc}, stream.{h,cc}
+//   Android: firebase-firestore/.../remote/WriteStream.java, AbstractStream.java
+//   Web:     packages/firestore/src/remote/persistent_stream.ts (`PersistentWriteStream`)
+// Swift divergence: actor-isolated extension on `FirestoreClient` enforcing the 10-batch
+// in-flight pipeline cap and strict handshake `stream_token` sequencing across `await` points.
+
+import FirestoreTransport
+import Foundation
+
+extension FirestoreClient {
+  // MARK: - Pending Writes Waiters & Public Write APIs
+
+  public func waitForPendingWrites(_ completion: @escaping @Sendable () -> Void) async throws {
+    let batches = try localStore.mutationQueue.allMutationBatches()
+    if let last = batches.last {
+      pendingWritesWaiters[last.batchID, default: []].append(completion)
+    } else {
+      completion()
+    }
+  }
+
+  public func waitForPendingWrites() async throws {
+    let batches = try localStore.mutationQueue.allMutationBatches()
+    guard let last = batches.last else { return }
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      pendingWritesWaiters[last.batchID, default: []].append {
+        cont.resume()
+      }
+    }
+  }
+
+  /// Writes mutations locally and suspends until the server acknowledges or rejects the batch.
+  public func writeAndWait(_ mutations: [Mutation]) async throws {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    let now = clock.now()
+    let sec = Int64(now.timeIntervalSince1970)
+    let nanos = Int32((now.timeIntervalSince1970 - Double(sec)) * 1_000_000_000)
+    let batchID = try localStore.writeLocally(mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
+    sessionWriteBatchIDs[localStore.currentUser, default: []].insert(batchID)
+    writeCompletions[batchID] = { [weak self] status in
+      Task {
+        await self?.completeWriteWaiter(batchID: batchID, status: status)
+      }
+    }
+
+    let touchedKeys = Set(mutations.map(\.key))
+    let updatedDocs = try localStore.localDocuments.getDocuments(Array(touchedKeys))
+    await emitLocalDocChanges(updatedDocs)
+
+    if networkEnabled {
+      try await fillWritePipeline()
+    }
+    // INVARIANT: The server ack/rejection may have already fired while awaiting `fillWritePipeline`;
+    // `earlyWriteResults` captures completions that arrived before `writeWaiters[batchID]` is stored.
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+      if let early = earlyWriteResults.removeValue(forKey: batchID) {
+        if let err = early, err.code != .ok {
+          cont.resume(throwing: err)
+        } else {
+          cont.resume()
+        }
+        return
+      }
+      if isTerminated {
+        cont.resume(throwing: EngineError.failedPrecondition("Engine terminated"))
+        return
+      }
+      writeWaiters[batchID] = cont
+    }
+  }
+
+  private func completeWriteWaiter(batchID: Int32, status: GRPCStatus?) {
+    if let cont = writeWaiters.removeValue(forKey: batchID) {
+      if let status, status.code != .ok {
+        cont.resume(throwing: status)
+      } else {
+        cont.resume()
+      }
+    } else {
+      earlyWriteResults[batchID] = status
+    }
+  }
+
+  public func write(
+    _ mutations: [Mutation],
+    completion: (@Sendable (GRPCStatus?) -> Void)? = nil
+  ) async throws -> Int32 {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    let now = clock.now()
+    let sec = Int64(now.timeIntervalSince1970)
+    let nanos = Int32((now.timeIntervalSince1970 - Double(sec)) * 1_000_000_000)
+    let batchID = try localStore.writeLocally(mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
+    sessionWriteBatchIDs[localStore.currentUser, default: []].insert(batchID)
+    if let completion { writeCompletions[batchID] = completion }
+
+    let touchedKeys = Set(mutations.map(\.key))
+    let updatedDocs = try localStore.localDocuments.getDocuments(Array(touchedKeys))
+    await emitLocalDocChanges(updatedDocs)
+
+    if networkEnabled {
+      if transport.supportsAutoReconnect {
+        Task { [weak self] in
+          await self?.fillWritePipelineInBackground()
+        }
+      } else {
+        try await fillWritePipeline()
+      }
+    }
+    return batchID
+  }
+
+  // MARK: - WriteStream Pipeline & Event Handling
+
+  func fillWritePipelineInBackground() async {
+    guard !isTerminated, networkEnabled else { return }
+    do {
+      try await fillWritePipeline()
+    } catch {
+      guard !isTerminated, networkEnabled else { return }
+      let hasPending = ((try? localStore.mutationQueue.allMutationBatches()) ?? []).isEmpty == false
+      if hasPending {
+        scheduleWriteReconnect()
+      }
+    }
+  }
+
+  func fillWritePipeline() async throws {
+    guard networkEnabled else { return }
+    let gen = userGeneration
+    let allBatches = try localStore.mutationQueue.allMutationBatches()
+    let availableSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
+    guard availableSlots > 0 else { return }
+    let toSend = Array(allBatches.filter { !inFlightBatchIDs.contains($0.batchID) }.prefix(availableSlots))
+    guard !toSend.isEmpty else { return }
+
+    if writeStream == nil {
+      guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
+      let stream = try await transport.openBidiStream(path: Self.writeRPCPath, metadata: md)
+      // INVARIANT: Re-check lifecycle state after suspending across token fetch and stream open;
+      // cancel the freshly opened stream if terminated, user changed, or another call beat us.
+      guard !isTerminated, gen == userGeneration, networkEnabled else {
+        await stream.cancel()
+        return
+      }
+      if writeStream != nil {
+        await stream.cancel()
+      } else {
+        writeStream = stream
+        writeStreamHandshakeComplete = !transport.requiresWriteStreamHandshakeAck
+        writeStreamRequestCount += 1
+        try await stream.send(serializer.encodeWriteHandshakeBytes())
+        writeReaderTask = Task { [weak self] in
+          for await ev in stream.incoming {
+            await self?.handleWriteEvent(ev)
+          }
+        }
+      }
+    }
+
+    // INVARIANT: Production `firestore.googleapis.com` requires waiting for the handshake
+    // `WriteResponse` and echoing its `stream_token` before sending mutation batches.
+    guard writeStreamHandshakeComplete, let ws = writeStream else { return }
+    let refreshedBatches = try localStore.mutationQueue.allMutationBatches()
+    let refreshedSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
+    guard refreshedSlots > 0 else { return }
+    let refreshedToSend = Array(
+      refreshedBatches.filter { !inFlightBatchIDs.contains($0.batchID) }.prefix(refreshedSlots)
+    )
+    let streamToken = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
+    for batch in refreshedToSend {
+      inFlightBatchIDs.append(batch.batchID)
+      writeStreamRequestCount += 1
+      let reqBytes = try serializer.encodeWriteMutationsBytes(mutations: batch.mutations, streamToken: streamToken)
+      try await ws.send(reqBytes)
+    }
+  }
+
+  func handleWriteEvent(_ event: TransportEvent) async {
+    guard !isTerminated else { return }
+    switch event {
+    case .initialHeaders:
+      break
+    case .message(let bytes):
+      await handleWriteMessage(bytes)
+    case .closed(let status):
+      await handleWriteStreamClosed(status)
+    }
+  }
+
+  private func handleWriteMessage(_ bytes: Data) async {
+    guard let resp = try? serializer.decodeWriteResponseBytes(bytes) else { return }
+    writeBackoff.reset()
+    if !resp.streamToken.isEmpty {
+      try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
+    }
+    if !writeStreamHandshakeComplete {
+      writeStreamHandshakeComplete = true
+      try? await fillWritePipeline()
+      if resp.writeResults.isEmpty && resp.commitTime == nil { return }
+    }
+    if resp.writeResults.isEmpty && resp.commitTime == nil { return }
+    guard !inFlightBatchIDs.isEmpty else { return }
+    let batchID = inFlightBatchIDs.removeFirst()
+    let commitVer = resp.commitTime ?? .zero
+    let results = resp.writeResults
+    if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
+      if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
+        writeObserver?.didAcknowledge(keys: batch.keys.sorted())
+      }
+      let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
+      try? localStore.acknowledgeBatch(
+        batchID: batchID,
+        commitVersion: commitVer,
+        mutationResults: results,
+        pinnedViewKeys: viewKeys
+      )
+      let updated = (try? localStore.localDocuments.getDocuments(Array(batch.keys))) ?? [:]
+      await emitLocalDocChanges(updated)
+    }
+    writeCompletions.removeValue(forKey: batchID)?(nil)
+    if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
+      for w in waiters { w() }
+    }
+    try? await fillWritePipeline()
+  }
+
+  private func handleWriteStreamClosed(_ status: GRPCStatus) async {
+    let firstInFlight = inFlightBatchIDs.first
+    await closeWriteStream(countStop: false)
+    if DatastoreErrorClassifier.isPermanentWriteError(status.code), let batchID = firstInFlight {
+      if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
+        if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
+          writeObserver?.didReject(keys: batch.keys.sorted())
+        }
+        let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
+        try? localStore.rejectBatch(batchID: batchID, pinnedViewKeys: viewKeys)
+        let updated = (try? localStore.localDocuments.getDocuments(Array(batch.keys))) ?? [:]
+        await emitLocalDocChanges(updated)
+      }
+      writeCompletions.removeValue(forKey: batchID)?(status)
+      if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
+        for w in waiters { w() }
+      }
+      if networkEnabled {
+        try? await fillWritePipeline()
+      }
+    } else {
+      if status.code == .unauthenticated {
+        await authProvider?.invalidateToken()
+        await appCheckProvider?.invalidateToken()
+      } else if status.code == .resourceExhausted {
+        writeBackoff.resetToMax()
+      }
+      if networkEnabled {
+        if transport.supportsAutoReconnect {
+          scheduleWriteReconnect()
+        } else {
+          try? await fillWritePipeline()
+        }
+      }
+    }
+  }
+
+  func scheduleWriteReconnect() {
+    writeReconnectTask?.cancel()
+    let delaySeconds = writeBackoff.nextDelay(random: random)
+    let delayNanos = UInt64(max(0, delaySeconds) * 1_000_000_000)
+    writeReconnectTask = Task { [weak self] in
+      if delayNanos > 0 {
+        try? await Task.sleep(nanoseconds: delayNanos)
+      }
+      guard !Task.isCancelled else { return }
+      await self?.performScheduledWriteReconnect()
+    }
+  }
+
+  private func performScheduledWriteReconnect() async {
+    writeReconnectTask = nil
+    guard networkEnabled, !isTerminated, writeStream == nil else { return }
+    do {
+      try await fillWritePipeline()
+    } catch {
+      if transport.supportsAutoReconnect && networkEnabled && !isTerminated {
+        scheduleWriteReconnect()
+      }
+    }
+  }
+
+  func closeWriteStream(countStop: Bool) async {
+    writeReconnectTask?.cancel()
+    writeReconnectTask = nil
+    writeReaderTask?.cancel()
+    writeReaderTask = nil
+    writeStreamHandshakeComplete = false
+    inFlightBatchIDs.removeAll()
+    if let ws = writeStream {
+      if countStop {
+        writeStreamRequestCount += 1
+      }
+      writeStream = nil
+      await ws.cancel()
+    }
+  }
+}

@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/model/set_mutation.cc, patch_mutation.cc, delete_mutation.cc, mutation_batch.cc
+//   Android: firebase-firestore/.../model/mutation/Mutation.java, MutationBatch.java
+//   Web:     packages/firestore/src/model/mutation.ts, mutation_batch.ts
+// Swift divergence: implements local/remote mutation application, field transforms, and overlay
+// calculation as extensions on the algebraic `Mutation` enum and `MutationBatch` struct.
+
 import Foundation
 
 // MARK: - ObjectValue Mutation Helpers (mirrors model/object_value.cc)

@@ -14,17 +14,14 @@ import SQLite3
 /// Serial actor executor backed by a dedicated non-cooperative `DispatchQueue` so synchronous
 /// `libsqlite3` disk I/O never starves Swift Concurrency's cooperative thread pool.
 ///
-/// Uses `DispatchSerialQueue` directly on iOS 17+/macOS 14+/tvOS 17+/visionOS 1+ and a
-/// `SerialExecutor` wrapper over a serial `DispatchQueue` on iOS 15-16/macOS 11-13.
+/// Enqueues every actor job onto a serial `DispatchQueue` via `queue.async`, which works
+/// uniformly from iOS 15 / macOS 11 through modern Apple OSes and preserves full libdispatch
+/// happens-before visibility under ThreadSanitizer.
 final class FirestoreWorkerExecutor: SerialExecutor {
   private let queue: DispatchQueue
 
   init(label: String) {
-    if #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *) {
-      self.queue = DispatchSerialQueue(label: label, qos: .userInitiated)
-    } else {
-      self.queue = DispatchQueue(label: label, qos: .userInitiated)
-    }
+    self.queue = DispatchQueue(label: label, qos: .userInitiated)
   }
 
   func enqueue(_ job: UnownedJob) {
@@ -35,12 +32,7 @@ final class FirestoreWorkerExecutor: SerialExecutor {
   }
 
   func asUnownedSerialExecutor() -> UnownedSerialExecutor {
-    if #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *),
-      let serialQueue = queue as? DispatchSerialQueue
-    {
-      return serialQueue.asUnownedSerialExecutor()
-    }
-    return UnownedSerialExecutor(ordinary: self)
+    UnownedSerialExecutor(ordinary: self)
   }
 }
 

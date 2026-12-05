@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/remote/serializer.{h,cc}
+//   Android: firebase-firestore/.../remote/RemoteSerializer.java
+//   Web:     packages/firestore/src/remote/serializer.ts
+// Swift divergence: zero-dependency `ProtobufWireCodec` wire codec for `google.firestore.v1`
+// RPCs, preserving raw UTF-8 map keys (`RawUTF8Key`) and IEEE-754 double bit patterns.
+
 import FirestoreTransport
 import Foundation
 

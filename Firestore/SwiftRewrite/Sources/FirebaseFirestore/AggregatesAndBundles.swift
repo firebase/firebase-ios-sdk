@@ -3,6 +3,8 @@ import Foundation
 
 // MARK: - AggregateField / AggregateQuery / AggregateQuerySnapshot
 
+/// Represents an aggregation that can be performed by Firestore (`count`, `sum`, or `average`).
+// SAFETY: All stored properties are immutable `let` constants; `NSObject` inheritance prevents compiler-synthesized `Sendable`.
 @objc(FIRAggregateField)
 public final class AggregateField: NSObject, @unchecked Sendable {
   enum Kind: Hashable, Sendable {
@@ -77,6 +79,8 @@ public final class AggregateField: NSObject, @unchecked Sendable {
   }
 }
 
+/// A query that calculates aggregations over an underlying Firestore `Query`.
+// SAFETY: Immutable `query` and `aggregates` fields; network execution delegates to the actor-isolated `FirestoreEngine`.
 @objc(FIRAggregateQuery)
 public final class AggregateQuery: NSObject, @unchecked Sendable {
   @objc public let query: Query
@@ -177,6 +181,8 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
   }
 }
 
+/// The results of executing an `AggregateQuery`.
+// SAFETY: Immutable `query` and `results` map populated at initialization.
 @objc(FIRAggregateQuerySnapshot)
 public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
   @objc public let query: AggregateQuery
@@ -249,6 +255,8 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
 
 public typealias LoadBundleObserverHandle = Int
 
+/// Represents the progress of a `LoadBundleTask`.
+// SAFETY: All stored properties are immutable `let` value types.
 @objc(FIRLoadBundleTaskProgress)
 public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
   @objc public let documentsLoaded: Int
@@ -280,6 +288,8 @@ public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
   }
 }
 
+/// Represents the task of loading a Firestore bundle and observing its progress.
+// SAFETY: All mutable observer and progress state is synchronized by an internal `NSLock`.
 @objc(FIRLoadBundleTask)
 public final class LoadBundleTask: NSObject, @unchecked Sendable {
   // SAFETY: `observers`, `nextHandle`, and `finalProgress` are synchronized by `lock`.

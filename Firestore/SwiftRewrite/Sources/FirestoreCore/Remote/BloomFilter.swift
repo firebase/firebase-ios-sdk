@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/remote/bloom_filter.{h,cc}
+//   Android: firebase-firestore/.../remote/BloomFilter.java
+//   Web:     packages/firestore/src/remote/bloom_filter.ts
+// Swift divergence: uses `CryptoKit.Insecure.MD5` (Apple system framework) with 64-bit
+// Kirsch-Mitzenmacher double hashing matching the Firestore Watch existence-filter spec.
+
 import CryptoKit
 import Foundation
 

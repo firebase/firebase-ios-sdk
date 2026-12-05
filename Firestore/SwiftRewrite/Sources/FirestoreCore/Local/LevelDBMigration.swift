@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/local/leveldb_key.{h,cc}, leveldb_persistence.{h,cc}
+//   Android: N/A (Android has always used SQLite)
+//   Web:     N/A (Web uses IndexedDB)
+// Swift divergence: pure-Swift LevelDB SSTable/WAL scanner recovering pending mutations into
+// SQLite; kept disabled during beta under Path 3A (`sqlite_beta/main.sqlite3`).
+
 import Foundation
 
 /// Pure-Swift, zero-dependency migrator for recovering unacknowledged offline `MutationBatch`es

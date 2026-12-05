@@ -1,3 +1,10 @@
+// Cross-SDK provenance:
+//   C++:     Firestore/core/src/index/ordered_code.{h,cc}, firestore_index_value_writer.{h,cc}, index_entry.{h,cc}
+//   Android: firebase-firestore/.../index/OrderedCodeWriter.java, FirestoreIndexValueWriter.java
+//   Web:     packages/firestore/src/index/ordered_code_writer.ts
+// Swift divergence: pure-Swift byte-order-preserving index encoder (`OrderedCode`,
+// `IndexByteEncoder`, `TargetIndexMatcher`) matching C++ IEEE-754 double and UTF-8 sort keys.
+
 import Foundation
 
 /// Compact Firestore index byte encoder mirroring `index/ordered_code.cc` and

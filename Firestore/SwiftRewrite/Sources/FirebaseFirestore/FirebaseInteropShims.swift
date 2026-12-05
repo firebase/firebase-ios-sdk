@@ -8,15 +8,18 @@ public protocol AuthCredentialsProvider: Sendable {
   func token(forceRefresh: Bool) async throws -> String?
 }
 
+/// Supplies Firebase App Check tokens for Firestore RPC requests.
 public protocol AppCheckTokenProvider: Sendable {
   func token(forceRefresh: Bool) async throws -> String?
 }
 
+/// Default no-op auth credentials provider used when Firebase Auth is not configured.
 public struct EmptyAuthCredentialsProvider: AuthCredentialsProvider {
   public init() {}
   public func token(forceRefresh: Bool) async throws -> String? { nil }
 }
 
+/// Default no-op App Check token provider used when Firebase App Check is not configured.
 public struct EmptyAppCheckTokenProvider: AppCheckTokenProvider {
   public init() {}
   public func token(forceRefresh: Bool) async throws -> String? { nil }
@@ -36,6 +39,7 @@ private let appDeleteNameKey = "FIRAppNameKey"
 
 /// Bridges `FirebaseAuthInterop` into `FirestoreCore.AuthTokenProvider`, reading the initial UID
 /// via `auth.getUserID()` and observing `FIRAuthStateDidChangeInternalNotification` for user switches.
+// SAFETY: Holds only immutable/lock-synchronized Firebase Auth interop references and callback queue.
 final class FirebaseAuthTokenAdapter: FirestoreCore.AuthTokenProvider, @unchecked Sendable {
   // SAFETY: Mutable state (`forceNextRefresh`, `tokenCounter`, `currentUser`, `changeHandler`,
   // `observerToken`) is synchronized by `lock`.
@@ -154,6 +158,7 @@ final class FirebaseAuthTokenAdapter: FirestoreCore.AuthTokenProvider, @unchecke
   }
 }
 
+// SAFETY: Holds only immutable Firebase App Check interop reference; token calls are thread-safe.
 final class FirebaseAppCheckTokenAdapter: FirestoreCore.AppCheckTokenProvider, @unchecked Sendable {
   // SAFETY: `forceNextRefresh` is synchronized by `lock`.
   private let appCheck: any AppCheckInterop
@@ -192,6 +197,7 @@ final class FirebaseAppCheckTokenAdapter: FirestoreCore.AppCheckTokenProvider, @
 
 /// Supplies `x-firebase-client`, `x-firebase-client-log-type`, and `x-firebase-gmpid` headers
 /// matching `FirebaseMetadataProviderApple`.
+// SAFETY: Reads immutable `FirebaseApp` options and thread-safe `HeartbeatLogger` headers.
 final class FirebaseMetadataProviderAdapter: FirestoreCore.FirebaseMetadataProvider, @unchecked Sendable {
   // SAFETY: `app` is a weak reference to thread-safe `FirebaseApp`; `gmpAppID` is immutable.
   private weak var app: FirebaseApp?
@@ -227,6 +233,7 @@ protocol FSTFirestoreMultiDBProvider: NSObjectProtocol {
   func removeInstance(withDatabase database: String)
 }
 
+// SAFETY: `instances` dictionary and app lifecycle state are synchronized by `NSLock`.
 @objc(FSTFirestoreComponent)
 final class FSTFirestoreComponent: NSObject, Library, ComponentLifecycleMaintainer, FSTFirestoreMultiDBProvider, @unchecked Sendable {
   // SAFETY: `instances` is synchronized by `lock`; `app` is owned by the enclosing `FIRComponentContainer`.
@@ -325,6 +332,7 @@ final class FSTFirestoreComponent: NSObject, Library, ComponentLifecycleMaintain
 
 /// Fallback registry used only if a `FirebaseApp` was configured before `FSTFirestoreComponent`
 /// registered with `FIRApp`. Observes `kFIRAppDeleteNotification` so deleted apps still evict cleanly.
+// SAFETY: `instances` map is synchronized by `NSLock`.
 private final class FallbackFirestoreRegistry: @unchecked Sendable {
   // SAFETY: `instances` is synchronized by `lock`.
   static let shared = FallbackFirestoreRegistry()

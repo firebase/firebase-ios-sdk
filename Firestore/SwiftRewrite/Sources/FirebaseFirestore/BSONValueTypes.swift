@@ -2,6 +2,8 @@ import Foundation
 
 // MARK: - BSON & Extended Value Types (Codable / API Surface Parity)
 
+/// Immutable binary data wrapper for Firestore extended value types.
+// SAFETY: Holds only immutable `Data` storage; `NSObject` prevents synthesized `Sendable`.
 @objc(FIRBlob)
 public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
   @objc public let subtype: UInt8
@@ -93,6 +95,8 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
   }
 }
 
+/// Sentinel value representing the minimum key in extended BSON ordering.
+// SAFETY: Stateless immutable `NSObject` value type.
 @objc(FIRMinKey)
 public final class MinKey: NSObject, Codable, @unchecked Sendable {
   @objc public static let shared = MinKey()
@@ -109,6 +113,8 @@ public final class MinKey: NSObject, Codable, @unchecked Sendable {
   public override var hash: Int { 1 }
 }
 
+/// Sentinel value representing the maximum key in extended BSON ordering.
+// SAFETY: Stateless immutable `NSObject` value type.
 @objc(FIRMaxKey)
 public final class MaxKey: NSObject, Codable, @unchecked Sendable {
   @objc public static let shared = MaxKey()
@@ -125,6 +131,8 @@ public final class MaxKey: NSObject, Codable, @unchecked Sendable {
   public override var hash: Int { 2 }
 }
 
+/// Represents a regular expression value with pattern and flags.
+// SAFETY: Immutable `pattern` and `flags` string constants.
 @objc(FIRRegexValue)
 public final class RegexValue: NSObject, Codable, @unchecked Sendable {
   @objc public let pattern: String
@@ -149,6 +157,8 @@ public final class RegexValue: NSObject, Codable, @unchecked Sendable {
   }
 }
 
+/// Represents a 32-bit signed integer value.
+// SAFETY: Immutable `int32Value` constant.
 @objc(FIRInt32Value)
 public final class Int32Value: NSObject, Codable, @unchecked Sendable {
   @objc public let value: Int32
@@ -167,6 +177,8 @@ public final class Int32Value: NSObject, Codable, @unchecked Sendable {
   public override var hash: Int { value.hashValue }
 }
 
+/// Represents an IEEE 754-2008 128-bit decimal floating-point value.
+// SAFETY: Immutable decimal representation stored as `let` constants.
 @objc(FIRDecimal128Value)
 public final class Decimal128Value: NSObject, Codable, @unchecked Sendable {
   @objc public let value: String
@@ -210,6 +222,8 @@ public final class Decimal128Value: NSObject, Codable, @unchecked Sendable {
   }
 }
 
+/// Represents a 12-byte BSON ObjectId value.
+// SAFETY: Immutable byte storage.
 @objc(FIRBSONObjectId)
 public final class BSONObjectId: NSObject, Codable, @unchecked Sendable {
   @objc public let value: String
@@ -229,6 +243,8 @@ public final class BSONObjectId: NSObject, Codable, @unchecked Sendable {
   public override var hash: Int { value.hashValue }
 }
 
+/// Represents a BSON timestamp with seconds and ordinal increment.
+// SAFETY: Immutable `let` integer fields.
 @objc(FIRBSONTimestamp)
 public final class BSONTimestamp: NSObject, Codable, @unchecked Sendable {
   @objc public let seconds: UInt32

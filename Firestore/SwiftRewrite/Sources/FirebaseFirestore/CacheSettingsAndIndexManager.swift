@@ -3,12 +3,16 @@ import Foundation
 
 // MARK: - LocalCacheSettings
 
+/// Marker protocol for Firestore local cache settings (`PersistentCacheSettings` or `MemoryCacheSettings`).
 @objc(FIRLocalCacheSettings)
 public protocol LocalCacheSettings: NSObjectProtocol {}
 
+/// Marker protocol for memory cache garbage collector settings (`MemoryEagerGCSetting` or `MemoryLRUGCSettings`).
 @objc(FIRMemoryGarbageCollectorSettings)
 public protocol MemoryGarbageCollectorSettings: NSObjectProtocol {}
 
+/// Configures Firestore to use persistent disk-backed local caching with LRU garbage collection.
+// SAFETY: Immutable configuration object (`sizeBytes` is `let`).
 @objc(FIRPersistentCacheSettings)
 public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopying, @unchecked Sendable {
   @objc public let sizeBytes: NSNumber
@@ -46,6 +50,8 @@ public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopy
   }
 }
 
+/// Configures memory-only persistence to eagerly garbage-collect unreferenced documents.
+// SAFETY: Stateless immutable `NSObject` configuration marker.
 @objc(FIRMemoryEagerGCSettings)
 public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSettings, NSCopying, @unchecked Sendable {
   @objc public override init() {
@@ -63,6 +69,8 @@ public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSetting
   public override var hash: Int { 1 }
 }
 
+/// Configures memory-only persistence to garbage-collect documents using an LRU byte threshold.
+// SAFETY: Immutable configuration object (`sizeBytes` is `let`).
 @objc(FIRMemoryLRUGCSettings)
 public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings, NSCopying, @unchecked Sendable {
   @objc public let sizeBytes: NSNumber
@@ -92,6 +100,8 @@ public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings
   }
 }
 
+/// Configures Firestore to store cached data exclusively in memory.
+// SAFETY: Immutable `garbageCollectorSettings` reference.
 @objc(FIRMemoryCacheSettings)
 public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying, @unchecked Sendable {
   let garbageCollectorSettings: any MemoryGarbageCollectorSettings
@@ -123,6 +133,8 @@ public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying,
 
 // MARK: - PersistentCacheIndexManager
 
+/// Manages local persistent cache composite indexes for accelerating offline queries.
+// SAFETY: Delegates all index operations through the thread-safe `Firestore` instance.
 @objc(FIRPersistentCacheIndexManager)
 public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
   private weak var firestore: Firestore?
@@ -167,6 +179,7 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
 
 // MARK: - SnapshotListenOptions & ListenSource
 
+/// Configures the data source for snapshot listeners (`default` or `cache`).
 @objc(FIRListenSource)
 public enum ListenSource: Int, Sendable, Equatable {
   case `default` = 0
@@ -180,6 +193,8 @@ public enum ListenSource: Int, Sendable, Equatable {
   }
 }
 
+/// Options that configure snapshot listener behavior, including metadata changes and listen source.
+// SAFETY: Immutable builder-style value object (`includeMetadataChanges` and `source` are `let`).
 @objc(FIRSnapshotListenOptions)
 public final class SnapshotListenOptions: NSObject, @unchecked Sendable {
   @objc public let includeMetadataChanges: Bool
