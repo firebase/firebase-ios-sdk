@@ -704,10 +704,12 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
         currentNamespace = RCNTestsFIRNamespace;
         break;
     }
+    NSString *fullyQualifiedNamespace =
+        [NSString stringWithFormat:@"%@:%@", currentNamespace, currentAppName];
     RCNUserDefaultsManager *userDefaultsManager =
         [[RCNUserDefaultsManager alloc] initWithAppName:currentAppName
                                                bundleID:[NSBundle mainBundle].bundleIdentifier
-                                              namespace:_fullyQualifiedNamespace];
+                                              namespace:fullyQualifiedNamespace];
     userDefaultsManager.lastFetchTime = 0;
 
     FIRRemoteConfig *config =
@@ -719,19 +721,28 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                                       analytics:nil]);
 
     _configInstances[i] = config;
-    _configFetch[i] =
-        OCMPartialMock([[RCNConfigFetch alloc] initWithContent:configContent
-                                                     DBManager:_DBManager
-                                                      settings:_settings
-                                                     analytics:nil
-                                                    experiment:nil
-                                                         queue:_queue
-                                                     namespace:_fullyQualifiedNamespace
-                                                       options:currentOptions]);
+    // Each instance needs its own settings, so one instance's fetch result doesn't change the
+    // others' fetch status.
+    RCNConfigSettings *settings =
+        [[RCNConfigSettings alloc] initWithDatabaseManager:_DBManager
+                                                 namespace:fullyQualifiedNamespace
+                                           firebaseAppName:currentAppName
+                                               googleAppID:currentOptions.googleAppID];
+    dispatch_queue_t queue = dispatch_queue_create(
+        [[NSString stringWithFormat:@"testqueue: %d", i] cStringUsingEncoding:NSUTF8StringEncoding],
+        DISPATCH_QUEUE_SERIAL);
+    _configFetch[i] = OCMPartialMock([[RCNConfigFetch alloc] initWithContent:configContent
+                                                                   DBManager:_DBManager
+                                                                    settings:settings
+                                                                   analytics:nil
+                                                                  experiment:nil
+                                                                       queue:queue
+                                                                   namespace:fullyQualifiedNamespace
+                                                                     options:currentOptions]);
 
     _configRealtime[i] = OCMPartialMock([[RCNConfigRealtime alloc] init:_configFetch[i]
-                                                               settings:_settings
-                                                              namespace:_fullyQualifiedNamespace
+                                                               settings:settings
+                                                              namespace:fullyQualifiedNamespace
                                                                 options:currentOptions]);
 
     OCMStub([_configFetch[i] fetchConfigWithExpirationDuration:43200 completionHandler:OCMOCK_ANY])
@@ -754,10 +765,17 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                     statusCode:500
                                    HTTPVersion:nil
                                   headerFields:@{@"etag" : @"etag1"}];
+    // Answer the fetch request with the response above instead of sending it.
+    id completionBlock =
+        [OCMArg invokeBlockWithArgs:_responseData[i], _URLResponse[i], [NSNull null], nil];
+    OCMStub([_configFetch[i] URLSessionDataTaskWithContent:[OCMArg any]
+                                           fetchTypeHeader:[OCMArg any]
+                                         completionHandler:completionBlock])
+        .andReturn(nil);
 
     [_configInstances[i] updateWithNewInstancesForConfigFetch:_configFetch[i]
                                                 configContent:configContent
-                                               configSettings:_settings
+                                               configSettings:settings
                                              configExperiment:nil];
   }
   // Make the fetch calls for all instances.
@@ -772,6 +790,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
     FIRRemoteConfigFetchCompletion fetchCompletion = ^void(FIRRemoteConfigFetchStatus status,
                                                            NSError *error) {
       XCTAssertEqual(self->_configInstances[i].lastFetchStatus, FIRRemoteConfigFetchStatusFailure);
+      XCTAssertEqualObjects(error.localizedDescription, @"Internal Error. Status code: 500");
       [self->_configInstances[i] activateWithCompletion:^(BOOL changed, NSError *_Nullable error) {
         XCTAssertFalse(changed);
         XCTAssertNil(error);
@@ -877,6 +896,13 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                     statusCode:0
                                    HTTPVersion:nil
                                   headerFields:@{@"etag" : @"etag1"}];
+    // Answer the fetch request with the response above instead of sending it.
+    id completionBlock =
+        [OCMArg invokeBlockWithArgs:_responseData[i], _URLResponse[i], [NSNull null], nil];
+    OCMStub([_configFetch[i] URLSessionDataTaskWithContent:[OCMArg any]
+                                           fetchTypeHeader:[OCMArg any]
+                                         completionHandler:completionBlock])
+        .andReturn(nil);
 
     [_configInstances[i] updateWithNewInstancesForConfigFetch:_configFetch[i]
                                                 configContent:configContent
@@ -895,6 +921,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
     FIRRemoteConfigFetchCompletion fetchCompletion = ^void(FIRRemoteConfigFetchStatus status,
                                                            NSError *error) {
       XCTAssertEqual(self->_configInstances[i].lastFetchStatus, FIRRemoteConfigFetchStatusFailure);
+      XCTAssertEqualObjects(error.localizedDescription, @"Internal Error. Status code: 0");
       [self->_configInstances[i] activateWithCompletion:^(BOOL changed, NSError *_Nullable error) {
         XCTAssertFalse(changed);
         XCTAssertNil(error);
@@ -970,6 +997,13 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                   statusCode:0
                                  HTTPVersion:nil
                                 headerFields:@{@"etag" : @"etag1"}];
+  // Answer the fetch request with the response above instead of sending it.
+  id completionBlock =
+      [OCMArg invokeBlockWithArgs:_responseData[0], _URLResponse[0], [NSNull null], nil];
+  OCMStub([configFetch URLSessionDataTaskWithContent:[OCMArg any]
+                                     fetchTypeHeader:[OCMArg any]
+                                   completionHandler:completionBlock])
+      .andReturn(nil);
   [config updateWithNewInstancesForConfigFetch:configFetch
                                  configContent:configContent
                                 configSettings:settings
@@ -982,6 +1016,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
   FIRRemoteConfigFetchCompletion fetchCompletion =
       ^void(FIRRemoteConfigFetchStatus status, NSError *error) {
         XCTAssertEqual(config.lastFetchStatus, FIRRemoteConfigFetchStatusFailure);
+        XCTAssertEqualObjects(error.localizedDescription, @"Internal Error. Status code: 0");
         XCTAssertEqual(settings.exponentialBackoffRetryInterval, 0);
         [expectation fulfill];
       };
