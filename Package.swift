@@ -1050,14 +1050,6 @@ func packageTargets() -> [Target] {
       name: "RemoteConfigUnit",
       dependencies: ["FirebaseRemoteConfigInternal", .product(name: "OCMock", package: "ocmock")],
       path: "FirebaseRemoteConfig/Tests/Unit",
-      exclude: [
-        // Need to be evaluated/ported to RC V2.
-        "RCNConfigAnalyticsTest.m",
-        "RCNConfigSettingsTest.m",
-        "RCNConfigTest.m",
-        "RCNRemoteConfig+FIRAppTest.m",
-        "RCNThrottlingTests.m",
-      ],
       resources: [
         .process("SecondApp-GoogleService-Info.plist"),
         .process("Defaults-testInfo.plist"),
