@@ -126,15 +126,21 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc public func commit() {
+    commit(completion: nil)
+  }
+
   @objc(commitWithCompletion:)
-  public func commit(completion: (@Sendable (Error?) -> Void)? = nil) {
+  public func commit(completion: ((Error?) -> Void)?) {
     let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
     Task {
+      let done = completionBox?.value as? (Error?) -> Void
       do {
         try await selfRef.commit()
-        completion?(nil)
+        done?(nil)
       } catch {
-        completion?(error)
+        done?(error)
       }
     }
   }
@@ -191,6 +197,29 @@ public final class Transaction: NSObject, @unchecked Sendable {
       )
     } catch {
       throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  @objc(getDocument:error:)
+  public func getDocument(_ document: DocumentReference) throws -> DocumentSnapshot {
+    final class ResultHolder: @unchecked Sendable {
+      var result: Result<DocumentSnapshot, Error>?
+    }
+    let sem = DispatchSemaphore(value: 0)
+    let holder = ResultHolder()
+    let selfRef = self
+    Task.detached {
+      do {
+        holder.result = .success(try await selfRef.getDocument(document))
+      } catch {
+        holder.result = .failure(error)
+      }
+      sem.signal()
+    }
+    sem.wait()
+    switch holder.result! {
+    case .success(let snap): return snap
+    case .failure(let err): throw err
     }
   }
 

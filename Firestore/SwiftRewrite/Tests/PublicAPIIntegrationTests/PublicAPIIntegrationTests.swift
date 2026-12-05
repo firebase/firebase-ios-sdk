@@ -444,7 +444,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     let db2 = try makeFirestore(projectID: db.databaseID.projectID, persistenceEnabled: false)
     let streamTask = Task<[Int64], any Error> {
       var observed: [Int64] = []
-      for try await snap in db2.collection("stream_items").order(by: "seq").snapshots() {
+      for try await snap in db2.collection("stream_items").order(by: "seq").snapshots {
         let seqs = snap.documents.compactMap { $0["seq"] as? Int64 }
         if !seqs.isEmpty {
           observed = seqs
@@ -530,7 +530,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     XCTAssertEqual(progress.state, .success)
     XCTAssertEqual(progress.documentsLoaded, 1)
 
-    let rawNamedQ = try await db.getQuery(named: "featured")
+    let rawNamedQ = await db.getQuery(named: "featured")
     let namedQ = try XCTUnwrap(rawNamedQ)
     let cachedDocs = try await namedQ.getDocuments(source: .cache)
     XCTAssertEqual(cachedDocs.count, 1)

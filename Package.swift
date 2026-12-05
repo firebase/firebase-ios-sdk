@@ -1613,6 +1613,61 @@ func firestoreTargets() -> [Target] {
           .swiftLanguageMode(.v6),
         ]
       ),
+      .testTarget(
+        name: "FirebaseSwiftFirestoreShippingAPITests",
+        dependencies: [
+          "FirebaseFirestore",
+          "FirebaseCore",
+        ],
+        path: "Firestore/Swift/Tests/API",
+        swiftSettings: [
+          .swiftLanguageMode(.v5),
+        ]
+      ),
+      .testTarget(
+        name: "FirebaseSwiftFirestoreShippingCodableTests",
+        dependencies: [
+          "FirebaseFirestore",
+          "FirebaseCore",
+        ],
+        path: "Firestore",
+        exclude: [
+          "CHANGELOG.md",
+          "CMakeLists.txt",
+          "Example",
+          "LICENSE",
+          "Protos",
+          "README.md",
+          "Source",
+          "Swift/CHANGELOG.md",
+          "Swift/Source",
+          "Swift/Tests/API",
+          "Swift/Tests/Info.plist",
+          "Swift/Tests/Integration",
+          "Swift/Tests/TestHelper",
+          "Swift/Tests/Unit",
+          "SwiftRewrite/Package.swift",
+          "SwiftRewrite/README.md",
+          "SwiftRewrite/Sources",
+          "SwiftRewrite/Tests/FirebaseCoreInteropTests",
+          "SwiftRewrite/Tests/PublicAPIIntegrationTests",
+          "SwiftRewrite/Tests/TransportHardeningTests",
+          "core",
+          "firestore_collection_group_index_config.tf",
+          "firestore_composite_index_config.tf",
+          "fuzzing",
+          "main.tf",
+          "test.sh",
+          "third_party",
+        ],
+        sources: [
+          "Swift/Tests/Codable",
+          "SwiftRewrite/Tests/ShippingCodableSupport/FSTTestDocRefShim.swift",
+        ],
+        swiftSettings: [
+          .swiftLanguageMode(.v5),
+        ]
+      ),
     ]
   }
 

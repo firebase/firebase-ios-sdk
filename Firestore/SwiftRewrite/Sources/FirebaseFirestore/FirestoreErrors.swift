@@ -7,7 +7,9 @@ public let FirestoreErrorDomain = "FIRFirestoreErrorDomain"
 
 /// Error codes used by Cloud Firestore, matching `FIRFirestoreErrorCode`.
 @objc(FIRFirestoreErrorCode)
-public enum FirestoreErrorCode: Int, Error, Sendable, Equatable {
+public enum FirestoreErrorCode: Int, Error, CustomNSError, Sendable, Equatable {
+  public typealias Code = FirestoreErrorCode
+
   case OK = 0
   case cancelled = 1
   case unknown = 2
@@ -25,6 +27,18 @@ public enum FirestoreErrorCode: Int, Error, Sendable, Equatable {
   case unavailable = 14
   case dataLoss = 15
   case unauthenticated = 16
+
+  public static var errorDomain: String { FirestoreErrorDomain }
+  public var errorCode: Int { rawValue }
+  public var errorUserInfo: [String: Any] { [:] }
+
+  public static func ~= (lhs: FirestoreErrorCode, rhs: any Error) -> Bool {
+    if let code = rhs as? FirestoreErrorCode {
+      return code == lhs
+    }
+    let ns = rhs as NSError
+    return ns.domain == FirestoreErrorDomain && ns.code == lhs.rawValue
+  }
 }
 
 extension FirestoreErrorCode {

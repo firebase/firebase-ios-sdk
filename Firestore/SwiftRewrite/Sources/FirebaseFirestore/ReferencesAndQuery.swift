@@ -248,6 +248,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
 
   // MARK: Reads & Listeners
 
+  @discardableResult
   public func getDocument(source: FirestoreSource = .default) async throws -> DocumentSnapshot {
     let engine = try firestore.ensureEngine()
     do {
@@ -284,14 +285,23 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
+  @objc(addSnapshotListener:)
+  public dynamic func addSnapshotListener(
+    _ listener: @escaping (DocumentSnapshot?, Error?) -> Void
+  ) -> any ListenerRegistration {
+    addSnapshotListener(includeMetadataChanges: false, listener: listener)
+  }
+
+  @discardableResult
   @objc(addSnapshotListenerWithIncludeMetadataChanges:listener:)
-  public func addSnapshotListener(
-    includeMetadataChanges: Bool = false,
-    listener: @escaping @Sendable (DocumentSnapshot?, Error?) -> Void
+  public dynamic func addSnapshotListener(
+    includeMetadataChanges: Bool,
+    listener: @escaping (DocumentSnapshot?, Error?) -> Void
   ) -> any ListenerRegistration {
     let fs = firestore
     let docKey = key
     let box = ListenerTokenBox()
+    let listenerBox = AnySendableBox(value: listener)
     let task = Task {
       do {
         let engine = try fs.ensureEngine()
@@ -300,9 +310,10 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           includeMetadataChanges: includeMetadataChanges,
           source: .default
         ) { result in
+          let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
           switch result {
           case .failure(let status):
-            listener(nil, FirestoreErrorMapper.map(status))
+            cb(nil, FirestoreErrorMapper.map(status))
           case .success(let viewSnap):
             let found = viewSnap.documents.first(where: { $0.key == docKey })
             let meta = SnapshotMetadata(
@@ -315,14 +326,15 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               document: found,
               metadata: meta
             )
-            listener(snap, nil)
+            cb(snap, nil)
           }
         }
         if box.setTokenOrAlreadyRemoved(token) {
           try? await engine.unlisten(token: token)
         }
       } catch {
-        listener(nil, FirestoreErrorMapper.map(error))
+        let cb = listenerBox.value as! (DocumentSnapshot?, Error?) -> Void
+        cb(nil, FirestoreErrorMapper.map(error))
       }
     }
     return TokenListenerRegistration {
@@ -339,7 +351,11 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
-  public func snapshots(includeMetadataChanges: Bool = false) -> AsyncThrowingStream<DocumentSnapshot, any Error> {
+  public var snapshots: AsyncThrowingStream<DocumentSnapshot, any Error> {
+    snapshots(includeMetadataChanges: false)
+  }
+
+  public func snapshots(includeMetadataChanges: Bool) -> AsyncThrowingStream<DocumentSnapshot, any Error> {
     AsyncThrowingStream { continuation in
       let reg = self.addSnapshotListener(includeMetadataChanges: includeMetadataChanges) { snap, err in
         if let err {
@@ -348,8 +364,9 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           continuation.yield(snap)
         }
       }
+      let regBox = AnySendableBox(value: reg)
       continuation.onTermination = { _ in
-        reg.remove()
+        (regBox.value as! any ListenerRegistration).remove()
       }
     }
   }
@@ -698,6 +715,7 @@ open class Query: NSObject, @unchecked Sendable {
 
   // MARK: Execution & Listeners
 
+  @discardableResult
   public func getDocuments(source: FirestoreSource = .default) async throws -> QuerySnapshot {
     if let validationError { throw validationError }
     let engine = try firestore.ensureEngine()
@@ -726,10 +744,18 @@ open class Query: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
+  @objc(addSnapshotListener:)
+  public dynamic func addSnapshotListener(
+    _ listener: @escaping (QuerySnapshot?, Error?) -> Void
+  ) -> any ListenerRegistration {
+    addSnapshotListener(includeMetadataChanges: false, listener: listener)
+  }
+
+  @discardableResult
   @objc(addSnapshotListenerWithIncludeMetadataChanges:listener:)
-  public func addSnapshotListener(
-    includeMetadataChanges: Bool = false,
-    listener: @escaping @Sendable (QuerySnapshot?, Error?) -> Void
+  public dynamic func addSnapshotListener(
+    includeMetadataChanges: Bool,
+    listener: @escaping (QuerySnapshot?, Error?) -> Void
   ) -> any ListenerRegistration {
     if let validationError {
       listener(nil, validationError)
@@ -739,6 +765,7 @@ open class Query: NSObject, @unchecked Sendable {
     let q = self
     let core = coreQuery
     let box = ListenerTokenBox()
+    let listenerBox = AnySendableBox(value: listener)
     let task = Task {
       do {
         let engine = try fs.ensureEngine()
@@ -747,18 +774,20 @@ open class Query: NSObject, @unchecked Sendable {
           includeMetadataChanges: includeMetadataChanges,
           source: .default
         ) { result in
+          let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
           switch result {
           case .failure(let status):
-            listener(nil, FirestoreErrorMapper.map(status))
+            cb(nil, FirestoreErrorMapper.map(status))
           case .success(let viewSnap):
-            listener(QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap), nil)
+            cb(QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap), nil)
           }
         }
         if box.setTokenOrAlreadyRemoved(token) {
           try? await engine.unlisten(token: token)
         }
       } catch {
-        listener(nil, FirestoreErrorMapper.map(error))
+        let cb = listenerBox.value as! (QuerySnapshot?, Error?) -> Void
+        cb(nil, FirestoreErrorMapper.map(error))
       }
     }
     return TokenListenerRegistration {
@@ -775,7 +804,11 @@ open class Query: NSObject, @unchecked Sendable {
     }
   }
 
-  public func snapshots(includeMetadataChanges: Bool = false) -> AsyncThrowingStream<QuerySnapshot, any Error> {
+  public var snapshots: AsyncThrowingStream<QuerySnapshot, any Error> {
+    snapshots(includeMetadataChanges: false)
+  }
+
+  public func snapshots(includeMetadataChanges: Bool) -> AsyncThrowingStream<QuerySnapshot, any Error> {
     AsyncThrowingStream { continuation in
       let reg = self.addSnapshotListener(includeMetadataChanges: includeMetadataChanges) { snap, err in
         if let err {
@@ -784,8 +817,9 @@ open class Query: NSObject, @unchecked Sendable {
           continuation.yield(snap)
         }
       }
+      let regBox = AnySendableBox(value: reg)
       continuation.onTermination = { _ in
-        reg.remove()
+        (regBox.value as! any ListenerRegistration).remove()
       }
     }
   }

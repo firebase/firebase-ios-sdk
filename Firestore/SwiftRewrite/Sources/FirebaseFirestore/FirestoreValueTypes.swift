@@ -1,13 +1,16 @@
 import CoreFoundation
 import FirestoreCore
 import Foundation
+#if canImport(FirebaseCore)
+@_exported import class FirebaseCore.Timestamp
+#endif
 
 // MARK: - Re-exported Core Value Types
 
+public let FirestoreCacheSizeUnlimited: Int64 = -1
+
+#if !canImport(FirebaseCore)
 public typealias Timestamp = FirestoreCore.Timestamp
-public typealias GeoPoint = FirestoreCore.GeoPoint
-public typealias VectorValue = FirestoreCore.VectorValue
-public typealias FieldPath = FirestoreCore.FieldPath
 
 extension FirestoreCore.Timestamp {
   public init(date: Date) {
@@ -27,6 +30,29 @@ extension FirestoreCore.Timestamp {
     Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1_000_000_000.0)
   }
 }
+#endif
+
+@inline(__always)
+func toCoreTimestamp(_ ts: Timestamp) -> FirestoreCore.Timestamp {
+  #if canImport(FirebaseCore)
+  return FirestoreCore.Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
+  #else
+  return ts
+  #endif
+}
+
+@inline(__always)
+func toPublicTimestamp(_ ts: FirestoreCore.Timestamp) -> Timestamp {
+  #if canImport(FirebaseCore)
+  return Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
+  #else
+  return ts
+  #endif
+}
+
+public typealias GeoPoint = FirestoreCore.GeoPoint
+public typealias VectorValue = FirestoreCore.VectorValue
+public typealias FieldPath = FirestoreCore.FieldPath
 
 extension FirestoreCore.VectorValue {
   public var array: [Double] { values }
@@ -106,7 +132,7 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
 }
 
 @objc(FIRListenerRegistration)
-public protocol ListenerRegistration: Sendable {
+public protocol ListenerRegistration: NSObjectProtocol {
   @objc func remove()
 }
 
@@ -162,6 +188,45 @@ public final class FieldValue: NSObject, @unchecked Sendable {
 
   public class func vector(_ array: [Double]) -> VectorValue {
     VectorValue(array)
+  }
+
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? FieldValue else { return false }
+    switch (kind, other.kind) {
+    case (.delete, .delete), (.serverTimestamp, .serverTimestamp):
+      return true
+    case (.doubleIncrement(let a), .doubleIncrement(let b)):
+      return a == b
+    case (.integerIncrement(let a), .integerIncrement(let b)):
+      return a == b
+    case (.arrayUnion(let a), .arrayUnion(let b)):
+      return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
+    case (.arrayRemove(let a), .arrayRemove(let b)):
+      return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
+    default:
+      return false
+    }
+  }
+
+  public override var hash: Int {
+    var hasher = Hasher()
+    switch kind {
+    case .delete: hasher.combine(0)
+    case .serverTimestamp: hasher.combine(1)
+    case .doubleIncrement(let d):
+      hasher.combine(2)
+      hasher.combine(d)
+    case .integerIncrement(let i):
+      hasher.combine(3)
+      hasher.combine(i)
+    case .arrayUnion(let elems):
+      hasher.combine(4)
+      hasher.combine(elems.count)
+    case .arrayRemove(let elems):
+      hasher.combine(5)
+      hasher.combine(elems.count)
+    }
+    return hasher.finalize()
   }
 }
 
@@ -517,6 +582,66 @@ enum UserDataConverter {
     return val
   }
 
+  static func parseValueForDecoding(
+    _ raw: Any,
+    databaseID: DatabaseID,
+    passthroughRefs: inout [DocumentReferenceValue: DocumentReference]
+  ) throws -> FirestoreValue {
+    if raw is NSNull {
+      return .null
+    }
+    if let b = raw as? Bool {
+      return .boolean(b)
+    }
+    if let num = raw as? NSNumber {
+      if CFGetTypeID(num) == CFBooleanGetTypeID() {
+        return .boolean(num.boolValue)
+      }
+      let objCType = String(cString: num.objCType)
+      if objCType == "f" || objCType == "d" {
+        return .double(num.doubleValue)
+      }
+      return .integer(num.int64Value)
+    }
+    if let i = raw as? Int { return .integer(Int64(i)) }
+    if let i = raw as? Int64 { return .integer(i) }
+    if let d = raw as? Double { return .double(d) }
+    if let f = raw as? Float { return .double(Double(f)) }
+    if let s = raw as? String { return .string(s) }
+    if let data = raw as? Data { return .bytes(data) }
+    if let ts = raw as? Timestamp { return .timestamp(toCoreTimestamp(ts)) }
+    if let coreTS = raw as? FirestoreCore.Timestamp { return .timestamp(coreTS) }
+    if let date = raw as? Date { return .timestamp(toCoreTimestamp(Timestamp(date: date))) }
+    if let gp = raw as? GeoPoint { return .geoPoint(gp) }
+    if let vec = raw as? VectorValue { return .vector(vec) }
+    if let docRef = raw as? DocumentReference {
+      let refVal = DocumentReferenceValue(databaseID: docRef.firestore.databaseID, key: docRef.key)
+      passthroughRefs[refVal] = docRef
+      return .reference(refVal)
+    }
+    if let arr = raw as? [Any] {
+      let mapped = try arr.map {
+        try parseValueForDecoding($0, databaseID: databaseID, passthroughRefs: &passthroughRefs)
+      }
+      return .array(mapped)
+    }
+    if let dict = raw as? [String: Any] {
+      var out: [RawUTF8Key: FirestoreValue] = [:]
+      out.reserveCapacity(dict.count)
+      for (k, v) in dict {
+        out[RawUTF8Key(k)] = try parseValueForDecoding(
+          v,
+          databaseID: databaseID,
+          passthroughRefs: &passthroughRefs
+        )
+      }
+      return .map(out)
+    }
+    throw FirestoreDecodingError.decodingIsNotSupported(
+      "Unsupported value type for Firestore.Decoder: \(type(of: raw))."
+    )
+  }
+
   static func parseDocumentKeyFilterValue(
     _ raw: Any,
     op: FilterOperator,
@@ -713,11 +838,15 @@ enum UserDataConverter {
     }
     if let ts = raw as? Timestamp {
       if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
-      return .timestamp(ts)
+      return .timestamp(toCoreTimestamp(ts))
+    }
+    if let coreTS = raw as? FirestoreCore.Timestamp {
+      if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
+      return .timestamp(coreTS)
     }
     if let date = raw as? Date {
       if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
-      return .timestamp(Timestamp(date: date))
+      return .timestamp(toCoreTimestamp(Timestamp(date: date)))
     }
     if let gp = raw as? GeoPoint {
       if collectMask && !path.isEmpty { mask.insert(FieldPath(path)) }
@@ -809,13 +938,13 @@ enum UserDataConverter {
     case .double(let d):
       return d
     case .timestamp(let ts):
-      return ts
+      return toPublicTimestamp(ts)
     case .serverTimestamp(let localWriteTime, let previousValue):
       switch serverTimestampBehavior {
       case .none:
         return NSNull()
       case .estimate:
-        return localWriteTime
+        return toPublicTimestamp(localWriteTime)
       case .previous:
         if let prev = previousValue {
           return toSwiftValue(prev, firestore: firestore, serverTimestampBehavior: .previous)

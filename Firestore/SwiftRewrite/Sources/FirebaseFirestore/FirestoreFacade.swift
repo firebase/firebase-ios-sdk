@@ -8,6 +8,7 @@ public final class FirestoreSettings: NSObject, @unchecked Sendable {
   @objc public var host: String = "firestore.googleapis.com"
   @objc public var isSSLEnabled: Bool = true
   @objc public var isPersistenceEnabled: Bool = true
+  @objc public var cacheSizeBytes: Int64 = 100 * 1024 * 1024
   public var persistenceDirectoryURL: URL? = nil
 
   public override init() {
@@ -188,6 +189,65 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
+  public func runTransaction(
+    withOptions options: TransactionOptions? = nil,
+    _ updateBlock: @escaping (Transaction, NSErrorPointer) -> Any?
+  ) async throws -> Any? {
+    let box = AnySendableBox(value: updateBlock)
+    let engine = try ensureEngine()
+    let maxAttempts = options?.maxAttempts ?? 5
+    do {
+      let resultBox: AnySendableBox? = try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
+        let tx = Transaction(firestore: self, context: ctx)
+        let (result, userError): (AnySendableBox?, NSError?) = await withCheckedContinuation { cont in
+          DispatchQueue.global(qos: .userInitiated).async {
+            let block = box.value as! (Transaction, NSErrorPointer) -> Any?
+            var err: NSError? = nil
+            let value = block(tx, &err)
+            cont.resume(returning: (value.map(AnySendableBox.init), err))
+          }
+        }
+        if let userError {
+          throw userError
+        }
+        try await tx.flushPendingOps()
+        return result
+      }
+      return resultBox?.value
+    } catch {
+      throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  @objc(runTransactionWithBlock:completion:)
+  public func runTransaction(
+    _ updateBlock: @escaping (Transaction, NSErrorPointer) -> Any?,
+    completion: @escaping (Any?, Error?) -> Void
+  ) {
+    runTransaction(withOptions: nil, updateBlock, completion: completion)
+  }
+
+  @objc(runTransactionWithOptions:block:completion:)
+  public func runTransaction(
+    withOptions options: TransactionOptions?,
+    _ updateBlock: @escaping (Transaction, NSErrorPointer) -> Any?,
+    completion: @escaping (Any?, Error?) -> Void
+  ) {
+    let selfRef = self
+    let blockBox = AnySendableBox(value: updateBlock)
+    let completionBox = AnySendableBox(value: completion)
+    Task {
+      let block = blockBox.value as! (Transaction, NSErrorPointer) -> Any?
+      let done = completionBox.value as! (Any?, Error?) -> Void
+      do {
+        let result = try await selfRef.runTransaction(withOptions: options, block)
+        done(result, nil)
+      } catch {
+        done(nil, error)
+      }
+    }
+  }
+
   // MARK: Bundles
 
   @discardableResult
@@ -201,16 +261,13 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
-  public func getQuery(named name: String) async throws -> Query? {
-    let engine = try ensureEngine()
-    do {
-      guard let coreQuery = try await engine.namedQuery(named: name) else {
-        return nil
-      }
-      return Query(firestore: self, coreQuery: coreQuery)
-    } catch {
-      throw FirestoreErrorMapper.map(error)
+  public func getQuery(named name: String) async -> Query? {
+    guard let engine = try? ensureEngine(),
+      let coreQuery = try? await engine.namedQuery(named: name)
+    else {
+      return nil
     }
+    return Query(firestore: self, coreQuery: coreQuery)
   }
 
   // MARK: Network, Lifecycle & Persistence
@@ -224,6 +281,21 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc(enableNetworkWithCompletion:)
+  public func enableNetwork(completion: ((Error?) -> Void)? = nil) {
+    let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      let done = completionBox?.value as? (Error?) -> Void
+      do {
+        try await selfRef.enableNetwork()
+        done?(nil)
+      } catch {
+        done?(error)
+      }
+    }
+  }
+
   public func disableNetwork() async throws {
     let engine = try ensureEngine()
     do {
@@ -233,12 +305,42 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc(disableNetworkWithCompletion:)
+  public func disableNetwork(completion: ((Error?) -> Void)? = nil) {
+    let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      let done = completionBox?.value as? (Error?) -> Void
+      do {
+        try await selfRef.disableNetwork()
+        done?(nil)
+      } catch {
+        done?(error)
+      }
+    }
+  }
+
   public func waitForPendingWrites() async throws {
     let engine = try ensureEngine()
     do {
       try await engine.waitForPendingWrites()
     } catch {
       throw FirestoreErrorMapper.map(error)
+    }
+  }
+
+  @objc(waitForPendingWritesWithCompletion:)
+  public func waitForPendingWrites(completion: @escaping (Error?) -> Void) {
+    let selfRef = self
+    let completionBox = AnySendableBox(value: completion)
+    Task {
+      let done = completionBox.value as! (Error?) -> Void
+      do {
+        try await selfRef.waitForPendingWrites()
+        done(nil)
+      } catch {
+        done(error)
+      }
     }
   }
 
@@ -252,6 +354,21 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }()
     if let engineToTerminate {
       await engineToTerminate.terminate()
+    }
+  }
+
+  @objc(terminateWithCompletion:)
+  public func terminate(completion: ((Error?) -> Void)? = nil) {
+    let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      let done = completionBox?.value as? (Error?) -> Void
+      do {
+        try await selfRef.terminate()
+        done?(nil)
+      } catch {
+        done?(error)
+      }
     }
   }
 
@@ -292,6 +409,21 @@ public final class Firestore: NSObject, @unchecked Sendable {
       let target = URL(fileURLWithPath: fileURL.path + suffix)
       if fm.fileExists(atPath: target.path) {
         try fm.removeItem(at: target)
+      }
+    }
+  }
+
+  @objc(clearPersistenceWithCompletion:)
+  public func clearPersistence(completion: ((Error?) -> Void)? = nil) {
+    let selfRef = self
+    let completionBox = completion.map(AnySendableBox.init)
+    Task {
+      let done = completionBox?.value as? (Error?) -> Void
+      do {
+        try await selfRef.clearPersistence()
+        done?(nil)
+      } catch {
+        done?(error)
       }
     }
   }

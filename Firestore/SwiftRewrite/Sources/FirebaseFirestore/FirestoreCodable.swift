@@ -1,6 +1,17 @@
 import FirestoreCore
 import Foundation
 
+// MARK: - Codable Errors
+
+public enum FirestoreDecodingError: Error {
+  case decodingIsNotSupported(String)
+  case fieldNameConflict(String)
+}
+
+public enum FirestoreEncodingError: Error {
+  case encodingIsNotSupported(String)
+}
+
 // MARK: - Property Wrappers (@DocumentID, @ServerTimestamp, @ExplicitNull)
 
 public protocol DocumentIDWrappable {
@@ -36,32 +47,26 @@ public struct DocumentID<Value: DocumentIDWrappable & Codable>: Codable, Documen
   }
 
   static func decodeFromReference(_ reference: DocumentReference?) throws -> DocumentID<Value> {
-    guard let reference else { return DocumentID(wrappedValue: nil) }
+    guard let reference else {
+      throw FirestoreDecodingError.decodingIsNotSupported(
+        "Could not find DocumentReference. DocumentID values can only be decoded with Firestore.Decoder."
+      )
+    }
     return DocumentID(wrappedValue: try Value.wrap(reference))
   }
 
   public init(from decoder: any Decoder) throws {
     if let fsDecoder = decoder as? _FirestoreValueDecoder {
-      if fsDecoder.hasExplicitFieldAtCurrentPath {
-        throw DecodingError.dataCorrupted(
-          DecodingError.Context(
-            codingPath: decoder.codingPath,
-            debugDescription: "@DocumentID property conflicts with a field of the same name in the Firestore document."
-          )
+      guard let ref = fsDecoder.documentReference else {
+        throw FirestoreDecodingError.decodingIsNotSupported(
+          "Could not find DocumentReference. DocumentID values can only be decoded with Firestore.Decoder."
         )
       }
-      if let ref = fsDecoder.documentReference {
-        self.wrappedValue = try Value.wrap(ref)
-        return
-      }
-      self.wrappedValue = nil
+      self.wrappedValue = try Value.wrap(ref)
       return
     }
-    throw DecodingError.dataCorrupted(
-      DecodingError.Context(
-        codingPath: decoder.codingPath,
-        debugDescription: "@DocumentID can only be decoded with Firestore.Decoder."
-      )
+    throw FirestoreDecodingError.decodingIsNotSupported(
+      "DocumentID values can only be decoded with Firestore.Decoder."
     )
   }
 
@@ -70,12 +75,8 @@ public struct DocumentID<Value: DocumentIDWrappable & Codable>: Codable, Documen
     if encoder is _FirestoreValueEncoder {
       return
     }
-    throw EncodingError.invalidValue(
-      self,
-      EncodingError.Context(
-        codingPath: encoder.codingPath,
-        debugDescription: "@DocumentID can only be encoded with Firestore.Encoder."
-      )
+    throw FirestoreEncodingError.encodingIsNotSupported(
+      "DocumentID values can only be encoded with Firestore.Encoder."
     )
   }
 }
@@ -99,9 +100,13 @@ extension Date: ServerTimestampWrappable {
   }
 }
 
-extension FirestoreCore.Timestamp: ServerTimestampWrappable {
-  public static func wrap(_ timestamp: Timestamp) throws -> Timestamp {
-    timestamp
+extension Timestamp: ServerTimestampWrappable {
+  public static func wrap(_ timestamp: Timestamp) throws -> Self {
+    #if canImport(FirebaseCore)
+    return timestamp as! Self
+    #else
+    return timestamp
+    #endif
   }
 
   public static func unwrap(_ value: Timestamp) throws -> Timestamp {
@@ -176,6 +181,46 @@ extension ExplicitNull: Sendable where Value: Sendable {}
 
 // MARK: - Pass-through Codable Conformances for Native Firestore Types
 
+#if canImport(FirebaseCore)
+private protocol _CodableTimestamp: Codable {
+  var seconds: Int64 { get }
+  var nanoseconds: Int32 { get }
+  init(seconds: Int64, nanoseconds: Int32)
+}
+
+private enum _TimestampCodingKeys: String, CodingKey {
+  case seconds
+  case nanoseconds
+}
+
+extension _CodableTimestamp {
+  public init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let ts = try fsDec.unboxTimestamp()
+      self.init(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
+      return
+    }
+    let c = try decoder.container(keyedBy: _TimestampCodingKeys.self)
+    self.init(
+      seconds: try c.decode(Int64.self, forKey: .seconds),
+      nanoseconds: try c.decode(Int32.self, forKey: .nanoseconds)
+    )
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.box(.timestamp(FirestoreCore.Timestamp(seconds: seconds, nanoseconds: nanoseconds)))
+      return
+    }
+    var c = encoder.container(keyedBy: _TimestampCodingKeys.self)
+    try c.encode(seconds, forKey: .seconds)
+    try c.encode(nanoseconds, forKey: .nanoseconds)
+  }
+}
+
+extension Timestamp: _CodableTimestamp {}
+extension Timestamp: @retroactive Codable {}
+#else
 extension FirestoreCore.Timestamp: Codable {
   private enum CodingKeys: String, CodingKey { case seconds, nanoseconds }
 
@@ -201,6 +246,7 @@ extension FirestoreCore.Timestamp: Codable {
     try c.encode(nanoseconds, forKey: .nanoseconds)
   }
 }
+#endif
 
 extension FirestoreCore.GeoPoint: Codable {
   private enum CodingKeys: String, CodingKey { case latitude, longitude }
@@ -248,21 +294,27 @@ extension FirestoreCore.VectorValue: Codable {
   }
 }
 
-extension DocumentReference: Encodable {
+private protocol _CodableDocumentReference: Codable {}
+
+extension _CodableDocumentReference {
+  public init(from decoder: any Decoder) throws {
+    throw FirestoreDecodingError.decodingIsNotSupported(
+      "DocumentReference values can only be decoded with Firestore.Decoder."
+    )
+  }
+
   public func encode(to encoder: any Encoder) throws {
-    if let fsEnc = encoder as? _FirestoreValueEncoder {
-      fsEnc.box(.reference(DocumentReferenceValue(databaseID: firestore.databaseID, key: key)))
+    if let fsEnc = encoder as? _FirestoreValueEncoder, let docRef = self as? DocumentReference {
+      fsEnc.boxDocumentReference(docRef)
       return
     }
-    throw EncodingError.invalidValue(
-      self,
-      EncodingError.Context(
-        codingPath: encoder.codingPath,
-        debugDescription: "DocumentReference can only be encoded with Firestore.Encoder."
-      )
+    throw FirestoreEncodingError.encodingIsNotSupported(
+      "DocumentReference values can only be encoded with Firestore.Encoder."
     )
   }
 }
+
+extension DocumentReference: _CodableDocumentReference {}
 
 extension FieldValue: Encodable {
   public func encode(to encoder: any Encoder) throws {
@@ -270,12 +322,8 @@ extension FieldValue: Encodable {
       try fsEnc.boxFieldValue(self)
       return
     }
-    throw EncodingError.invalidValue(
-      self,
-      EncodingError.Context(
-        codingPath: encoder.codingPath,
-        debugDescription: "FieldValue can only be encoded with Firestore.Encoder."
-      )
+    throw FirestoreEncodingError.encodingIsNotSupported(
+      "FieldValue values can only be encoded with Firestore.Encoder."
     )
   }
 }
@@ -299,10 +347,11 @@ extension Firestore {
         databaseID: databaseID,
         allowDelete: allowDelete,
         collectMask: collectMask,
+        passthroughMode: false,
         keyEncodingStrategy: keyEncodingStrategy
       )
       let encoder = _FirestoreValueEncoder(state: state, codingPath: [], userInfo: userInfo)
-      try value.encode(to: encoder)
+      try encoder.encodeValue(value)
       guard let root = encoder.resultValue else {
         return ParsedSetData(data: ObjectValue(), fieldMask: collectMask ? state.mask : nil, transforms: state.transforms)
       }
@@ -323,18 +372,29 @@ extension Firestore {
     }
 
     public func encode<T: Encodable>(_ value: T) throws -> [String: Any] {
-      let parsed = try encodeToParsedData(
-        value,
+      let state = _FirestoreEncodeState(
         databaseID: DatabaseID(projectID: "default", databaseID: "(default)"),
         allowDelete: true,
-        collectMask: false
+        collectMask: false,
+        passthroughMode: true,
+        keyEncodingStrategy: keyEncodingStrategy
       )
+      let encoder = _FirestoreValueEncoder(state: state, codingPath: [], userInfo: userInfo)
+      try encoder.encodeValue(value)
       let dummyFS = Firestore(projectID: "default")
-      var out: [String: Any] = [:]
-      for (k, v) in parsed.data.fields {
-        out[k.rawValue] = UserDataConverter.toSwiftValue(v, firestore: dummyFS)
+      guard let anyResult = encoder.resultAny(firestore: dummyFS) else {
+        return [:]
       }
-      return out
+      guard let dict = anyResult as? [String: Any] else {
+        throw EncodingError.invalidValue(
+          value,
+          EncodingError.Context(
+            codingPath: [],
+            debugDescription: "Top-level \(T.self) is not allowed."
+          )
+        )
+      }
+      return dict
     }
   }
 
@@ -343,6 +403,36 @@ extension Firestore {
     public var userInfo: [CodingUserInfoKey: Any] = [:]
 
     public init() {}
+
+    public func decode<T: Decodable>(_ type: T.Type, from data: Any) throws -> T {
+      try decode(type, from: data, in: nil)
+    }
+
+    public func decode<T: Decodable>(
+      _ type: T.Type,
+      from data: Any,
+      in reference: DocumentReference?
+    ) throws -> T {
+      var passthroughRefs: [DocumentReferenceValue: DocumentReference] = [:]
+      let fs = reference?.firestore ?? Firestore(projectID: "default")
+      let coreValue = try UserDataConverter.parseValueForDecoding(
+        data,
+        databaseID: fs.databaseID,
+        passthroughRefs: &passthroughRefs
+      )
+      let decoder = _FirestoreValueDecoder(
+        value: coreValue,
+        codingPath: [],
+        userInfo: userInfo,
+        firestore: fs,
+        documentReference: reference,
+        serverTimestampBehavior: .none,
+        keyDecodingStrategy: keyDecodingStrategy,
+        hasExplicitField: true,
+        passthroughRefs: passthroughRefs
+      )
+      return try decoder.decodeValue(type)
+    }
 
     func decode<T: Decodable>(
       _ type: T.Type,
@@ -359,9 +449,10 @@ extension Firestore {
         documentReference: documentReference,
         serverTimestampBehavior: serverTimestampBehavior,
         keyDecodingStrategy: keyDecodingStrategy,
-        hasExplicitField: true
+        hasExplicitField: true,
+        passthroughRefs: [:]
       )
-      return try T(from: decoder)
+      return try decoder.decodeValue(type)
     }
   }
 }
@@ -372,6 +463,7 @@ final class _FirestoreEncodeState {
   let databaseID: DatabaseID
   let allowDelete: Bool
   let collectMask: Bool
+  let passthroughMode: Bool
   let keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy
   var mask: Set<FieldPath> = []
   var transforms: [FieldTransform] = []
@@ -380,11 +472,13 @@ final class _FirestoreEncodeState {
     databaseID: DatabaseID,
     allowDelete: Bool,
     collectMask: Bool,
+    passthroughMode: Bool,
     keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy
   ) {
     self.databaseID = databaseID
     self.allowDelete = allowDelete
     self.collectMask = collectMask
+    self.passthroughMode = passthroughMode
     self.keyEncodingStrategy = keyEncodingStrategy
   }
 
@@ -429,6 +523,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
   private enum Storage {
     case empty
     case value(FirestoreValue)
+    case passthrough(Any)
     case map(_MapBox)
     case array(_ArrayBox)
     case omitted
@@ -466,6 +561,11 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return nil
     case .value(let v):
       return v
+    case .passthrough(let obj):
+      if let docRef = obj as? DocumentReference {
+        return .reference(DocumentReferenceValue(databaseID: docRef.firestore.databaseID, key: docRef.key))
+      }
+      return nil
     case .map(let box):
       var out: [RawUTF8Key: FirestoreValue] = [:]
       out.reserveCapacity(box.entries.count)
@@ -493,6 +593,35 @@ final class _FirestoreValueEncoder: Swift.Encoder {
     }
   }
 
+  func resultAny(firestore: Firestore) -> Any? {
+    switch storage {
+    case .empty, .omitted:
+      return nil
+    case .value(let v):
+      return UserDataConverter.toSwiftValue(v, firestore: firestore)
+    case .passthrough(let obj):
+      return obj
+    case .map(let box):
+      var out: [String: Any] = [:]
+      out.reserveCapacity(box.entries.count)
+      for (k, child) in box.entries {
+        if let v = child.resultAny(firestore: firestore) {
+          out[k.rawValue] = v
+        }
+      }
+      return out
+    case .array(let box):
+      var arr: [Any] = []
+      arr.reserveCapacity(box.items.count)
+      for child in box.items {
+        if let v = child.resultAny(firestore: firestore) {
+          arr.append(v)
+        }
+      }
+      return arr
+    }
+  }
+
   func box(_ value: FirestoreValue) {
     if state.collectMask && !codingPath.isEmpty && !inArray {
       state.mask.insert(FieldPath(fieldPathSegments))
@@ -500,11 +629,23 @@ final class _FirestoreValueEncoder: Swift.Encoder {
     storage = .value(value)
   }
 
+  func boxDocumentReference(_ docRef: DocumentReference) {
+    if state.passthroughMode {
+      storage = .passthrough(docRef)
+    } else {
+      box(.reference(DocumentReferenceValue(databaseID: docRef.firestore.databaseID, key: docRef.key)))
+    }
+  }
+
   func boxOmitted() {
     storage = .omitted
   }
 
   func boxFieldValue(_ fv: FieldValue) throws {
+    if state.passthroughMode {
+      storage = .passthrough(fv)
+      return
+    }
     guard !inArray else {
       throw EncodingError.invalidValue(
         fv,
@@ -554,7 +695,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return
     }
     if let date = value as? Date {
-      box(.timestamp(Timestamp(date: date)))
+      box(.timestamp(toCoreTimestamp(Timestamp(date: date))))
       return
     }
     if let data = value as? Data {
@@ -566,7 +707,11 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return
     }
     if let ts = value as? Timestamp {
-      box(.timestamp(ts))
+      box(.timestamp(toCoreTimestamp(ts)))
+      return
+    }
+    if let coreTS = value as? FirestoreCore.Timestamp {
+      box(.timestamp(coreTS))
       return
     }
     if let gp = value as? GeoPoint {
@@ -578,7 +723,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return
     }
     if let docRef = value as? DocumentReference {
-      box(.reference(DocumentReferenceValue(databaseID: docRef.firestore.databaseID, key: docRef.key)))
+      boxDocumentReference(docRef)
       return
     }
     if let fv = value as? FieldValue {
@@ -638,6 +783,10 @@ private struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingCo
 
   private func child(forKey key: Key) -> _FirestoreValueEncoder {
     let keyStr = encoder.state.convertKey(key, codingPath: codingPath)
+    return child(forKeyString: keyStr)
+  }
+
+  private func child(forKeyString keyStr: String) -> _FirestoreValueEncoder {
     let childEnc = _FirestoreValueEncoder(
       state: encoder.state,
       codingPath: codingPath + [_StringCodingKey(stringValue: keyStr)],
@@ -661,18 +810,26 @@ private struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingCo
   mutating func encode(_ value: Int16, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(value))) }
   mutating func encode(_ value: Int32, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(value))) }
   mutating func encode(_ value: Int64, forKey key: Key) throws { child(forKey: key).box(.integer(value)) }
-  mutating func encode(_ value: UInt, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(bitPattern: UInt64(value)))) }
+  mutating func encode(_ value: UInt, forKey key: Key) throws {
+    guard let i = Int64(exactly: value) else {
+      throw EncodingError.invalidValue(
+        value,
+        EncodingError.Context(codingPath: codingPath + [key], debugDescription: "UInt exceeds Int64.max.")
+      )
+    }
+    child(forKey: key).box(.integer(i))
+  }
   mutating func encode(_ value: UInt8, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt16, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt32, forKey key: Key) throws { child(forKey: key).box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt64, forKey key: Key) throws {
-    guard value <= UInt64(Int64.max) else {
+    guard let i = Int64(exactly: value) else {
       throw EncodingError.invalidValue(
         value,
         EncodingError.Context(codingPath: codingPath + [key], debugDescription: "UInt64 exceeds Int64.max.")
       )
     }
-    child(forKey: key).box(.integer(Int64(value)))
+    child(forKey: key).box(.integer(i))
   }
 
   mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
@@ -695,7 +852,7 @@ private struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingCo
   }
 
   mutating func superEncoder() -> any Swift.Encoder {
-    child(forKey: Key(stringValue: "super")!)
+    child(forKeyString: "super")
   }
 
   mutating func superEncoder(forKey key: Key) -> any Swift.Encoder {
@@ -731,11 +888,27 @@ private struct _FirestoreUnkeyedEncodingContainer: UnkeyedEncodingContainer {
   mutating func encode(_ value: Int16) throws { nextChild().box(.integer(Int64(value))) }
   mutating func encode(_ value: Int32) throws { nextChild().box(.integer(Int64(value))) }
   mutating func encode(_ value: Int64) throws { nextChild().box(.integer(value)) }
-  mutating func encode(_ value: UInt) throws { nextChild().box(.integer(Int64(value))) }
+  mutating func encode(_ value: UInt) throws {
+    guard let i = Int64(exactly: value) else {
+      throw EncodingError.invalidValue(
+        value,
+        EncodingError.Context(codingPath: codingPath, debugDescription: "UInt exceeds Int64.max.")
+      )
+    }
+    nextChild().box(.integer(i))
+  }
   mutating func encode(_ value: UInt8) throws { nextChild().box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt16) throws { nextChild().box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt32) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: UInt64) throws { nextChild().box(.integer(Int64(value))) }
+  mutating func encode(_ value: UInt64) throws {
+    guard let i = Int64(exactly: value) else {
+      throw EncodingError.invalidValue(
+        value,
+        EncodingError.Context(codingPath: codingPath, debugDescription: "UInt64 exceeds Int64.max.")
+      )
+    }
+    nextChild().box(.integer(i))
+  }
 
   mutating func encode<T: Encodable>(_ value: T) throws {
     let c = nextChild()
@@ -771,11 +944,27 @@ private struct _FirestoreSingleValueEncodingContainer: SingleValueEncodingContai
   mutating func encode(_ value: Int16) throws { encoder.box(.integer(Int64(value))) }
   mutating func encode(_ value: Int32) throws { encoder.box(.integer(Int64(value))) }
   mutating func encode(_ value: Int64) throws { encoder.box(.integer(value)) }
-  mutating func encode(_ value: UInt) throws { encoder.box(.integer(Int64(value))) }
+  mutating func encode(_ value: UInt) throws {
+    guard let i = Int64(exactly: value) else {
+      throw EncodingError.invalidValue(
+        value,
+        EncodingError.Context(codingPath: codingPath, debugDescription: "UInt exceeds Int64.max.")
+      )
+    }
+    encoder.box(.integer(i))
+  }
   mutating func encode(_ value: UInt8) throws { encoder.box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt16) throws { encoder.box(.integer(Int64(value))) }
   mutating func encode(_ value: UInt32) throws { encoder.box(.integer(Int64(value))) }
-  mutating func encode(_ value: UInt64) throws { encoder.box(.integer(Int64(value))) }
+  mutating func encode(_ value: UInt64) throws {
+    guard let i = Int64(exactly: value) else {
+      throw EncodingError.invalidValue(
+        value,
+        EncodingError.Context(codingPath: codingPath, debugDescription: "UInt64 exceeds Int64.max.")
+      )
+    }
+    encoder.box(.integer(i))
+  }
 
   mutating func encode<T: Encodable>(_ value: T) throws {
     try encoder.encodeValue(value)
@@ -793,6 +982,7 @@ final class _FirestoreValueDecoder: Swift.Decoder {
   let serverTimestampBehavior: ServerTimestampBehavior
   let keyDecodingStrategy: JSONDecoder.KeyDecodingStrategy
   let hasExplicitFieldAtCurrentPath: Bool
+  let passthroughRefs: [DocumentReferenceValue: DocumentReference]
 
   init(
     value: FirestoreValue,
@@ -802,7 +992,8 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     documentReference: DocumentReference?,
     serverTimestampBehavior: ServerTimestampBehavior,
     keyDecodingStrategy: JSONDecoder.KeyDecodingStrategy,
-    hasExplicitField: Bool
+    hasExplicitField: Bool,
+    passthroughRefs: [DocumentReferenceValue: DocumentReference]
   ) {
     self.value = value
     self.codingPath = codingPath
@@ -812,6 +1003,7 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     self.serverTimestampBehavior = serverTimestampBehavior
     self.keyDecodingStrategy = keyDecodingStrategy
     self.hasExplicitFieldAtCurrentPath = hasExplicitField
+    self.passthroughRefs = passthroughRefs
   }
 
   func resolveServerTimestamp(_ v: FirestoreValue) -> FirestoreValue {
@@ -825,7 +1017,7 @@ final class _FirestoreValueDecoder: Swift.Decoder {
 
   func unboxTimestamp() throws -> Timestamp {
     let resolved = resolveServerTimestamp(value)
-    if case .timestamp(let ts) = resolved { return ts }
+    if case .timestamp(let ts) = resolved { return toPublicTimestamp(ts) }
     throw DecodingError.typeMismatch(
       Timestamp.self,
       DecodingError.Context(codingPath: codingPath, debugDescription: "Expected Timestamp, found \(resolved).")
@@ -850,6 +1042,9 @@ final class _FirestoreValueDecoder: Swift.Decoder {
 
   func unboxDocumentReference() throws -> DocumentReference {
     if case .reference(let ref) = value {
+      if let preserved = passthroughRefs[ref] {
+        return preserved
+      }
       return DocumentReference(firestore: firestore, key: ref.key)
     }
     throw DecodingError.typeMismatch(
@@ -957,7 +1152,8 @@ private struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
         documentReference: decoder.documentReference,
         serverTimestampBehavior: decoder.serverTimestampBehavior,
         keyDecodingStrategy: decoder.keyDecodingStrategy,
-        hasExplicitField: true
+        hasExplicitField: true,
+        passthroughRefs: decoder.passthroughRefs
       )
     }
     if !required {
@@ -969,7 +1165,8 @@ private struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
         documentReference: decoder.documentReference,
         serverTimestampBehavior: decoder.serverTimestampBehavior,
         keyDecodingStrategy: decoder.keyDecodingStrategy,
-        hasExplicitField: false
+        hasExplicitField: false,
+        passthroughRefs: decoder.passthroughRefs
       )
     }
     throw DecodingError.keyNotFound(
@@ -1075,7 +1272,31 @@ private struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCo
   }
 
   func superDecoder() throws -> any Swift.Decoder {
-    decoder
+    let superKey = _StringCodingKey(stringValue: "super")
+    if let found = map[RawUTF8Key("super")] {
+      return _FirestoreValueDecoder(
+        value: found,
+        codingPath: codingPath + [superKey],
+        userInfo: decoder.userInfo,
+        firestore: decoder.firestore,
+        documentReference: decoder.documentReference,
+        serverTimestampBehavior: decoder.serverTimestampBehavior,
+        keyDecodingStrategy: decoder.keyDecodingStrategy,
+        hasExplicitField: true,
+        passthroughRefs: decoder.passthroughRefs
+      )
+    }
+    return _FirestoreValueDecoder(
+      value: .null,
+      codingPath: codingPath + [superKey],
+      userInfo: decoder.userInfo,
+      firestore: decoder.firestore,
+      documentReference: decoder.documentReference,
+      serverTimestampBehavior: decoder.serverTimestampBehavior,
+      keyDecodingStrategy: decoder.keyDecodingStrategy,
+      hasExplicitField: false,
+      passthroughRefs: decoder.passthroughRefs
+    )
   }
 
   func superDecoder(forKey key: Key) throws -> any Swift.Decoder {
@@ -1109,7 +1330,8 @@ private struct _FirestoreUnkeyedDecodingContainer: UnkeyedDecodingContainer {
       documentReference: decoder.documentReference,
       serverTimestampBehavior: decoder.serverTimestampBehavior,
       keyDecodingStrategy: decoder.keyDecodingStrategy,
-      hasExplicitField: true
+      hasExplicitField: true,
+      passthroughRefs: decoder.passthroughRefs
     )
   }
 
@@ -1215,26 +1437,38 @@ private struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContai
     Float(try decode(Double.self))
   }
 
-  private func decodeInt64() throws -> Int64 {
+  private func decodeExactInteger<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
     switch decoder.value {
-    case .integer(let i): return i
-    case .double(let d) where d.rounded() == d && d >= Double(Int64.min) && d <= Double(Int64.max):
-      return Int64(d)
+    case .integer(let i):
+      guard let exact = T(exactly: i) else {
+        throw DecodingError.dataCorrupted(
+          .init(codingPath: codingPath, debugDescription: "Integer value \(i) does not fit in \(type).")
+        )
+      }
+      return exact
+    case .double(let d):
+      guard d.isFinite, d.rounded() == d, let exact = T(exactly: d) else {
+        throw DecodingError.typeMismatch(
+          type,
+          .init(codingPath: codingPath, debugDescription: "Double value \(d) cannot be represented exactly as \(type).")
+        )
+      }
+      return exact
     default:
-      throw DecodingError.typeMismatch(Int64.self, .init(codingPath: codingPath, debugDescription: "Expected Integer."))
+      throw DecodingError.typeMismatch(type, .init(codingPath: codingPath, debugDescription: "Expected \(type)."))
     }
   }
 
-  func decode(_ type: Int.Type) throws -> Int { Int(try decodeInt64()) }
-  func decode(_ type: Int8.Type) throws -> Int8 { Int8(try decodeInt64()) }
-  func decode(_ type: Int16.Type) throws -> Int16 { Int16(try decodeInt64()) }
-  func decode(_ type: Int32.Type) throws -> Int32 { Int32(try decodeInt64()) }
-  func decode(_ type: Int64.Type) throws -> Int64 { try decodeInt64() }
-  func decode(_ type: UInt.Type) throws -> UInt { UInt(try decodeInt64()) }
-  func decode(_ type: UInt8.Type) throws -> UInt8 { UInt8(try decodeInt64()) }
-  func decode(_ type: UInt16.Type) throws -> UInt16 { UInt16(try decodeInt64()) }
-  func decode(_ type: UInt32.Type) throws -> UInt32 { UInt32(try decodeInt64()) }
-  func decode(_ type: UInt64.Type) throws -> UInt64 { UInt64(try decodeInt64()) }
+  func decode(_ type: Int.Type) throws -> Int { try decodeExactInteger(Int.self) }
+  func decode(_ type: Int8.Type) throws -> Int8 { try decodeExactInteger(Int8.self) }
+  func decode(_ type: Int16.Type) throws -> Int16 { try decodeExactInteger(Int16.self) }
+  func decode(_ type: Int32.Type) throws -> Int32 { try decodeExactInteger(Int32.self) }
+  func decode(_ type: Int64.Type) throws -> Int64 { try decodeExactInteger(Int64.self) }
+  func decode(_ type: UInt.Type) throws -> UInt { try decodeExactInteger(UInt.self) }
+  func decode(_ type: UInt8.Type) throws -> UInt8 { try decodeExactInteger(UInt8.self) }
+  func decode(_ type: UInt16.Type) throws -> UInt16 { try decodeExactInteger(UInt16.self) }
+  func decode(_ type: UInt32.Type) throws -> UInt32 { try decodeExactInteger(UInt32.self) }
+  func decode(_ type: UInt64.Type) throws -> UInt64 { try decodeExactInteger(UInt64.self) }
 
   func decode<T: Decodable>(_ type: T.Type) throws -> T {
     try decoder.decodeValue(type)
