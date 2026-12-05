@@ -33,10 +33,6 @@ extension FirebaseApp {
     configure(options: appOptions())
   }
 
-  static func appForAuthUnitTestsWithName(name: String) -> FirebaseApp {
-    return FirebaseApp(instanceWithName: name, options: appOptions())
-  }
-
   static func appForStorageUnitTestsWithName(name: String) -> FirebaseApp {
     let app = FirebaseApp(instanceWithName: name, options: appOptions())
     return app
