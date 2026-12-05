@@ -108,14 +108,14 @@ private final class FirestoreInstanceRegistry: @unchecked Sendable {
   private var instances: [String: Firestore] = [:]
 
   func instance(app: FirebaseApp, database: String) -> Firestore {
-    let key = "\(app.name)|\(database)"
+    let key = "\(ObjectIdentifier(app))|\(database)"
     lock.lock()
     defer { lock.unlock() }
-    if let existing = instances[key] {
+    if let existing = instances[key], existing._firebaseApp === app {
       return existing
     }
     guard let projectID = app.options.projectID, !projectID.isEmpty else {
-      preconditionFailure("FirebaseOptions.projectID must be set to a valid project ID.")
+      throwInvalidArgument("FIROptions.projectID must be set to a valid project ID.")
     }
     let authProvider = ComponentType<AuthInterop>.instance(for: AuthInterop.self, in: app.container)
       .map { FirebaseAuthTokenAdapter(auth: $0) }
@@ -127,36 +127,68 @@ private final class FirestoreInstanceRegistry: @unchecked Sendable {
       authProvider: authProvider,
       appCheckProvider: appCheckProvider
     )
+    fs._firebaseApp = app
     instances[key] = fs
     return fs
   }
 }
 
 extension Firestore {
+  @objc public var app: FirebaseApp {
+    _firebaseApp as! FirebaseApp
+  }
   @objc(firestore)
   public class func firestore() -> Firestore {
     guard let app = FirebaseApp.app() else {
-      preconditionFailure("The default FirebaseApp instance must be configured before calling Firestore.firestore().")
+      throwIllegalState("The default FirebaseApp instance must be configured before calling Firestore.firestore().")
     }
     return firestore(app: app, database: "(default)")
   }
 
-  @objc(firestoreForApp:)
   public class func firestore(app: FirebaseApp) -> Firestore {
     firestore(app: app, database: "(default)")
   }
 
-  @objc(firestoreForDatabase:)
+  @objc(firestoreForApp:)
+  public class func _objcFirestore(app: FirebaseApp?) -> Firestore {
+    guard let app else {
+      throwInvalidArgument(
+        "FirebaseApp instance may not be nil. Use FirebaseApp.app() if you'd like to use the default FirebaseApp instance."
+      )
+    }
+    return firestore(app: app, database: "(default)")
+  }
+
   public class func firestore(database: String) -> Firestore {
     guard let app = FirebaseApp.app() else {
-      preconditionFailure("The default FirebaseApp instance must be configured before calling Firestore.firestore(database:).")
+      throwIllegalState("The default FirebaseApp instance must be configured before calling Firestore.firestore(database:).")
     }
     return firestore(app: app, database: database)
   }
 
-  @objc(firestoreForApp:database:)
+  @objc(firestoreForDatabase:)
+  public class func _objcFirestore(database: String?) -> Firestore {
+    guard let database else {
+      throwInvalidArgument("Database identifier may not be nil. Use '(default)' if you want the default database")
+    }
+    return firestore(database: database)
+  }
+
   public class func firestore(app: FirebaseApp, database: String) -> Firestore {
     FirestoreInstanceRegistry.shared.instance(app: app, database: database)
+  }
+
+  @objc(firestoreForApp:database:)
+  public class func _objcFirestore(app: FirebaseApp?, database: String?) -> Firestore {
+    guard let app else {
+      throwInvalidArgument(
+        "FirebaseApp instance may not be nil. Use FirebaseApp.app() if you'd like to use the default FirebaseApp instance."
+      )
+    }
+    guard let database else {
+      throwInvalidArgument("Database identifier may not be nil. Use '(default)' if you want the default database")
+    }
+    return firestore(app: app, database: database)
   }
 }
 #endif

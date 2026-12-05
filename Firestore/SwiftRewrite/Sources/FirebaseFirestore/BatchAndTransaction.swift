@@ -16,21 +16,33 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  private func appendMutation(_ build: () throws -> Mutation) {
-    lock.lock()
-    defer { lock.unlock() }
-    precondition(!committed, "A write batch can no longer be used after commit has been called.")
-    if deferredError != nil { return }
-    do {
-      mutations.append(try build())
-    } catch {
-      deferredError = FirestoreErrorMapper.map(error)
+  private func validateDocument(_ document: DocumentReference) {
+    if document.firestore !== firestore {
+      throwInvalidArgument("Provided document reference is from a different Cloud Firestore instance.")
     }
   }
 
+  private func appendMutation(_ build: () throws -> Mutation) {
+    lock.lock()
+    let alreadyCommitted = committed
+    lock.unlock()
+    if alreadyCommitted {
+      throwIllegalState("A write batch can no longer be used after commit has been called.")
+    }
+    let mutation: Mutation
+    do {
+      mutation = try build()
+    } catch {
+      throwInvalidArgument(error.localizedDescription)
+    }
+    lock.lock()
+    defer { lock.unlock() }
+    mutations.append(mutation)
+  }
+
   @discardableResult
-  @objc(setData:forDocument:)
   public func setData(_ data: [String: Any], forDocument document: DocumentReference) -> WriteBatch {
+    validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let parsed = try UserDataConverter.parseSetData(data, databaseID: dbID)
@@ -40,7 +52,15 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(setData:forDocument:merge:)
+  @objc(setData:forDocument:)
+  public func _objcSetData(_ rawData: Any?, forDocument document: DocumentReference) -> WriteBatch {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document)
+  }
+
+  @discardableResult
   public func setData(
     _ data: [String: Any],
     forDocument document: DocumentReference,
@@ -49,6 +69,7 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     if !merge {
       return setData(data, forDocument: document)
     }
+    validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let parsed = try UserDataConverter.parseMergeData(data, databaseID: dbID)
@@ -64,12 +85,25 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(setData:forDocument:mergeFields:)
+  @objc(setData:forDocument:merge:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    forDocument document: DocumentReference,
+    merge: Bool
+  ) -> WriteBatch {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document, merge: merge)
+  }
+
+  @discardableResult
   public func setData(
     _ data: [String: Any],
     forDocument document: DocumentReference,
     mergeFields: [Any]
   ) -> WriteBatch {
+    validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let parsed = try UserDataConverter.parseMergeData(data, mergeFields: mergeFields, databaseID: dbID)
@@ -85,8 +119,21 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(updateData:forDocument:)
+  @objc(setData:forDocument:mergeFields:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    forDocument document: DocumentReference,
+    mergeFields: [Any]
+  ) -> WriteBatch {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document, mergeFields: mergeFields)
+  }
+
+  @discardableResult
   public func updateData(_ fields: [AnyHashable: Any], forDocument document: DocumentReference) -> WriteBatch {
+    validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let (obj, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: dbID)
@@ -96,8 +143,18 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
+  @objc(updateData:forDocument:)
+  public func _objcUpdateData(_ rawFields: Any?, forDocument document: DocumentReference) -> WriteBatch {
+    guard let fields = rawFields as? [AnyHashable: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return updateData(fields, forDocument: document)
+  }
+
+  @discardableResult
   @objc(deleteDocument:)
   public func deleteDocument(_ document: DocumentReference) -> WriteBatch {
+    validateDocument(document)
     appendMutation {
       .delete(key: document.key, precondition: .none)
     }
@@ -109,13 +166,16 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
   }
 
   public func commit() async throws {
-    let (batchMutations, err): ([Mutation], NSError?) = {
+    let (batchMutations, err, wasCommitted): ([Mutation], NSError?, Bool) = {
       lock.lock()
       defer { lock.unlock() }
-      precondition(!committed, "A write batch can no longer be used after commit has been called.")
+      if committed { return ([], nil, true) }
       committed = true
-      return (mutations, deferredError)
+      return (mutations, deferredError, false)
     }()
+    if wasCommitted {
+      throwIllegalState("A write batch can no longer be used after commit has been called.")
+    }
     if let err { throw err }
     if batchMutations.isEmpty { return }
     let engine = try firestore.ensureEngine()
@@ -132,15 +192,41 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
 
   @objc(commitWithCompletion:)
   public func commit(completion: ((Error?) -> Void)?) {
-    let selfRef = self
+    let (batchMutations, err, wasCommitted): ([Mutation], NSError?, Bool) = {
+      lock.lock()
+      defer { lock.unlock() }
+      if committed { return ([], nil, true) }
+      committed = true
+      return (mutations, deferredError, false)
+    }()
+    if wasCommitted {
+      throwIllegalState("A write batch can no longer be used after commit has been called.")
+    }
     let completionBox = completion.map(AnySendableBox.init)
-    Task {
+    if let err {
       let done = completionBox?.value as? (Error?) -> Void
-      do {
-        try await selfRef.commit()
+      done?(err)
+      return
+    }
+    let fs = firestore
+    fs.enqueueOperation {
+      let done = completionBox?.value as? (Error?) -> Void
+      if batchMutations.isEmpty {
         done?(nil)
+        return
+      }
+      do {
+        let engine = try fs.ensureEngine()
+        _ = try await engine.write(batchMutations) { status in
+          let cb = completionBox?.value as? (Error?) -> Void
+          if let status, status.code != .ok {
+            cb?(FirestoreErrorMapper.map(status))
+          } else {
+            cb?(nil)
+          }
+        }
       } catch {
-        done?(error)
+        done?(FirestoreErrorMapper.map(error))
       }
     }
   }
@@ -149,16 +235,46 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
 // MARK: - TransactionOptions & Transaction
 
 @objc(FIRTransactionOptions)
-public final class TransactionOptions: NSObject, @unchecked Sendable {
-  @objc public var maxAttempts: Int = 5
+public final class TransactionOptions: NSObject, NSCopying, @unchecked Sendable {
+  private var _maxAttempts: Int = 5
 
-  public override init() {
+  @objc public var maxAttempts: Int {
+    get { _maxAttempts }
+    set {
+      if newValue <= 0 || newValue > Int(Int32.max) {
+        NSException(
+          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+          reason: "Max attempts must be between 1 and \(Int32.max).",
+          userInfo: nil
+        ).raise()
+        return
+      }
+      _maxAttempts = newValue
+    }
+  }
+
+  @objc public override init() {
     super.init()
   }
 
   public init(maxAttempts: Int) {
-    self.maxAttempts = maxAttempts
     super.init()
+    self.maxAttempts = maxAttempts
+  }
+
+  public func copy(with zone: NSZone? = nil) -> Any {
+    let copy = TransactionOptions()
+    copy._maxAttempts = _maxAttempts
+    return copy
+  }
+
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? TransactionOptions else { return false }
+    return _maxAttempts == other._maxAttempts
+  }
+
+  public override var hash: Int {
+    _maxAttempts.hashValue
   }
 }
 
@@ -168,8 +284,8 @@ public final class Transaction: NSObject, @unchecked Sendable {
   let context: TransactionContext
 
   private enum PendingOp: Sendable {
-    case set(DocumentKey, ObjectValue, Set<FieldPath>?, [FieldTransform])
-    case update(DocumentKey, ObjectValue, Set<FieldPath>, [FieldTransform])
+    case set(DocumentKey, ObjectValue, Set<FirestoreCore.FieldPath>?, [FieldTransform])
+    case update(DocumentKey, ObjectValue, Set<FirestoreCore.FieldPath>, [FieldTransform])
     case delete(DocumentKey)
   }
 
@@ -183,7 +299,14 @@ public final class Transaction: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  private func validateDocument(_ document: DocumentReference) {
+    if document.firestore !== firestore {
+      throwInvalidArgument("Provided document reference is from a different Cloud Firestore instance.")
+    }
+  }
+
   public func getDocument(_ document: DocumentReference) async throws -> DocumentSnapshot {
+    validateDocument(document)
     try await flushPendingOps()
     do {
       let docs = try await context.lookup([document.key])
@@ -202,6 +325,7 @@ public final class Transaction: NSObject, @unchecked Sendable {
 
   @objc(getDocument:error:)
   public func getDocument(_ document: DocumentReference) throws -> DocumentSnapshot {
+    validateDocument(document)
     final class ResultHolder: @unchecked Sendable {
       var result: Result<DocumentSnapshot, Error>?
     }
@@ -224,8 +348,8 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(setData:forDocument:)
   public func setData(_ data: [String: Any], forDocument document: DocumentReference) -> Transaction {
+    validateDocument(document)
     recordOp {
       let parsed = try UserDataConverter.parseSetData(data, databaseID: firestore.databaseID)
       return .set(document.key, parsed.data, nil, parsed.transforms)
@@ -234,7 +358,15 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(setData:forDocument:merge:)
+  @objc(setData:forDocument:)
+  public func _objcSetData(_ rawData: Any?, forDocument document: DocumentReference) -> Transaction {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document)
+  }
+
+  @discardableResult
   public func setData(
     _ data: [String: Any],
     forDocument document: DocumentReference,
@@ -243,6 +375,7 @@ public final class Transaction: NSObject, @unchecked Sendable {
     if !merge {
       return setData(data, forDocument: document)
     }
+    validateDocument(document)
     recordOp {
       let parsed = try UserDataConverter.parseMergeData(data, databaseID: firestore.databaseID)
       return .set(document.key, parsed.data, parsed.fieldMask ?? [], parsed.transforms)
@@ -251,12 +384,25 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(setData:forDocument:mergeFields:)
+  @objc(setData:forDocument:merge:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    forDocument document: DocumentReference,
+    merge: Bool
+  ) -> Transaction {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document, merge: merge)
+  }
+
+  @discardableResult
   public func setData(
     _ data: [String: Any],
     forDocument document: DocumentReference,
     mergeFields: [Any]
   ) -> Transaction {
+    validateDocument(document)
     recordOp {
       let parsed = try UserDataConverter.parseMergeData(data, mergeFields: mergeFields, databaseID: firestore.databaseID)
       return .set(document.key, parsed.data, parsed.fieldMask ?? [], parsed.transforms)
@@ -265,8 +411,21 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
-  @objc(updateData:forDocument:)
+  @objc(setData:forDocument:mergeFields:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    forDocument document: DocumentReference,
+    mergeFields: [Any]
+  ) -> Transaction {
+    guard let data = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return setData(data, forDocument: document, mergeFields: mergeFields)
+  }
+
+  @discardableResult
   public func updateData(_ fields: [AnyHashable: Any], forDocument document: DocumentReference) -> Transaction {
+    validateDocument(document)
     recordOp {
       let (obj, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: firestore.databaseID)
       return .update(document.key, obj, mask, transforms)
@@ -275,25 +434,36 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   @discardableResult
+  @objc(updateData:forDocument:)
+  public func _objcUpdateData(_ rawFields: Any?, forDocument document: DocumentReference) -> Transaction {
+    guard let fields = rawFields as? [AnyHashable: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return updateData(fields, forDocument: document)
+  }
+
+  @discardableResult
   @objc(deleteDocument:)
   public func deleteDocument(_ document: DocumentReference) -> Transaction {
+    validateDocument(document)
     recordOp { .delete(document.key) }
     return self
   }
 
-  func recordSet(key: DocumentKey, data: ObjectValue, mergeMask: Set<FieldPath>?, transforms: [FieldTransform]) {
+  func recordSet(key: DocumentKey, data: ObjectValue, mergeMask: Set<FirestoreCore.FieldPath>?, transforms: [FieldTransform]) {
     recordOp { .set(key, data, mergeMask, transforms) }
   }
 
   private func recordOp(_ build: () throws -> PendingOp) {
+    let op: PendingOp
+    do {
+      op = try build()
+    } catch {
+      throwInvalidArgument(error.localizedDescription)
+    }
     lock.lock()
     defer { lock.unlock() }
-    if deferredError != nil { return }
-    do {
-      pendingOps.append(try build())
-    } catch {
-      deferredError = FirestoreErrorMapper.map(error)
-    }
+    pendingOps.append(op)
   }
 
   func flushPendingOps() async throws {

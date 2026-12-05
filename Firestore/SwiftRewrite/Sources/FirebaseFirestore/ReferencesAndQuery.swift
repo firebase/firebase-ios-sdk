@@ -47,15 +47,23 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     CollectionReference(firestore: firestore, path: key.collectionPath)
   }
 
-  @objc(collectionWithPath:)
   public func collection(_ collectionPath: String) -> CollectionReference {
-    let parsed = (try? ResourcePath.parse(collectionPath)) ?? ResourcePath(canonical: collectionPath)
+    let parsed = parseValidatedResourcePath(collectionPath, kind: "Collection")
     let combined = ResourcePath(key.path.segments + parsed.segments)
-    precondition(
-      combined.segments.count % 2 == 1,
-      "Invalid collection reference. Collection references must have an odd number of segments, but \(combined.canonicalString) has \(combined.segments.count)."
-    )
+    if combined.segments.count % 2 != 1 {
+      throwInvalidArgument(
+        "Invalid collection reference. Collection references must have an odd number of segments, but \(combined.canonicalString) has \(combined.segments.count)"
+      )
+    }
     return CollectionReference(firestore: firestore, path: combined)
+  }
+
+  @objc(collectionWithPath:)
+  public func _objcCollection(_ collectionPath: String?) -> CollectionReference {
+    guard let collectionPath else {
+      throwInvalidArgument("Collection path cannot be nil.")
+    }
+    return collection(collectionPath)
   }
 
   // MARK: Writes
@@ -116,23 +124,72 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc(setData:)
+  public func _objcSetData(_ rawData: Any?) {
+    _objcSetData(rawData, completion: nil)
+  }
+
+  @objc(setData:merge:)
+  public func _objcSetData(_ rawData: Any?, merge: Bool) {
+    _objcSetData(rawData, merge: merge, completion: nil)
+  }
+
+  @objc(setData:mergeFields:)
+  public func _objcSetData(_ rawData: Any?, mergeFields: [Any]) {
+    _objcSetData(rawData, mergeFields: mergeFields, completion: nil)
+  }
+
   @objc(setData:completion:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    completion: ((Error?) -> Void)?
+  ) {
+    guard let documentData = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    setData(documentData, completion: completion)
+  }
+
+  @objc(setData:merge:completion:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    merge: Bool,
+    completion: ((Error?) -> Void)?
+  ) {
+    guard let documentData = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    setData(documentData, merge: merge, completion: completion)
+  }
+
+  @objc(setData:mergeFields:completion:)
+  public func _objcSetData(
+    _ rawData: Any?,
+    mergeFields: [Any],
+    completion: ((Error?) -> Void)?
+  ) {
+    guard let documentData = rawData as? [String: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    setData(documentData, mergeFields: mergeFields, completion: completion)
+  }
+
   public func setData(
     _ documentData: [String: Any],
     completion: ((Error?) -> Void)? = nil
   ) {
+    let parsed: ParsedSetData
     do {
-      let parsed = try UserDataConverter.parseSetData(documentData, databaseID: firestore.databaseID)
-      enqueueMutation(
-        .set(key: key, data: parsed.data, precondition: .none, transforms: parsed.transforms),
-        completion: completion
-      )
+      parsed = try UserDataConverter.parseSetData(documentData, databaseID: firestore.databaseID)
     } catch {
-      completion?(FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
+    enqueueMutation(
+      .set(key: key, data: parsed.data, precondition: .none, transforms: parsed.transforms),
+      completion: completion
+    )
   }
 
-  @objc(setData:merge:completion:)
   public func setData(
     _ documentData: [String: Any],
     merge: Bool,
@@ -142,48 +199,49 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       setData(documentData, completion: completion)
       return
     }
+    let parsed: ParsedSetData
     do {
-      let parsed = try UserDataConverter.parseMergeData(documentData, databaseID: firestore.databaseID)
-      enqueueMutation(
-        .patch(
-          key: key,
-          data: parsed.data,
-          mask: parsed.fieldMask ?? [],
-          precondition: .none,
-          transforms: parsed.transforms
-        ),
-        completion: completion
-      )
+      parsed = try UserDataConverter.parseMergeData(documentData, databaseID: firestore.databaseID)
     } catch {
-      completion?(FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
+    enqueueMutation(
+      .patch(
+        key: key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      ),
+      completion: completion
+    )
   }
 
-  @objc(setData:mergeFields:completion:)
   public func setData(
     _ documentData: [String: Any],
     mergeFields: [Any],
     completion: ((Error?) -> Void)? = nil
   ) {
+    let parsed: ParsedSetData
     do {
-      let parsed = try UserDataConverter.parseMergeData(
+      parsed = try UserDataConverter.parseMergeData(
         documentData,
         mergeFields: mergeFields,
         databaseID: firestore.databaseID
       )
-      enqueueMutation(
-        .patch(
-          key: key,
-          data: parsed.data,
-          mask: parsed.fieldMask ?? [],
-          precondition: .none,
-          transforms: parsed.transforms
-        ),
-        completion: completion
-      )
     } catch {
-      completion?(FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
+    enqueueMutation(
+      .patch(
+        key: key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      ),
+      completion: completion
+    )
   }
 
   public func updateData(_ fields: [AnyHashable: Any]) async throws {
@@ -198,20 +256,36 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc(updateData:)
+  public func _objcUpdateData(_ rawFields: Any?) {
+    _objcUpdateData(rawFields, completion: nil)
+  }
+
   @objc(updateData:completion:)
+  public func _objcUpdateData(
+    _ rawFields: Any?,
+    completion: ((Error?) -> Void)?
+  ) {
+    guard let fields = rawFields as? [AnyHashable: Any] else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    updateData(fields, completion: completion)
+  }
+
   public func updateData(
     _ fields: [AnyHashable: Any],
     completion: ((Error?) -> Void)? = nil
   ) {
+    let parsed: (data: ObjectValue, mask: Set<FirestoreCore.FieldPath>, transforms: [FieldTransform])
     do {
-      let (data, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: firestore.databaseID)
-      enqueueMutation(
-        .patch(key: key, data: data, mask: mask, precondition: .exists(true), transforms: transforms),
-        completion: completion
-      )
+      parsed = try UserDataConverter.parseUpdateData(fields, databaseID: firestore.databaseID)
     } catch {
-      completion?(FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
+    enqueueMutation(
+      .patch(key: key, data: parsed.data, mask: parsed.mask, precondition: .exists(true), transforms: parsed.transforms),
+      completion: completion
+    )
   }
 
   public func delete() async throws {
@@ -221,6 +295,11 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     } catch {
       throw FirestoreErrorMapper.map(error)
     }
+  }
+
+  @objc(deleteDocument)
+  public func _objcDeleteDocument() {
+    delete(completion: nil)
   }
 
   @objc(deleteDocumentWithCompletion:)
@@ -260,9 +339,12 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   private func getDocumentDirect(source: FirestoreSource) async throws -> DocumentSnapshot {
     let engine = try firestore.ensureEngine()
     do {
-      let (doc, isFromCache) = try await engine.getDocument(key: key, source: source.coreSource)
+      let (doc, isFromCache, hasPendingWrites) = try await engine.getDocument(
+        key: key,
+        source: source.coreSource
+      )
       let meta = SnapshotMetadata(
-        hasPendingWrites: doc.isFoundDocument && (doc.hasLocalMutations || doc.hasCommittedMutations),
+        hasPendingWrites: hasPendingWrites,
         isFromCache: isFromCache
       )
       return DocumentSnapshot(
@@ -274,6 +356,11 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     } catch {
       throw FirestoreErrorMapper.map(error)
     }
+  }
+
+  @objc(getDocumentWithCompletion:)
+  public func _objcGetDocument(completion: @escaping (DocumentSnapshot?, Error?) -> Void) {
+    getDocument(source: .default, completion: completion)
   }
 
   @objc(getDocumentWithSource:completion:)
@@ -473,17 +560,164 @@ open class Query: NSObject, @unchecked Sendable {
 
   // MARK: Filtering
 
+  private static func collectFilterOperators(_ filter: FirestoreCore.Filter, into ops: inout [FilterOperator]) {
+    switch filter {
+    case .field(_, let op, _):
+      ops.append(op)
+    case .and(let sub), .or(let sub):
+      for f in sub {
+        collectFilterOperators(f, into: &ops)
+      }
+    }
+  }
+
+  private static func validateAddedFilter(
+    _ newFilter: FirestoreCore.Filter,
+    against existingFilters: [FirestoreCore.Filter]
+  ) {
+    var existingOps: [FilterOperator] = []
+    for f in existingFilters {
+      collectFilterOperators(f, into: &existingOps)
+    }
+    var newOps: [FilterOperator] = []
+    collectFilterOperators(newFilter, into: &newOps)
+
+    // Validate newOps sequentially against accumulated existingOps so the error names
+    // the conflicting added operator first, matching query_core.cc.
+    var seen = existingOps
+    for op in newOps {
+      switch op {
+      case .notIn:
+        if seen.contains(.notIn) {
+          throwInvalidArgument("Invalid Query. You cannot use more than one 'notIn' filter.")
+        }
+        if seen.contains(.notEqual) {
+          throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'notEqual' filters.")
+        }
+        if seen.contains(.in) {
+          throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'in' filters.")
+        }
+        if seen.contains(.arrayContainsAny) {
+          throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'arrayContainsAny' filters.")
+        }
+      case .notEqual:
+        if seen.contains(.notEqual) {
+          throwInvalidArgument("Invalid Query. You cannot use more than one 'notEqual' filter.")
+        }
+        if seen.contains(.notIn) {
+          throwInvalidArgument("Invalid Query. You cannot use 'notEqual' filters with 'notIn' filters.")
+        }
+      case .in:
+        if seen.contains(.notIn) {
+          throwInvalidArgument("Invalid Query. You cannot use 'in' filters with 'notIn' filters.")
+        }
+      case .arrayContainsAny:
+        if seen.contains(.notIn) {
+          throwInvalidArgument("Invalid Query. You cannot use 'arrayContainsAny' filters with 'notIn' filters.")
+        }
+      default:
+        break
+      }
+      seen.append(op)
+    }
+  }
+
   @objc(queryWhereFilter:)
   public func whereFilter(_ filter: Filter) -> Query {
+    let coreFilter: FirestoreCore.Filter
     do {
-      let coreFilter = try filter.toCoreFilter(
+      coreFilter = try filter.toCoreFilter(
         databaseID: firestore.databaseID,
         collectionPath: coreQuery.path,
         isCollectionGroup: coreQuery.collectionGroup != nil
       )
-      return derived(filters: coreQuery.filters + [coreFilter])
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
+    }
+    Self.validateAddedFilter(coreFilter, against: coreQuery.filters)
+    return derived(filters: coreQuery.filters + [coreFilter])
+  }
+
+  @objc(queryFilteredUsingPredicate:)
+  public func filter(using predicate: NSPredicate) -> Query {
+    if let compound = predicate as? NSCompoundPredicate {
+      switch compound.compoundPredicateType {
+      case .and:
+        var current = self
+        for sub in compound.subpredicates {
+          guard let subPred = sub as? NSPredicate else { continue }
+          current = current.filter(using: subPred)
+        }
+        return current
+      default:
+        NSException(
+          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+          reason: "Invalid predicate type. Only AND compound predicates are supported.",
+          userInfo: nil
+        ).raise()
+        return self
+      }
+    }
+    guard let cmp = predicate as? NSComparisonPredicate else {
+      NSException(
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+        reason: "Invalid predicate type. Only comparison and AND compound predicates are supported.",
+        userInfo: nil
+      ).raise()
+      return self
+    }
+    let lhs = cmp.leftExpression
+    let rhs = cmp.rightExpression
+    let fieldName: String
+    let value: Any
+    var op = cmp.predicateOperatorType
+    if lhs.expressionType == .keyPath && rhs.expressionType == .constantValue {
+      fieldName = lhs.keyPath
+      value = rhs.constantValue ?? NSNull()
+    } else if rhs.expressionType == .keyPath && lhs.expressionType == .constantValue {
+      fieldName = rhs.keyPath
+      value = lhs.constantValue ?? NSNull()
+      switch op {
+      case .lessThan: op = .greaterThan
+      case .lessThanOrEqualTo: op = .greaterThanOrEqualTo
+      case .greaterThan: op = .lessThan
+      case .greaterThanOrEqualTo: op = .lessThanOrEqualTo
+      default: break
+      }
+    } else {
+      NSException(
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+        reason: "Invalid predicate: one side must be a key path and the other a constant value.",
+        userInfo: nil
+      ).raise()
+      return self
+    }
+    switch op {
+    case .equalTo: return whereField(fieldName, isEqualTo: value)
+    case .notEqualTo: return whereField(fieldName, isNotEqualTo: value)
+    case .lessThan: return whereField(fieldName, isLessThan: value)
+    case .lessThanOrEqualTo: return whereField(fieldName, isLessThanOrEqualTo: value)
+    case .greaterThan: return whereField(fieldName, isGreaterThan: value)
+    case .greaterThanOrEqualTo: return whereField(fieldName, isGreaterThanOrEqualTo: value)
+    case .in:
+      guard let arr = value as? [Any] else {
+        NSException(
+          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+          reason: "IN predicate requires an array value.",
+          userInfo: nil
+        ).raise()
+        return self
+      }
+      return whereField(fieldName, in: arr)
+    case .contains:
+      return whereField(fieldName, arrayContains: value)
+    default:
+      NSException(
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+        reason: "Unsupported predicate operator type.",
+        userInfo: nil
+      ).raise()
+      return self
     }
   }
 
@@ -537,72 +771,108 @@ open class Query: NSObject, @unchecked Sendable {
     whereFilter(.whereField(field, notIn: values))
   }
 
+  @objc(queryWhereFieldPath:isEqualTo:)
   public func whereField(_ path: FieldPath, isEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isEqualTo: value))
   }
 
+  @objc(queryWhereFieldPath:isNotEqualTo:)
   public func whereField(_ path: FieldPath, isNotEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isNotEqualTo: value))
   }
 
+  @objc(queryWhereFieldPath:isLessThan:)
   public func whereField(_ path: FieldPath, isLessThan value: Any) -> Query {
     whereFilter(.whereField(path, isLessThan: value))
   }
 
+  @objc(queryWhereFieldPath:isLessThanOrEqualTo:)
   public func whereField(_ path: FieldPath, isLessThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isLessThanOrEqualTo: value))
   }
 
+  @objc(queryWhereFieldPath:isGreaterThan:)
   public func whereField(_ path: FieldPath, isGreaterThan value: Any) -> Query {
     whereFilter(.whereField(path, isGreaterThan: value))
   }
 
+  @objc(queryWhereFieldPath:isGreaterThanOrEqualTo:)
   public func whereField(_ path: FieldPath, isGreaterThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isGreaterThanOrEqualTo: value))
   }
 
+  @objc(queryWhereFieldPath:arrayContains:)
   public func whereField(_ path: FieldPath, arrayContains value: Any) -> Query {
     whereFilter(.whereField(path, arrayContains: value))
   }
 
+  @objc(queryWhereFieldPath:arrayContainsAny:)
   public func whereField(_ path: FieldPath, arrayContainsAny values: [Any]) -> Query {
     whereFilter(.whereField(path, arrayContainsAny: values))
   }
 
+  @objc(queryWhereFieldPath:in:)
   public func whereField(_ path: FieldPath, in values: [Any]) -> Query {
     whereFilter(.whereField(path, in: values))
   }
 
+  @objc(queryWhereFieldPath:notIn:)
   public func whereField(_ path: FieldPath, notIn values: [Any]) -> Query {
     whereFilter(.whereField(path, notIn: values))
   }
 
   // MARK: Ordering & Limits
 
-  @objc(queryOrderedByField:descending:)
-  public func order(by field: String, descending: Bool = false) -> Query {
-    do {
-      let fp = try UserDataConverter.parseDottedFieldPath(field)
-      return order(by: fp, descending: descending)
-    } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
-    }
+  @objc(queryOrderedByField:)
+  public func _objcOrder(by field: String) -> Query {
+    order(by: field, descending: false)
   }
 
+  @objc(queryOrderedByField:descending:)
+  public func order(by field: String, descending: Bool = false) -> Query {
+    let fp: FirestoreCore.FieldPath
+    do {
+      fp = try UserDataConverter.parseDottedFieldPath(field)
+    } catch {
+      throwInvalidArgument(error.localizedDescription)
+    }
+    return order(by: FieldPath(core: fp), descending: descending)
+  }
+
+  @objc(queryOrderedByFieldPath:)
+  public func _objcOrder(by path: FieldPath) -> Query {
+    order(by: path, descending: false)
+  }
+
+  @objc(queryOrderedByFieldPath:descending:)
   public func order(by path: FieldPath, descending: Bool = false) -> Query {
-    let ob = OrderBy(field: path, direction: descending ? .descending : .ascending)
+    if coreQuery.startAt != nil {
+      throwInvalidArgument(
+        "Invalid query. You must not specify a starting point before specifying the order by."
+      )
+    }
+    if coreQuery.endAt != nil {
+      throwInvalidArgument(
+        "Invalid query. You must not specify an ending point before specifying the order by."
+      )
+    }
+    let ob = OrderBy(field: path.corePath, direction: descending ? .descending : .ascending)
     return derived(orderBy: coreQuery.orderBy + [ob])
   }
 
   @objc(queryLimitedTo:)
   public func limit(to limit: Int) -> Query {
-    precondition(limit > 0, "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+    if limit <= 0 {
+      throwInvalidArgument("Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+    }
     return derived(limit: .some(limit), limitType: .first)
   }
 
   @objc(queryLimitedToLast:)
   public func limit(toLast limit: Int) -> Query {
-    precondition(limit > 0, "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+    if limit <= 0 {
+      throwInvalidArgument("Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+    }
     return derived(limit: .some(limit), limitType: .last)
   }
 
@@ -623,7 +893,12 @@ open class Query: NSObject, @unchecked Sendable {
       } else {
         guard let v = doc.data.value(for: ob.field) else {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' is not set."
+            description: "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' (used as the order by) does not exist."
+          )
+        }
+        if case .serverTimestamp = v {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' is an uncommitted server timestamp. (Since the value of this field is unknown, you cannot start/end a query with it.)"
           )
         }
         values.append(v)
@@ -634,9 +909,10 @@ open class Query: NSObject, @unchecked Sendable {
 
   private func boundFromFieldValues(_ fieldValues: [Any], inclusive: Bool) throws -> Bound {
     let orders = coreQuery.normalizedOrderBys()
-    guard fieldValues.count <= orders.count else {
+    let maxComponents = coreQuery.orderBy.isEmpty ? orders.count : coreQuery.orderBy.count
+    guard fieldValues.count <= maxComponents else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Too many arguments provided to startAt/startAfter/endAt/endBefore."
+        description: "Invalid query. You are trying to start or end a query using more values than were specified in the order by."
       )
     }
     var values: [FirestoreValue] = []
@@ -644,12 +920,18 @@ open class Query: NSObject, @unchecked Sendable {
     for (idx, raw) in fieldValues.enumerated() {
       let ob = orders[idx]
       if ob.field.isKeyFieldPath {
+        guard raw is String else {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid query. Expected a string for the document ID."
+          )
+        }
         values.append(
           try UserDataConverter.parseSingleDocumentKeyValue(
             raw,
             databaseID: firestore.databaseID,
             collectionPath: coreQuery.path,
-            isCollectionGroup: coreQuery.collectionGroup != nil
+            isCollectionGroup: coreQuery.collectionGroup != nil,
+            forOrderByBound: true
           )
         )
       } else {
@@ -664,7 +946,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(startAt: .some(try boundFromSnapshot(document, inclusive: true)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -673,7 +955,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(startAt: .some(try boundFromSnapshot(document, inclusive: false)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -682,7 +964,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(endAt: .some(try boundFromSnapshot(document, inclusive: true)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -691,7 +973,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(endAt: .some(try boundFromSnapshot(document, inclusive: false)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -700,7 +982,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(startAt: .some(try boundFromFieldValues(fieldValues, inclusive: true)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -709,7 +991,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(startAt: .some(try boundFromFieldValues(fieldValues, inclusive: false)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -718,7 +1000,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(endAt: .some(try boundFromFieldValues(fieldValues, inclusive: true)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -727,7 +1009,7 @@ open class Query: NSObject, @unchecked Sendable {
     do {
       return derived(endAt: .some(try boundFromFieldValues(fieldValues, inclusive: false)))
     } catch {
-      return derived(error: FirestoreErrorMapper.map(error))
+      throwInvalidArgument(error.localizedDescription)
     }
   }
 
@@ -762,11 +1044,27 @@ open class Query: NSObject, @unchecked Sendable {
     }
   }
 
+  @objc(getDocumentsWithCompletion:)
+  public func _objcGetDocuments(completion: @escaping (QuerySnapshot?, Error?) -> Void) {
+    getDocuments(source: .default, completion: completion)
+  }
+
+  private func validateLimitToLastOrThrow() {
+    if coreQuery.limitType == .last && coreQuery.orderBy.isEmpty {
+      NSException(
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+        reason: "limit(toLast:) queries require specifying at least one OrderBy() clause.",
+        userInfo: nil
+      ).raise()
+    }
+  }
+
   @objc(getDocumentsWithSource:completion:)
   public func getDocuments(
     source: FirestoreSource = .default,
     completion: @escaping (QuerySnapshot?, Error?) -> Void
   ) {
+    validateLimitToLastOrThrow()
     let selfRef = self
     let completionBox = AnySendableBox(value: completion)
     firestore.enqueueOperation {
@@ -806,6 +1104,7 @@ open class Query: NSObject, @unchecked Sendable {
     options: SnapshotListenOptions,
     listener: @escaping (QuerySnapshot?, Error?) -> Void
   ) -> any ListenerRegistration {
+    validateLimitToLastOrThrow()
     if let validationError {
       listener(nil, validationError)
       return TokenListenerRegistration {}
@@ -910,15 +1209,29 @@ public final class CollectionReference: Query, @unchecked Sendable {
     document(Self.generateAutoID())
   }
 
-  @objc(documentWithPath:)
   public func document(_ documentPath: String) -> DocumentReference {
-    let parsed = (try? ResourcePath.parse(documentPath)) ?? ResourcePath(canonical: documentPath)
+    let parsed = parseValidatedResourcePath(documentPath, kind: "Document")
     let combined = ResourcePath(coreQuery.path.segments + parsed.segments)
-    precondition(
-      combined.segments.count % 2 == 0 && !combined.segments.isEmpty,
-      "Invalid document reference. Document references must have an even number of segments, but \(combined.canonicalString) has \(combined.segments.count)."
-    )
+    if combined.segments.count % 2 != 0 {
+      throwInvalidArgument(
+        "Invalid document reference. Document references must have an even number of segments, but \(combined.canonicalString) has \(combined.segments.count)"
+      )
+    }
     return DocumentReference(firestore: firestore, key: DocumentKey(path: combined))
+  }
+
+  @objc(documentWithPath:)
+  public func _objcDocument(_ documentPath: String?) -> DocumentReference {
+    guard let documentPath else {
+      throwInvalidArgument("Document path cannot be nil.")
+    }
+    return document(documentPath)
+  }
+
+  @discardableResult
+  @objc(addDocumentWithData:)
+  public func _objcAddDocument(data: [String: Any]) -> DocumentReference {
+    addDocument(data: data, completion: nil)
   }
 
   @discardableResult

@@ -7,8 +7,8 @@ import Foundation
 public final class AggregateField: NSObject, @unchecked Sendable {
   enum Kind: Hashable, Sendable {
     case count
-    case sum(FieldPath)
-    case average(FieldPath)
+    case sum(FirestoreCore.FieldPath)
+    case average(FirestoreCore.FieldPath)
   }
 
   let kind: Kind
@@ -25,22 +25,24 @@ public final class AggregateField: NSObject, @unchecked Sendable {
 
   @objc(aggregateFieldForSumOfField:)
   public class func sum(_ field: String) -> AggregateField {
-    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FieldPath(dotted: field)
+    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FirestoreCore.FieldPath(dotted: field)
     return AggregateField(.sum(fp))
   }
 
+  @objc(aggregateFieldForSumOfFieldPath:)
   public class func sum(_ fieldPath: FieldPath) -> AggregateField {
-    AggregateField(.sum(fieldPath))
+    AggregateField(.sum(fieldPath.corePath))
   }
 
   @objc(aggregateFieldForAverageOfField:)
   public class func average(_ field: String) -> AggregateField {
-    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FieldPath(dotted: field)
+    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FirestoreCore.FieldPath(dotted: field)
     return AggregateField(.average(fp))
   }
 
+  @objc(aggregateFieldForAverageOfFieldPath:)
   public class func average(_ fieldPath: FieldPath) -> AggregateField {
-    AggregateField(.average(fieldPath))
+    AggregateField(.average(fieldPath.corePath))
   }
 
   var displayLabel: String {
@@ -131,6 +133,20 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
       }
     }
   }
+
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? AggregateQuery else { return false }
+    return query.isEqual(other.query) && aggregateFields == other.aggregateFields
+  }
+
+  public override var hash: Int {
+    var hasher = Hasher()
+    hasher.combine(query.hash)
+    for field in aggregateFields {
+      hasher.combine(field.kind)
+    }
+    return hasher.finalize()
+  }
 }
 
 @objc(FIRAggregateQuerySnapshot)
@@ -153,7 +169,7 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
   @objc public var count: NSNumber {
     guard let alias = aliasByKind[.count] else {
       NSException(
-        name: .invalidArgumentException,
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
         reason: "'count()' was not requested in the aggregation query.",
         userInfo: nil
       ).raise()
@@ -169,7 +185,7 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
   public func get(_ aggregateField: AggregateField) -> Any {
     guard let alias = aliasByKind[aggregateField.kind] else {
       NSException(
-        name: .invalidArgumentException,
+        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
         reason: "'\(aggregateField.displayLabel)' was not requested in the aggregation query.",
         userInfo: nil
       ).raise()
@@ -183,6 +199,21 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
 
   public func value(forField aggregateField: AggregateField) -> Any {
     get(aggregateField)
+  }
+
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? AggregateQuerySnapshot else { return false }
+    return query.isEqual(other.query) && coreSnapshot == other.coreSnapshot
+  }
+
+  public override var hash: Int {
+    var hasher = Hasher()
+    hasher.combine(query.hash)
+    for key in coreSnapshot.results.keys.sorted() {
+      hasher.combine(key)
+      hasher.combine(String(describing: coreSnapshot.results[key]))
+    }
+    return hasher.finalize()
   }
 }
 

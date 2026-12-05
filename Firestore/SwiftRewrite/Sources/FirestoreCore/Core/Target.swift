@@ -160,6 +160,8 @@ extension Filter {
       return arr.contains { FirestoreValue.compare(fieldValue, $0) == .same }
     case .notIn:
       guard case .array(let arr) = rhs else { return false }
+      // Mirrors not_in_filter.cc:43: `not-in` with `null` in the array never matches any document.
+      if arr.contains(where: { if case .null = $0 { return true }; return false }) { return false }
       if case .null = fieldValue { return false }
       return !arr.contains { FirestoreValue.compare(fieldValue, $0) == .same }
     case .arrayContainsAny:

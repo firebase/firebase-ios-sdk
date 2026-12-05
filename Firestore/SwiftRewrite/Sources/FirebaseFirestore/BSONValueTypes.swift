@@ -7,25 +7,37 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
   @objc public let subtype: UInt8
   @objc public let bytes: Data
 
-  @objc(blobWithBytes:)
   public init(bytes: Data) {
     self.bytes = bytes
     self.subtype = 0
     super.init()
   }
 
-  @objc(blobWithBSONBinary:)
   public init(bsonBinary: Data) {
     self.bytes = bsonBinary
     self.subtype = 0
     super.init()
   }
 
-  @objc(blobWithBSONBinary:subtype:)
   public init(bsonBinary: Data, subtype: UInt8) {
     self.bytes = bsonBinary
     self.subtype = subtype
     super.init()
+  }
+
+  @objc(blobWithBytes:)
+  public class func _objcBlob(bytes: Data) -> Blob {
+    Blob(bytes: bytes)
+  }
+
+  @objc(blobWithBSONBinary:)
+  public class func _objcBlob(bsonBinary: Data) -> Blob {
+    Blob(bsonBinary: bsonBinary)
+  }
+
+  @objc(blobWithBSONBinary:subtype:)
+  public class func _objcBlob(bsonBinary: Data, subtype: UInt8) -> Blob {
+    Blob(bsonBinary: bsonBinary, subtype: subtype)
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -52,6 +64,20 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
 
   public func copy(with zone: NSZone? = nil) -> Any {
     Blob(bsonBinary: bytes, subtype: subtype)
+  }
+
+  @objc(compare:)
+  public func compare(_ other: Blob) -> ComparisonResult {
+    if subtype < other.subtype { return .orderedAscending }
+    if subtype > other.subtype { return .orderedDescending }
+    let minLen = min(bytes.count, other.bytes.count)
+    for i in 0..<minLen {
+      if bytes[i] < other.bytes[i] { return .orderedAscending }
+      if bytes[i] > other.bytes[i] { return .orderedDescending }
+    }
+    if bytes.count < other.bytes.count { return .orderedAscending }
+    if bytes.count > other.bytes.count { return .orderedDescending }
+    return .orderedSame
   }
 
   public override func isEqual(_ object: Any?) -> Bool {
@@ -127,7 +153,8 @@ public final class RegexValue: NSObject, Codable, @unchecked Sendable {
 public final class Int32Value: NSObject, Codable, @unchecked Sendable {
   @objc public let value: Int32
 
-  @objc public init(_ value: Int32) {
+  @objc(initWithValue:)
+  public init(_ value: Int32) {
     self.value = value
     super.init()
   }
@@ -142,36 +169,64 @@ public final class Int32Value: NSObject, Codable, @unchecked Sendable {
 
 @objc(FIRDecimal128Value)
 public final class Decimal128Value: NSObject, Codable, @unchecked Sendable {
-  @objc public let stringValue: String
+  @objc public let value: String
+  public var stringValue: String { value }
 
-  @objc public init(_ stringValue: String) {
-    self.stringValue = stringValue
+  @objc(initWithValue:)
+  public init(_ value: String) {
+    self.value = value
     super.init()
   }
 
   public override func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? Decimal128Value else { return false }
-    return stringValue == other.stringValue
+    if value == other.value { return true }
+    let aSpecial = Self.specialTag(value)
+    let bSpecial = Self.specialTag(other.value)
+    if aSpecial != nil || bSpecial != nil {
+      return aSpecial == bSpecial
+    }
+    if let da = Decimal(string: value), let db = Decimal(string: other.value) {
+      return da == db
+    }
+    return false
   }
 
-  public override var hash: Int { stringValue.hashValue }
+  public override var hash: Int {
+    if let tag = Self.specialTag(value) { return tag.hashValue }
+    if let d = Decimal(string: value) {
+      // Normalize -0 and 0 to the same hash.
+      return d.isZero ? Decimal(0).hashValue : d.hashValue
+    }
+    return value.hashValue
+  }
+
+  private static func specialTag(_ s: String) -> String? {
+    let lower = s.trimmingCharacters(in: .whitespaces).lowercased()
+    if lower == "nan" || lower == "+nan" || lower == "-nan" { return "nan" }
+    if lower == "inf" || lower == "+inf" || lower == "infinity" || lower == "+infinity" { return "+inf" }
+    if lower == "-inf" || lower == "-infinity" { return "-inf" }
+    return nil
+  }
 }
 
 @objc(FIRBSONObjectId)
 public final class BSONObjectId: NSObject, Codable, @unchecked Sendable {
-  @objc public let hexString: String
+  @objc public let value: String
+  public var hexString: String { value }
 
-  @objc public init(_ hexString: String) {
-    self.hexString = hexString
+  @objc(initWithValue:)
+  public init(_ value: String) {
+    self.value = value
     super.init()
   }
 
   public override func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? BSONObjectId else { return false }
-    return hexString == other.hexString
+    return value == other.value
   }
 
-  public override var hash: Int { hexString.hashValue }
+  public override var hash: Int { value.hashValue }
 }
 
 @objc(FIRBSONTimestamp)

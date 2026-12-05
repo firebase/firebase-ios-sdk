@@ -5,6 +5,44 @@ import Foundation
 /// Cloud Firestore error domain matching `FIRFirestoreErrorDomain`.
 public let FirestoreErrorDomain = "FIRFirestoreErrorDomain"
 
+@inline(__always)
+func throwInvalidArgument(_ reason: String) -> Never {
+  NSException(
+    name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
+    reason: reason,
+    userInfo: nil
+  ).raise()
+  fatalError(reason)
+}
+
+@inline(__always)
+func throwIllegalState(_ reason: String) -> Never {
+  NSException(
+    name: NSExceptionName(rawValue: "FIRIllegalStateException"),
+    reason: reason,
+    userInfo: nil
+  ).raise()
+  fatalError(reason)
+}
+
+func parseValidatedResourcePath(_ raw: String, kind: String) -> ResourcePath {
+  if raw.isEmpty {
+    throwInvalidArgument("\(kind) path cannot be empty.")
+  }
+  if raw.contains("//") {
+    throwInvalidArgument("Invalid path (\(raw)). Paths must not contain // in them.")
+  }
+  do {
+    let rp = try ResourcePath.parse(raw)
+    if rp.segments.isEmpty {
+      throwInvalidArgument("\(kind) path cannot be empty.")
+    }
+    return rp
+  } catch {
+    throwInvalidArgument("Invalid path (\(raw)). \(error.localizedDescription)")
+  }
+}
+
 /// Error codes used by Cloud Firestore, matching `FIRFirestoreErrorCode`.
 @objc(FIRFirestoreErrorCode)
 public enum FirestoreErrorCode: Int, Error, CustomNSError, Sendable, Equatable {

@@ -60,16 +60,21 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
 
   @objc(valueForField:serverTimestampBehavior:)
   public func get(_ field: Any, serverTimestampBehavior behavior: ServerTimestampBehavior) -> Any? {
-    guard let doc = document, doc.isFoundDocument else { return nil }
-    let fp: FieldPath
+    let fp: FirestoreCore.FieldPath
     if let s = field as? String {
-      guard let parsed = try? UserDataConverter.parseDottedFieldPath(s) else { return nil }
-      fp = parsed
+      do {
+        fp = try UserDataConverter.parseDottedFieldPath(s)
+      } catch {
+        throwInvalidArgument(error.localizedDescription)
+      }
     } else if let f = field as? FieldPath {
+      fp = f.corePath
+    } else if let f = field as? FirestoreCore.FieldPath {
       fp = f
     } else {
-      return nil
+      throwInvalidArgument("Subscript key must be NSString or FIRFieldPath.")
     }
+    guard let doc = document, doc.isFoundDocument else { return nil }
     guard let val = doc.data.value(for: fp) else { return nil }
     return UserDataConverter.toSwiftValue(val, firestore: firestore, serverTimestampBehavior: behavior)
   }
@@ -157,7 +162,7 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
         firestore: firestore,
         document: doc,
         metadata: SnapshotMetadata(
-          hasPendingWrites: doc.hasLocalMutations || doc.hasCommittedMutations,
+          hasPendingWrites: snapshot.mutatedKeys.contains(doc.key),
           isFromCache: snapshot.isFromCache
         )
       )
@@ -170,7 +175,7 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
         firestore: firestore,
         document: change.document,
         metadata: SnapshotMetadata(
-          hasPendingWrites: change.document.hasLocalMutations || change.document.hasCommittedMutations,
+          hasPendingWrites: snapshot.mutatedKeys.contains(change.document.key),
           isFromCache: snapshot.isFromCache
         )
       )

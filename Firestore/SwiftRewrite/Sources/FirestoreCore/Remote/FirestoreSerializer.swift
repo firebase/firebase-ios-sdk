@@ -468,6 +468,10 @@ public struct FirestoreSerializer: Sendable {
       w.writeEnum(fieldNumber: 2, rawValue: 1, emitDefault: true)  // REQUEST_TIME = 1
     case .increment(let operand):
       try w.writeMessage(fieldNumber: 3) { try writeValue(operand, to: &$0) }
+    case .maximum(let operand):
+      try w.writeMessage(fieldNumber: 4) { try writeValue(operand, to: &$0) }
+    case .minimum(let operand):
+      try w.writeMessage(fieldNumber: 5) { try writeValue(operand, to: &$0) }
     case .arrayUnion(let elems):
       try w.writeMessage(fieldNumber: 6) { try writeArrayValue(elems, to: &$0) }
     case .arrayRemove(let elems):
@@ -491,6 +495,14 @@ public struct FirestoreSerializer: Sendable {
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         op = .increment(try readValue(from: &sub))
+      case 4:  // maximum
+        try r.expectWireType(wt, .lengthDelimited)
+        var sub = try r.readSubmessage()
+        op = .maximum(try readValue(from: &sub))
+      case 5:  // minimum
+        try r.expectWireType(wt, .lengthDelimited)
+        var sub = try r.readSubmessage()
+        op = .minimum(try readValue(from: &sub))
       case 6:  // append_missing_elements
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()

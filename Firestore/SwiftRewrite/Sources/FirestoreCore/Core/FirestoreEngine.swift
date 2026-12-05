@@ -68,6 +68,7 @@ public struct ViewSnapshot: Sendable, Equatable {
   public let hasPendingWrites: Bool
   public let syncStateChanged: Bool
   public let hasCachedResults: Bool
+  public let mutatedKeys: Set<DocumentKey>
 
   public init(
     query: Query,
@@ -76,7 +77,8 @@ public struct ViewSnapshot: Sendable, Equatable {
     isFromCache: Bool,
     hasPendingWrites: Bool,
     syncStateChanged: Bool,
-    hasCachedResults: Bool = false
+    hasCachedResults: Bool = false,
+    mutatedKeys: Set<DocumentKey> = []
   ) {
     self.query = query
     self.documents = documents
@@ -85,6 +87,7 @@ public struct ViewSnapshot: Sendable, Equatable {
     self.hasPendingWrites = hasPendingWrites
     self.syncStateChanged = syncStateChanged
     self.hasCachedResults = hasCachedResults
+    self.mutatedKeys = mutatedKeys
   }
 }
 
@@ -153,10 +156,15 @@ public final class LocalStore {
       let keys = documents.map(\.key)
       let existingDocs = try backend.remoteDocumentCache.getAll(keys)
       var changedKeys: Set<DocumentKey> = []
+      var existenceStateChanged: Set<DocumentKey> = []
       var syntheticRemoved: [DocumentKey: MutableDocument] = [:]
 
       for doc in documents {
         let existing = existingDocs[doc.key]
+        let existingFound = existing?.isFoundDocument ?? false
+        if doc.isFoundDocument != existingFound {
+          existenceStateChanged.insert(doc.key)
+        }
         if doc.state == .noDocument && doc.version == .zero {
           // Manufactured event (e.g., rejected limbo resolution or single-doc existence filter 0):
           // remove from remote document cache rather than storing version 0.
@@ -181,7 +189,10 @@ public final class LocalStore {
         try backend.targetCache.setLastRemoteSnapshotVersion(snapshotVersion)
       }
 
-      let updated = try localDocuments.recalculateAndSaveOverlays(for: changedKeys)
+      let updated = try localDocuments.getLocalViewOfDocuments(
+        changedKeys: changedKeys,
+        existenceStateChanged: existenceStateChanged
+      )
       try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
       var result = updated
       for (k, synth) in syntheticRemoved where result[k] == nil {
@@ -250,20 +261,26 @@ public final class LocalStore {
       }
       let keys = batch.keys
       let existingRemote = try backend.remoteDocumentCache.getAll(Array(keys))
+      var docVersions: [DocumentKey: SnapshotVersion] = [:]
+      var resolvedResults: [MutationResult] = []
+      resolvedResults.reserveCapacity(batch.mutations.count)
+      for (idx, m) in batch.mutations.enumerated() {
+        let rawRes = idx < mutationResults.count ? mutationResults[idx] : MutationResult(version: .zero)
+        // Mirrors mutation_batch_result.cc:47-55: use mutationResult.version when present;
+        // only fall back to commitVersion when update_time is omitted (e.g. deletes).
+        let ver = rawRes.version != .zero ? rawRes.version : commitVersion
+        docVersions[m.key] = ver
+        resolvedResults.append(MutationResult(version: ver, transformResults: rawRes.transformResults))
+      }
       for key in keys {
         let existing = existingRemote[key]
         let existingValid = (existing != nil && existing!.state != .invalid)
         // Mirrors local_store.cc:282: only apply ack if remote doc version < ackVersion!
         let existingVer = existingValid ? existing!.version : .zero
-        var ackVer = commitVersion
-        for (idx, m) in batch.mutations.enumerated() where m.key == key {
-          if idx < mutationResults.count && mutationResults[idx].version > ackVer {
-            ackVer = mutationResults[idx].version
-          }
-        }
+        let ackVer = docVersions[key] ?? commitVersion
         if !existingValid || existingVer < ackVer {
           var doc = existingValid ? existing! : MutableDocument(key: key, state: .noDocument, version: .zero)
-          batch.applyToRemoteDocument(&doc, results: mutationResults)
+          batch.applyToRemoteDocument(&doc, results: resolvedResults)
           try backend.remoteDocumentCache.add(doc, readTime: commitVersion)
         }
       }
@@ -535,7 +552,8 @@ public actor FirestoreEngine {
           isFromCache: snapshot.isFromCache,
           hasPendingWrites: snapshot.hasPendingWrites,
           syncStateChanged: snapshot.syncStateChanged,
-          hasCachedResults: snapshot.hasCachedResults
+          hasCachedResults: snapshot.hasCachedResults,
+          mutatedKeys: snapshot.mutatedKeys
         )
       }
       var raised = false
@@ -551,7 +569,8 @@ public actor FirestoreEngine {
             isFromCache: effective.isFromCache,
             hasPendingWrites: effective.hasPendingWrites,
             syncStateChanged: true,
-            hasCachedResults: effective.hasCachedResults
+            hasCachedResults: effective.hasCachedResults,
+            mutatedKeys: effective.mutatedKeys
           )
           onSnapshot(.success(initialSnap))
           raised = true
@@ -577,7 +596,8 @@ public actor FirestoreEngine {
           isFromCache: snap.isFromCache,
           hasPendingWrites: snap.hasPendingWrites,
           syncStateChanged: true,
-          hasCachedResults: snap.hasCachedResults
+          hasCachedResults: snap.hasCachedResults,
+          mutatedKeys: snap.mutatedKeys
         )
         onSnapshot(.success(initialSnap))
         return true
@@ -1025,7 +1045,7 @@ public actor FirestoreEngine {
   public func getDocument(
     key: DocumentKey,
     source: GetSource = .default
-  ) async throws -> (document: MutableDocument, isFromCache: Bool) {
+  ) async throws -> (document: MutableDocument, isFromCache: Bool, hasPendingWrites: Bool) {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
     if source == .cache || (source == .default && !networkEnabled) {
       let doc = try localStore.localDocuments.getDocument(key)
@@ -1037,23 +1057,23 @@ public actor FirestoreEngine {
             : "Failed to get document because the client is offline."
         )
       }
-      return (doc, true)
+      return (doc, true, doc.isFoundDocument && doc.hasLocalMutations)
     }
     if source == .server && !networkEnabled {
       throw GRPCStatus(code: .unavailable, message: "Failed to get document from server because the client is offline.")
     }
     let snap = try await getOneShotSnapshot(query: Query(path: key.path), source: source)
     if let found = snap.documents.first(where: { $0.key == key }) {
-      return (found, snap.isFromCache)
+      return (found, snap.isFromCache, snap.mutatedKeys.contains(key))
     }
     if snap.isFromCache {
       let local = try localStore.localDocuments.getDocument(key)
       if local.state == .noDocument {
-        return (local, true)
+        return (local, true, false)
       }
       throw GRPCStatus(code: .unavailable, message: "Failed to get document because the client is offline.")
     }
-    return (MutableDocument(key: key, state: .noDocument, version: .zero), false)
+    return (MutableDocument(key: key, state: .noDocument, version: .zero), false, false)
   }
 
   public func getDocuments(
@@ -1066,21 +1086,38 @@ public actor FirestoreEngine {
       let changes = docs.enumerated().map { idx, doc in
         DocumentChange(type: .added, document: doc, oldIndex: nil, newIndex: idx)
       }
-      let hasPending = docs.contains { $0.hasLocalMutations || $0.hasCommittedMutations }
+      // Mirrors view.cc:193-198: Only consider local mutations on a fresh cache read.
+      let mutated = Set(docs.filter(\.hasLocalMutations).map(\.key))
       return ViewSnapshot(
         query: query,
         documents: docs,
         documentChanges: changes,
         isFromCache: true,
-        hasPendingWrites: hasPending,
+        hasPendingWrites: !mutated.isEmpty,
         syncStateChanged: true,
-        hasCachedResults: !docs.isEmpty
+        hasCachedResults: !docs.isEmpty,
+        mutatedKeys: mutated
       )
     }
     if source == .server && !networkEnabled {
       throw GRPCStatus(code: .unavailable, message: "Failed to get documents from server because the client is offline.")
     }
-    return try await getOneShotSnapshot(query: query, source: source)
+    let snap = try await getOneShotSnapshot(query: query, source: source)
+    // Mirrors Query::GetDocumentsViaSnapshotListener -> ViewSnapshot::FromInitialDocuments:
+    // a one-shot read has no prior snapshot, so every returned document is an `.added` change.
+    let initialChanges = snap.documents.enumerated().map { idx, doc in
+      DocumentChange(type: .added, document: doc, oldIndex: nil, newIndex: idx)
+    }
+    return ViewSnapshot(
+      query: snap.query,
+      documents: snap.documents,
+      documentChanges: initialChanges,
+      isFromCache: snap.isFromCache,
+      hasPendingWrites: snap.hasPendingWrites,
+      syncStateChanged: true,
+      hasCachedResults: snap.hasCachedResults,
+      mutatedKeys: snap.mutatedKeys
+    )
   }
 
   private func getOneShotSnapshot(query: Query, source: GetSource) async throws -> ViewSnapshot {
@@ -1274,6 +1311,12 @@ public actor FirestoreEngine {
     aggregates: [AggregateField]
   ) async throws -> AggregateQuerySnapshot {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get aggregate result because the client is offline."
+      )
+    }
     let gen = userGeneration
     let md = (try await fetchCurrentMetadata(expectedGeneration: gen))
       ?? serializer.requiredGRPCMetadata(authToken: nil, appCheckToken: nil)
@@ -1464,6 +1507,14 @@ public actor FirestoreEngine {
     }
   }
 
+  private static func isRetryableTransactionStatus(_ code: GRPCStatusCode) -> Bool {
+    // Mirrors transaction_runner.cc:34-43 (`IsRetryableTransactionError`).
+    code == .aborted
+      || code == .alreadyExists
+      || code == .failedPrecondition
+      || !DatastoreErrorClassifier.isPermanentError(code)
+  }
+
   public func runTransaction<T: Sendable>(
     maxAttempts: Int = 5,
     _ update: @escaping @Sendable (TransactionContext) async throws -> T
@@ -1482,29 +1533,42 @@ public actor FirestoreEngine {
           return try await self.lookupForTransaction(keys: keys, metadata: md)
         }
       )
-      let value = try await update(tx)
-      let commitMuts = await tx.buildCommitMutations()
-      if commitMuts.isEmpty { return value }
-      let reqBytes = try serializer.encodeCommitRequestBytes(mutations: commitMuts)
       do {
-        _ = try await transport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
-        return value
-      } catch let tErr as TransportError {
-        if case .unimplemented = tErr {
-          let nonVerify = commitMuts.filter { if case .verify = $0 { return false }; return true }
-          if !nonVerify.isEmpty {
-            _ = try localStore.writeLocally(
-              nonVerify,
-              writeTime: Timestamp(seconds: Int64(clock.now().timeIntervalSince1970), nanoseconds: 0)
-            )
-          }
+        let value = try await update(tx)
+        let commitMuts = try await tx.buildCommitMutations()
+        if commitMuts.isEmpty { return value }
+        let reqBytes = try serializer.encodeCommitRequestBytes(mutations: commitMuts)
+        do {
+          _ = try await transport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
           return value
+        } catch let tErr as TransportError {
+          if case .unimplemented = tErr {
+            let nonVerify = commitMuts.filter { if case .verify = $0 { return false }; return true }
+            if !nonVerify.isEmpty {
+              _ = try localStore.writeLocally(
+                nonVerify,
+                writeTime: Timestamp(seconds: Int64(clock.now().timeIntervalSince1970), nanoseconds: 0)
+              )
+            }
+            return value
+          }
+          throw tErr
         }
-        throw tErr
       } catch let status as GRPCStatus {
         lastError = status
-        let retriable = (status.code == .aborted || status.code == .alreadyExists || !DatastoreErrorClassifier.isPermanentError(status.code))
+        let retriable = Self.isRetryableTransactionStatus(status.code)
         if !retriable || attempt + 1 >= maxAttempts { throw status }
+      } catch {
+        let nsErr = error as NSError
+        if nsErr.domain == "FIRFirestoreErrorDomain",
+          let code = GRPCStatusCode(rawValue: Int32(nsErr.code)),
+          Self.isRetryableTransactionStatus(code)
+        {
+          lastError = error
+          if attempt + 1 >= maxAttempts { throw error }
+        } else {
+          throw error
+        }
       }
     }
     throw lastError ?? EngineError.aborted("Transaction failed after \(maxAttempts) attempts")

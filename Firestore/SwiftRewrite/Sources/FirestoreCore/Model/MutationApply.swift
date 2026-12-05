@@ -94,9 +94,21 @@ extension FieldTransform {
   ) -> FirestoreValue {
     switch operation {
     case .serverTimestamp:
-      return .serverTimestamp(localWriteTime: localWriteTime, previousValue: previousValue)
+      // Mirrors server_timestamp_util.cc:48-50: unwrap nested server timestamps so
+      // `previousValue` always holds the least-recent non-sentinel value.
+      let unwrappedPrev: FirestoreValue?
+      if case .serverTimestamp(_, let innerPrev) = previousValue {
+        unwrappedPrev = innerPrev
+      } else {
+        unwrappedPrev = previousValue
+      }
+      return .serverTimestamp(localWriteTime: localWriteTime, previousValue: unwrappedPrev)
     case .increment(let operand):
       return Self.applyIncrement(previous: previousValue, operand: operand)
+    case .minimum(let operand):
+      return Self.applyMinimum(previous: previousValue, operand: operand)
+    case .maximum(let operand):
+      return Self.applyMaximum(previous: previousValue, operand: operand)
     case .arrayUnion(let elements):
       var result: [FirestoreValue]
       if case .array(let existing) = previousValue {
@@ -126,16 +138,19 @@ extension FieldTransform {
     previousValue: FirestoreValue?,
     transformResult: FirestoreValue?
   ) -> FirestoreValue {
-    if let transformResult {
-      return transformResult
-    }
     switch operation {
+    case .arrayUnion, .arrayRemove:
+      // Mirrors transform_operation.cc:139-142: the server sends null as the transform
+      // result for array operations, so we always compute the result locally from previousValue.
+      return applyToLocalView(previousValue: previousValue, localWriteTime: .zero)
     case .serverTimestamp:
       return transformResult ?? .null
     case .increment(let operand):
-      return Self.applyIncrement(previous: previousValue, operand: operand)
-    case .arrayUnion, .arrayRemove:
-      return applyToLocalView(previousValue: previousValue, localWriteTime: .zero)
+      return transformResult ?? Self.applyIncrement(previous: previousValue, operand: operand)
+    case .minimum(let operand):
+      return transformResult ?? Self.applyMinimum(previous: previousValue, operand: operand)
+    case .maximum(let operand):
+      return transformResult ?? Self.applyMaximum(previous: previousValue, operand: operand)
     }
   }
 }
@@ -220,6 +235,47 @@ extension FieldTransform {
       return operand
     }
   }
+
+  private static func isNaNValue(_ value: FirestoreValue) -> Bool {
+    switch value {
+    case .double(let d):
+      return d.isNaN
+    default:
+      return value.decimal128String == "NaN"
+    }
+  }
+
+  /// Mirrors `NumericMinimumTransform::ApplyToLocalView` (`transform_operation.cc:640-657`).
+  private static func applyMinimum(
+    previous: FirestoreValue?,
+    operand: FirestoreValue
+  ) -> FirestoreValue {
+    guard let previous, previous.numericDoubleValue != nil else {
+      return operand
+    }
+    if isNaNValue(previous) { return previous }
+    if isNaNValue(operand) { return operand }
+    if FirestoreValue.compare(operand, previous) == .ascending {
+      return operand
+    }
+    return previous
+  }
+
+  /// Mirrors `NumericMaximumTransform::ApplyToLocalView` (`transform_operation.cc:660-677`).
+  private static func applyMaximum(
+    previous: FirestoreValue?,
+    operand: FirestoreValue
+  ) -> FirestoreValue {
+    guard let previous, previous.numericDoubleValue != nil else {
+      return operand
+    }
+    if isNaNValue(previous) { return previous }
+    if isNaNValue(operand) { return operand }
+    if FirestoreValue.compare(operand, previous) == .descending {
+      return operand
+    }
+    return previous
+  }
 }
 
 // MARK: - Mutation Application & Overlay Calculation (mirrors model/mutation.cc)
@@ -258,6 +314,13 @@ extension Mutation {
       return nil
 
     case .patch(_, let patchData, let mask, _, let transforms):
+      // Mirrors patch_mutation.cc:110-114: compute transform results against the base document
+      // BEFORE applying the patch mask so nested maps overwritten by patchData preserve previousValue.
+      let baseData = doc.isFoundDocument ? doc.data : ObjectValue()
+      let transformResults: [(FieldPath, FirestoreValue)] = transforms.map { ft in
+        let prev = baseData.value(for: ft.fieldPath)
+        return (ft.fieldPath, ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime))
+      }
       if !doc.isFoundDocument {
         // Patch on a non-existent doc with Precondition.none creates a new found doc if it has transforms/mask.
         doc.state = .found
@@ -270,9 +333,8 @@ extension Mutation {
           doc.data.delete(at: fp)
         }
       }
-      for ft in transforms {
-        let prev = doc.data.value(for: ft.fieldPath)
-        doc.data.set(ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime), at: ft.fieldPath)
+      for (fp, val) in transformResults {
+        doc.data.set(val, at: fp)
       }
       doc.syncState = .hasLocalMutations
       if let previousMask {
@@ -316,6 +378,14 @@ extension Mutation {
         doc.syncState = .hasCommittedMutations
         return
       }
+      // Mirrors patch_mutation.cc:91-95: compute server transform results against base document
+      // BEFORE applying patchData.
+      let baseData = doc.isFoundDocument ? doc.data : ObjectValue()
+      let transformResults: [(FieldPath, FirestoreValue)] = transforms.enumerated().map { idx, ft in
+        let prev = baseData.value(for: ft.fieldPath)
+        let tr = idx < result.transformResults.count ? result.transformResults[idx] : nil
+        return (ft.fieldPath, ft.applyToRemoteDocument(previousValue: prev, transformResult: tr))
+      }
       if !doc.isFoundDocument {
         doc.state = .found
         doc.data = ObjectValue()
@@ -327,10 +397,8 @@ extension Mutation {
           doc.data.delete(at: fp)
         }
       }
-      for (idx, ft) in transforms.enumerated() {
-        let prev = doc.data.value(for: ft.fieldPath)
-        let tr = idx < result.transformResults.count ? result.transformResults[idx] : nil
-        doc.data.set(ft.applyToRemoteDocument(previousValue: prev, transformResult: tr), at: ft.fieldPath)
+      for (fp, val) in transformResults {
+        doc.data.set(val, at: fp)
       }
       doc.version = result.version
       doc.syncState = .hasCommittedMutations

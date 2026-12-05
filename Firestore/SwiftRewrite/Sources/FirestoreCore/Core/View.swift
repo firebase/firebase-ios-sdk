@@ -229,7 +229,8 @@ final class View {
       isFromCache: newSyncState == .local,
       hasPendingWrites: !mutatedKeys.isEmpty,
       syncStateChanged: syncStateChanged,
-      hasCachedResults: hasCachedResults
+      hasCachedResults: hasCachedResults,
+      mutatedKeys: mutatedKeys
     )
     return ApplyResult(snapshot: snapshot, limboChanges: limboChanges)
   }
@@ -259,7 +260,8 @@ final class View {
       isFromCache: syncState != .synced,
       hasPendingWrites: !mutatedKeys.isEmpty,
       syncStateChanged: true,
-      hasCachedResults: hasCachedResults
+      hasCachedResults: hasCachedResults,
+      mutatedKeys: mutatedKeys
     )
   }
 

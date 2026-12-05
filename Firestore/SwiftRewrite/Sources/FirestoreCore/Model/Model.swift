@@ -641,6 +641,8 @@ public enum Precondition: Sendable, Equatable {
 public enum FieldTransformOperation: Sendable, Equatable {
   case serverTimestamp
   case increment(FirestoreValue)
+  case minimum(FirestoreValue)
+  case maximum(FirestoreValue)
   case arrayUnion([FirestoreValue])
   case arrayRemove([FirestoreValue])
 }

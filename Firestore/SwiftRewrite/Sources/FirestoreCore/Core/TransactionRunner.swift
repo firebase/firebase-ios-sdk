@@ -14,6 +14,7 @@ public actor TransactionContext {
   private var readVersions: [DocumentKey: SnapshotVersion?] = [:]
   private var mutations: [Mutation] = []
   private var writtenKeys: Set<DocumentKey> = []
+  private var lastWriteError: GRPCStatus? = nil
 
   init(
     databaseID: DatabaseID,
@@ -38,7 +39,10 @@ public actor TransactionContext {
 
   public func lookup(_ keys: [DocumentKey]) async throws -> [MutableDocument] {
     if !mutations.isEmpty {
-      throw EngineError.invalidArgument("Firestore transactions require all reads to be executed before all writes.")
+      throw GRPCStatus(
+        code: .invalidArgument,
+        message: "Firestore transactions require all reads to be executed before all writes."
+      )
     }
     var results: [MutableDocument] = []
     if let localLookup {
@@ -47,18 +51,26 @@ public actor TransactionContext {
       // Fall back to empty missing docs if transport is an unconfigured mock.
       results = keys.map { MutableDocument(key: $0, state: .noDocument, version: .zero) }
     }
+    // Mirrors transaction.cc:RecordVersion — fail with ABORTED if the same doc's version changed.
     for doc in results {
-      if doc.isFoundDocument {
-        readVersions[doc.key] = doc.version
+      let docVersion: SnapshotVersion? = doc.isFoundDocument ? doc.version : nil
+      if let existingEntry = readVersions[doc.key] {
+        if existingEntry != docVersion {
+          throw GRPCStatus(
+            code: .aborted,
+            message: "Document version changed between two reads."
+          )
+        }
       } else {
-        readVersions[doc.key] = nil
+        readVersions[doc.key] = docVersion
       }
     }
     return results
   }
 
+  /// Mirrors `Transaction::CreatePrecondition` (`transaction.cc:132-143`).
   private func precondition(for key: DocumentKey) -> Precondition {
-    if let recorded = readVersions[key] {
+    if !writtenKeys.contains(key), let recorded = readVersions[key] {
       if let ver = recorded {
         return .updateTime(ver)
       }
@@ -73,6 +85,7 @@ public actor TransactionContext {
     mergeMask: Set<FieldPath>? = nil,
     transforms: [FieldTransform] = []
   ) throws {
+    let pre = precondition(for: key)
     writtenKeys.insert(key)
     if let mask = mergeMask {
       mutations.append(
@@ -80,7 +93,7 @@ public actor TransactionContext {
           key: key,
           data: data,
           mask: mask,
-          precondition: precondition(for: key),
+          precondition: pre,
           transforms: transforms
         )
       )
@@ -89,26 +102,31 @@ public actor TransactionContext {
         .set(
           key: key,
           data: data,
-          precondition: precondition(for: key),
+          precondition: pre,
           transforms: transforms
         )
       )
     }
   }
 
+  /// Mirrors `Transaction::CreateUpdatePrecondition` & `Transaction::Update` (`transaction.cc:145-189`).
   public func update(
     _ key: DocumentKey,
     data: ObjectValue,
     mask: Set<FieldPath>,
     transforms: [FieldTransform] = []
   ) throws {
-    writtenKeys.insert(key)
+    defer { writtenKeys.insert(key) }
     let pre: Precondition
-    if let recorded = readVersions[key] {
+    if !writtenKeys.contains(key), let recorded = readVersions[key] {
       if let ver = recorded {
         pre = .updateTime(ver)
       } else {
-        throw EngineError.failedPrecondition("Can't update a document that doesn't exist.")
+        lastWriteError = GRPCStatus(
+          code: .invalidArgument,
+          message: "Can't update a document that doesn't exist."
+        )
+        return
       }
     } else {
       pre = .exists(true)
@@ -117,12 +135,17 @@ public actor TransactionContext {
   }
 
   public func delete(_ key: DocumentKey) throws {
+    let pre = precondition(for: key)
     writtenKeys.insert(key)
-    mutations.append(.delete(key: key, precondition: precondition(for: key)))
+    mutations.append(.delete(key: key, precondition: pre))
   }
 
-  /// Finalizes transaction mutations, appending `VerifyMutation` for every read-only document.
-  func buildCommitMutations() -> [Mutation] {
+  /// Finalizes transaction mutations, throwing any deferred write error and appending
+  /// `VerifyMutation` for every read-only document (`transaction.cc:197-220`).
+  func buildCommitMutations() throws -> [Mutation] {
+    if let lastWriteError {
+      throw lastWriteError
+    }
     var all = mutations
     for (key, versionOpt) in readVersions where !writtenKeys.contains(key) {
       let pre: Precondition = versionOpt.map { .updateTime($0) } ?? .exists(false)

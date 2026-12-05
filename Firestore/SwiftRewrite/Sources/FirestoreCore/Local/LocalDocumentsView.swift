@@ -64,6 +64,51 @@ final class LocalDocumentsView {
     }
   }
 
+  /// Mirrors `LocalDocumentsView::GetLocalViewOfDocuments` / `ComputeViews`
+  /// (`local_documents_view.cc:246-288`): applies existing overlays without recalculating
+  /// non-patch overlays when remote events arrive (preventing spurious server-timestamp
+  /// `previousValue` drift when Watch delivers a commit before WriteStream acks it).
+  func getLocalViewOfDocuments(
+    changedKeys: Set<DocumentKey>,
+    existenceStateChanged: Set<DocumentKey>
+  ) throws -> [DocumentKey: MutableDocument] {
+    guard !changedKeys.isEmpty else { return [:] }
+    let keyList = Array(changedKeys)
+    var docs = try remoteDocumentCache.getAll(keyList)
+    let overlays = try overlayCache.getOverlays(for: keyList)
+
+    var keysToRecalculate: Set<DocumentKey> = []
+    for key in changedKeys {
+      let ov = overlays[key]
+      let isPatchOrMissing: Bool
+      if let ov {
+        if case .patch = ov.mutation {
+          isPatchOrMissing = true
+        } else {
+          isPatchOrMissing = false
+        }
+      } else {
+        isPatchOrMissing = true
+      }
+
+      if existenceStateChanged.contains(key) && isPatchOrMissing {
+        keysToRecalculate.insert(key)
+      } else if let ov {
+        var doc = docs[key] ?? MutableDocument(key: key, state: .invalid)
+        ov.mutation.applyToLocalView(&doc, previousMask: nil, localWriteTime: .zero)
+        docs[key] = doc
+      }
+    }
+
+    if !keysToRecalculate.isEmpty {
+      let recalculated = try recalculateAndSaveOverlays(for: keysToRecalculate)
+      for (k, d) in recalculated {
+        docs[k] = d
+      }
+    }
+    return docs
+  }
+
   /// Recalculates and persists the collapsed overlay for every key in `keys` by replaying
   /// all remaining unacknowledged mutation batches from `mutationQueue` on top of the base
   /// remote document (mirrors `LocalDocumentsView::RecalculateAndSaveOverlays`).

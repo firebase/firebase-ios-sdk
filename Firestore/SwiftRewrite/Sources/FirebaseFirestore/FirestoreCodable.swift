@@ -248,15 +248,25 @@ extension FirestoreCore.Timestamp: Codable {
 }
 #endif
 
-extension FirestoreCore.GeoPoint: Codable {
-  private enum CodingKeys: String, CodingKey { case latitude, longitude }
+private protocol _CodableGeoPoint: Codable {
+  var latitude: Double { get }
+  var longitude: Double { get }
+  init(latitude: Double, longitude: Double)
+}
 
+private enum _GeoPointCodingKeys: String, CodingKey {
+  case latitude
+  case longitude
+}
+
+extension _CodableGeoPoint {
   public init(from decoder: any Decoder) throws {
     if let fsDec = decoder as? _FirestoreValueDecoder {
-      self = try fsDec.unboxGeoPoint()
+      let gp = try fsDec.unboxGeoPoint()
+      self.init(latitude: gp.latitude, longitude: gp.longitude)
       return
     }
-    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let c = try decoder.container(keyedBy: _GeoPointCodingKeys.self)
     self.init(
       latitude: try c.decode(Double.self, forKey: .latitude),
       longitude: try c.decode(Double.self, forKey: .longitude)
@@ -265,19 +275,27 @@ extension FirestoreCore.GeoPoint: Codable {
 
   public func encode(to encoder: any Encoder) throws {
     if let fsEnc = encoder as? _FirestoreValueEncoder {
-      fsEnc.box(.geoPoint(self))
+      fsEnc.box(.geoPoint(FirestoreCore.GeoPoint(latitude: latitude, longitude: longitude)))
       return
     }
-    var c = encoder.container(keyedBy: CodingKeys.self)
+    var c = encoder.container(keyedBy: _GeoPointCodingKeys.self)
     try c.encode(latitude, forKey: .latitude)
     try c.encode(longitude, forKey: .longitude)
   }
 }
 
-extension FirestoreCore.VectorValue: Codable {
+extension GeoPoint: _CodableGeoPoint {}
+
+private protocol _CodableVectorValue: Codable {
+  var array: [Double] { get }
+  init(_ array: [Double])
+}
+
+extension _CodableVectorValue {
   public init(from decoder: any Decoder) throws {
     if let fsDec = decoder as? _FirestoreValueDecoder {
-      self = try fsDec.unboxVector()
+      let v = try fsDec.unboxVector()
+      self.init(v.array)
       return
     }
     let c = try decoder.singleValueContainer()
@@ -286,13 +304,15 @@ extension FirestoreCore.VectorValue: Codable {
 
   public func encode(to encoder: any Encoder) throws {
     if let fsEnc = encoder as? _FirestoreValueEncoder {
-      fsEnc.box(.vector(self))
+      fsEnc.box(.vector(FirestoreCore.VectorValue(array)))
       return
     }
     var c = encoder.singleValueContainer()
-    try c.encode(values)
+    try c.encode(array)
   }
 }
+
+extension VectorValue: _CodableVectorValue {}
 
 private protocol _CodableDocumentReference: Codable {}
 
@@ -465,7 +485,7 @@ final class _FirestoreEncodeState {
   let collectMask: Bool
   let passthroughMode: Bool
   let keyEncodingStrategy: JSONEncoder.KeyEncodingStrategy
-  var mask: Set<FieldPath> = []
+  var mask: Set<FirestoreCore.FieldPath> = []
   var transforms: [FieldTransform] = []
 
   init(
@@ -575,7 +595,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
         }
       }
       if out.isEmpty && state.collectMask && !codingPath.isEmpty {
-        state.mask.insert(FieldPath(fieldPathSegments))
+        state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
       }
       return .map(out)
     case .array(let box):
@@ -587,7 +607,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
         }
       }
       if state.collectMask && !codingPath.isEmpty && !inArray {
-        state.mask.insert(FieldPath(fieldPathSegments))
+        state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
       }
       return .array(arr)
     }
@@ -624,7 +644,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
 
   func box(_ value: FirestoreValue) {
     if state.collectMask && !codingPath.isEmpty && !inArray {
-      state.mask.insert(FieldPath(fieldPathSegments))
+      state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
     }
     storage = .value(value)
   }
@@ -655,7 +675,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
         )
       )
     }
-    let fp = FieldPath(fieldPathSegments)
+    let fp = FirestoreCore.FieldPath(fieldPathSegments)
     switch fv.kind {
     case .delete:
       guard state.allowDelete else {
@@ -677,6 +697,18 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       storage = .omitted
     case .integerIncrement(let i):
       state.transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.integer(i))))
+      storage = .omitted
+    case .doubleMinimum(let d):
+      state.transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.double(d))))
+      storage = .omitted
+    case .integerMinimum(let i):
+      state.transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.integer(i))))
+      storage = .omitted
+    case .doubleMaximum(let d):
+      state.transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.double(d))))
+      storage = .omitted
+    case .integerMaximum(let i):
+      state.transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.integer(i))))
       storage = .omitted
     case .arrayUnion(let elems):
       let vals = try elems.map { try UserDataConverter.parseQueryValue($0.value, databaseID: state.databaseID) }
@@ -715,11 +747,11 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       return
     }
     if let gp = value as? GeoPoint {
-      box(.geoPoint(gp))
+      box(.geoPoint(gp.coreGeoPoint))
       return
     }
     if let vec = value as? VectorValue {
-      box(.vector(vec))
+      box(.vector(vec.coreVector))
       return
     }
     if let docRef = value as? DocumentReference {
@@ -1025,7 +1057,7 @@ final class _FirestoreValueDecoder: Swift.Decoder {
   }
 
   func unboxGeoPoint() throws -> GeoPoint {
-    if case .geoPoint(let gp) = value { return gp }
+    if case .geoPoint(let gp) = value { return GeoPoint(core: gp) }
     throw DecodingError.typeMismatch(
       GeoPoint.self,
       DecodingError.Context(codingPath: codingPath, debugDescription: "Expected GeoPoint, found \(value).")
@@ -1033,7 +1065,7 @@ final class _FirestoreValueDecoder: Swift.Decoder {
   }
 
   func unboxVector() throws -> VectorValue {
-    if case .vector(let v) = value { return v }
+    if case .vector(let v) = value { return VectorValue(core: v) }
     throw DecodingError.typeMismatch(
       VectorValue.self,
       DecodingError.Context(codingPath: codingPath, debugDescription: "Expected VectorValue, found \(value).")
