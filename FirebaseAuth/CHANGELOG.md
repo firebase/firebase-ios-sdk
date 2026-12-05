@@ -1,3 +1,7 @@
+# Unreleased
+- [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
+  import `GTMSessionFetcher` directly must declare it as a dependency.
+
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
   initializer, `Auth.setAPNSToken(_:type:)`, `Auth.apnsToken`, and
