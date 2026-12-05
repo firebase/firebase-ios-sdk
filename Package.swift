@@ -867,6 +867,33 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // In-App Messaging supports only iOS and tvOS, so these test targets build only there.
+    .testTarget(
+      name: "FirebaseInAppMessagingUnit",
+      dependencies: [
+        "FirebaseInAppMessagingInternal",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
+      path: "FirebaseInAppMessaging/Tests/Unit",
+      exclude: ["Info.plist"],
+      resources: [
+        .process("JsonDataWithInvalidMessagesFromFetch.txt"),
+        .process("JsonDataWithMalformedMessagesFromFetch.txt"),
+        .process("TestJsonDataFromFetch.txt"),
+        .process("TestJsonDataWithTestMessageFromFetch.txt"),
+      ],
+      cSettings: [
+        .headerSearchPath("../../.."),
+      ]
+    ),
+    .testTarget(
+      name: "FirebaseInAppMessagingUnitSwift",
+      dependencies: ["FirebaseInAppMessaging"],
+      path: "FirebaseInAppMessaging/Swift/Tests/Unit",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
 
     .target(
       name: "FirebaseInstallations",
