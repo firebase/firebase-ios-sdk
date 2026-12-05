@@ -1369,6 +1369,21 @@ func packageTargets() -> [Target] {
         .headerSearchPath("../../"),
       ]
     ),
+    // Build-only tests of the FirebaseAppCheckInterop API. They're run by the
+    // `FirebaseAppCheckUnit` and `FirebaseAppCheckUnitSwift` schemes.
+    .testTarget(
+      name: "AppCheckInteropObjCAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/ObjC"
+    ),
+    .testTarget(
+      name: "AppCheckInteropSwiftAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/Swift",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
     .testTarget(
       name: "FirebaseAppCheckUnit",
       dependencies: [
