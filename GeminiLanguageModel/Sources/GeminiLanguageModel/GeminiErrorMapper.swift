@@ -20,7 +20,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
 
   /// Maps Gemini API and network errors to `FoundationModels.LanguageModelError` or
   /// `GeminiLanguageModel.Error`.

@@ -25,7 +25,7 @@
     public import FoundationModels
   #endif
   package import GeminiAPIClient
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
 
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
   @available(tvOS, unavailable)

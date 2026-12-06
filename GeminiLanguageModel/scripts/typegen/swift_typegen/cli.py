@@ -57,22 +57,24 @@ def parse_args(argv: list[str] | None = None) -> pipeline.PipelineOptions:
       default=os.path.join(
           PACKAGE_ROOT,
           "Sources",
-          "GeminiAPIDataModels",
-          "GenerateContent",
+          "_GeminiGenerateContentWire",
       ),
-      help="Target output directory for the Swift source files.",
+      help=(
+          "Target output directory for the Swift source files. With"
+          " generatorConfig.output configured, this is the root containing"
+          " the shared and per-surface subdirectories."
+      ),
   )
   parser.add_argument(
       "--roots",
       nargs="+",
-      default=[
-          "GenerateContentRequest",
-          "GenerateContentResponse",
-          "TemplateGenerateContentRequest",
-          "CountTokensRequest",
-          "CountTokensResponse",
-      ],
-      help="Root schema names to resolve transitively.",
+      default=None,
+      help=(
+          "Root schema names to resolve transitively. Defaults to the"
+          " generatorConfig.output surface roots, or to"
+          f" {list(pipeline.DEFAULT_ROOTS)} when no output layout is"
+          " configured. Cannot be combined with generatorConfig.output."
+      ),
   )
   parser.add_argument(
       "--access-level",
@@ -128,7 +130,7 @@ def parse_args(argv: list[str] | None = None) -> pipeline.PipelineOptions:
       openapi_spec=args.openapi_spec,
       templates_dir=args.templates_dir,
       output_dir=args.output_dir,
-      roots=tuple(args.roots),
+      roots=None if args.roots is None else tuple(args.roots),
       access_level=args.access_level,
       strip_prefixes=(
           None if args.strip_prefix is None else tuple(args.strip_prefix)

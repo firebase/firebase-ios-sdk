@@ -245,3 +245,73 @@ class TestTemplateRendering(unittest.TestCase):
         render.output_filename(st, root_namespace="GoogleAI"),
         "Schema+Items+Type.swift",
     )
+
+  def test_output_filename_prepends_file_prefix(self):
+    nested = models.SwiftType(
+        name="FinishReason", namespace="Candidate", kind="enum"
+    )
+    top_level = models.SwiftType(name="Candidate", namespace="", kind="struct")
+    self.assertEqual(
+        render.output_filename(
+            nested, root_namespace="", file_prefix="GenerateContent"
+        ),
+        "GenerateContent+Candidate+FinishReason.swift",
+    )
+    self.assertEqual(
+        render.output_filename(
+            top_level, root_namespace="", file_prefix="Shared"
+        ),
+        "Shared+Candidate.swift",
+    )
+
+  def test_output_filename_strips_redundant_file_prefix(self):
+    req = models.SwiftType(
+        name="GenerateContentRequest", namespace="", kind="struct"
+    )
+    nested = models.SwiftType(
+        name="Mode", namespace="GenerateContentRequest", kind="enum"
+    )
+    exact = models.SwiftType(
+        name="GenerateContent", namespace="", kind="struct"
+    )
+    reserved = models.SwiftType(
+        name="GenerateContentType", namespace="", kind="enum"
+    )
+    self.assertEqual(
+        render.output_filename(
+            req, root_namespace="", file_prefix="GenerateContent"
+        ),
+        "GenerateContent+Request.swift",
+    )
+    self.assertEqual(
+        render.output_filename(
+            nested, root_namespace="", file_prefix="GenerateContent"
+        ),
+        "GenerateContent+Request+Mode.swift",
+    )
+    # Exact match or reserved nested type name ('Type') keeps the full name.
+    self.assertEqual(
+        render.output_filename(
+            exact, root_namespace="", file_prefix="GenerateContent"
+        ),
+        "GenerateContent+GenerateContent.swift",
+    )
+    self.assertEqual(
+        render.output_filename(
+            reserved, root_namespace="", file_prefix="GenerateContent"
+        ),
+        "GenerateContent+GenerateContentType.swift",
+    )
+
+  def test_renderer_uses_file_prefix(self):
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR,
+        access_level="package",
+        root_namespace="",
+        file_prefix="Shared",
+    )
+    filename, _ = _render(
+        renderer,
+        models.SwiftType(name="Thing", namespace="", kind="struct"),
+    )
+    self.assertEqual(filename, "Shared+Thing.swift")

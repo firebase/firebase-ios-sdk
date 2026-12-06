@@ -71,6 +71,110 @@ class Backend:
       )
 
 
+def _validate_directory_name(name: Any, field_name: str) -> None:
+  """Raises if name is not a usable output directory and filename prefix.
+
+  Args:
+      name: The configured name.
+      field_name: Config field name used in the error message.
+
+  Raises:
+      ValueError: If name is empty, not a string, or contains a path
+          separator or the '+' filename component separator.
+  """
+  if (
+      not isinstance(name, str)
+      or not name
+      or any(c in name for c in ("/", "\\", "+", "."))
+  ):
+    raise ValueError(
+        f"{field_name} must be a non-empty name without '/', '\\', '+',"
+        f" or '.', got {name!r}."
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Surface:
+  """An RPC surface whose exclusively reachable schemas share a directory.
+
+  Attributes:
+      name: Output subdirectory name, also used as the generated file name
+        prefix (e.g. 'GenerateContent' writes
+        'GenerateContent/GenerateContent+Candidate.swift').
+      roots: Root schema names (after prefix stripping and renaming) whose
+        transitive references belong to this surface.
+      generate: Whether to emit Swift types for this surface. When False, the
+        surface still participates in `shared_directory` placement so enabling
+        generation later does not move existing files, but no directory or
+        surface-exclusive files are written.
+  """
+
+  name: str
+  roots: tuple[str, ...]
+  generate: bool = True
+
+  def __post_init__(self) -> None:
+    _validate_directory_name(self.name, "Surface name")
+    if not self.roots:
+      raise ValueError(f"Surface '{self.name}' must list at least one root.")
+    if not isinstance(self.generate, bool):
+      raise ValueError(
+          f"Surface '{self.name}' generate must be a boolean, got"
+          f" {self.generate!r}."
+      )
+
+
+@dataclasses.dataclass(frozen=True)
+class OutputLayout:
+  """Partitions generated types into per-surface and shared directories.
+
+  A schema reachable from exactly one surface's roots is written to that
+  surface's directory; a schema reachable from more than one surface is
+  written to `shared_directory`. Each directory name is also the generated
+  file name prefix.
+
+  Attributes:
+      shared_directory: Directory for schemas used by multiple surfaces.
+      surfaces: Surfaces in configuration order.
+  """
+
+  shared_directory: str
+  surfaces: tuple[Surface, ...]
+
+  def __post_init__(self) -> None:
+    _validate_directory_name(self.shared_directory, "output.sharedDirectory")
+    if not self.surfaces:
+      raise ValueError("output.surfaces must list at least one surface.")
+    names = [s.name for s in self.surfaces]
+    duplicates = sorted({n for n in names if names.count(n) > 1})
+    if duplicates:
+      raise ValueError(f"Duplicate output surface name(s): {duplicates}.")
+    if self.shared_directory in names:
+      raise ValueError(
+          f"output.sharedDirectory '{self.shared_directory}' must not"
+          " also be a surface name."
+      )
+    if not any(s.generate for s in self.surfaces):
+      raise ValueError(
+          "output.surfaces must enable 'generate' on at least one surface."
+      )
+
+  @property
+  def roots(self) -> tuple[str, ...]:
+    """Returns generated surfaces' roots, de-duplicated in config order."""
+    return tuple(
+        dict.fromkeys(r for s in self.surfaces if s.generate for r in s.roots)
+    )
+
+  @property
+  def directories(self) -> tuple[str, ...]:
+    """Returns generator-owned directories, shared directory first."""
+    return (
+        self.shared_directory,
+        *(s.name for s in self.surfaces if s.generate),
+    )
+
+
 @dataclasses.dataclass
 class GeneratorConfig:
   """Configuration options and overrides for Swift type generation.
@@ -89,6 +193,9 @@ class GeneratorConfig:
           merged in BACKEND_TAGS order (Developer API first).
       preserved_files: Hand-written file names in the output directory that
           must never be pruned as stale.
+      output_layout: Optional multi-directory output layout. When None, all
+          types are written to a single output directory without file name
+          prefixes.
   """
 
   type_overrides: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -106,6 +213,7 @@ class GeneratorConfig:
   )
   backends: list[Backend] = dataclasses.field(default_factory=list)
   preserved_files: set[str] = dataclasses.field(default_factory=set)
+  output_layout: OutputLayout | None = None
 
   def __post_init__(self) -> None:
     for attr in ("prefix", "tag"):
@@ -149,11 +257,13 @@ class GeneratorConfig:
 
     Raises:
         FileNotFoundError: If the overrides file does not exist.
-        ValueError: If generatorConfig.backends is malformed.
+        ValueError: If generatorConfig.backends or generatorConfig.output
+            is malformed.
     """
     with open(path, "r", encoding="utf-8") as f:
       overrides = yaml.safe_load(f) or {}
     gen_config = overrides.get("generatorConfig") or {}
+    output_config = gen_config.get("output")
     return cls(
         type_overrides=gen_config.get("typeOverrides") or {},
         property_type_overrides=(gen_config.get("propertyTypeOverrides") or {}),
@@ -173,7 +283,67 @@ class GeneratorConfig:
             _parse_backend(entry) for entry in gen_config.get("backends") or []
         ],
         preserved_files=set(gen_config.get("preservedFiles") or []),
+        output_layout=(
+            None
+            if output_config is None
+            else _parse_output_layout(output_config)
+        ),
     )
+
+
+def _parse_output_layout(entry: Any) -> OutputLayout:
+  """Parses the generatorConfig.output block.
+
+  Args:
+      entry: A mapping with 'sharedDirectory' and 'surfaces' keys, where each
+        surface is a mapping with 'name' and 'roots' keys.
+
+  Returns:
+      The parsed OutputLayout.
+
+  Raises:
+      ValueError: If the block is malformed.
+  """
+  if (
+      not isinstance(entry, dict)
+      or not {"sharedDirectory", "surfaces"} <= entry.keys()
+  ):
+    raise ValueError(
+        "generatorConfig.output must be a mapping with 'sharedDirectory'"
+        f" and 'surfaces' keys, got {entry!r}."
+    )
+  surfaces = entry["surfaces"]
+  if not isinstance(surfaces, list):
+    raise ValueError(
+        f"generatorConfig.output.surfaces must be a list, got {surfaces!r}."
+    )
+  parsed: list[Surface] = []
+  for surface in surfaces:
+    if (
+        not isinstance(surface, dict)
+        or not {"name", "roots"} <= surface.keys()
+        or not isinstance(surface["roots"], list)
+    ):
+      raise ValueError(
+          "Each generatorConfig.output.surfaces entry must be a mapping"
+          f" with 'name' and a 'roots' list, got {surface!r}."
+      )
+    generate = surface.get("generate", True)
+    if not isinstance(generate, bool):
+      raise ValueError(
+          "generatorConfig.output.surfaces[].generate must be a boolean,"
+          f" got {generate!r}."
+      )
+    parsed.append(
+        Surface(
+            name=surface["name"],
+            roots=tuple(surface["roots"]),
+            generate=generate,
+        )
+    )
+  return OutputLayout(
+      shared_directory=entry["sharedDirectory"], surfaces=tuple(parsed)
+  )
 
 
 def _parse_backend(entry: Any) -> Backend:

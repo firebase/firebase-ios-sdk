@@ -32,6 +32,15 @@ from swift_typegen import output
 from swift_typegen import processor
 from swift_typegen import render
 
+# Roots resolved when neither --roots nor generatorConfig.output is configured.
+DEFAULT_ROOTS: tuple[str, ...] = (
+    "GenerateContentRequest",
+    "GenerateContentResponse",
+    "TemplateGenerateContentRequest",
+    "CountTokensRequest",
+    "CountTokensResponse",
+)
+
 
 @dataclasses.dataclass(frozen=True)
 class PipelineOptions:
@@ -40,8 +49,12 @@ class PipelineOptions:
   Attributes:
       openapi_spec: Path to the OpenAPI specification YAML file.
       templates_dir: Directory containing the Jinja templates.
-      output_dir: Target output directory for the Swift source files.
-      roots: Root schema names to resolve transitively.
+      output_dir: Target output directory for the Swift source files. With
+        generatorConfig.output configured, this is the root containing the
+        shared and per-surface subdirectories.
+      roots: Root schema names to resolve transitively, or None to use
+        generatorConfig.output surface roots (or DEFAULT_ROOTS when no output
+        layout is configured).
       access_level: Access level keyword for generated types.
       strip_prefixes: Backend prefixes to strip and merge, each of which
           must be configured in generatorConfig.backends. None uses every
@@ -56,7 +69,7 @@ class PipelineOptions:
   openapi_spec: str
   templates_dir: str
   output_dir: str
-  roots: tuple[str, ...]
+  roots: tuple[str, ...] | None
   access_level: str
   strip_prefixes: tuple[str, ...] | None
   namespace: str
@@ -161,6 +174,37 @@ def load_spec(openapi_spec: str) -> dict[str, Any]:
   return base_schemas
 
 
+def prepare_backend_schemas(
+    base_schemas: dict[str, Any],
+    backend: config_lib.Backend | None,
+    config: config_lib.GeneratorConfig,
+) -> dict[str, Any]:
+  """Strips a backend's prefix and applies rename mappings without pruning.
+
+  Args:
+      base_schemas: All schemas from the specification (not mutated).
+      backend: Backend whose prefix to strip, or None for no stripping.
+      config: Generator configuration.
+
+  Returns:
+      Unpruned dictionary of renamed schemas for this backend.
+  """
+  doc_schemas = copy.deepcopy(base_schemas)
+  prefix = backend.prefix if backend is not None else ""
+  if backend is not None:
+    doc_schemas = merge.strip_prefix_from_schemas(
+        doc_schemas,
+        backend,
+        divergences=config.type_divergences_resolutions,
+    )
+    print(
+        f"Stripped prefix '{prefix}'. Remaining schema count:"
+        f" {len(doc_schemas)}"
+    )
+
+  return merge.rename_schemas_and_refs(doc_schemas, config.rename_mappings)
+
+
 def preprocess_backend(
     base_schemas: dict[str, Any],
     backend: config_lib.Backend | None,
@@ -182,22 +226,8 @@ def preprocess_backend(
       Dictionary of resolved schemas for this backend.
   """
   roots = list(roots)
-  doc_schemas = copy.deepcopy(base_schemas)
   prefix = backend.prefix if backend is not None else ""
-  if backend is not None:
-    doc_schemas = merge.strip_prefix_from_schemas(
-        doc_schemas,
-        backend,
-        divergences=config.type_divergences_resolutions,
-    )
-    print(
-        f"Stripped prefix '{prefix}'. Remaining schema count:"
-        f" {len(doc_schemas)}"
-    )
-
-  doc_schemas = merge.rename_schemas_and_refs(
-      doc_schemas, config.rename_mappings
-  )
+  doc_schemas = prepare_backend_schemas(base_schemas, backend, config)
   doc_resolved = graph.resolve_all_types(
       doc_schemas,
       roots,
@@ -212,7 +242,8 @@ def preprocess_backend(
 
 
 def merge_backends(
-    resolved_by_doc: list[dict[str, Any]], config: config_lib.GeneratorConfig
+    resolved_by_doc: list[dict[str, Any]],
+    config: config_lib.GeneratorConfig,
 ) -> dict[str, Any]:
   """Merges per-backend schema sets and drops manually implemented schemas.
 
@@ -303,24 +334,168 @@ def write_types(
   return written_files
 
 
+def assign_directories(
+    swift_types: list[models.SwiftType],
+    assignments: dict[str, str],
+    layout: config_lib.OutputLayout,
+    root_namespace: str,
+) -> dict[str, list[models.SwiftType]]:
+  """Groups Swift types by output directory.
+
+  Nested types (e.g. 'Candidate.FinishReason') follow the outermost
+  enclosing type that has an assignment, so they stay next to their parent.
+  Types without any assignment go to the shared directory.
+
+  Args:
+      swift_types: Swift types to group.
+      assignments: Schema name to directory, from graph.partition_schemas.
+      layout: Output layout.
+      root_namespace: Root Swift namespace, ignored when naming types.
+
+  Returns:
+      Mapping of every layout directory (in layout order) to its types.
+  """
+  grouped: dict[str, list[models.SwiftType]] = {
+      d: [] for d in layout.directories
+  }
+  for st in swift_types:
+    components = [
+        p for p in st.namespace.split(".") if p and p != root_namespace
+    ] + [st.name.replace("`", "")]
+    candidates = (
+        ".".join(components[:i]) for i in range(1, len(components) + 1)
+    )
+    directory = next(
+        (assignments[c] for c in candidates if c in assignments),
+        layout.shared_directory,
+    )
+    if directory not in grouped:
+      directory = layout.shared_directory
+    grouped[directory].append(st)
+  return grouped
+
+
+def write_layout_types(
+    types_by_directory: dict[str, list[models.SwiftType]],
+    options: PipelineOptions,
+    preserved_files: Iterable[str],
+) -> list[str]:
+  """Renders, writes, formats, and prunes sources across layout directories.
+
+  Each directory name is also the file name prefix. Only the given
+  directories are written to and pruned; sibling directories under
+  `options.output_dir` (such as hand-written sources) are never touched.
+
+  Args:
+      types_by_directory: Swift types grouped by directory name.
+      options: Pipeline options; `output_dir` is the layout root.
+      preserved_files: Hand-written file names that must not be pruned.
+
+  Returns:
+      List of paths to newly written Swift files.
+
+  Raises:
+      ValueError: If two types in the same directory render to the same file
+        name (case-insensitively).
+  """
+  rendered_by_directory: dict[str, list[tuple[str, str]]] = {}
+  for directory, swift_types in types_by_directory.items():
+    renderer = render.SwiftRenderer(
+        options.templates_dir,
+        options.access_level,
+        options.namespace,
+        shared_models_target=options.shared_models_target,
+        file_prefix=directory,
+    )
+    rendered = [r for r in map(renderer.render, swift_types) if r is not None]
+    seen_filenames: dict[str, str] = {}
+    for filename, _ in rendered:
+      key = filename.lower()
+      if key in seen_filenames:
+        raise ValueError(
+            f"Multiple types in '{directory}' would be written to"
+            f" '{filename}' (collides with '{seen_filenames[key]}')."
+        )
+      seen_filenames[key] = filename
+    rendered_by_directory[directory] = rendered
+
+  written_by_directory: dict[str, list[str]] = {
+      directory: (
+          output.write_files(
+              rendered,
+              os.path.join(options.output_dir, directory),
+              verbose=options.verbose,
+          )
+          if rendered
+          else []
+      )
+      for directory, rendered in rendered_by_directory.items()
+  }
+
+  written_files = [
+      path for paths in written_by_directory.values() for path in paths
+  ]
+  output.run_swift_format(written_files, verbose=options.verbose)
+
+  preserved = set(preserved_files)
+  if options.namespace:
+    preserved.add(f"{options.namespace}.swift")
+  for directory, written in written_by_directory.items():
+    directory_path = os.path.join(options.output_dir, directory)
+    if os.path.isdir(directory_path):
+      output.prune_stale_files(
+          directory_path, written, preserved, verbose=options.verbose
+      )
+  return written_files
+
+
 def run(options: PipelineOptions) -> None:
   """Runs the full generation pipeline.
 
   Args:
       options: Pipeline options.
+
+  Raises:
+      ValueError: If `options.roots` is combined with
+          generatorConfig.output, whose surfaces define the roots.
   """
   config = load_config(options.overrides_file)
+  layout = config.output_layout
+  if layout is not None and options.roots is not None:
+    raise ValueError(
+        "--roots cannot be combined with generatorConfig.output; roots"
+        " are configured per surface in the overrides file."
+    )
   base_schemas = load_spec(options.openapi_spec)
 
-  roots = list(options.roots)
-  backends = select_backends(options.strip_prefixes, config)
-  if backends:
-    resolved_by_doc = [
-        preprocess_backend(base_schemas, backend, roots, config)
-        for backend in backends
-    ]
+  if layout is not None:
+    roots = list(layout.roots)
+  elif options.roots is not None:
+    roots = list(options.roots)
   else:
-    resolved_by_doc = [preprocess_backend(base_schemas, None, roots, config)]
+    roots = list(DEFAULT_ROOTS)
+  backends = select_backends(options.strip_prefixes, config)
+  backend_list: list[config_lib.Backend | None] = (
+      list(backends) if backends else [None]
+  )
+  prepared_by_doc = [
+      prepare_backend_schemas(base_schemas, backend, config)
+      for backend in backend_list
+  ]
+  resolved_by_doc: list[dict[str, Any]] = []
+  for backend, doc_schemas in zip(backend_list, prepared_by_doc):
+    prefix = backend.prefix if backend is not None else ""
+    doc_resolved = graph.resolve_all_types(
+        doc_schemas,
+        roots,
+        excluded_schemas=config.excluded_schemas,
+        excluded_properties=config.excluded_properties,
+    )
+    print(
+        f"Resolved {len(doc_resolved)} schemas for prefix '{prefix}'"
+        f" from roots {roots}."
+    )
+    resolved_by_doc.append(doc_resolved)
 
   resolved = merge_backends(resolved_by_doc, config)
   print(
@@ -338,5 +513,21 @@ def run(options: PipelineOptions) -> None:
       " (including nested enums/structs)."
   )
 
-  write_types(swift_types, options, config.preserved_files)
+  if layout is None:
+    write_types(swift_types, options, config.preserved_files)
+  else:
+    # Partition on the unpruned per-backend schema graphs across all configured
+    # surfaces (including `generate: false` surfaces) so pruning unused
+    # types/fields or enabling deferred surfaces never moves surviving files.
+    assignments = graph.partition_schemas(
+        prepared_by_doc,
+        [(s.name, s.roots) for s in layout.surfaces],
+        layout.shared_directory,
+    )
+    types_by_directory = assign_directories(
+        swift_types, assignments, layout, options.namespace
+    )
+    for directory, directory_types in types_by_directory.items():
+      print(f"Writing {len(directory_types)} types to {directory}/.")
+    write_layout_types(types_by_directory, options, config.preserved_files)
   print("Code generation completed successfully.")

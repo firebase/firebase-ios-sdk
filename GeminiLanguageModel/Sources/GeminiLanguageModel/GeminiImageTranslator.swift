@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
 
   #if canImport(ImageIO)
     import CoreGraphics

@@ -23,7 +23,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Synchronization
   import Testing
@@ -35,12 +35,14 @@
   @testable import GeminiLanguageModel
 
   #if FoundationModelsFake
-    /// Foundation Models' `Tool`, spelled out to avoid clashing with `GeminiAPIDataModels.Tool`.
+    /// Foundation Models' `Tool`, spelled out to avoid clashing with
+    /// `_GeminiGenerateContentWire.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModelsFake.Tool
   #else
-    /// Foundation Models' `Tool`, spelled out to avoid clashing with `GeminiAPIDataModels.Tool`.
+    /// Foundation Models' `Tool`, spelled out to avoid clashing with
+    /// `_GeminiGenerateContentWire.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModels.Tool

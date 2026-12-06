@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import GeminiAPIDataModels
+  import _GeminiGenerateContentWire
 
   /// Translates Apple's `FoundationModels.Transcript` into Gemini API content requests.
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)

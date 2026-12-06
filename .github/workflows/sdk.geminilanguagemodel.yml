@@ -111,18 +111,18 @@ jobs:
         .venv/bin/python upgrade_spec.py
         .venv/bin/python generate_types.py
 
-        TARGET_DIR="../../Sources/GeminiAPIDataModels/GenerateContent"
+        TARGET_DIR="../../Sources/_GeminiGenerateContentWire"
         if [[ -z "$(git status --porcelain "$TARGET_DIR")" ]]; then
-          echo "GeminiAPIDataModels is up to date with the checked-in OpenAPI 3.0 spec."
+          echo "_GeminiGenerateContentWire is up to date with the checked-in OpenAPI 3.0 spec."
           exit 0
         fi
 
-        echo "::error title=GeminiAPIDataModels out of date::Generated data models differ from committed sources. Run upgrade_spec.py and generate_types.py to update."
+        echo "::error title=_GeminiGenerateContentWire out of date::Generated data models differ from committed sources. Run upgrade_spec.py and generate_types.py to update."
 
         {
-          echo "### ❌ \`GeminiAPIDataModels\` Out of Date"
+          echo "### ❌ \`_GeminiGenerateContentWire\` Out of Date"
           echo ""
-          echo "Regenerating data models from the checked-in OpenAPI 3.0 spec produced changes in \`GeminiLanguageModel/Sources/GeminiAPIDataModels/GenerateContent\`."
+          echo "Regenerating data models from the checked-in OpenAPI 3.0 spec produced changes in \`GeminiLanguageModel/Sources/_GeminiGenerateContentWire\`."
           echo ""
           echo "To update the models locally:"
           echo "\`\`\`bash"

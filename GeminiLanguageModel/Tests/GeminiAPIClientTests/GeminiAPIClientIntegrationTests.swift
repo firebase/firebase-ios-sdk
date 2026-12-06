@@ -13,9 +13,9 @@
 // limitations under the License.
 
 import Foundation
-import GeminiAPIDataModels
 import GeminiTestUtilities
 import Testing
+import _GeminiGenerateContentWire
 
 @testable import GeminiAPIClient
 

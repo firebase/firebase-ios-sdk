@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 
@@ -161,6 +162,86 @@ def resolve_all_types(
         to_visit.append(ref)
 
   return resolved_schemas
+
+
+def partition_schemas(
+    schemas: dict[str, Any] | Sequence[dict[str, Any]],
+    surfaces: Sequence[tuple[str, Sequence[str]]],
+    shared_directory: str,
+    excluded_schemas: set[str] | None = None,
+    excluded_properties: dict[str, set[str]] | None = None,
+) -> dict[str, str]:
+  """Assigns each schema to the directory of the surface(s) that reach it.
+
+  A schema reachable from exactly one surface's roots belongs to that
+  surface; a schema reachable from several surfaces (or, defensively, from
+  none) belongs to `shared_directory`. A dotted schema name such as
+  'Part.MediaResolution' follows its top-level parent ('Part') when the
+  parent is also present, so nested types stay next to their parent.
+
+  Accepts either a single merged schema mapping or a sequence of per-backend
+  unpruned schema mappings (taking the union of reachable schemas across
+  backends without requiring schema bodies to be merged).
+
+  Args:
+      schemas: Schema mapping or sequence of per-backend schema mappings to
+        partition, keyed by schema name.
+      surfaces: (directory name, root schema names) pairs.
+      shared_directory: Directory for schemas used by multiple surfaces.
+      excluded_schemas: Optional schemas to omit from reachability. Defaults to
+        empty so placement uses the unpruned graph.
+      excluded_properties: Optional mapping of schema name to excluded property
+        names. Defaults to empty so placement uses the unpruned graph.
+
+  Returns:
+      Mapping of every schema name in `schemas` to its directory name.
+
+  Raises:
+      ValueError: If any surface lists a root schema that does not exist in
+        any of `schemas`.
+  """
+  schema_dicts = [schemas] if isinstance(schemas, dict) else list(schemas)
+  ex_schemas = set() if excluded_schemas is None else excluded_schemas
+  ex_props = {} if excluded_properties is None else excluded_properties
+  all_schema_names: set[str] = set()
+  for schema_dict in schema_dicts:
+    all_schema_names.update(schema_dict)
+
+  reachable_by_surface: list[tuple[str, set[str]]] = []
+  for name, roots in surfaces:
+    missing_roots = [root for root in roots if root not in all_schema_names]
+    if missing_roots:
+      raise ValueError(
+          f"Surface '{name}' references unknown root schema(s):"
+          f" {missing_roots}."
+      )
+    reachable: set[str] = set()
+    for schema_dict in schema_dicts:
+      reachable.update(
+          resolve_all_types(
+              schema_dict,
+              list(roots),
+              excluded_schemas=ex_schemas,
+              excluded_properties=ex_props,
+          )
+      )
+    reachable_by_surface.append((name, reachable))
+
+  def directory_for(schema_name: str) -> str:
+    owners = [
+        surface
+        for surface, reachable in reachable_by_surface
+        if schema_name in reachable
+    ]
+    return owners[0] if len(owners) == 1 else shared_directory
+
+  assignments: dict[str, str] = {}
+  for schema_name in all_schema_names:
+    parent = schema_name.split(".", 1)[0]
+    assignments[schema_name] = directory_for(
+        parent if parent in all_schema_names else schema_name
+    )
+  return assignments
 
 
 def find_direct_refs(data: Any) -> set[str]:

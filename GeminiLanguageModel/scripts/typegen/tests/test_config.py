@@ -74,6 +74,107 @@ class TestGeneratorConfig(unittest.TestCase):
     with self.assertRaises(ValueError):
       config_lib.Backend(prefix="Prefix", tag="xx")
 
+  def test_from_file_without_output_has_no_layout(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write("generatorConfig:\n  excludedSchemas: [A]\n")
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertIsNone(config.output_layout)
+
+  def test_from_file_parses_output_layout(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  output:\n"
+            "    sharedDirectory: Shared\n"
+            "    surfaces:\n"
+            "      - {name: First, roots: [A, B]}\n"
+            "      - {name: Second, roots: [C, A]}\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    layout = config.output_layout
+    self.assertEqual(
+        layout,
+        config_lib.OutputLayout(
+            shared_directory="Shared",
+            surfaces=(
+                config_lib.Surface("First", ("A", "B")),
+                config_lib.Surface("Second", ("C", "A")),
+            ),
+        ),
+    )
+    self.assertEqual(layout.roots, ("A", "B", "C"))
+    self.assertEqual(layout.directories, ("Shared", "First", "Second"))
+
+  def test_from_file_parses_surface_generate_flag(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  output:\n"
+            "    sharedDirectory: Shared\n"
+            "    surfaces:\n"
+            "      - {name: First, roots: [A]}\n"
+            "      - {name: Deferred, roots: [B], generate: false}\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    layout = config.output_layout
+    self.assertEqual(layout.roots, ("A",))
+    self.assertEqual(layout.directories, ("Shared", "First"))
+    self.assertEqual([s.name for s in layout.surfaces], ["First", "Deferred"])
+    self.assertEqual([s.generate for s in layout.surfaces], [True, False])
+
+  def test_from_file_rejects_malformed_output(self):
+    for block in (
+        "    surfaces: []\n",
+        "    sharedDirectory: Shared\n",
+        "    sharedDirectory: Shared\n    surfaces: First\n",
+        "    sharedDirectory: Shared\n    surfaces:\n      - {name: First}\n",
+        (
+            "    sharedDirectory: Shared\n    surfaces:\n"
+            "      - {name: First, roots: A}\n"
+        ),
+        (
+            "    sharedDirectory: Shared\n    surfaces:\n"
+            "      - {name: First, roots: [A], generate: maybe}\n"
+        ),
+    ):
+      with self.subTest(block=block):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n  output:\n{block}")
+          with self.assertRaisesRegex(ValueError, "generatorConfig.output"):
+            config_lib.GeneratorConfig.from_file(path)
+
+  def test_output_layout_validation(self):
+    first = config_lib.Surface("First", ("A",))
+    deferred = config_lib.Surface("Deferred", ("B",), generate=False)
+    cases = {
+        "at least one surface": lambda: config_lib.OutputLayout("Shared", ()),
+        "Duplicate": lambda: config_lib.OutputLayout("Shared", (first, first)),
+        "must not also be a surface": lambda: config_lib.OutputLayout(
+            "First", (first,)
+        ),
+        "sharedDirectory": lambda: config_lib.OutputLayout("Sha/red", (first,)),
+        "enable 'generate'": lambda: config_lib.OutputLayout(
+            "Shared", (deferred,)
+        ),
+        "at least one root": lambda: config_lib.Surface("Empty", ()),
+        "Surface name": lambda: config_lib.Surface("Bad+Name", ("A",)),
+        "must be a boolean": lambda: config_lib.Surface(
+            "BadGen", ("A",), generate="no"  # type: ignore[arg-type]
+        ),
+    }
+    for message, factory in cases.items():
+      with self.subTest(message=message):
+        with self.assertRaisesRegex(ValueError, message):
+          factory()
+
   def test_backend_rejects_empty_prefix(self):
     with self.assertRaises(ValueError):
       config_lib.Backend(prefix="", tag="gl-developer")
@@ -132,6 +233,26 @@ class TestGeneratorConfig(unittest.TestCase):
     self.assertEqual(
         [b.tag for b in config.backends], ["gl-developer", "ai-enterprise"]
     )
-    # Hand-written sources live in Sources/GeminiAPIDataModels/Core, outside
-    # the generator's output directory, so nothing needs preserving.
+    # Hand-written sources live in Sources/_GeminiGenerateContentWire/{Core,Manual},
+    # outside the generator's output directories, so nothing needs preserving.
     self.assertEqual(config.preserved_files, set())
+    self.assertEqual(
+        config.output_layout.directories,
+        (
+            "Shared",
+            "GenerateContent",
+            "TemplateGenerateContent",
+        ),
+    )
+    self.assertEqual(
+        [s.name for s in config.output_layout.surfaces],
+        [
+            "GenerateContent",
+            "TemplateGenerateContent",
+            "BidiGenerateContent",
+        ],
+    )
+    self.assertFalse(config.output_layout.surfaces[-1].generate)
+    self.assertNotIn("Core", config.output_layout.directories)
+    self.assertNotIn("Manual", config.output_layout.directories)
+    self.assertNotIn("BidiGenerateContent", config.output_layout.directories)
