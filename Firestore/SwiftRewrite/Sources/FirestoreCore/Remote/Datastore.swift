@@ -85,23 +85,31 @@ extension FirestoreClient {
     let gen = userGeneration
     let md = (try await fetchCurrentMetadata(expectedGeneration: gen))
       ?? serializer.requiredGRPCMetadata(authToken: nil, appCheckToken: nil)
+    let ser = self.serializer
+    let xport = self.transport
+    let batchGetPath = Self.batchGetRPCPath
     var lastError: (any Error)?
     for attempt in 0..<max(1, maxAttempts) {
       let tx = TransactionContext(
         databaseID: databaseID,
-        transport: transport,
+        transport: xport,
         metadata: md,
-        localLookup: { [weak self] keys in
-          guard let self else { return [] }
-          return try await self.lookupForTransaction(keys: keys, metadata: md)
+        localLookup: { keys in
+          try await Self.lookupForTransaction(
+            keys: keys,
+            metadata: md,
+            serializer: ser,
+            transport: xport,
+            rpcPath: batchGetPath
+          )
         }
       )
       do {
         let value = try await update(tx)
         let commitMuts = try await tx.buildCommitMutations()
         if commitMuts.isEmpty { return value }
-        let reqBytes = try serializer.encodeCommitRequestBytes(mutations: commitMuts)
-        _ = try await transport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
+        let reqBytes = try ser.encodeCommitRequestBytes(mutations: commitMuts)
+        _ = try await xport.unaryCall(path: Self.commitRPCPath, request: reqBytes, metadata: md)
         return value
       } catch let status as GRPCStatus {
         lastError = status
@@ -123,14 +131,21 @@ extension FirestoreClient {
     throw lastError ?? EngineError.aborted("Transaction failed after \(maxAttempts) attempts")
   }
 
-  private func lookupForTransaction(keys: [DocumentKey], metadata: GRPCMetadata) async throws -> [MutableDocument] {
+  private static func lookupForTransaction(
+    keys: [DocumentKey],
+    metadata: GRPCMetadata,
+    serializer: FirestoreSerializer,
+    transport: any FirestoreTransport,
+    rpcPath: String
+  ) async throws -> [MutableDocument] {
     let reqBytes = serializer.encodeBatchGetDocumentsRequestBytes(keys: keys)
     let stream = try await transport.openServerStream(
-      path: Self.batchGetRPCPath,
+      path: rpcPath,
       request: reqBytes,
       metadata: metadata
     )
     var foundByKey: [DocumentKey: MutableDocument] = [:]
+    foundByKey.reserveCapacity(keys.count)
     for await ev in stream.incoming {
       switch ev {
       case .initialHeaders:

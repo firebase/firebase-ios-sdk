@@ -70,6 +70,7 @@ final class View {
   private(set) var documentsByKey: [DocumentKey: MutableDocument] = [:]
   private(set) var syncedDocuments: Set<DocumentKey>
   private(set) var limboDocuments: Set<DocumentKey> = []
+  private var limboTrackingSynced: Bool = false
   private(set) var mutatedKeys: Set<DocumentKey> = []
 
   init(query: Query, remoteDocuments: Set<DocumentKey>) {
@@ -97,6 +98,13 @@ final class View {
       lastDocInLimit = nil
       firstDocInLimit = nil
     }
+
+    var appliedDelta: [(oldDoc: MutableDocument?, newDoc: MutableDocument?)] = []
+    let canTrackIncremental = (previousChanges == nil && docChanges.count < 16 && oldSorted.count >= 32)
+    if canTrackIncremental {
+      appliedDelta.reserveCapacity(docChanges.count)
+    }
+    var anyApplied = false
 
     for (key, candidateDoc) in docChanges {
       let oldDoc = nextByKey[key]
@@ -144,6 +152,10 @@ final class View {
       }
 
       if changeApplied {
+        anyApplied = true
+        if canTrackIncremental {
+          appliedDelta.append((oldDoc: oldDoc, newDoc: newDoc))
+        }
         if let newDoc {
           nextByKey[key] = newDoc
           if newDoc.hasLocalMutations {
@@ -158,8 +170,41 @@ final class View {
       }
     }
 
-    var sorted = Array(nextByKey.values)
-    sorted.sort { query.compare($0, $1) == .ascending }
+    var sorted: [MutableDocument]
+    if !anyApplied && previousChanges == nil {
+      sorted = oldSorted
+    } else if canTrackIncremental {
+      sorted = oldSorted
+      for delta in appliedDelta {
+        switch (delta.oldDoc, delta.newDoc) {
+        case (let old?, let new?):
+          if let oldIdx = exactIndex(of: old, in: sorted) {
+            if query.compare(old, new) == .same {
+              sorted[oldIdx] = new
+            } else {
+              sorted.remove(at: oldIdx)
+              let insIdx = lowerBound(of: new, in: sorted)
+              sorted.insert(new, at: insIdx)
+            }
+          } else {
+            let insIdx = lowerBound(of: new, in: sorted)
+            sorted.insert(new, at: insIdx)
+          }
+        case (nil, let new?):
+          let insIdx = lowerBound(of: new, in: sorted)
+          sorted.insert(new, at: insIdx)
+        case (let old?, nil):
+          if let oldIdx = exactIndex(of: old, in: sorted) {
+            sorted.remove(at: oldIdx)
+          }
+        case (nil, nil):
+          break
+        }
+      }
+    } else {
+      sorted = Array(nextByKey.values)
+      sorted.sort { query.compare($0, $1) == .ascending }
+    }
 
     // Drop documents out to meet limitToFirst / limitToLast requirement (view.cc:291-306).
     if let limit = query.limit, sorted.count > limit {
@@ -194,29 +239,58 @@ final class View {
     targetIsPendingReset: Bool = false
   ) -> ApplyResult {
     let oldDocs = documents
+    let oldByKey = documentsByKey
     documents = docChanges.documents
     documentsByKey = docChanges.documentsByKey
     mutatedKeys = docChanges.mutatedKeys
 
-    var oldIndexByKey: [DocumentKey: Int] = [:]
-    for (i, d) in oldDocs.enumerated() { oldIndexByKey[d.key] = i }
-    var newIndexByKey: [DocumentKey: Int] = [:]
-    for (i, d) in documents.enumerated() { newIndexByKey[d.key] = i }
+    var changes: [DocumentChange]
+    let rawChangeCount = docChanges.changesByKey.count
+    if rawChangeCount == 0 {
+      changes = []
+    } else if rawChangeCount < 16 && (oldDocs.count >= 32 || documents.count >= 32) {
+      changes = []
+      changes.reserveCapacity(rawChangeCount)
+      for ch in docChanges.changesByKey.values {
+        let key = ch.document.key
+        let oldIdx = oldByKey[key].flatMap { exactIndex(of: $0, in: oldDocs) }
+        let newIdx = documentsByKey[key].flatMap { exactIndex(of: $0, in: documents) }
+        changes.append(DocumentChange(type: ch.type, document: ch.document, oldIndex: oldIdx, newIndex: newIdx))
+      }
+    } else {
+      var oldIndexByKey: [DocumentKey: Int] = [:]
+      oldIndexByKey.reserveCapacity(oldDocs.count)
+      for (i, d) in oldDocs.enumerated() { oldIndexByKey[d.key] = i }
+      var newIndexByKey: [DocumentKey: Int] = [:]
+      newIndexByKey.reserveCapacity(documents.count)
+      for (i, d) in documents.enumerated() { newIndexByKey[d.key] = i }
 
-    var changes: [DocumentChange] = docChanges.changesByKey.values.map { ch in
-      let oldIdx = oldIndexByKey[ch.document.key]
-      let newIdx = newIndexByKey[ch.document.key]
-      return DocumentChange(type: ch.type, document: ch.document, oldIndex: oldIdx, newIndex: newIdx)
+      changes = docChanges.changesByKey.values.map { ch in
+        let oldIdx = oldIndexByKey[ch.document.key]
+        let newIdx = newIndexByKey[ch.document.key]
+        return DocumentChange(type: ch.type, document: ch.document, oldIndex: oldIdx, newIndex: newIdx)
+      }
     }
-    changes.sort { lhs, rhs in
-      let p1 = Self.changeTypePosition(lhs.type)
-      let p2 = Self.changeTypePosition(rhs.type)
-      if p1 != p2 { return p1 < p2 }
-      return query.compare(lhs.document, rhs.document) == .ascending
+    if changes.count > 1 {
+      changes.sort { lhs, rhs in
+        let p1 = Self.changeTypePosition(lhs.type)
+        let p2 = Self.changeTypePosition(rhs.type)
+        if p1 != p2 { return p1 < p2 }
+        return query.compare(lhs.document, rhs.document) == .ascending
+      }
     }
 
     applyTargetChange(targetChange)
-    let limboChanges = targetIsPendingReset ? [] : updateLimboDocuments()
+    if targetIsPendingReset || !current {
+      limboTrackingSynced = false
+    }
+    let limboChanges =
+      targetIsPendingReset
+      ? []
+      : updateLimboDocuments(
+        changedKeys: docChanges.changesByKey.keys,
+        targetChange: targetChange
+      )
 
     let synced = limboDocuments.isEmpty && current && !targetIsPendingReset
     let newSyncState: SyncState = synced ? .synced : .local
@@ -291,8 +365,64 @@ final class View {
     return true
   }
 
-  private func updateLimboDocuments() -> [(key: DocumentKey, isAdded: Bool)] {
-    guard current else { return [] }
+  private func lowerBound(of target: MutableDocument, in sorted: [MutableDocument]) -> Int {
+    var low = 0
+    var high = sorted.count
+    while low < high {
+      let mid = low + ((high - low) >> 1)
+      if query.compare(sorted[mid], target) == .ascending {
+        low = mid + 1
+      } else {
+        high = mid
+      }
+    }
+    return low
+  }
+
+  private func exactIndex(of target: MutableDocument, in sorted: [MutableDocument]) -> Int? {
+    let idx = lowerBound(of: target, in: sorted)
+    if idx < sorted.count && sorted[idx].key == target.key {
+      return idx
+    }
+    return nil
+  }
+
+  private func updateLimboDocuments(
+    changedKeys: Dictionary<DocumentKey, DocumentChange>.Keys,
+    targetChange: TargetChange?
+  ) -> [(key: DocumentKey, isAdded: Bool)] {
+    guard current else {
+      limboTrackingSynced = false
+      return []
+    }
+    if limboTrackingSynced {
+      var removed: [DocumentKey] = []
+      var added: [DocumentKey] = []
+      var candidates: Set<DocumentKey> = limboDocuments
+      for k in changedKeys { candidates.insert(k) }
+      if let tc = targetChange {
+        for k in tc.addedDocuments { candidates.insert(k) }
+        for k in tc.removedDocuments { candidates.insert(k) }
+      }
+      for key in candidates {
+        let wasInLimbo = limboDocuments.contains(key)
+        let nowInLimbo = shouldBeInLimbo(key)
+        if wasInLimbo && !nowInLimbo {
+          limboDocuments.remove(key)
+          removed.append(key)
+        } else if !wasInLimbo && nowInLimbo {
+          limboDocuments.insert(key)
+          added.append(key)
+        }
+      }
+      if removed.isEmpty && added.isEmpty { return [] }
+      var changes: [(DocumentKey, Bool)] = []
+      changes.reserveCapacity(removed.count + added.count)
+      for key in removed.sorted() { changes.append((key, false)) }
+      for key in added.sorted() { changes.append((key, true)) }
+      return changes
+    }
+
     let oldLimbo = limboDocuments
     var nextLimbo: Set<DocumentKey> = []
     for doc in documents {
@@ -301,6 +431,7 @@ final class View {
       }
     }
     limboDocuments = nextLimbo
+    limboTrackingSynced = true
 
     var changes: [(DocumentKey, Bool)] = []
     for key in oldLimbo.subtracting(nextLimbo).sorted() {

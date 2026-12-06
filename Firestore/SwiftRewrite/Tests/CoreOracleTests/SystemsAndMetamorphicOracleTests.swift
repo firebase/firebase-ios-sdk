@@ -123,6 +123,24 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
         ]
       )
     )
+    try await engIdx.addCompositeIndex(
+      FieldIndex(
+        collectionGroup: "items",
+        segments: [
+          FieldIndexSegment(fieldPath: FieldPath(["cat"]), kind: .ascending),
+          FieldIndexSegment(fieldPath: FieldPath(["score"]), kind: .ascending),
+        ]
+      )
+    )
+    try await engIdx.addCompositeIndex(
+      FieldIndex(
+        collectionGroup: "items",
+        segments: [
+          FieldIndexSegment(fieldPath: FieldPath(["tags"]), kind: .contains),
+          FieldIndexSegment(fieldPath: FieldPath(["score"]), kind: .descending),
+        ]
+      )
+    )
     let backfilled = try await engIdx.backfillIndexes()
     XCTAssertGreaterThanOrEqual(backfilled, 100)
 
@@ -135,6 +153,32 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
         ],
         orderBy: [OrderBy(field: FieldPath(["score"]), direction: .descending)],
         limit: 10
+      ),
+      FirestoreCore.Query(
+        path: ResourcePath(["items"]),
+        filters: [
+          .field(FieldPath(["cat"]), .equal, .string("c2")),
+          .field(FieldPath(["score"]), .greaterThan, .integer(0)),
+          .field(FieldPath(["score"]), .lessThanOrEqual, .integer(30)),
+        ],
+        orderBy: [OrderBy(field: FieldPath(["score"]), direction: .descending)]
+      ),
+      FirestoreCore.Query(
+        path: ResourcePath(["items"]),
+        filters: [
+          .field(FieldPath(["cat"]), .equal, .string("c1")),
+          .field(FieldPath(["score"]), .greaterThan, .integer(-20)),
+          .field(FieldPath(["score"]), .lessThan, .integer(25)),
+        ],
+        orderBy: [OrderBy(field: FieldPath(["score"]), direction: .ascending)]
+      ),
+      FirestoreCore.Query(
+        path: ResourcePath(["items"]),
+        filters: [
+          .field(FieldPath(["tags"]), .arrayContains, .string("t1")),
+          .field(FieldPath(["score"]), .greaterThanOrEqual, .integer(0)),
+        ],
+        orderBy: [OrderBy(field: FieldPath(["score"]), direction: .descending)]
       ),
       FirestoreCore.Query(
         path: ResourcePath(["items"]),

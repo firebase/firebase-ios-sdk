@@ -149,16 +149,16 @@ public final class DocumentChange: NSObject, @unchecked Sendable {
 }
 
 /// A `QuerySnapshot` contains zero or more `QueryDocumentSnapshot` objects representing the results of a query.
-// SAFETY: Immutable `query`, `metadata`, `documents`, and `viewSnapshot`; lazy change caches are synchronized by `changesLock`.
+// SAFETY: Immutable `query`, `metadata`, `firestore`, and `viewSnapshot`; lazy `cachedDocuments` and change caches are synchronized by `changesLock`.
 @objc(FIRQuerySnapshot)
 public final class QuerySnapshot: NSObject, @unchecked Sendable {
   @objc public let query: Query
   @objc public let metadata: SnapshotMetadata
-  @objc public let documents: [QueryDocumentSnapshot]
 
   private let firestore: Firestore
   private let viewSnapshot: ViewSnapshot
   private let changesLock = NSLock()
+  private var cachedDocuments: [QueryDocumentSnapshot]?
   private var cachedAllChanges: [DocumentChange]?
   private var cachedNonMetadataChanges: [DocumentChange]?
 
@@ -170,19 +170,36 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
       hasPendingWrites: snapshot.hasPendingWrites,
       isFromCache: snapshot.isFromCache
     )
-    let isFromCache = snapshot.isFromCache
-    let hasMutated = !snapshot.mutatedKeys.isEmpty
+    super.init()
+  }
+
+  @objc public var documents: [QueryDocumentSnapshot] {
+    changesLock.lock()
+    if let existing = cachedDocuments {
+      changesLock.unlock()
+      return existing
+    }
+    changesLock.unlock()
+
+    let isFromCache = viewSnapshot.isFromCache
+    let hasMutated = !viewSnapshot.mutatedKeys.isEmpty
     let defaultDocMeta = SnapshotMetadata.shared(hasPendingWrites: false, isFromCache: isFromCache)
     var docs: [QueryDocumentSnapshot] = []
-    docs.reserveCapacity(snapshot.documents.count)
-    for doc in snapshot.documents {
+    docs.reserveCapacity(viewSnapshot.documents.count)
+    for doc in viewSnapshot.documents {
       let docMeta = hasMutated
-        ? SnapshotMetadata.shared(hasPendingWrites: snapshot.mutatedKeys.contains(doc.key), isFromCache: isFromCache)
+        ? SnapshotMetadata.shared(hasPendingWrites: viewSnapshot.mutatedKeys.contains(doc.key), isFromCache: isFromCache)
         : defaultDocMeta
       docs.append(QueryDocumentSnapshot(firestore: firestore, document: doc, metadata: docMeta))
     }
-    self.documents = docs
-    super.init()
+
+    changesLock.lock()
+    defer { changesLock.unlock() }
+    if let existing = cachedDocuments {
+      return existing
+    }
+    cachedDocuments = docs
+    return docs
   }
 
   private func buildChangesIfNeeded() -> (all: [DocumentChange], nonMeta: [DocumentChange]) {
@@ -191,13 +208,15 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
       changesLock.unlock()
       return (all, nonMeta)
     }
+    let existingDocs = cachedDocuments
     changesLock.unlock()
 
     var all: [DocumentChange] = []
     var withoutMeta: [DocumentChange] = []
     if viewSnapshot.synthesizeInitialAddedChanges {
-      all.reserveCapacity(documents.count)
-      for (idx, docSnap) in documents.enumerated() {
+      let docs = documents
+      all.reserveCapacity(docs.count)
+      for (idx, docSnap) in docs.enumerated() {
         all.append(DocumentChange(type: .added, document: docSnap, oldIndex: UInt(NSNotFound), newIndex: UInt(idx)))
       }
       withoutMeta = all
@@ -209,8 +228,12 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
       let hasMutated = !viewSnapshot.mutatedKeys.isEmpty
       for change in rawChanges {
         let docSnap: QueryDocumentSnapshot
-        if let newIdx = change.newIndex, newIdx < documents.count, documents[newIdx].key == change.document.key {
-          docSnap = documents[newIdx]
+        if let existingDocs,
+          let newIdx = change.newIndex,
+          newIdx < existingDocs.count,
+          existingDocs[newIdx].key == change.document.key
+        {
+          docSnap = existingDocs[newIdx]
         } else {
           let docMeta = SnapshotMetadata.shared(
             hasPendingWrites: hasMutated && viewSnapshot.mutatedKeys.contains(change.document.key),
@@ -250,8 +273,8 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
     return (all, withoutMeta)
   }
 
-  @objc public var isEmpty: Bool { documents.isEmpty }
-  @objc public var count: Int { documents.count }
+  @objc public var isEmpty: Bool { viewSnapshot.documents.isEmpty }
+  @objc public var count: Int { viewSnapshot.documents.count }
 
   @objc public var documentChanges: [DocumentChange] {
     buildChangesIfNeeded().nonMeta

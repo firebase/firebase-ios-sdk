@@ -351,10 +351,36 @@ actor HTTP2Connection {
       headers.append((entry.name, entry.value))
     }
     let headerBlock = HPACKEncoder.encode(headers)
-    try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: endStreamAfterInitial && initialPayload == nil)
-
     if let initialPayload {
-      try await sendMessage(streamID: sid, payload: initialPayload, endStream: endStreamAfterInitial)
+      let framed = try GRPCFraming.encode(initialPayload)
+      let maxHeaderChunk = max(16_384, peerMaxFrameSize)
+      let availWindow = min(connSendWindow, streams[sid]?.sendWindow ?? 0)
+      if headerBlock.count <= maxHeaderChunk && framed.count <= min(peerMaxFrameSize, availWindow) {
+        connSendWindow -= framed.count
+        streams[sid]?.sendWindow -= framed.count
+        let headerFrame = HTTP2FrameCodec.encodeFrame(
+          type: .headers,
+          flags: H2Flag.endHeaders,
+          streamID: sid,
+          payload: headerBlock
+        )
+        let dataFlags: UInt8 = endStreamAfterInitial ? H2Flag.endStream : 0
+        let dataFrame = HTTP2FrameCodec.encodeFrame(
+          type: .data,
+          flags: dataFlags,
+          streamID: sid,
+          payload: framed
+        )
+        var combined = Data(capacity: headerFrame.count + dataFrame.count)
+        combined.append(headerFrame)
+        combined.append(dataFrame)
+        try await rawSend(combined)
+      } else {
+        try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: false)
+        try await sendData(streamID: sid, data: framed, endStream: endStreamAfterInitial)
+      }
+    } else {
+      try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: endStreamAfterInitial)
     }
 
     return HTTP2StreamHandle(streamID: sid, connection: self, incoming: incoming)

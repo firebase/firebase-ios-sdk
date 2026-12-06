@@ -145,10 +145,23 @@ final class SQLiteIndexManager {
               for idx in indexes {
                 guard let dirBytes = encodeDirectionalValue(for: doc, index: idx) else { continue }
                 sqlite3_bind_int(insStmt, 1, idx.indexID)
-                dirBytes.withUnsafeBytes { raw in
-                  _ = sqlite3_bind_blob(insStmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
-                  _ = sqlite3_step(insStmt)
-                  sqlite3_reset(insStmt)
+                let arrayValues = encodeArrayValues(for: doc, index: idx)
+                guard !arrayValues.isEmpty else { continue }
+                dirBytes.withUnsafeBytes { dirRaw in
+                  _ = sqlite3_bind_blob(insStmt, 4, dirRaw.baseAddress, Int32(dirRaw.count), SQLitePersistence.staticDestructor)
+                  for arrBytes in arrayValues {
+                    if arrBytes.isEmpty {
+                      sqlite3_bind_zeroblob(insStmt, 3, 0)
+                      _ = sqlite3_step(insStmt)
+                      sqlite3_reset(insStmt)
+                    } else {
+                      arrBytes.withUnsafeBytes { arrRaw in
+                        _ = sqlite3_bind_blob(insStmt, 3, arrRaw.baseAddress, Int32(arrRaw.count), SQLitePersistence.staticDestructor)
+                        _ = sqlite3_step(insStmt)
+                        sqlite3_reset(insStmt)
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -166,47 +179,103 @@ final class SQLiteIndexManager {
       return nil
     }
     let uid = user.uid ?? ""
-    let (prefix, upperPrefix) = computeEqualityPrefixBounds(target: target, index: matchedIndex)
+    let arrayValue = computeArrayValueBound(target: target, index: matchedIndex)
+    guard let bounds = computeIndexBounds(target: target, index: matchedIndex) else {
+      return []
+    }
 
     let sql: String
-    if upperPrefix != nil {
+    switch (bounds.lower != nil, bounds.upper != nil) {
+    case (true, true):
       sql = """
         SELECT document_key FROM index_entries
-        WHERE index_id = ?1 AND uid = ?2 AND array_value = X''
-          AND directional_value >= ?3 AND directional_value < ?4;
+        WHERE index_id = ?1 AND uid = ?2 AND array_value = ?3
+          AND directional_value >= ?4 AND directional_value < ?5
+        ORDER BY directional_value ASC, document_key ASC;
         """
-    } else {
+    case (true, false):
       sql = """
         SELECT document_key FROM index_entries
-        WHERE index_id = ?1 AND uid = ?2 AND array_value = X'';
+        WHERE index_id = ?1 AND uid = ?2 AND array_value = ?3
+          AND directional_value >= ?4
+        ORDER BY directional_value ASC, document_key ASC;
+        """
+    case (false, true):
+      sql = """
+        SELECT document_key FROM index_entries
+        WHERE index_id = ?1 AND uid = ?2 AND array_value = ?3
+          AND directional_value < ?4
+        ORDER BY directional_value ASC, document_key ASC;
+        """
+    case (false, false):
+      sql = """
+        SELECT document_key FROM index_entries
+        WHERE index_id = ?1 AND uid = ?2 AND array_value = ?3
+        ORDER BY directional_value ASC, document_key ASC;
         """
     }
     return try sqlite.withPreparedStatement(sql) { stmt in
       try uid.withCString { uidC in
         sqlite3_bind_int(stmt, 1, matchedIndex.indexID)
         sqlite3_bind_text(stmt, 2, uidC, -1, SQLitePersistence.staticDestructor)
-        func stepKeys() throws -> [DocumentKey] {
-          var keys: [DocumentKey] = []
-          while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
-            let resPath = try EncodedPath.decodeUTF8(
-              UnsafeBufferPointer(start: rawPtr, count: Int(sqlite3_column_bytes(stmt, 0))))
-            keys.append(DocumentKey(path: resPath))
+        return try arrayValue.withUnsafeBytes { arrRaw in
+          if arrayValue.isEmpty {
+            sqlite3_bind_zeroblob(stmt, 3, 0)
+          } else {
+            _ = sqlite3_bind_blob(stmt, 3, arrRaw.baseAddress, Int32(arrRaw.count), SQLitePersistence.staticDestructor)
           }
-          return keys
-        }
-        if let upperPrefix {
-          return try prefix.withUnsafeBytes { pRaw in
-            try upperPrefix.withUnsafeBytes { uRaw in
-              _ = sqlite3_bind_blob(stmt, 3, pRaw.baseAddress, Int32(pRaw.count), SQLitePersistence.staticDestructor)
+          func stepKeys() throws -> [DocumentKey] {
+            var keys: [DocumentKey] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+              guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+              let resPath = try EncodedPath.decodeUTF8(
+                UnsafeBufferPointer(start: rawPtr, count: Int(sqlite3_column_bytes(stmt, 0))))
+              keys.append(DocumentKey(path: resPath))
+            }
+            return keys
+          }
+          if let lower = bounds.lower, let upper = bounds.upper {
+            return try lower.withUnsafeBytes { lRaw in
+              try upper.withUnsafeBytes { uRaw in
+                _ = sqlite3_bind_blob(stmt, 4, lRaw.baseAddress, Int32(lRaw.count), SQLitePersistence.staticDestructor)
+                _ = sqlite3_bind_blob(stmt, 5, uRaw.baseAddress, Int32(uRaw.count), SQLitePersistence.staticDestructor)
+                return try stepKeys()
+              }
+            }
+          } else if let lower = bounds.lower {
+            return try lower.withUnsafeBytes { lRaw in
+              _ = sqlite3_bind_blob(stmt, 4, lRaw.baseAddress, Int32(lRaw.count), SQLitePersistence.staticDestructor)
+              return try stepKeys()
+            }
+          } else if let upper = bounds.upper {
+            return try upper.withUnsafeBytes { uRaw in
               _ = sqlite3_bind_blob(stmt, 4, uRaw.baseAddress, Int32(uRaw.count), SQLitePersistence.staticDestructor)
               return try stepKeys()
             }
           }
+          return try stepKeys()
         }
-        return try stepKeys()
       }
     }
+  }
+
+  private func encodeArrayValues(for doc: MutableDocument, index: FieldIndex) -> [Data] {
+    guard let containsSeg = index.segments.first(where: { $0.kind == .contains }) else {
+      return [Data()]
+    }
+    guard case .array(let elems) = doc.data.value(for: containsSeg.fieldPath), !elems.isEmpty else {
+      return []
+    }
+    var seen: Set<Data> = []
+    var out: [Data] = []
+    out.reserveCapacity(elems.count)
+    for elem in elems {
+      let encoded = IndexByteEncoder.encode(elem, descending: false)
+      if seen.insert(encoded).inserted {
+        out.append(encoded)
+      }
+    }
+    return out
   }
 
   private func encodeDirectionalValue(for doc: MutableDocument, index: FieldIndex) -> Data? {
@@ -220,28 +289,105 @@ final class SQLiteIndexManager {
     return dirBytes
   }
 
-  private func computeEqualityPrefixBounds(target: Target, index: FieldIndex) -> (Data, Data?) {
+  private func computeArrayValueBound(target: Target, index: FieldIndex) -> Data {
+    guard let containsSeg = index.segments.first(where: { $0.kind == .contains }) else {
+      return Data()
+    }
     let flat = target.filters.flatMap { $0.flattenedFieldFilters() }
+    if let ac = flat.first(where: { $0.0 == containsSeg.fieldPath && $0.1 == .arrayContains }) {
+      return IndexByteEncoder.encode(ac.2, descending: false)
+    }
+    return Data()
+  }
+
+  /// Half-open `[lower, upper)` bounds over `index_entries.directional_value`.
+  /// Returns `nil` when the query bounds are unsatisfiable (for example, `lower >= upper` or NaN inequality).
+  private func computeIndexBounds(target: Target, index: FieldIndex) -> (lower: Data?, upper: Data?)? {
+    let flat = target.filters.flatMap { $0.flattenedFieldFilters() }
+    let dirSegments = index.segments.filter { $0.kind != .contains }
     var prefix = Data()
-    for seg in index.segments where seg.kind != .contains {
+    var segIdx = 0
+    while segIdx < dirSegments.count {
+      let seg = dirSegments[segIdx]
       if let eq = flat.first(where: { $0.0 == seg.fieldPath && $0.1 == .equal }) {
         prefix.append(IndexByteEncoder.encode(eq.2, descending: seg.kind == .descending))
+        segIdx += 1
       } else {
         break
       }
     }
-    guard !prefix.isEmpty else { return (prefix, nil) }
+
+    var lower: Data? = prefix.isEmpty ? nil : prefix
+    var upper: Data? = prefix.isEmpty ? nil : bytePrefixSuccessor(prefix)
+
+    if segIdx < dirSegments.count {
+      let seg = dirSegments[segIdx]
+      let isDesc = (seg.kind == .descending)
+      let ineqs = flat.filter {
+        $0.0 == seg.fieldPath
+          && ($0.1 == .lessThan || $0.1 == .lessThanOrEqual || $0.1 == .greaterThan || $0.1 == .greaterThanOrEqual)
+      }
+      for (_, op, rhs) in ineqs {
+        if case .double(let d) = rhs, d.isNaN {
+          return nil
+        }
+        var bound = prefix
+        bound.append(IndexByteEncoder.encode(rhs, descending: isDesc))
+        let succ = bytePrefixSuccessor(bound)
+
+        // Translate operator to half-open [lower, upper) accounting for descending bit-inversion.
+        switch (op, isDesc) {
+        case (.greaterThanOrEqual, false), (.lessThanOrEqual, true):
+          lower = maxLower(lower, bound)
+        case (.greaterThan, false), (.lessThan, true):
+          if let succ {
+            lower = maxLower(lower, succ)
+          } else {
+            return nil
+          }
+        case (.lessThan, false), (.greaterThan, true):
+          upper = minUpper(upper, bound)
+        case (.lessThanOrEqual, false), (.greaterThanOrEqual, true):
+          if let succ {
+            upper = minUpper(upper, succ)
+          }
+        default:
+          break
+        }
+      }
+    }
+
+    if let l = lower, let u = upper, !lexLess(l, u) {
+      return nil
+    }
+    return (lower, upper)
+  }
+
+  private func bytePrefixSuccessor(_ prefix: Data) -> Data? {
+    guard !prefix.isEmpty else { return nil }
     var up = Array(prefix)
-    var carried = false
     for i in stride(from: up.count - 1, through: 0, by: -1) {
       if up[i] < 0xFF {
         up[i] &+= 1
-        carried = true
-        break
+        return Data(up)
       } else {
         up[i] = 0
       }
     }
-    return (prefix, carried ? Data(up) : nil)
+    return nil
+  }
+
+  private func lexLess(_ a: Data, _ b: Data) -> Bool {
+    a.lexicographicallyPrecedes(b)
+  }
+
+  private func maxLower(_ cur: Data?, _ cand: Data) -> Data {
+    guard let cur else { return cand }
+    return lexLess(cur, cand) ? cand : cur
+  }
+
+  private func minUpper(_ cur: Data?, _ cand: Data) -> Data {
+    guard let cur else { return cand }
+    return lexLess(cand, cur) ? cand : cur
   }
 }

@@ -28,12 +28,136 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
   private static let parallelDecodeThreshold = 64
 
+  /// Bounded read-through LRU cache for hot point lookups (`get(_ key:)`), isolated strictly to
+  /// `FirestoreClient`'s serial worker executor and invalidated on writes, removals, or rollbacks.
+  private final class HotDocumentLRU {
+    private final class Node {
+      let key: DocumentKey
+      var doc: MutableDocument
+      var costBytes: Int
+      var prev: Node?
+      var next: Node?
+
+      init(key: DocumentKey, doc: MutableDocument, costBytes: Int) {
+        self.key = key
+        self.doc = doc
+        self.costBytes = costBytes
+      }
+    }
+
+    private let maxBytes: Int
+    private var totalBytes: Int = 0
+    private var map: [DocumentKey: Node] = [:]
+    private var head: Node?
+    private var tail: Node?
+
+    init(maxBytes: Int = 2 * 1024 * 1024) {
+      self.maxBytes = maxBytes
+    }
+
+    func get(_ key: DocumentKey) -> MutableDocument? {
+      guard let node = map[key] else { return nil }
+      moveToHead(node)
+      return node.doc
+    }
+
+    func updateIfPresent(_ doc: MutableDocument, costBytes: Int) {
+      guard let existing = map[doc.key] else { return }
+      if costBytes > maxBytes {
+        remove(doc.key)
+        return
+      }
+      totalBytes += (costBytes - existing.costBytes)
+      existing.doc = doc
+      existing.costBytes = costBytes
+      moveToHead(existing)
+      evictIfNeeded()
+    }
+
+    func put(_ doc: MutableDocument, costBytes: Int) {
+      if costBytes > maxBytes {
+        remove(doc.key)
+        return
+      }
+      if let existing = map[doc.key] {
+        totalBytes += (costBytes - existing.costBytes)
+        existing.doc = doc
+        existing.costBytes = costBytes
+        moveToHead(existing)
+      } else {
+        let node = Node(key: doc.key, doc: doc, costBytes: costBytes)
+        map[doc.key] = node
+        totalBytes += costBytes
+        insertAtHead(node)
+      }
+      evictIfNeeded()
+    }
+
+    func remove(_ key: DocumentKey) {
+      guard let node = map.removeValue(forKey: key) else { return }
+      totalBytes -= node.costBytes
+      unlink(node)
+    }
+
+    func removeAll() {
+      map.removeAll(keepingCapacity: false)
+      head = nil
+      tail = nil
+      totalBytes = 0
+    }
+
+    private func insertAtHead(_ node: Node) {
+      node.prev = nil
+      node.next = head
+      head?.prev = node
+      head = node
+      if tail == nil { tail = node }
+    }
+
+    private func unlink(_ node: Node) {
+      let p = node.prev
+      let n = node.next
+      if let p { p.next = n } else { head = n }
+      if let n { n.prev = p } else { tail = p }
+      node.prev = nil
+      node.next = nil
+    }
+
+    private func moveToHead(_ node: Node) {
+      if head === node { return }
+      unlink(node)
+      insertAtHead(node)
+    }
+
+    private func evictIfNeeded() {
+      while totalBytes > maxBytes, let oldest = tail {
+        map.removeValue(forKey: oldest.key)
+        totalBytes -= oldest.costBytes
+        unlink(oldest)
+      }
+    }
+  }
+
   private let sqlite: SQLitePersistence
   private let localSerializer: LocalSerializer
+  private let hotCache = HotDocumentLRU()
+  private var cachedRollbackGen: Int
 
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
+    self.cachedRollbackGen = sqlite.rollbackGeneration
+  }
+
+  private func syncHotCacheWithRollbackGeneration() {
+    if cachedRollbackGen != sqlite.rollbackGeneration {
+      cachedRollbackGen = sqlite.rollbackGeneration
+      hotCache.removeAll()
+    }
+  }
+
+  func clearHotCache() {
+    hotCache.removeAll()
   }
 
   func add(_ doc: MutableDocument, readTime: SnapshotVersion) throws {
@@ -78,10 +202,16 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
         }
       }
     }
+    syncHotCacheWithRollbackGeneration()
+    var stored = doc
+    stored.readTime = readTime
+    hotCache.updateIfPresent(stored, costBytes: payload.count + 256)
   }
 
   func removeAll(_ keys: [DocumentKey]) throws {
     guard !keys.isEmpty, let db = sqlite.rawDB else { return }
+    syncHotCacheWithRollbackGeneration()
+    for k in keys { hotCache.remove(k) }
     let chunkSize = SQLitePersistence.maxBatchChunkSize
     var start = 0
     while start < keys.count {
@@ -106,13 +236,20 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
   func get(_ key: DocumentKey) throws -> MutableDocument {
     guard sqlite.rawDB != nil else { return MutableDocument(key: key, state: .invalid) }
+    syncHotCacheWithRollbackGeneration()
+    if let cached = hotCache.get(key) {
+      return cached
+    }
     let sql = "SELECT document_type, read_time_seconds, read_time_nanos, contents FROM remote_documents WHERE path = ?1;"
     let enc = EncodedPath.encode(key.path)
     return try sqlite.withPreparedStatement(sql) { stmt in
       try enc.withCString { cstr in
         sqlite3_bind_text(stmt, 1, cstr, -1, SQLitePersistence.staticDestructor)
         if sqlite3_step(stmt) == SQLITE_ROW {
-          return try decodeRow(key: key, stmt: stmt, colOffset: 0)
+          let blobLen = Int(sqlite3_column_bytes(stmt, 3))
+          let doc = try decodeRow(key: key, stmt: stmt, colOffset: 0)
+          hotCache.put(doc, costBytes: blobLen + 256)
+          return doc
         }
         return MutableDocument(key: key, state: .invalid)
       }

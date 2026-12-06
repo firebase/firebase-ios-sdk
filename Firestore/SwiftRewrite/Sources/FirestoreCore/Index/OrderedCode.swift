@@ -157,17 +157,36 @@ enum TargetIndexMatcher {
     let flat = target.filters.flatMap { $0.flattenedFieldFilters() }
     var eqFields: Set<FieldPath> = []
     var ineqField: FieldPath?
+    var arrayContainsField: FieldPath?
     for (fp, op, _) in flat {
       switch op {
-      case .equal: eqFields.insert(fp)
+      case .equal:
+        eqFields.insert(fp)
       case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
         if ineqField == nil { ineqField = fp } else if ineqField != fp { return false }
-      case .arrayContains, .arrayContainsAny, .in, .notIn, .notEqual:
+      case .arrayContains:
+        if arrayContainsField == nil { arrayContainsField = fp } else if arrayContainsField != fp { return false }
+      case .arrayContainsAny, .in, .notIn, .notEqual:
         return false
       }
     }
+
+    let containsSegments = index.segments.filter { $0.kind == .contains }
+    if containsSegments.count > 1 { return false }
+    if let containsSeg = containsSegments.first {
+      guard arrayContainsField == containsSeg.fieldPath else { return false }
+    } else if arrayContainsField != nil {
+      return false
+    }
+
     let nonContainsSegments = index.segments.filter { $0.kind != .contains }
-    guard !nonContainsSegments.isEmpty else { return false }
+    if nonContainsSegments.isEmpty {
+      // Pure array-contains index satisfies query when no equality/inequality/non-key orderBys need directional segments.
+      return !containsSegments.isEmpty
+        && eqFields.isEmpty
+        && ineqField == nil
+        && target.orderBy.allSatisfy { $0.field.isKeyFieldPath }
+    }
 
     var segIdx = 0
     // Match leading equality fields first.
@@ -175,6 +194,12 @@ enum TargetIndexMatcher {
       segIdx += 1
     }
     if segIdx < eqFields.count { return false }
+
+    // Match optional inequality field on the next directional segment if not already matched as orderBy.
+    var matchedIneqAtSeg: Int? = nil
+    if let ineqField, segIdx < nonContainsSegments.count, nonContainsSegments[segIdx].fieldPath == ineqField {
+      matchedIneqAtSeg = segIdx
+    }
 
     // Remaining segments must align with query orderBy prefix.
     var orderIdx = 0
@@ -187,6 +212,9 @@ enum TargetIndexMatcher {
       if seg.kind != expectedKind { return false }
       segIdx += 1
       orderIdx += 1
+    }
+    if segIdx < nonContainsSegments.count, let ineqPos = matchedIneqAtSeg, ineqPos == segIdx {
+      segIdx += 1
     }
     return segIdx == nonContainsSegments.count
   }
