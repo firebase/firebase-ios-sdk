@@ -1842,7 +1842,7 @@ func firebaseAILogicDependencies() -> [Target.Dependency] {
         name: "GeminiLanguageModel",
         dependencies: [
           "GeminiAPIClient",
-          "GeminiAPIDataModels",
+          "_GeminiGenerateContentWire",
         ],
         path: "GeminiLanguageModel/Sources/GeminiLanguageModel",
         swiftSettings: swiftSettings
@@ -1863,7 +1863,7 @@ func firebaseAILogicDependencies() -> [Target.Dependency] {
       .target(
         name: "GeminiAPIClient",
         dependencies: [
-          "GeminiAPIDataModels",
+          "_GeminiGenerateContentWire",
         ],
         path: "GeminiLanguageModel/Sources/GeminiAPIClient",
         swiftSettings: swiftSettings
@@ -1878,8 +1878,8 @@ func firebaseAILogicDependencies() -> [Target.Dependency] {
         swiftSettings: swiftSettings
       ),
       .target(
-        name: "GeminiAPIDataModels",
-        path: "GeminiLanguageModel/Sources/GeminiAPIDataModels",
+        name: "_GeminiGenerateContentWire",
+        path: "GeminiLanguageModel/Sources/_GeminiGenerateContentWire",
         swiftSettings: [
           .enableUpcomingFeature("ExistentialAny"),
           .enableUpcomingFeature("MemberImportVisibility"),
