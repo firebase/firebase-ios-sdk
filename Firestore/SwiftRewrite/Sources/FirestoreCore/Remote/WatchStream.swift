@@ -131,7 +131,7 @@ extension FirestoreClient {
       }
       await processWatchChange(change)
     case .closed(let status):
-      await closeWatchStream()
+      await closeWatchStream(cancelReader: false)
       let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
       if hasActiveTargets {
         if let nextState = onlineStateTracker.handleWatchStreamFailure() {
@@ -250,10 +250,12 @@ extension FirestoreClient {
     }
   }
 
-  func closeWatchStream() async {
+  func closeWatchStream(cancelReader: Bool = true) async {
     watchReconnectTask?.cancel()
     watchReconnectTask = nil
-    watchReaderTask?.cancel()
+    if cancelReader {
+      watchReaderTask?.cancel()
+    }
     watchReaderTask = nil
     if let ws = watchStream {
       watchStream = nil

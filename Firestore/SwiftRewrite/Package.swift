@@ -89,5 +89,20 @@ let package = Package(
         .swiftLanguageMode(.v6),
       ]
     ),
+    .testTarget(
+      name: "CoreOracleTests",
+      dependencies: [
+        "FirestoreCore",
+        "FirestoreTransport",
+        "FirestoreTestSupport",
+        "FirebaseFirestore",
+      ],
+      exclude: [
+        "Fixtures",
+      ],
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+      ]
+    ),
   ]
 )

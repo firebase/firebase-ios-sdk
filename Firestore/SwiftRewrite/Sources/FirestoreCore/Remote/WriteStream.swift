@@ -227,7 +227,7 @@ extension FirestoreClient {
 
   private func handleWriteStreamClosed(_ status: GRPCStatus) async {
     let firstInFlight = inFlightBatchIDs.first
-    await closeWriteStream(countStop: false)
+    await closeWriteStream(countStop: false, cancelReader: false)
     if DatastoreErrorClassifier.isPermanentWriteError(status.code), let batchID = firstInFlight {
       if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
         if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
@@ -287,10 +287,12 @@ extension FirestoreClient {
     }
   }
 
-  func closeWriteStream(countStop: Bool) async {
+  func closeWriteStream(countStop: Bool, cancelReader: Bool = true) async {
     writeReconnectTask?.cancel()
     writeReconnectTask = nil
-    writeReaderTask?.cancel()
+    if cancelReader {
+      writeReaderTask?.cancel()
+    }
     writeReaderTask = nil
     writeStreamHandshakeComplete = false
     inFlightBatchIDs.removeAll()

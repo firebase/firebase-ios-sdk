@@ -585,18 +585,27 @@ extension FirestoreClient {
             await removeLimboRef(key: key, targetID: tid)
           }
         }
-        // Advance `lastLimboFreeSnapshotVersion` whenever a target is synced with zero limbo
-        // documents so subsequent `QueryEngine` executions skip full collection scans.
+        // Mirrors `local_store.cc:463-482` (`NotifyLocalViewChanges`): advance
+        // `lastLimboFreeSnapshotVersion` when the view emits a synced, limbo-free snapshot, and
+        // only persist to `targetCache` when `ShouldPersistTargetData` allows it (initial
+        // transition from `.zero` or `>= 300s` elapsed) so global resume-token heartbeats are
+        // not prematurely flushed to disk.
         if !isPendingReset,
-          version != .zero,
+          let snap = res.snapshot,
+          !snap.isFromCache,
           qv.view.syncState == .synced,
           qv.view.limboDocuments.isEmpty,
-          var td = activeTargetDataByID[tid],
-          version > td.lastLimboFreeSnapshotVersion
+          let oldTD = activeTargetDataByID[tid],
+          oldTD.snapshotVersion != .zero,
+          oldTD.snapshotVersion > oldTD.lastLimboFreeSnapshotVersion
         {
-          td.lastLimboFreeSnapshotVersion = version
+          var td = oldTD
+          td.lastLimboFreeSnapshotVersion = oldTD.snapshotVersion
           activeTargetDataByID[tid] = td
-          try? localStore.backend.targetCache.updateTargetData(td)
+          let limboFreeDelta = td.lastLimboFreeSnapshotVersion.seconds - oldTD.lastLimboFreeSnapshotVersion.seconds
+          if oldTD.lastLimboFreeSnapshotVersion == .zero || limboFreeDelta >= 300 {
+            try? localStore.backend.targetCache.updateTargetData(td)
+          }
         }
       }
 

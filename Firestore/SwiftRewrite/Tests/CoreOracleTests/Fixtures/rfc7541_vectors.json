@@ -1,0 +1,154 @@
+{
+  "rfc": "RFC 7541 Appendix C (C.3, C.4, C.5, C.6) + malformed HPACK vectors",
+  "sequences": [
+    {
+      "name": "C.3 Request Examples without Huffman Coding",
+      "maxDynamicTableSize": 4096,
+      "steps": [
+        {
+          "hex": "828684410f7777772e6578616d706c652e636f6d",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "http"],
+            [":path", "/"],
+            [":authority", "www.example.com"]
+          ]
+        },
+        {
+          "hex": "828684be58086e6f2d6361636865",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "http"],
+            [":path", "/"],
+            [":authority", "www.example.com"],
+            ["cache-control", "no-cache"]
+          ]
+        },
+        {
+          "hex": "828785bf400a637573746f6d2d6b65790c637573746f6d2d76616c7565",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "https"],
+            [":path", "/index.html"],
+            [":authority", "www.example.com"],
+            ["custom-key", "custom-value"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C.4 Request Examples with Huffman Coding",
+      "maxDynamicTableSize": 4096,
+      "steps": [
+        {
+          "hex": "828684418cf1e3c2e5f23a6ba0ab90f4ff",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "http"],
+            [":path", "/"],
+            [":authority", "www.example.com"]
+          ]
+        },
+        {
+          "hex": "828684be5886a8eb10649cbf",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "http"],
+            [":path", "/"],
+            [":authority", "www.example.com"],
+            ["cache-control", "no-cache"]
+          ]
+        },
+        {
+          "hex": "828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf",
+          "headers": [
+            [":method", "GET"],
+            [":scheme", "https"],
+            [":path", "/index.html"],
+            [":authority", "www.example.com"],
+            ["custom-key", "custom-value"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C.5 Response Examples without Huffman Coding (256-byte Dynamic Table Eviction)",
+      "maxDynamicTableSize": 256,
+      "steps": [
+        {
+          "hex": "4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d",
+          "headers": [
+            [":status", "302"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:21 GMT"],
+            ["location", "https://www.example.com"]
+          ]
+        },
+        {
+          "hex": "4803333037c1c0bf",
+          "headers": [
+            [":status", "307"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:21 GMT"],
+            ["location", "https://www.example.com"]
+          ]
+        },
+        {
+          "hex": "88c1611d4d6f6e2c203231204f637420323031332032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31",
+          "headers": [
+            [":status", "200"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:22 GMT"],
+            ["location", "https://www.example.com"],
+            ["content-encoding", "gzip"],
+            ["set-cookie", "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C.6 Response Examples with Huffman Coding (256-byte Dynamic Table Eviction)",
+      "maxDynamicTableSize": 256,
+      "steps": [
+        {
+          "hex": "488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3",
+          "headers": [
+            [":status", "302"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:21 GMT"],
+            ["location", "https://www.example.com"]
+          ]
+        },
+        {
+          "hex": "4883640effc1c0bf",
+          "headers": [
+            [":status", "307"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:21 GMT"],
+            ["location", "https://www.example.com"]
+          ]
+        },
+        {
+          "hex": "88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007",
+          "headers": [
+            [":status", "200"],
+            ["cache-control", "private"],
+            ["date", "Mon, 21 Oct 2013 20:13:22 GMT"],
+            ["location", "https://www.example.com"],
+            ["content-encoding", "gzip"],
+            ["set-cookie", "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"]
+          ]
+        }
+      ]
+    }
+  ],
+  "malformed": [
+    { "name": "indexed_zero", "hex": "80", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 4096 },
+    { "name": "out_of_bounds_index", "hex": "ff8001", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 4096 },
+    { "name": "truncated_literal_length", "hex": "400a616263", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 4096 },
+    { "name": "invalid_huffman_padding_zero_bit", "hex": "4081fe", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 4096 },
+    { "name": "huffman_eos_symbol", "hex": "4084ffffffff", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 4096 },
+    { "name": "dynamic_table_size_exceeds_max", "hex": "3fe11f", "maxDynamicTableSize": 256, "maxHeaderListBytes": 4096 },
+    { "name": "header_list_exceeds_cap", "hex": "828684410f7777772e6578616d706c652e636f6d", "maxDynamicTableSize": 4096, "maxHeaderListBytes": 64 }
+  ]
+}
