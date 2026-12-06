@@ -106,6 +106,15 @@ extension FirestoreClient {
     // INVARIANT: Increment `userGeneration` before any `await` so any in-flight stream open or
     // credential fetch for the previous user detects the generation mismatch and cancels itself.
     userGeneration += 1
+    let cancelledStatus = GRPCStatus(
+      code: .cancelled,
+      message: "'waitForPendingWrites' callback is cancelled due to user change."
+    )
+    let cancelledWaiters = pendingWritesWaiters
+    pendingWritesWaiters.removeAll()
+    for waiters in cancelledWaiters.values {
+      for w in waiters { w(cancelledStatus) }
+    }
     let prevKeys = Set((try localStore.mutationQueue.allMutationBatches()).flatMap(\.keys))
     try localStore.handleUserChange(user)
     let newKeys = Set((try localStore.mutationQueue.allMutationBatches()).flatMap(\.keys))

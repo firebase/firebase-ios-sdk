@@ -327,6 +327,11 @@ public final class Transaction: NSObject, @unchecked Sendable {
 
   public func getDocument(_ document: DocumentReference) async throws -> DocumentSnapshot {
     validateDocument(document)
+    if firestore.isTerminated {
+      throw FirestoreErrorCode.failedPrecondition.makeNSError(
+        description: "The client has already been terminated."
+      )
+    }
     try await flushPendingOps()
     do {
       let docs = try await context.lookup([document.key])

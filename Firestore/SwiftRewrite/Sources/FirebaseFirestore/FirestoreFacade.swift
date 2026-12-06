@@ -94,6 +94,11 @@ public final class Firestore: NSObject, @unchecked Sendable {
       return _settings
     }
     set {
+      if newValue.hasMixedCacheSettings {
+        throwInvalidArgument(
+          "New cache configuration cannot be combined with deprecated cacheSizeBytes or persistenceEnabled settings."
+        )
+      }
       lock.lock()
       let alreadyStarted = (_engine != nil || _started)
       if !alreadyStarted {

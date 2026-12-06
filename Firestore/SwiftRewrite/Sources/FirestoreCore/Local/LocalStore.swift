@@ -535,7 +535,6 @@ public final class LocalStore {
         var updated = existing
         updated.resumeToken = Data()
         updated.snapshotVersion = namedQuery.readTime
-        updated.lastLimboFreeSnapshotVersion = namedQuery.readTime
         try backend.targetCache.updateTargetData(updated)
         try backend.targetCache.removeMatchingKeys(forTargetID: updated.targetID)
         try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: updated.targetID)

@@ -13,17 +13,29 @@ extension FirestoreClient {
 
   public func waitForPendingWrites(_ completion: @escaping @Sendable () -> Void) async throws {
     if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
-      pendingWritesWaiters[lastBatchID, default: []].append(completion)
+      pendingWritesWaiters[lastBatchID, default: []].append { _ in completion() }
     } else {
       completion()
     }
   }
 
+  public func registerPendingWritesWaiter(_ completion: @escaping @Sendable (GRPCStatus?) -> Void) async throws {
+    if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
+      pendingWritesWaiters[lastBatchID, default: []].append(completion)
+    } else {
+      completion(nil)
+    }
+  }
+
   public func waitForPendingWrites() async throws {
     guard let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() else { return }
-    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-      pendingWritesWaiters[lastBatchID, default: []].append {
-        cont.resume()
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+      pendingWritesWaiters[lastBatchID, default: []].append { status in
+        if let status, status.code != .ok {
+          cont.resume(throwing: status)
+        } else {
+          cont.resume()
+        }
       }
     }
   }
@@ -240,7 +252,7 @@ extension FirestoreClient {
     }
     writeCompletions.removeValue(forKey: batchID)?(nil)
     if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
-      for w in waiters { w() }
+      for w in waiters { w(nil) }
     }
     try? await fillWritePipeline()
   }
@@ -263,7 +275,7 @@ extension FirestoreClient {
       }
       writeCompletions.removeValue(forKey: batchID)?(status)
       if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
-        for w in waiters { w() }
+        for w in waiters { w(nil) }
       }
       if networkEnabled {
         try? await fillWritePipeline()

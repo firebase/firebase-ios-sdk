@@ -549,8 +549,11 @@ final class CoverageClosureTests: XCTestCase {
       loadExp.fulfill()
     }
     let h1 = task.addObserver { prog in
-      XCTAssertEqual(prog.state, .success)
-      obsExp.fulfill()
+      if prog.state == .success {
+        obsExp.fulfill()
+      } else {
+        XCTAssertEqual(prog.state, .inProgress)
+      }
     }
     let h2 = task.addObserver { _ in }
     task.removeObserverWith(handle: h2)
@@ -583,7 +586,7 @@ final class CoverageClosureTests: XCTestCase {
 
     let errExp = expectation(description: "loadBundle error")
     _ = fs.loadBundle(Data()) { progress, err in
-      XCTAssertNil(progress)
+      XCTAssertEqual(progress?.state, .error)
       XCTAssertNotNil(err)
       errExp.fulfill()
     }

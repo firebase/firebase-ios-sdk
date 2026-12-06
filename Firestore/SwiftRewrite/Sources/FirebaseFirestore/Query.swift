@@ -552,39 +552,37 @@ open class Query: NSObject, @unchecked Sendable {
     let selfRef = self
     let fs = firestore
     let completionBox = UncheckedSendableBox(value: completion)
-    if source == .cache {
-      fs.enqueueOperation {
-        do {
-          let snap = try await selfRef.getDocumentsDirect(source: .cache)
-          fs.dispatchUserCallback {
-            completionBox.value(snap, nil)
-          }
-        } catch {
-          if fs.isTerminated { return }
-          let mapped = error
-          fs.dispatchUserCallback {
-            completionBox.value(nil, mapped)
-          }
+    fs.enqueueOperation {
+      if fs.isTerminated { return }
+      if let validationError = selfRef.validationError {
+        let mapped = FirestoreErrorMapper.map(validationError)
+        fs.dispatchUserCallback {
+          completionBox.value(nil, mapped)
         }
+        return
       }
-    } else {
-      fs.enqueueOperation {
-        if fs.isTerminated { return }
-        // Launch network read in a detached task so `operationQueue` is never held across RPC awaits.
-        Task {
-          do {
-            let snap = try await selfRef.getDocumentsDirect(source: source)
-            if fs.isTerminated { return }
+      do {
+        let engine = try fs.ensureEngine()
+        await engine.startGetDocuments(query: selfRef.coreQuery, source: source.coreSource) { result in
+          if fs.isTerminated { return }
+          switch result {
+          case .success(let viewSnap):
+            let snap = QuerySnapshot(firestore: fs, query: selfRef, snapshot: viewSnap)
             fs.dispatchUserCallback {
               completionBox.value(snap, nil)
             }
-          } catch {
-            if fs.isTerminated { return }
-            let mapped = error
+          case .failure(let error):
+            let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
               completionBox.value(nil, mapped)
             }
           }
+        }
+      } catch {
+        if fs.isTerminated { return }
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          completionBox.value(nil, mapped)
         }
       }
     }
@@ -645,14 +643,16 @@ open class Query: NSObject, @unchecked Sendable {
           case .failure(let status):
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
-              guard !box.isRemoved else { return }
-              listenerBox.value(nil, mapped)
+              box.invokeIfActive {
+                listenerBox.value(nil, mapped)
+              }
             }
           case .success(let viewSnap):
             let snap = QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap)
             fs.dispatchUserCallback {
-              guard !box.isRemoved else { return }
-              listenerBox.value(snap, nil)
+              box.invokeIfActive {
+                listenerBox.value(snap, nil)
+              }
             }
           }
         }
@@ -662,8 +662,9 @@ open class Query: NSObject, @unchecked Sendable {
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
-          guard !box.isRemoved else { return }
-          listenerBox.value(nil, mapped)
+          box.invokeIfActive {
+            listenerBox.value(nil, mapped)
+          }
         }
       }
     }

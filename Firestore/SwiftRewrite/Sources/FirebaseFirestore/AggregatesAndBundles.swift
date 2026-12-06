@@ -286,6 +286,25 @@ public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
     self.state = state
     super.init()
   }
+
+  public override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? LoadBundleTaskProgress else { return false }
+    return documentsLoaded == other.documentsLoaded
+      && totalDocuments == other.totalDocuments
+      && bytesLoaded == other.bytesLoaded
+      && totalBytes == other.totalBytes
+      && state == other.state
+  }
+
+  public override var hash: Int {
+    var hasher = Hasher()
+    hasher.combine(documentsLoaded)
+    hasher.combine(totalDocuments)
+    hasher.combine(bytesLoaded)
+    hasher.combine(totalBytes)
+    hasher.combine(state.rawValue)
+    return hasher.finalize()
+  }
 }
 
 /// Represents the task of loading a Firestore bundle and observing its progress.
@@ -339,6 +358,18 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
     lock.unlock()
   }
 
+  func updateProgress(_ progress: LoadBundleTaskProgress) {
+    let toNotify: [UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = {
+      lock.lock()
+      defer { lock.unlock() }
+      guard finalProgress == nil else { return [] }
+      return Array(observers.values)
+    }()
+    for box in toNotify {
+      dispatchObserver(box, progress: progress)
+    }
+  }
+
   func complete(progress: LoadBundleTaskProgress) {
     let toNotify: [UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = {
       lock.lock()
@@ -353,7 +384,8 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
     }
   }
 
-  func fail() {
+  @discardableResult
+  func fail() -> LoadBundleTaskProgress {
     let progress = LoadBundleTaskProgress(
       documentsLoaded: 0,
       totalDocuments: 0,
@@ -362,6 +394,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
       state: .error
     )
     complete(progress: progress)
+    return progress
   }
 
   private func dispatchObserver(

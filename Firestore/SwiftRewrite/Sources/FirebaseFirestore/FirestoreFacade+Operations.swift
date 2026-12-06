@@ -131,9 +131,13 @@ extension Firestore {
     let task = LoadBundleTask(firestore: self)
     let selfRef = self
     let completionBox = completion.map(UncheckedSendableBox.init)
-    Task {
+    enqueueOperation {
+      // Yield one turn so callers attaching observers immediately after `loadBundle(_:)` receive all updates.
+      await Task.yield()
       do {
-        let progress = try await selfRef.loadBundle(bundleData)
+        let progress = try await selfRef.loadBundleDirect(bundleData) { coreProg in
+          task.updateProgress(LoadBundleTaskProgress(coreProg))
+        }
         task.complete(progress: progress)
         if let completionBox {
           selfRef.dispatchUserCallback {
@@ -142,10 +146,10 @@ extension Firestore {
         }
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
-        task.fail()
+        let errProgress = task.fail()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            completionBox.value(nil, mapped)
+            completionBox.value(errProgress, mapped)
           }
         }
       }
@@ -169,9 +173,13 @@ extension Firestore {
     let selfRef = self
     let streamBox = UncheckedSendableBox(value: bundleStream)
     let completionBox = completion.map(UncheckedSendableBox.init)
-    Task {
+    enqueueOperation {
+      await Task.yield()
       do {
-        let progress = try await selfRef.loadBundle(streamBox.value)
+        let data = try Self.readAllBytes(from: streamBox.value)
+        let progress = try await selfRef.loadBundleDirect(data) { coreProg in
+          task.updateProgress(LoadBundleTaskProgress(coreProg))
+        }
         task.complete(progress: progress)
         if let completionBox {
           selfRef.dispatchUserCallback {
@@ -180,10 +188,10 @@ extension Firestore {
         }
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
-        task.fail()
+        let errProgress = task.fail()
         if let completionBox {
           selfRef.dispatchUserCallback {
-            completionBox.value(nil, mapped)
+            completionBox.value(errProgress, mapped)
           }
         }
       }
@@ -193,20 +201,27 @@ extension Firestore {
 
   @discardableResult
   public func loadBundle(_ bundleData: Data) async throws -> LoadBundleTaskProgress {
+    await drainPendingOperations()
+    return try await loadBundleDirect(bundleData, onProgress: nil)
+  }
+
+  private func loadBundleDirect(
+    _ bundleData: Data,
+    onProgress: (@Sendable (FirestoreCore.LoadBundleTaskProgress) -> Void)?
+  ) async throws -> LoadBundleTaskProgress {
     if bundleData.isEmpty {
       throw FirestoreErrorCode.unknown.makeNSError(description: "Bundle data cannot be empty.")
     }
     let engine = try ensureEngine()
     do {
-      let progress = try await engine.loadBundle(bundleData)
+      let progress = try await engine.loadBundle(bundleData, onProgress: onProgress)
       return LoadBundleTaskProgress(progress)
     } catch {
       throw FirestoreErrorMapper.map(error)
     }
   }
 
-  @discardableResult
-  public func loadBundle(_ bundleStream: InputStream) async throws -> LoadBundleTaskProgress {
+  private static func readAllBytes(from bundleStream: InputStream) throws -> Data {
     bundleStream.open()
     defer { bundleStream.close() }
     var data = Data()
@@ -223,16 +238,42 @@ extension Firestore {
       if count == 0 { break }
       data.append(buffer, count: count)
     }
+    return data
+  }
+
+  @discardableResult
+  public func loadBundle(_ bundleStream: InputStream) async throws -> LoadBundleTaskProgress {
+    let data = try Self.readAllBytes(from: bundleStream)
     return try await loadBundle(data)
   }
 
   public func getQuery(named name: String) async -> Query? {
+    await drainPendingOperations()
     guard let engine = try? ensureEngine(),
       let coreQuery = try? await engine.namedQuery(named: name)
     else {
       return nil
     }
     return Query(firestore: self, coreQuery: coreQuery)
+  }
+
+  @objc(getQueryNamed:completion:)
+  public func getQuery(named name: String, completion: @escaping (Query?) -> Void) {
+    let selfRef = self
+    let completionBox = UncheckedSendableBox(value: completion)
+    enqueueOperation {
+      let query: Query?
+      if let engine = try? selfRef.ensureEngine(),
+        let coreQuery = try? await engine.namedQuery(named: name)
+      {
+        query = Query(firestore: selfRef, coreQuery: coreQuery)
+      } else {
+        query = nil
+      }
+      selfRef.dispatchUserCallback {
+        completionBox.value(query)
+      }
+    }
   }
 
   // MARK: Network, Lifecycle & Persistence
@@ -253,6 +294,9 @@ extension Firestore {
 
   @objc(enableNetworkWithCompletion:)
   public func enableNetwork(completion: ((Error?) -> Void)? = nil) {
+    if isTerminated {
+      throwIllegalState("The client has already been terminated.")
+    }
     let selfRef = self
     let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
@@ -290,6 +334,9 @@ extension Firestore {
 
   @objc(disableNetworkWithCompletion:)
   public func disableNetwork(completion: ((Error?) -> Void)? = nil) {
+    if isTerminated {
+      throwIllegalState("The client has already been terminated.")
+    }
     let selfRef = self
     let completionBox = completion.map(UncheckedSendableBox.init)
     enqueueOperation {
@@ -323,16 +370,27 @@ extension Firestore {
 
   @objc(waitForPendingWritesWithCompletion:)
   public func waitForPendingWrites(completion: @escaping (Error?) -> Void) {
+    if isTerminated {
+      throwIllegalState("The client has already been terminated.")
+    }
     let selfRef = self
     let completionBox = UncheckedSendableBox(value: completion)
-    Task {
+    enqueueOperation {
       do {
-        try await selfRef.waitForPendingWrites()
-        selfRef.dispatchUserCallback {
-          completionBox.value(nil)
+        let engine = try selfRef.ensureEngine()
+        try await engine.registerPendingWritesWaiter { status in
+          let mapped: Error? =
+            if let status, status.code != .ok {
+              FirestoreErrorMapper.map(status)
+            } else {
+              nil
+            }
+          selfRef.dispatchUserCallback {
+            completionBox.value(mapped)
+          }
         }
       } catch {
-        let mapped = error
+        let mapped = FirestoreErrorMapper.map(error)
         selfRef.dispatchUserCallback {
           completionBox.value(mapped)
         }

@@ -11,6 +11,7 @@
 #import "Firestore/Example/Tests/Util/FSTTestingHooks.h"
 #import "Firestore/Example/Tests/Util/XCTestCase+Await.h"
 #import "Firestore/Source/API/FIRFirestore+Internal.h"
+#import "Firestore/Source/API/FIRLocalCacheSettings+Internal.h"
 #include "Firestore/core/test/unit/testutil/app_testing.h"
 
 // `FIRFirestoreErrorDomain` and `kFIRFirestoreCacheSizeUnlimited` come directly from
@@ -21,6 +22,8 @@ extern "C" FIRFirestore *FSTCreateSwiftTestFirestore(const char *projectID,
                                                      const char *host,
                                                      bool sslEnabled,
                                                      const char *persistenceDir);
+extern "C" void FSTTriggerSwiftUserChange(FIRFirestore *firestore, const char *_Nullable uid);
+extern "C" bool FSTIsSwiftFirestoreTerminated(FIRFirestore *firestore);
 
 void LoadXCTestCaseAwait() {}
 
@@ -209,11 +212,11 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
     if (!event) return nil;
     if ([event isKindOfClass:[FIRDocumentSnapshot class]]) {
       FIRSnapshotMetadata *meta = ((FIRDocumentSnapshot *)event).metadata;
-      if (!meta.hasPendingWrites && !meta.isFromCache) return event;
+      if (!meta.hasPendingWrites) return event;
     }
     if ([event isKindOfClass:[FIRQuerySnapshot class]]) {
       FIRSnapshotMetadata *meta = ((FIRQuerySnapshot *)event).metadata;
-      if (!meta.hasPendingWrites && !meta.isFromCache) return event;
+      if (!meta.hasPendingWrites) return event;
     }
   }
 }
@@ -334,20 +337,23 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 - (FIRFirestore *)firestoreWithProjectID:(NSString *)projectID {
-  FIRFirestoreSettings *s = [FSTIntegrationTestCase settings];
-  NSString *dir = [_tempRootPath
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"db%lu", (unsigned long)self.firestores.count]];
-  FIRFirestore *fs = FSTCreateSwiftTestFirestore(
-      projectID.UTF8String, [FSTIntegrationTestCase databaseID].UTF8String, s.host.UTF8String,
-      s.sslEnabled, dir.UTF8String);
-  [self.firestores addObject:fs];
-  return fs;
+  FIRApp *app = firebase::firestore::testutil::AppForUnitTesting(
+      std::string_view(projectID.UTF8String));
+  return [self firestoreWithApp:app];
 }
 
-- (void)triggerUserChangeWithUid:(NSString *)uid {}
+- (void)triggerUserChangeWithUid:(NSString *)uid {
+  for (FIRFirestore *fs in self.firestores) {
+    FSTTriggerSwiftUserChange(fs, uid ? uid.UTF8String : nullptr);
+  }
+}
 
 - (FIRFirestore *)firestoreWithApp:(FIRApp *)app {
-  return [self firestoreWithProjectID:app.options.projectID ?: [FSTIntegrationTestCase projectID]];
+  FIRFirestore *fs = [FIRFirestore firestoreForApp:app
+                                          database:[FSTIntegrationTestCase databaseID]];
+  fs.settings = [FSTIntegrationTestCase settings];
+  [self.firestores addObject:fs];
+  return fs;
 }
 
 - (void)terminateFirestore:(FIRFirestore *)firestore {
@@ -792,9 +798,23 @@ extern "C" bool FSTBloomFilterMightContain(NSData *bitmap,
 }
 @end
 
+@implementation FIRPersistentCacheSettings (TestInternal)
+- (firebase::firestore::api::TestInternalCacheSettings)internalSettings {
+  NSNumber *num = [self valueForKey:@"sizeBytes"];
+  int64_t sz = num ? num.longLongValue : 100LL * 1024LL * 1024LL;
+  return firebase::firestore::api::TestInternalCacheSettings{sz};
+}
+@end
+
 @implementation FIRFirestore (TestWorkerQueue)
 - (firebase::firestore::util::TestWorkerQueueProxy *)workerQueue {
   static firebase::firestore::util::TestWorkerQueueProxy proxy;
   return &proxy;
+}
+
+- (std::shared_ptr<firebase::firestore::api::TestFirestoreWrappedProxy>)wrapped {
+  auto proxy = std::make_shared<firebase::firestore::api::TestFirestoreWrappedProxy>();
+  proxy->client_proxy.terminated = FSTIsSwiftFirestoreTerminated(self);
+  return proxy;
 }
 @end

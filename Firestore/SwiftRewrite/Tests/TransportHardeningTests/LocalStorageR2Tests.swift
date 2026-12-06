@@ -1,4 +1,4 @@
-import FirestoreCore
+@testable import FirestoreCore
 import Foundation
 import SQLite3
 import XCTest
@@ -243,7 +243,7 @@ final class LocalStorageR2Tests: XCTestCase {
     }
     _ = try localStore.applyRemoteDocuments(initialDocs, snapshotVersion: Timestamp(seconds: 10, nanoseconds: 0))
 
-    // Save a named query (which sets `lastLimboFreeSnapshotVersion = readTime = 10s` and remote keys for top 2).
+    // Register a synced target with `lastLimboFreeSnapshotVersion = 10s` and remote keys for top 2.
     let query = Query(
       path: ResourcePath(["scores"]),
       orderBy: [OrderBy(field: FieldPath(["rank"]), direction: .ascending)],
@@ -252,12 +252,19 @@ final class LocalStorageR2Tests: XCTestCase {
     )
     let k0 = DocumentKey(path: ResourcePath(["scores", "d00"]))
     let k1 = DocumentKey(path: ResourcePath(["scores", "d01"]))
-    let named = NamedQuery(
-      name: "top2",
-      bundledQuery: BundledQuery(target: query.toTarget(), limitType: .first),
-      readTime: Timestamp(seconds: 10, nanoseconds: 0)
-    )
-    try localStore.saveNamedQuery(named, matchingKeys: [k0, k1])
+    try localStore.backend.runTransaction("seedSyncedTarget") {
+      let targetID = try localStore.backend.targetCache.allocateTargetID()
+      let seq = try localStore.backend.targetCache.nextSequenceNumber()
+      let syncedTarget = TargetData(
+        target: query.toTarget(),
+        targetID: targetID,
+        sequenceNumber: seq,
+        snapshotVersion: Timestamp(seconds: 10, nanoseconds: 0),
+        lastLimboFreeSnapshotVersion: Timestamp(seconds: 10, nanoseconds: 0)
+      )
+      try localStore.backend.targetCache.addTargetData(syncedTarget)
+      try localStore.backend.targetCache.addMatchingKeys([k0, k1], forTargetID: targetID)
+    }
 
     // Execute query with SQL tracing: must use incremental `WHERE path IN` + `read_time_seconds >` delta, NOT full scan.
     let collector = SQLTraceCollector()

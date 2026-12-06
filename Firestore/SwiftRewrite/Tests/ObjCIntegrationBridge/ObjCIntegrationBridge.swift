@@ -1,4 +1,4 @@
-import FirebaseFirestore
+@testable import FirebaseFirestore
 import FirestoreCore
 import Foundation
 
@@ -19,6 +19,17 @@ public func _fstCreateSwiftTestFirestore(
     databaseID: String(cString: databaseID),
     settings: settings
   )
+}
+
+@_cdecl("FSTTriggerSwiftUserChange")
+public func _fstTriggerSwiftUserChange(_ firestore: Firestore, _ uid: UnsafePointer<CChar>?) {
+  let u = uid.map { String(cString: $0) }
+  firestore.handleAuthUserChange(User(uid: u))
+}
+
+@_cdecl("FSTIsSwiftFirestoreTerminated")
+public func _fstIsSwiftFirestoreTerminated(_ firestore: Firestore) -> Bool {
+  firestore.isTerminated
 }
 
 private final class MismatchCaptureBox: @unchecked Sendable {

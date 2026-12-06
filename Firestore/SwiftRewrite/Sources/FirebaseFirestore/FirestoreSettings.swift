@@ -90,10 +90,20 @@ public final class FirestoreSettings: NSObject, NSCopying, @unchecked Sendable {
     }
   }
 
-  @objc(persistenceEnabled) public var isPersistenceEnabled: Bool = true
-  @objc public var cacheSizeBytes: Int64 = 100 * 1024 * 1024
+  private var _hasExplicitDeprecatedCacheSetting: Bool = false
+
+  @objc(persistenceEnabled) public var isPersistenceEnabled: Bool = true {
+    didSet { _hasExplicitDeprecatedCacheSetting = true }
+  }
+  @objc public var cacheSizeBytes: Int64 = 100 * 1024 * 1024 {
+    didSet { _hasExplicitDeprecatedCacheSetting = true }
+  }
   @objc public var cacheSettings: (any LocalCacheSettings)? = nil
   public var persistenceDirectoryURL: URL? = nil
+
+  var hasMixedCacheSettings: Bool {
+    _hasExplicitDeprecatedCacheSetting && cacheSettings != nil
+  }
 
   @objc public override init() {
     super.init()
@@ -109,6 +119,7 @@ public final class FirestoreSettings: NSObject, NSCopying, @unchecked Sendable {
     copy.dispatchQueue = dispatchQueue
     copy.isPersistenceEnabled = isPersistenceEnabled
     copy.cacheSizeBytes = cacheSizeBytes
+    copy._hasExplicitDeprecatedCacheSetting = _hasExplicitDeprecatedCacheSetting
     copy.cacheSettings = cacheSettings
     copy.persistenceDirectoryURL = persistenceDirectoryURL
     return copy

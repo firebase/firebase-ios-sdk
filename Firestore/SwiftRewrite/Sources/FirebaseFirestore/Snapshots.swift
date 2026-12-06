@@ -88,10 +88,14 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
 
   public override func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? DocumentSnapshot else { return false }
-    return firestore === other.firestore
-      && key == other.key
-      && document == other.document
-      && metadata == other.metadata
+    guard firestore === other.firestore, key == other.key, metadata == other.metadata else {
+      return false
+    }
+    if exists != other.exists { return false }
+    if exists {
+      return document?.data == other.document?.data
+    }
+    return true
   }
 
   public override var hash: Int {

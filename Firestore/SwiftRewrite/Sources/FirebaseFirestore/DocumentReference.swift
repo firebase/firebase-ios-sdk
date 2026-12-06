@@ -381,39 +381,39 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     let selfRef = self
     let fs = firestore
     let completionBox = UncheckedSendableBox(value: completion)
-    if source == .cache {
-      fs.enqueueOperation {
-        do {
-          let snap = try await selfRef.getDocumentDirect(source: .cache)
-          fs.dispatchUserCallback {
-            completionBox.value(snap, nil)
-          }
-        } catch {
+    fs.enqueueOperation {
+      if fs.isTerminated { return }
+      do {
+        let engine = try fs.ensureEngine()
+        await engine.startGetDocument(key: selfRef.key, source: source.coreSource) { result in
           if fs.isTerminated { return }
-          let mapped = error
-          fs.dispatchUserCallback {
-            completionBox.value(nil, mapped)
-          }
-        }
-      }
-    } else {
-      fs.enqueueOperation {
-        if fs.isTerminated { return }
-        // Launch network read in a detached task so `operationQueue` is never held across RPC awaits.
-        Task {
-          do {
-            let snap = try await selfRef.getDocumentDirect(source: source)
-            if fs.isTerminated { return }
+          switch result {
+          case .success(let (doc, isFromCache, hasPendingWrites)):
+            let meta = SnapshotMetadata.shared(
+              hasPendingWrites: hasPendingWrites,
+              isFromCache: isFromCache
+            )
+            let snap = DocumentSnapshot(
+              firestore: fs,
+              key: selfRef.key,
+              document: doc.isFoundDocument ? doc : nil,
+              metadata: meta
+            )
             fs.dispatchUserCallback {
               completionBox.value(snap, nil)
             }
-          } catch {
-            if fs.isTerminated { return }
-            let mapped = error
+          case .failure(let error):
+            let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
               completionBox.value(nil, mapped)
             }
           }
+        }
+      } catch {
+        if fs.isTerminated { return }
+        let mapped = FirestoreErrorMapper.map(error)
+        fs.dispatchUserCallback {
+          completionBox.value(nil, mapped)
         }
       }
     }
@@ -464,13 +464,14 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           case .failure(let status):
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
-              guard !box.isRemoved else { return }
-              listenerBox.value(nil, mapped)
+              box.invokeIfActive {
+                listenerBox.value(nil, mapped)
+              }
             }
           case .success(let viewSnap):
             let found = viewSnap.documents.first(where: { $0.key == docKey })
             let meta = SnapshotMetadata.shared(
-              hasPendingWrites: found.map { $0.hasLocalMutations || $0.hasCommittedMutations } ?? false,
+              hasPendingWrites: viewSnap.hasPendingWrites,
               isFromCache: viewSnap.isFromCache
             )
             let snap = DocumentSnapshot(
@@ -480,8 +481,9 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               metadata: meta
             )
             fs.dispatchUserCallback {
-              guard !box.isRemoved else { return }
-              listenerBox.value(snap, nil)
+              box.invokeIfActive {
+                listenerBox.value(snap, nil)
+              }
             }
           }
         }
@@ -491,8 +493,9 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
-          guard !box.isRemoved else { return }
-          listenerBox.value(nil, mapped)
+          box.invokeIfActive {
+            listenerBox.value(nil, mapped)
+          }
         }
       }
     }
@@ -541,6 +544,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
 // SAFETY: Listener token and early-removal flag are synchronized by an internal `NSLock`.
 final class ListenerTokenBox: @unchecked Sendable {
   private let lock = NSLock()
+  private let callbackLock = NSRecursiveLock()
   private var token: Int32?
   private var removed = false
 
@@ -548,6 +552,13 @@ final class ListenerTokenBox: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return removed
+  }
+
+  func invokeIfActive(_ body: () -> Void) {
+    callbackLock.lock()
+    defer { callbackLock.unlock() }
+    guard !isRemoved else { return }
+    body()
   }
 
   /// Returns `true` if already removed before the token arrived.
@@ -560,12 +571,19 @@ final class ListenerTokenBox: @unchecked Sendable {
   }
 
   func markRemoved() -> Int32? {
-    lock.lock()
-    defer { lock.unlock() }
-    removed = true
-    let t = token
-    token = nil
-    return t
+    let existing: Int32? = {
+      lock.lock()
+      defer { lock.unlock() }
+      removed = true
+      let t = token
+      token = nil
+      return t
+    }()
+    // Wait for any in-flight callback on another thread/queue to finish; `NSRecursiveLock`
+    // permits re-entrant `remove()` from inside the callback itself without deadlocking.
+    callbackLock.lock()
+    callbackLock.unlock()
+    return existing
   }
 }
 

@@ -126,13 +126,38 @@ public struct BundleReader: Sendable {
   }
 
   public func parse(_ data: Data) throws -> ParsedBundle {
+    guard let parsed = try parseIncremental(data).parsed else {
+      throw BundleError.invalidFormat("Bundle missing required metadata element")
+    }
+    return parsed
+  }
+
+  public func parseIncremental(
+    _ data: Data,
+    shouldSkipMetadata: ((BundleMetadata) throws -> Bool)? = nil,
+    onProgress: ((LoadBundleTaskProgress) -> Void)? = nil
+  ) throws -> (parsed: ParsedBundle?, skippedMetadata: BundleMetadata?) {
     let bytes = Array(data)
     var cursor = 0
     var metadata: BundleMetadata? = nil
+    var metaEndCursor = 0
     var namedQueries: [NamedQuery] = []
     var pendingMeta: BundledDocumentMetadata? = nil
     var documents: [MutableDocument] = []
     var matchingKeysByQueryName: [String: Set<DocumentKey>] = [:]
+
+    func emitDocProgress() {
+      guard let meta = metadata else { return }
+      onProgress?(
+        LoadBundleTaskProgress(
+          documentsLoaded: Int32(documents.count),
+          totalDocuments: meta.totalDocuments,
+          bytesLoaded: Int64(cursor - metaEndCursor),
+          totalBytes: meta.totalBytes,
+          state: .inProgress
+        )
+      )
+    }
 
     func finalizeMissingPendingMeta() {
       guard let meta = pendingMeta else { return }
@@ -146,6 +171,7 @@ public struct BundleReader: Sendable {
             readTime: meta.readTime
           )
         )
+        emitDocProgress()
       }
     }
 
@@ -173,7 +199,21 @@ public struct BundleReader: Sendable {
       }
 
       if let metaObj = obj["metadata"] as? NSDictionary {
-        metadata = try decodeBundleMetadata(metaObj)
+        let meta = try decodeBundleMetadata(metaObj)
+        metadata = meta
+        metaEndCursor = cursor
+        if try shouldSkipMetadata?(meta) == true {
+          return (nil, meta)
+        }
+        onProgress?(
+          LoadBundleTaskProgress(
+            documentsLoaded: 0,
+            totalDocuments: meta.totalDocuments,
+            bytesLoaded: 0,
+            totalBytes: meta.totalBytes,
+            state: .inProgress
+          )
+        )
       } else if let nqObj = obj["namedQuery"] as? NSDictionary {
         finalizeMissingPendingMeta()
         namedQueries.append(try decodeNamedQuery(nqObj))
@@ -194,6 +234,7 @@ public struct BundleReader: Sendable {
               readTime: dm.readTime
             )
           )
+          emitDocProgress()
         }
       } else if let docObj = obj["document"] as? NSDictionary {
         guard let meta = pendingMeta else {
@@ -206,6 +247,7 @@ public struct BundleReader: Sendable {
         }
         doc.readTime = meta.readTime
         documents.append(doc)
+        emitDocProgress()
       } else {
         throw BundleError.invalidFormat("Unknown bundle element key")
       }
@@ -216,11 +258,14 @@ public struct BundleReader: Sendable {
     guard let metadata else {
       throw BundleError.invalidFormat("Bundle missing required metadata element")
     }
-    return ParsedBundle(
-      metadata: metadata,
-      namedQueries: namedQueries,
-      documents: documents,
-      matchingKeysByQueryName: matchingKeysByQueryName
+    return (
+      ParsedBundle(
+        metadata: metadata,
+        namedQueries: namedQueries,
+        documents: documents,
+        matchingKeysByQueryName: matchingKeysByQueryName
+      ),
+      nil
     )
   }
 
@@ -323,14 +368,15 @@ public struct BundleReader: Sendable {
       endAt = Bound(position: vals, inclusive: !before)
     }
 
-    // Build Query and convert to canonical Target so implicit orderBy matches Query.toTarget()!
+    // Mirrors `bundle_serializer.cc:390-396`: construct Target with `.first` so `orderBy` is not
+    // flipped twice when `limitType == .last`.
     let query = Query(
       path: path,
       collectionGroup: collectionGroup,
       filters: filters,
       orderBy: orderBy,
       limit: limit,
-      limitType: limitType,
+      limitType: .first,
       startAt: startAt,
       endAt: endAt
     )

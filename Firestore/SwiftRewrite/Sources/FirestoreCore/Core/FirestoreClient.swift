@@ -106,7 +106,7 @@ public actor FirestoreClient {
   struct OneShotRead {
     let source: GetSource
     let token: Int32
-    let continuation: CheckedContinuation<ViewSnapshot, any Error>
+    let onComplete: @Sendable (Result<ViewSnapshot, any Error>) -> Void
   }
 
   private let queueLabel: String
@@ -155,7 +155,7 @@ public actor FirestoreClient {
   var enqueuedLimboDocs: [DocumentKey] = []
 
   var snapshotsInSyncListeners: [Int32: @Sendable () -> Void] = [:]
-  var pendingWritesWaiters: [Int32: [@Sendable () -> Void]] = [:]
+  var pendingWritesWaiters: [Int32: [@Sendable (GRPCStatus?) -> Void]] = [:]
   var writeCompletions: [Int32: @Sendable (GRPCStatus?) -> Void] = [:]
   var sessionWriteBatchIDs: [User: Set<Int32>] = [:]
   var inFlightBatchIDs: [Int32] = []
@@ -296,7 +296,7 @@ public actor FirestoreClient {
     oneShotPendingMeta.removeAll()
     earlyOneShotResults.removeAll()
     for (_, entry) in reads {
-      entry.continuation.resume(throwing: EngineError.failedPrecondition("Engine terminated"))
+      entry.onComplete(.failure(EngineError.failedPrecondition("Engine terminated")))
     }
     let writes = writeWaiters
     writeWaiters.removeAll()
@@ -317,7 +317,13 @@ public actor FirestoreClient {
     limboResolutionsByTarget.removeAll(keepingCapacity: false)
     enqueuedLimboDocs.removeAll(keepingCapacity: false)
     snapshotsInSyncListeners.removeAll(keepingCapacity: false)
+    let pendingWaiters = pendingWritesWaiters
     pendingWritesWaiters.removeAll(keepingCapacity: false)
+    for waiters in pendingWaiters.values {
+      for w in waiters {
+        w(GRPCStatus(code: .failedPrecondition, message: "The client has already been terminated."))
+      }
+    }
     writeCompletions.removeAll(keepingCapacity: false)
     sessionWriteBatchIDs.removeAll(keepingCapacity: false)
     inFlightBatchIDs.removeAll(keepingCapacity: false)

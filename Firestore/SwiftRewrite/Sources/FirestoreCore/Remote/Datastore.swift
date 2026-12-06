@@ -82,6 +82,9 @@ extension FirestoreClient {
     maxAttempts: Int = 5,
     _ update: @escaping @Sendable (TransactionContext) async throws -> T
   ) async throws -> T {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
     let gen = userGeneration
     let md = (try await fetchCurrentMetadata(expectedGeneration: gen))
       ?? serializer.requiredGRPCMetadata(authToken: nil, appCheckToken: nil)
@@ -90,6 +93,9 @@ extension FirestoreClient {
     let batchGetPath = Self.batchGetRPCPath
     var lastError: (any Error)?
     for attempt in 0..<max(1, maxAttempts) {
+      if isTerminated {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
       let tx = TransactionContext(
         databaseID: databaseID,
         transport: xport,
@@ -106,6 +112,9 @@ extension FirestoreClient {
       )
       do {
         let value = try await update(tx)
+        if isTerminated {
+          throw EngineError.failedPrecondition("The client has already been terminated.")
+        }
         let commitMuts = try await tx.buildCommitMutations()
         if commitMuts.isEmpty { return value }
         let reqBytes = try ser.encodeCommitRequestBytes(mutations: commitMuts)
@@ -114,8 +123,9 @@ extension FirestoreClient {
       } catch let status as GRPCStatus {
         lastError = status
         let retriable = Self.isRetryableTransactionStatus(status.code)
-        if !retriable || attempt + 1 >= maxAttempts { throw status }
+        if isTerminated || !retriable || attempt + 1 >= maxAttempts { throw status }
       } catch {
+        if isTerminated { throw error }
         let nsErr = error as NSError
         if nsErr.domain == "FIRFirestoreErrorDomain",
           let code = GRPCStatusCode(rawValue: Int32(nsErr.code)),
