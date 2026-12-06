@@ -103,7 +103,11 @@ final class LocalDocumentsView {
     guard !changedKeys.isEmpty else { return [:] }
     let keyList = Array(changedKeys)
     var docs = try remoteDocumentCache.getAll(keyList)
+    let hasMutations = try mutationQueue.hasPendingMutations()
     let overlays = try overlayCache.getOverlays(for: keyList)
+    if overlays.isEmpty && !hasMutations {
+      return docs
+    }
 
     var keysToRecalculate: Set<DocumentKey> = []
     for key in changedKeys {
@@ -119,7 +123,7 @@ final class LocalDocumentsView {
         isPatchOrMissing = true
       }
 
-      if existenceStateChanged.contains(key) && isPatchOrMissing {
+      if hasMutations && existenceStateChanged.contains(key) && isPatchOrMissing {
         keysToRecalculate.insert(key)
       } else if let ov {
         var doc = docs[key] ?? MutableDocument(key: key, state: .invalid)

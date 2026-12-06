@@ -112,7 +112,7 @@ final class SQLiteQueryPlanTests: XCTestCase {
         SELECT path, contents, read_time_seconds, read_time_nanos
         FROM remote_documents
         WHERE collection_path = ?1
-          AND (read_time_seconds > ?2 OR (read_time_seconds = ?2 AND read_time_nanos > ?3))
+          AND (read_time_seconds, read_time_nanos) > (?2, ?3)
         """
       ),
       (
@@ -121,7 +121,15 @@ final class SQLiteQueryPlanTests: XCTestCase {
         SELECT path, contents, read_time_seconds, read_time_nanos
         FROM remote_documents
         WHERE collection_path = ?1 AND document_type = 1
-          AND (read_time_seconds > ?2 OR (read_time_seconds = ?2 AND read_time_nanos > ?3))
+          AND (read_time_seconds, read_time_nanos) > (?2, ?3)
+        """
+      ),
+      (
+        "remote_docs_collection_live_cold",
+        """
+        SELECT path, contents, read_time_seconds, read_time_nanos
+        FROM remote_documents
+        WHERE collection_path = ?1 AND document_type = 1
         """
       ),
       (
@@ -130,7 +138,7 @@ final class SQLiteQueryPlanTests: XCTestCase {
         SELECT path, contents, read_time_seconds, read_time_nanos
         FROM remote_documents
         WHERE collection_group = ?1
-          AND (read_time_seconds > ?2 OR (read_time_seconds = ?2 AND read_time_nanos > ?3))
+          AND (read_time_seconds, read_time_nanos) > (?2, ?3)
         """
       ),
       (
@@ -205,7 +213,7 @@ final class SQLiteQueryPlanTests: XCTestCase {
     XCTAssertEqual(
       sqlite3_prepare_v2(
         db,
-        "SELECT path FROM remote_documents WHERE collection_path = ?1 AND read_time_seconds > ?2;",
+        "SELECT path FROM remote_documents WHERE collection_path = ?1 AND (read_time_seconds, read_time_nanos) > (?2, ?3);",
         -1, &deltaStmt, nil
       ),
       SQLITE_OK
@@ -213,6 +221,7 @@ final class SQLiteQueryPlanTests: XCTestCase {
     defer { sqlite3_finalize(deltaStmt) }
     sqlite3_bind_text(deltaStmt, 1, colPath, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
     sqlite3_bind_int64(deltaStmt, 2, 1_999_999)
+    sqlite3_bind_int(deltaStmt, 3, 500)
     var rows = 0
     while sqlite3_step(deltaStmt) == SQLITE_ROW { rows += 1 }
     let fullscanSteps = sqlite3_stmt_status(deltaStmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0)

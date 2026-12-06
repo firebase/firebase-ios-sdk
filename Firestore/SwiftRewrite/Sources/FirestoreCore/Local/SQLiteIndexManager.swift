@@ -12,116 +12,154 @@ import SQLite3
 final class SQLiteIndexManager {
   private let sqlite: SQLitePersistence
   private let localSerializer: LocalSerializer
+  private var cachedRollbackGen: Int = -1
+  private var hasAnyIndexesCache: Bool?
+  private var indexesByGroupCache: [String: [FieldIndex]] = [:]
 
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
+    self.cachedRollbackGen = sqlite.rollbackGeneration
+  }
+
+  private func syncCacheWithRollbackGeneration() {
+    if cachedRollbackGen != sqlite.rollbackGeneration {
+      cachedRollbackGen = sqlite.rollbackGeneration
+      hasAnyIndexesCache = nil
+      indexesByGroupCache.removeAll()
+    }
+  }
+
+  private func hasAnyIndexes() throws -> Bool {
+    syncCacheWithRollbackGeneration()
+    if let cached = hasAnyIndexesCache {
+      return cached
+    }
+    guard sqlite.rawDB != nil else { return false }
+    let sql = "SELECT 1 FROM index_configuration WHERE collection_group >= '' LIMIT 1;"
+    let exists = try sqlite.withPreparedStatement(sql) { stmt in
+      sqlite3_step(stmt) == SQLITE_ROW
+    }
+    hasAnyIndexesCache = exists
+    return exists
   }
 
   func addFieldIndex(_ index: FieldIndex) throws {
     guard let db = sqlite.rawDB else { return }
     let blob = localSerializer.encodeFieldIndex(index)
     let sql = "INSERT INTO index_configuration (collection_group, index_proto) VALUES (?1, ?2);"
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
-    }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, index.collectionGroup, -1, SQLitePersistence.transientDestructor)
-    blob.withUnsafeBytes { raw in
-      _ = sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), SQLitePersistence.transientDestructor)
-    }
-    let step = sqlite3_step(stmt)
-    guard step == SQLITE_DONE else {
-      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
-    }
-  }
-
-  func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
-    guard let db = sqlite.rawDB else { return [] }
-    let sql = "SELECT index_id, index_proto FROM index_configuration WHERE collection_group = ?1;"
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, collectionGroup, -1, SQLitePersistence.transientDestructor)
-    var out: [FieldIndex] = []
-    while sqlite3_step(stmt) == SQLITE_ROW {
-      let id = sqlite3_column_int(stmt, 0)
-      if let ptr = sqlite3_column_blob(stmt, 1) {
-        let len = Int(sqlite3_column_bytes(stmt, 1))
-        if len > 0 {
-          out.append(try localSerializer.decodeFieldIndex(Data(bytes: ptr, count: len), indexID: id))
+    try sqlite.withPreparedStatement(sql) { stmt in
+      try index.collectionGroup.withCString { grpC in
+        try blob.withUnsafeBytes { raw in
+          sqlite3_bind_text(stmt, 1, grpC, -1, SQLitePersistence.staticDestructor)
+          _ = sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
+          let step = sqlite3_step(stmt)
+          guard step == SQLITE_DONE else {
+            throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+          }
         }
       }
     }
+    syncCacheWithRollbackGeneration()
+    hasAnyIndexesCache = true
+    indexesByGroupCache.removeValue(forKey: index.collectionGroup)
+  }
+
+  func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
+    guard sqlite.rawDB != nil else { return [] }
+    guard try hasAnyIndexes() else { return [] }
+    if let cached = indexesByGroupCache[collectionGroup] {
+      return cached
+    }
+    let sql = "SELECT index_id, index_proto FROM index_configuration WHERE collection_group = ?1;"
+    let out: [FieldIndex] = try sqlite.withPreparedStatement(sql) { stmt in
+      try collectionGroup.withCString { grpC in
+        sqlite3_bind_text(stmt, 1, grpC, -1, SQLitePersistence.staticDestructor)
+        var result: [FieldIndex] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+          let id = sqlite3_column_int(stmt, 0)
+          if let ptr = sqlite3_column_blob(stmt, 1) {
+            let len = Int(sqlite3_column_bytes(stmt, 1))
+            if len > 0 {
+              result.append(try localSerializer.decodeFieldIndex(Data(bytes: ptr, count: len), indexID: id))
+            }
+          }
+        }
+        return result
+      }
+    }
+    indexesByGroupCache[collectionGroup] = out
     return out
   }
 
   func configuredCollectionGroups() throws -> [String] {
-    guard let db = sqlite.rawDB else { return [] }
+    guard sqlite.rawDB != nil, try hasAnyIndexes() else { return [] }
     let sql = "SELECT DISTINCT collection_group FROM index_configuration WHERE collection_group >= '';"
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
-    defer { sqlite3_finalize(stmt) }
-    var groups: [String] = []
-    while sqlite3_step(stmt) == SQLITE_ROW {
-      groups.append(String(cString: sqlite3_column_text(stmt, 0)))
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      var groups: [String] = []
+      while sqlite3_step(stmt) == SQLITE_ROW {
+        groups.append(String(cString: sqlite3_column_text(stmt, 0)))
+      }
+      return groups
     }
-    return groups
   }
 
   func updateIndexEntries(for docs: [MutableDocument], user: User) throws {
-    guard let db = sqlite.rawDB, !docs.isEmpty else { return }
+    guard sqlite.rawDB != nil, !docs.isEmpty else { return }
+    guard try hasAnyIndexes() else { return }
     let uid = user.uid ?? ""
     var cacheByGroup: [String: [FieldIndex]] = [:]
 
     let delSQL = "DELETE FROM index_entries WHERE uid = ?1 AND document_key = ?2;"
-    var delStmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, delSQL, -1, &delStmt, nil) == SQLITE_OK, let delStmt else { return }
-    defer { sqlite3_finalize(delStmt) }
-
     let insSQL = """
       INSERT OR IGNORE INTO index_entries (index_id, uid, array_value, directional_value, document_key)
       VALUES (?1, ?2, ?3, ?4, ?5);
       """
-    var insStmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, insSQL, -1, &insStmt, nil) == SQLITE_OK, let insStmt else { return }
-    defer { sqlite3_finalize(insStmt) }
+    try sqlite.withPreparedStatement(delSQL) { delStmt in
+      try sqlite.withPreparedStatement(insSQL) { insStmt in
+        try uid.withCString { uidC in
+          sqlite3_bind_text(delStmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
+          sqlite3_bind_text(insStmt, 2, uidC, -1, SQLitePersistence.staticDestructor)
+          sqlite3_bind_zeroblob(insStmt, 3, 0)
 
-    for doc in docs {
-      let encodedDocKey = EncodedPath.encode(doc.key.path)
-      sqlite3_reset(delStmt)
-      sqlite3_bind_text(delStmt, 1, uid, -1, SQLitePersistence.transientDestructor)
-      sqlite3_bind_text(delStmt, 2, encodedDocKey, -1, SQLitePersistence.transientDestructor)
-      _ = sqlite3_step(delStmt)
+          for doc in docs {
+            let encodedDocKey = EncodedPath.encode(doc.key.path)
+            encodedDocKey.withCString { keyC in
+              sqlite3_bind_text(delStmt, 2, keyC, -1, SQLitePersistence.staticDestructor)
+              _ = sqlite3_step(delStmt)
+              sqlite3_reset(delStmt)
+            }
 
-      guard doc.isFoundDocument else { continue }
-      let group = doc.key.collectionGroup
-      let indexes: [FieldIndex]
-      if let cached = cacheByGroup[group] {
-        indexes = cached
-      } else {
-        indexes = try fieldIndexes(for: group)
-        cacheByGroup[group] = indexes
-      }
-      for idx in indexes {
-        guard let dirBytes = encodeDirectionalValue(for: doc, index: idx) else { continue }
-        sqlite3_reset(insStmt)
-        sqlite3_bind_int(insStmt, 1, idx.indexID)
-        sqlite3_bind_text(insStmt, 2, uid, -1, SQLitePersistence.transientDestructor)
-        sqlite3_bind_zeroblob(insStmt, 3, 0)
-        dirBytes.withUnsafeBytes { raw in
-          _ = sqlite3_bind_blob(insStmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.transientDestructor)
+            guard doc.isFoundDocument else { continue }
+            let group = doc.key.collectionGroup
+            let indexes: [FieldIndex]
+            if let cached = cacheByGroup[group] {
+              indexes = cached
+            } else {
+              indexes = try fieldIndexes(for: group)
+              cacheByGroup[group] = indexes
+            }
+            guard !indexes.isEmpty else { continue }
+            encodedDocKey.withCString { keyC in
+              sqlite3_bind_text(insStmt, 5, keyC, -1, SQLitePersistence.staticDestructor)
+              for idx in indexes {
+                guard let dirBytes = encodeDirectionalValue(for: doc, index: idx) else { continue }
+                sqlite3_bind_int(insStmt, 1, idx.indexID)
+                dirBytes.withUnsafeBytes { raw in
+                  _ = sqlite3_bind_blob(insStmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
+                  _ = sqlite3_step(insStmt)
+                  sqlite3_reset(insStmt)
+                }
+              }
+            }
+          }
         }
-        sqlite3_bind_text(insStmt, 5, encodedDocKey, -1, SQLitePersistence.transientDestructor)
-        _ = sqlite3_step(insStmt)
       }
     }
   }
 
   func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]? {
-    guard let db = sqlite.rawDB else { return nil }
+    guard sqlite.rawDB != nil else { return nil }
     let group = target.collectionGroup ?? target.path.lastSegment ?? ""
     let indexes = try fieldIndexes(for: group)
     guard let matchedIndex = indexes.first(where: { TargetIndexMatcher.matches(target: target, index: $0) }) else {
@@ -143,25 +181,32 @@ final class SQLiteIndexManager {
         WHERE index_id = ?1 AND uid = ?2 AND array_value = X'';
         """
     }
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_int(stmt, 1, matchedIndex.indexID)
-    sqlite3_bind_text(stmt, 2, uid, -1, SQLitePersistence.transientDestructor)
-    if let upperPrefix {
-      prefix.withUnsafeBytes { raw in
-        _ = sqlite3_bind_blob(stmt, 3, raw.baseAddress, Int32(raw.count), SQLitePersistence.transientDestructor)
-      }
-      upperPrefix.withUnsafeBytes { raw in
-        _ = sqlite3_bind_blob(stmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.transientDestructor)
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      try uid.withCString { uidC in
+        sqlite3_bind_int(stmt, 1, matchedIndex.indexID)
+        sqlite3_bind_text(stmt, 2, uidC, -1, SQLitePersistence.staticDestructor)
+        func stepKeys() throws -> [DocumentKey] {
+          var keys: [DocumentKey] = []
+          while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+            let resPath = try EncodedPath.decodeUTF8(
+              UnsafeBufferPointer(start: rawPtr, count: Int(sqlite3_column_bytes(stmt, 0))))
+            keys.append(DocumentKey(path: resPath))
+          }
+          return keys
+        }
+        if let upperPrefix {
+          return try prefix.withUnsafeBytes { pRaw in
+            try upperPrefix.withUnsafeBytes { uRaw in
+              _ = sqlite3_bind_blob(stmt, 3, pRaw.baseAddress, Int32(pRaw.count), SQLitePersistence.staticDestructor)
+              _ = sqlite3_bind_blob(stmt, 4, uRaw.baseAddress, Int32(uRaw.count), SQLitePersistence.staticDestructor)
+              return try stepKeys()
+            }
+          }
+        }
+        return try stepKeys()
       }
     }
-    var keys: [DocumentKey] = []
-    while sqlite3_step(stmt) == SQLITE_ROW {
-      let pathStr = String(cString: sqlite3_column_text(stmt, 0))
-      keys.append(DocumentKey(path: try EncodedPath.decode(pathStr)))
-    }
-    return keys
   }
 
   private func encodeDirectionalValue(for doc: MutableDocument, index: FieldIndex) -> Data? {

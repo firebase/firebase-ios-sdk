@@ -36,7 +36,8 @@ extension FirestoreClient {
     let now = clock.now()
     let sec = Int64(now.timeIntervalSince1970)
     let nanos = Int32((now.timeIntervalSince1970 - Double(sec)) * 1_000_000_000)
-    let batchID = try localStore.writeLocally(mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
+    let (batchID, updatedDocs) = try localStore.writeLocallyReturningChanges(
+      mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
     sessionWriteBatchIDs[localStore.currentUser, default: []].insert(batchID)
     writeCompletions[batchID] = { [weak self] status in
       Task {
@@ -44,9 +45,9 @@ extension FirestoreClient {
       }
     }
 
-    let touchedKeys = Set(mutations.map(\.key))
-    let updatedDocs = try localStore.localDocuments.getDocuments(Array(touchedKeys))
-    await emitLocalDocChanges(updatedDocs)
+    if !queryViewsByCanonical.isEmpty {
+      await emitLocalDocChanges(updatedDocs)
+    }
 
     if networkEnabled {
       try await fillWritePipeline()
@@ -90,13 +91,14 @@ extension FirestoreClient {
     let now = clock.now()
     let sec = Int64(now.timeIntervalSince1970)
     let nanos = Int32((now.timeIntervalSince1970 - Double(sec)) * 1_000_000_000)
-    let batchID = try localStore.writeLocally(mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
+    let (batchID, updatedDocs) = try localStore.writeLocallyReturningChanges(
+      mutations, writeTime: Timestamp(seconds: sec, nanoseconds: nanos))
     sessionWriteBatchIDs[localStore.currentUser, default: []].insert(batchID)
     if let completion { writeCompletions[batchID] = completion }
 
-    let touchedKeys = Set(mutations.map(\.key))
-    let updatedDocs = try localStore.localDocuments.getDocuments(Array(touchedKeys))
-    await emitLocalDocChanges(updatedDocs)
+    if !queryViewsByCanonical.isEmpty {
+      await emitLocalDocChanges(updatedDocs)
+    }
 
     if networkEnabled {
       if transport.supportsAutoReconnect {
@@ -208,15 +210,18 @@ extension FirestoreClient {
       if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
         writeObserver?.didAcknowledge(keys: batch.keys.sorted())
       }
-      let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
-      try? localStore.acknowledgeBatch(
+      let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
+        ? Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
+        : []
+      let updated = (try? localStore.acknowledgeBatchReturningChanges(
         batchID: batchID,
         commitVersion: commitVer,
         mutationResults: results,
         pinnedViewKeys: viewKeys
-      )
-      let updated = (try? localStore.localDocuments.getDocuments(Array(batch.keys))) ?? [:]
-      await emitLocalDocChanges(updated)
+      )) ?? [:]
+      if !queryViewsByCanonical.isEmpty {
+        await emitLocalDocChanges(updated)
+      }
     }
     writeCompletions.removeValue(forKey: batchID)?(nil)
     if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
@@ -233,10 +238,13 @@ extension FirestoreClient {
         if sessionWriteBatchIDs[localStore.currentUser]?.remove(batchID) != nil {
           writeObserver?.didReject(keys: batch.keys.sorted())
         }
-        let viewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
-        try? localStore.rejectBatch(batchID: batchID, pinnedViewKeys: viewKeys)
-        let updated = (try? localStore.localDocuments.getDocuments(Array(batch.keys))) ?? [:]
-        await emitLocalDocChanges(updated)
+        let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
+          ? Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
+          : []
+        let updated = (try? localStore.rejectBatchReturningChanges(batchID: batchID, pinnedViewKeys: viewKeys)) ?? [:]
+        if !queryViewsByCanonical.isEmpty {
+          await emitLocalDocChanges(updated)
+        }
       }
       writeCompletions.removeValue(forKey: batchID)?(status)
       if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {

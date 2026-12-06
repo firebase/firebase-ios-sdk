@@ -58,6 +58,10 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
   private var overlays: [DocumentKey: Overlay] = [:]
   private var byBatch: [Int32: Set<DocumentKey>] = [:]
 
+  func hasOverlays() throws -> Bool {
+    !overlays.isEmpty
+  }
+
   func getOverlay(for key: DocumentKey) throws -> Overlay? {
     overlays[key]
   }
@@ -111,6 +115,10 @@ final class MemoryMutationQueue: MutationQueue {
   private var nextBatchID: Int32 = 1
   private var lastAcked: Int32 = -1
   private var streamToken: Data = Data()
+
+  func hasPendingMutations() throws -> Bool {
+    !batches.isEmpty
+  }
 
   func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch {
     let id = nextBatchID
@@ -269,6 +277,10 @@ final class MemoryPersistence: PersistenceBackend {
   }
 
   func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    try block()
+  }
+
+  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
     try block()
   }
 

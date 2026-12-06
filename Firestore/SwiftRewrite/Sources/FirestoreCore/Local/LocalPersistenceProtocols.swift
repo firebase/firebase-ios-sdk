@@ -48,6 +48,7 @@ protocol RemoteDocumentCache: AnyObject {
 }
 
 protocol DocumentOverlayCache: AnyObject {
+  func hasOverlays() throws -> Bool
   func getOverlay(for key: DocumentKey) throws -> Overlay?
   func getOverlays(for keys: [DocumentKey]) throws -> [DocumentKey: Overlay]
   func saveOverlays(largestBatchID: Int32, overlays: [DocumentKey: Mutation]) throws
@@ -57,6 +58,7 @@ protocol DocumentOverlayCache: AnyObject {
 }
 
 protocol MutationQueue: AnyObject {
+  func hasPendingMutations() throws -> Bool
   func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch
   func lookupMutationBatch(_ batchID: Int32) throws -> MutationBatch?
   func nextMutationBatch(after batchID: Int32) throws -> MutationBatch?
@@ -100,6 +102,7 @@ protocol PersistenceBackend: AnyObject {
   func mutationQueue(for user: User) -> any MutationQueue
   func overlayCache(for user: User) -> any DocumentOverlayCache
   func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
+  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
   func addFieldIndex(_ index: FieldIndex) throws
   func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex]
   func updateIndexEntries(for docs: [MutableDocument], user: User) throws

@@ -20,7 +20,6 @@ final class SQLitePersistenceBackend: PersistenceBackend {
 
   private var queues: [String: SQLiteMutationQueue] = [:]
   private var overlays: [String: SQLiteDocumentOverlayCache] = [:]
-  private var inTransaction = false
 
   init(sqlite: SQLitePersistence, serializer: FirestoreSerializer) {
     self.sqlite = sqlite
@@ -50,21 +49,11 @@ final class SQLitePersistenceBackend: PersistenceBackend {
   }
 
   func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
-    if inTransaction {
-      return try block()
-    }
-    inTransaction = true
-    try sqlite.execute("BEGIN IMMEDIATE;")
-    do {
-      let result = try block()
-      try sqlite.execute("COMMIT;")
-      inTransaction = false
-      return result
-    } catch {
-      try? sqlite.execute("ROLLBACK;")
-      inTransaction = false
-      throw error
-    }
+    try sqlite.runTransaction(label, block)
+  }
+
+  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    try sqlite.runReadTransaction(label, block)
   }
 
   func addFieldIndex(_ index: FieldIndex) throws {

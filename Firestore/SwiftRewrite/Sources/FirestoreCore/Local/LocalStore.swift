@@ -94,6 +94,11 @@ public final class LocalStore {
     )
   }
 
+  var needsPinnedViewKeys: Bool {
+    if case .memory(let eagerGC) = persistenceMode { return eagerGC }
+    return false
+  }
+
   /// Applies remote document updates with `local_store.cc:726-781` (`PopulateDocumentChanges`)
   /// version-monotonicity guards, returning the resulting local view for all touched keys.
   @discardableResult
@@ -105,8 +110,11 @@ public final class LocalStore {
       let keys = documents.map(\.key)
       let existingDocs = try backend.remoteDocumentCache.getAll(keys)
       var changedKeys: Set<DocumentKey> = []
+      changedKeys.reserveCapacity(documents.count)
       var existenceStateChanged: Set<DocumentKey> = []
       var syntheticRemoved: [DocumentKey: MutableDocument] = [:]
+      var appliedDocs: [DocumentKey: MutableDocument] = [:]
+      appliedDocs.reserveCapacity(documents.count)
 
       for doc in documents {
         let existing = existingDocs[doc.key]
@@ -118,6 +126,7 @@ public final class LocalStore {
           try backend.remoteDocumentCache.removeAll([doc.key])
           changedKeys.insert(doc.key)
           syntheticRemoved[doc.key] = doc
+          appliedDocs[doc.key] = MutableDocument(key: doc.key, state: .invalid)
         } else {
           let existingValid = (existing != nil && existing!.state != .invalid)
           let existingPending = existing.map { $0.hasLocalMutations || $0.hasCommittedMutations } ?? false
@@ -128,6 +137,9 @@ public final class LocalStore {
             let readTime = (snapshotVersion != .zero) ? snapshotVersion : doc.readTime
             try backend.remoteDocumentCache.add(doc, readTime: readTime)
             changedKeys.insert(doc.key)
+            var stored = doc
+            stored.readTime = readTime
+            appliedDocs[doc.key] = stored
           }
         }
       }
@@ -136,11 +148,18 @@ public final class LocalStore {
         try backend.targetCache.setLastRemoteSnapshotVersion(snapshotVersion)
       }
 
-      let updated = try localDocuments.getLocalViewOfDocuments(
-        changedKeys: changedKeys,
-        existenceStateChanged: existenceStateChanged
-      )
-      try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      let updated: [DocumentKey: MutableDocument]
+      if try !overlayCache.hasOverlays() && !mutationQueue.hasPendingMutations() {
+        updated = appliedDocs
+      } else {
+        updated = try localDocuments.getLocalViewOfDocuments(
+          changedKeys: changedKeys,
+          existenceStateChanged: existenceStateChanged
+        )
+      }
+      if !updated.isEmpty {
+        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      }
       var result = updated
       for (k, synth) in syntheticRemoved where result[k] == nil {
         result[k] = synth
@@ -151,18 +170,36 @@ public final class LocalStore {
 
   @discardableResult
   public func writeLocally(_ mutations: [Mutation], writeTime: Timestamp) throws -> Int32 {
+    try writeLocallyReturningChanges(mutations, writeTime: writeTime).batchID
+  }
+
+  func writeLocallyReturningChanges(
+    _ mutations: [Mutation],
+    writeTime: Timestamp
+  ) throws -> (batchID: Int32, updatedDocs: [DocumentKey: MutableDocument]) {
     try backend.runTransaction("writeLocally") {
       let keys = Set(mutations.map(\.key))
-      let existingDocs = try localDocuments.getDocuments(Array(keys))
-      let baseMutations = computeBaseMutations(for: mutations, existingDocs: existingDocs)
+      let needsBaseDocs = mutations.contains { m in
+        if case .patch(_, _, _, _, let transforms) = m {
+          return transforms.contains {
+            if case .increment = $0.operation { return true }
+            return false
+          }
+        }
+        return false
+      }
+      let existingDocs = needsBaseDocs ? try localDocuments.getDocuments(Array(keys)) : [:]
+      let baseMutations = needsBaseDocs ? computeBaseMutations(for: mutations, existingDocs: existingDocs) : []
       let batch = try mutationQueue.addMutationBatch(
         localWriteTime: writeTime,
         baseMutations: baseMutations,
         mutations: mutations
       )
       let updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
-      try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
-      return batch.batchID
+      if !updated.isEmpty {
+        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      }
+      return (batch.batchID, updated)
     }
   }
 
@@ -210,12 +247,27 @@ public final class LocalStore {
     mutationResults: [MutationResult] = [],
     pinnedViewKeys: Set<DocumentKey> = []
   ) throws {
+    _ = try acknowledgeBatchReturningChanges(
+      batchID: batchID,
+      commitVersion: commitVersion,
+      mutationResults: mutationResults,
+      pinnedViewKeys: pinnedViewKeys
+    )
+  }
+
+  func acknowledgeBatchReturningChanges(
+    batchID: Int32,
+    commitVersion: SnapshotVersion,
+    mutationResults: [MutationResult] = [],
+    pinnedViewKeys: Set<DocumentKey> = []
+  ) throws -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("acknowledgeBatch") {
       guard let batch = try mutationQueue.lookupMutationBatch(batchID) else {
-        return
+        return [:]
       }
       let keys = batch.keys
       let existingRemote = try backend.remoteDocumentCache.getAll(Array(keys))
+      var updatedRemote = existingRemote
       var docVersions: [DocumentKey: SnapshotVersion] = [:]
       var resolvedResults: [MutationResult] = []
       resolvedResults.reserveCapacity(batch.mutations.count)
@@ -233,33 +285,53 @@ public final class LocalStore {
         if !existingValid || existingVer < ackVer {
           var doc = existingValid ? existing! : MutableDocument(key: key, state: .noDocument, version: .zero)
           batch.applyToRemoteDocument(&doc, results: resolvedResults)
+          doc.readTime = commitVersion
           try backend.remoteDocumentCache.add(doc, readTime: commitVersion)
+          updatedRemote[key] = doc
         }
       }
       try mutationQueue.acknowledgeBatch(batch, streamToken: try mutationQueue.lastStreamToken())
       try mutationQueue.removeMutationBatch(batch)
       try overlayCache.removeOverlays(forBatchID: batchID)
-      let updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
-      try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      let updated: [DocumentKey: MutableDocument]
+      if try mutationQueue.hasPendingMutations() {
+        updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
+      } else {
+        updated = updatedRemote
+      }
+      if !updated.isEmpty {
+        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      }
       if case .memory(let eagerGC) = persistenceMode, eagerGC {
         try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
       }
+      return updated
     }
   }
 
   public func rejectBatch(batchID: Int32, pinnedViewKeys: Set<DocumentKey> = []) throws {
+    _ = try rejectBatchReturningChanges(batchID: batchID, pinnedViewKeys: pinnedViewKeys)
+  }
+
+  func rejectBatchReturningChanges(
+    batchID: Int32,
+    pinnedViewKeys: Set<DocumentKey> = []
+  ) throws -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("rejectBatch") {
       guard let batch = try mutationQueue.lookupMutationBatch(batchID) else {
-        return
+        return [:]
       }
       let keys = batch.keys
       try mutationQueue.removeMutationBatch(batch)
       try overlayCache.removeOverlays(forBatchID: batchID)
       let updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
-      try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      if !updated.isEmpty {
+        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+      }
       if case .memory(let eagerGC) = persistenceMode, eagerGC {
         try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
       }
+      return updated
     }
   }
 
@@ -281,22 +353,24 @@ public final class LocalStore {
   }
 
   public func executeQuery(_ query: Query, usePreviousResults: Bool = true) throws -> [MutableDocument] {
-    var lastLimboFreeVersion: SnapshotVersion = .zero
-    var remoteKeys: Set<DocumentKey> = []
-    if usePreviousResults,
-      let targetData = try backend.targetCache.targetData(for: query.toTarget()),
-      targetData.lastLimboFreeSnapshotVersion != .zero
-    {
-      lastLimboFreeVersion = targetData.lastLimboFreeSnapshotVersion
-      remoteKeys = try backend.targetCache.matchingKeys(forTargetID: targetData.targetID)
+    try backend.runReadTransaction("executeQuery") {
+      var lastLimboFreeVersion: SnapshotVersion = .zero
+      var remoteKeys: Set<DocumentKey> = []
+      if usePreviousResults,
+        let targetData = try backend.targetCache.targetData(for: query.toTarget()),
+        targetData.lastLimboFreeSnapshotVersion != .zero
+      {
+        lastLimboFreeVersion = targetData.lastLimboFreeSnapshotVersion
+        remoteKeys = try backend.targetCache.matchingKeys(forTargetID: targetData.targetID)
+      }
+      return try queryEngine.getDocumentsMatchingQuery(
+        query,
+        lastLimboFreeSnapshotVersion: lastLimboFreeVersion,
+        remoteKeys: remoteKeys,
+        localDocuments: localDocuments,
+        user: currentUser
+      )
     }
-    return try queryEngine.getDocumentsMatchingQuery(
-      query,
-      lastLimboFreeSnapshotVersion: lastLimboFreeVersion,
-      remoteKeys: remoteKeys,
-      localDocuments: localDocuments,
-      user: currentUser
-    )
   }
 
   public func queryCanonicalID(_ query: Query) throws -> String {

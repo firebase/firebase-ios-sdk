@@ -210,12 +210,25 @@ private final class TraceBox {
 /// Designed to be owned strictly inside the `WorkerQueue`-isolated engine actor.
 public final class SQLitePersistence {
   internal static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+  internal static let staticDestructor: sqlite3_destructor_type? = nil
   internal static let maxBatchChunkSize = 500
+  private static let maxCachedStatements = 128
+
+  private enum TrackingState {
+    case empty
+    case knownCount(Int)
+    case nonEmptyUnknownCount
+  }
 
   public let fileURL: URL?
   private var db: OpaquePointer?
   internal var rawDB: OpaquePointer? { db }
   private var traceBox: TraceBox?
+  private var statementCache: [String: OpaquePointer] = [:]
+  private var transactionDepth: Int = 0
+  internal private(set) var rollbackGeneration: Int = 0
+  private var overlayStateByUser: [String: TrackingState] = [:]
+  private var mutationStateByUser: [String: TrackingState] = [:]
   /// In-memory per-user pending mutation count for O(1) `hasPendingWrites` checks.
   public private(set) var pendingMutationCountByUser: [String: Int] = [:]
 
@@ -223,7 +236,7 @@ public final class SQLitePersistence {
     self.fileURL = fileURL
     let path = fileURL?.path ?? ":memory:"
 
-    var flags: Int32 = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+    var flags: Int32 = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
     #if os(iOS) || os(tvOS) || os(visionOS)
     flags |= SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
     #endif
@@ -250,10 +263,220 @@ public final class SQLitePersistence {
 
   public func close() {
     if let db {
+      for stmt in statementCache.values {
+        sqlite3_finalize(stmt)
+      }
+      statementCache.removeAll()
+      overlayStateByUser.removeAll()
+      mutationStateByUser.removeAll()
+      transactionDepth = 0
       sqlite3_trace_v2(db, 0, nil, nil)
       traceBox = nil
       sqlite3_close_v2(db)
       self.db = nil
+    }
+  }
+
+  /// Prepares (or reuses from the persistent cache) a SQLite statement, automatically
+  /// resetting and clearing bindings (or finalizing if uncached) upon exit.
+  @inline(__always)
+  internal func withPreparedStatement<R>(
+    _ sql: String,
+    cache: Bool = true,
+    _ body: (OpaquePointer) throws -> R
+  ) throws -> R {
+    guard let db else {
+      throw SQLiteError.prepareFailed(code: SQLITE_MISUSE, message: "Database closed", sql: sql)
+    }
+    let stmt: OpaquePointer
+    let isCached: Bool
+    if cache, let existing = statementCache[sql] {
+      stmt = existing
+      isCached = true
+    } else {
+      var prepared: OpaquePointer?
+      let flags: UInt32 = cache ? UInt32(SQLITE_PREPARE_PERSISTENT) : 0
+      let rc = sqlite3_prepare_v3(db, sql, -1, flags, &prepared, nil)
+      guard rc == SQLITE_OK, let prepared else {
+        throw SQLiteError.prepareFailed(
+          code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+      }
+      stmt = prepared
+      if cache && statementCache.count < Self.maxCachedStatements {
+        statementCache[sql] = stmt
+        isCached = true
+      } else {
+        isCached = false
+      }
+    }
+    defer {
+      if isCached {
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
+      } else {
+        sqlite3_finalize(stmt)
+      }
+    }
+    return try body(stmt)
+  }
+
+  private func stepCachedControlStatement(_ sql: String) throws {
+    try withPreparedStatement(sql) { stmt in
+      let rc = sqlite3_step(stmt)
+      guard rc == SQLITE_DONE else {
+        let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite step failed"
+        throw SQLiteError.stepFailed(code: rc, message: msg)
+      }
+    }
+  }
+
+  /// Runs `block` inside a re-entrant `BEGIN IMMEDIATE` write transaction.
+  public func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    if transactionDepth > 0 {
+      transactionDepth += 1
+      defer { transactionDepth -= 1 }
+      return try block()
+    }
+    try stepCachedControlStatement("BEGIN IMMEDIATE;")
+    transactionDepth = 1
+    do {
+      let result = try block()
+      try stepCachedControlStatement("COMMIT;")
+      transactionDepth = 0
+      return result
+    } catch {
+      try? stepCachedControlStatement("ROLLBACK;")
+      transactionDepth = 0
+      invalidateTrackingAfterRollback()
+      throw error
+    }
+  }
+
+  /// Runs `block` inside a re-entrant `BEGIN DEFERRED` read transaction to amortize
+  /// SQLite pager acquisition and Apple purgeable-cache page locks across multi-statement reads.
+  public func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    if transactionDepth > 0 {
+      transactionDepth += 1
+      defer { transactionDepth -= 1 }
+      return try block()
+    }
+    try stepCachedControlStatement("BEGIN DEFERRED;")
+    transactionDepth = 1
+    do {
+      let result = try block()
+      try stepCachedControlStatement("COMMIT;")
+      transactionDepth = 0
+      return result
+    } catch {
+      try? stepCachedControlStatement("ROLLBACK;")
+      transactionDepth = 0
+      invalidateTrackingAfterRollback()
+      throw error
+    }
+  }
+
+  private func invalidateTrackingAfterRollback() {
+    rollbackGeneration &+= 1
+    overlayStateByUser.removeAll()
+    mutationStateByUser.removeAll()
+  }
+
+  // MARK: - O(1) Overlay & Mutation Tracking
+
+  private func probeRowExists(sql: String, uid: String) throws -> Bool {
+    guard db != nil else { return false }
+    return try withPreparedStatement(sql) { stmt in
+      uid.withCString { cstr in
+        sqlite3_bind_text(stmt, 1, cstr, -1, Self.staticDestructor)
+        return sqlite3_step(stmt) == SQLITE_ROW
+      }
+    }
+  }
+
+  internal func hasOverlays(forUID uid: String) throws -> Bool {
+    if let state = overlayStateByUser[uid] {
+      switch state {
+      case .empty: return false
+      case .knownCount(let n): return n > 0
+      case .nonEmptyUnknownCount: return true
+      }
+    }
+    let exists = try probeRowExists(
+      sql: "SELECT 1 FROM document_overlays WHERE uid = ?1 LIMIT 1;",
+      uid: uid
+    )
+    overlayStateByUser[uid] = exists ? .nonEmptyUnknownCount : .empty
+    return exists
+  }
+
+  internal func recordOverlaysSaved(uid: String, count: Int) {
+    guard count > 0 else { return }
+    switch overlayStateByUser[uid] {
+    case .empty:
+      overlayStateByUser[uid] = .knownCount(count)
+    case .knownCount, .nonEmptyUnknownCount, .none:
+      overlayStateByUser[uid] = .nonEmptyUnknownCount
+    }
+  }
+
+  internal func recordOverlaysRemoved(uid: String, deletedRows: Int) throws {
+    guard deletedRows > 0 else { return }
+    switch overlayStateByUser[uid] {
+    case .empty:
+      break
+    case .knownCount(let n):
+      let remaining = n - deletedRows
+      overlayStateByUser[uid] = remaining <= 0 ? .empty : .knownCount(remaining)
+    case .nonEmptyUnknownCount, .none:
+      let exists = try probeRowExists(
+        sql: "SELECT 1 FROM document_overlays WHERE uid = ?1 LIMIT 1;",
+        uid: uid
+      )
+      overlayStateByUser[uid] = exists ? .nonEmptyUnknownCount : .empty
+    }
+  }
+
+  internal func hasPendingMutations(forUID uid: String) throws -> Bool {
+    if let state = mutationStateByUser[uid] {
+      switch state {
+      case .empty: return false
+      case .knownCount(let n): return n > 0
+      case .nonEmptyUnknownCount: return true
+      }
+    }
+    let exists = try probeRowExists(
+      sql: "SELECT 1 FROM mutations WHERE uid = ?1 LIMIT 1;",
+      uid: uid
+    )
+    mutationStateByUser[uid] = exists ? .nonEmptyUnknownCount : .empty
+    return exists
+  }
+
+  internal func recordMutationAdded(uid: String) {
+    switch mutationStateByUser[uid] {
+    case .empty:
+      mutationStateByUser[uid] = .knownCount(1)
+    case .knownCount(let n):
+      mutationStateByUser[uid] = .knownCount(n + 1)
+    case .nonEmptyUnknownCount, .none:
+      mutationStateByUser[uid] = .nonEmptyUnknownCount
+    }
+  }
+
+  internal func recordMutationRemoved(uid: String, deletedRows: Int) throws {
+    guard deletedRows > 0 else { return }
+    switch mutationStateByUser[uid] {
+    case .empty:
+      break
+    case .knownCount(let n):
+      let remaining = n - deletedRows
+      mutationStateByUser[uid] = remaining <= 0 ? .empty : .knownCount(remaining)
+    case .nonEmptyUnknownCount, .none:
+      let exists = try probeRowExists(
+        sql: "SELECT 1 FROM mutations WHERE uid = ?1 LIMIT 1;",
+        uid: uid
+      )
+      mutationStateByUser[uid] = exists ? .nonEmptyUnknownCount : .empty
     }
   }
 
@@ -330,19 +553,17 @@ public final class SQLitePersistence {
 
   /// Reads a value from the `globals` table (for example, `"session_token"`).
   public func getGlobal(name: String) throws -> Data? {
-    guard let db else { return nil }
+    guard db != nil else { return nil }
     let sql = "SELECT value FROM globals WHERE name = ?1;"
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    return try withPreparedStatement(sql) { stmt in
+      name.withCString { cstr in
+        sqlite3_bind_text(stmt, 1, cstr, -1, Self.staticDestructor)
+        if sqlite3_step(stmt) == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) {
+          return Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
+        }
+        return nil
+      }
     }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
-    if sqlite3_step(stmt) == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) {
-      return Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0)))
-    }
-    return nil
   }
 
   /// Writes a value into the `globals` table (for example, `"session_token"`).
@@ -352,50 +573,44 @@ public final class SQLitePersistence {
       INSERT INTO globals (name, value) VALUES (?1, ?2)
       ON CONFLICT(name) DO UPDATE SET value = excluded.value;
       """
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
-    }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
-    value.withUnsafeBytes { raw in
-      _ = sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), Self.transientDestructor)
-    }
-    let step = sqlite3_step(stmt)
-    guard step == SQLITE_DONE else {
-      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    try withPreparedStatement(sql) { stmt in
+      try name.withCString { cstr in
+        sqlite3_bind_text(stmt, 1, cstr, -1, Self.staticDestructor)
+        try value.withUnsafeBytes { raw in
+          _ = sqlite3_bind_blob(stmt, 2, raw.baseAddress, Int32(raw.count), Self.staticDestructor)
+          let step = sqlite3_step(stmt)
+          guard step == SQLITE_DONE else {
+            throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+          }
+        }
+      }
     }
   }
 
   /// Returns whether a named data migration has already been recorded in `data_migrations`.
   public func hasDataMigration(_ name: String) throws -> Bool {
-    guard let db else { return false }
+    guard db != nil else { return false }
     let sql = "SELECT 1 FROM data_migrations WHERE migration_name = ?1 LIMIT 1;"
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
+    return try withPreparedStatement(sql) { stmt in
+      name.withCString { cstr in
+        sqlite3_bind_text(stmt, 1, cstr, -1, Self.staticDestructor)
+        return sqlite3_step(stmt) == SQLITE_ROW
+      }
     }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
-    return sqlite3_step(stmt) == SQLITE_ROW
   }
 
   /// Records a completed data migration in `data_migrations`.
   public func recordDataMigration(_ name: String) throws {
     guard let db else { return }
     let sql = "INSERT OR IGNORE INTO data_migrations (migration_name) VALUES (?1);"
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
-    }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, name, -1, Self.transientDestructor)
-    let step = sqlite3_step(stmt)
-    guard step == SQLITE_DONE else {
-      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    try withPreparedStatement(sql) { stmt in
+      try name.withCString { cstr in
+        sqlite3_bind_text(stmt, 1, cstr, -1, Self.staticDestructor)
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_DONE else {
+          throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+        }
+      }
     }
   }
 

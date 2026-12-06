@@ -485,8 +485,11 @@ extension FirestoreClient {
     )
 
     updateLimboResolutionReceipts(for: remoteEvent)
-    let resolvedDocs = applyRemoteEventDocuments(remoteEvent, version: version)
-    updateTargetCacheForRemoteEvent(remoteEvent, version: version)
+    let resolvedDocs: [DocumentKey: MutableDocument] = (try? localStore.backend.runTransaction("commitWatchSnapshot") {
+      let docs = applyRemoteEventDocuments(remoteEvent, version: version)
+      updateTargetCacheForRemoteEvent(remoteEvent, version: version)
+      return docs
+    }) ?? [:]
     let emittedAny = await recomputeViewsForRemoteEvent(remoteEvent, resolvedDocs: resolvedDocs, version: version)
     await resendMismatchedTargets(remoteEvent.targetMismatches)
     await pumpEnqueuedLimboDocs()

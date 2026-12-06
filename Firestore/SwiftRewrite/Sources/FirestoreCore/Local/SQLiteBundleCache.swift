@@ -20,30 +20,31 @@ final class SQLiteBundleCache: BundleCache {
   }
 
   func bundleMetadata(forBundleID bundleID: String) throws -> BundleMetadata? {
-    guard let db = sqlite.rawDB else { return nil }
+    guard sqlite.rawDB != nil else { return nil }
     let sql = """
       SELECT create_time_seconds, create_time_nanos, schema_version, total_documents, total_bytes
       FROM bundles WHERE bundle_id = ?1;
       """
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, bundleID, -1, SQLitePersistence.transientDestructor)
-    if sqlite3_step(stmt) == SQLITE_ROW {
-      let sec = sqlite3_column_int64(stmt, 0)
-      let nanos = sqlite3_column_int(stmt, 1)
-      let ver = sqlite3_column_int(stmt, 2)
-      let docs = sqlite3_column_int(stmt, 3)
-      let bytes = sqlite3_column_int64(stmt, 4)
-      return BundleMetadata(
-        bundleID: bundleID,
-        schemaVersion: ver,
-        createTime: Timestamp(seconds: sec, nanoseconds: nanos),
-        totalDocuments: docs,
-        totalBytes: bytes
-      )
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      bundleID.withCString { idC in
+        sqlite3_bind_text(stmt, 1, idC, -1, SQLitePersistence.staticDestructor)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+          let sec = sqlite3_column_int64(stmt, 0)
+          let nanos = sqlite3_column_int(stmt, 1)
+          let ver = sqlite3_column_int(stmt, 2)
+          let docs = sqlite3_column_int(stmt, 3)
+          let bytes = sqlite3_column_int64(stmt, 4)
+          return BundleMetadata(
+            bundleID: bundleID,
+            schemaVersion: ver,
+            createTime: Timestamp(seconds: sec, nanoseconds: nanos),
+            totalDocuments: docs,
+            totalBytes: bytes
+          )
+        }
+        return nil
+      }
     }
-    return nil
   }
 
   func saveBundleMetadata(_ metadata: BundleMetadata) throws {
@@ -58,49 +59,48 @@ final class SQLiteBundleCache: BundleCache {
         total_documents = excluded.total_documents,
         total_bytes = excluded.total_bytes;
       """
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
-    }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, metadata.bundleID, -1, SQLitePersistence.transientDestructor)
-    sqlite3_bind_int64(stmt, 2, metadata.createTime.seconds)
-    sqlite3_bind_int(stmt, 3, metadata.createTime.nanoseconds)
-    sqlite3_bind_int(stmt, 4, metadata.schemaVersion)
-    sqlite3_bind_int(stmt, 5, metadata.totalDocuments)
-    sqlite3_bind_int64(stmt, 6, metadata.totalBytes)
-    let step = sqlite3_step(stmt)
-    guard step == SQLITE_DONE else {
-      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    try sqlite.withPreparedStatement(sql) { stmt in
+      try metadata.bundleID.withCString { idC in
+        sqlite3_bind_text(stmt, 1, idC, -1, SQLitePersistence.staticDestructor)
+        sqlite3_bind_int64(stmt, 2, metadata.createTime.seconds)
+        sqlite3_bind_int(stmt, 3, metadata.createTime.nanoseconds)
+        sqlite3_bind_int(stmt, 4, metadata.schemaVersion)
+        sqlite3_bind_int(stmt, 5, metadata.totalDocuments)
+        sqlite3_bind_int64(stmt, 6, metadata.totalBytes)
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_DONE else {
+          throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+        }
+      }
     }
   }
 
   func namedQuery(forName name: String) throws -> NamedQuery? {
     if let cached = inMemoryNamedQueries[name] { return cached }
-    guard let db = sqlite.rawDB else { return nil }
+    guard sqlite.rawDB != nil else { return nil }
     let sql = "SELECT read_time_seconds, read_time_nanos, bundled_query_proto FROM named_queries WHERE name = ?1;"
-    var stmt: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, name, -1, SQLitePersistence.transientDestructor)
-    if sqlite3_step(stmt) == SQLITE_ROW {
-      let sec = sqlite3_column_int64(stmt, 0)
-      let nanos = sqlite3_column_int(stmt, 1)
-      let ptr = sqlite3_column_blob(stmt, 2)
-      let len = Int(sqlite3_column_bytes(stmt, 2))
-      if let ptr, len > 0 {
-        let bundled = try localSerializer.decodeBundledQuery(Data(bytes: ptr, count: len))
-        let named = NamedQuery(
-          name: name,
-          bundledQuery: bundled,
-          readTime: Timestamp(seconds: sec, nanoseconds: nanos)
-        )
-        inMemoryNamedQueries[name] = named
-        return named
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      try name.withCString { nameC in
+        sqlite3_bind_text(stmt, 1, nameC, -1, SQLitePersistence.staticDestructor)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+          let sec = sqlite3_column_int64(stmt, 0)
+          let nanos = sqlite3_column_int(stmt, 1)
+          let ptr = sqlite3_column_blob(stmt, 2)
+          let len = Int(sqlite3_column_bytes(stmt, 2))
+          if let ptr, len > 0 {
+            let bundled = try localSerializer.decodeBundledQuery(Data(bytes: ptr, count: len))
+            let named = NamedQuery(
+              name: name,
+              bundledQuery: bundled,
+              readTime: Timestamp(seconds: sec, nanoseconds: nanos)
+            )
+            inMemoryNamedQueries[name] = named
+            return named
+          }
+        }
+        return nil
       }
     }
-    return nil
   }
 
   func saveNamedQuery(_ query: NamedQuery) throws {
@@ -115,21 +115,19 @@ final class SQLiteBundleCache: BundleCache {
         read_time_nanos = excluded.read_time_nanos,
         bundled_query_proto = excluded.bundled_query_proto;
       """
-    var stmt: OpaquePointer?
-    let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-    guard rc == SQLITE_OK, let stmt else {
-      throw SQLiteError.prepareFailed(code: rc, message: String(cString: sqlite3_errmsg(db)), sql: sql)
-    }
-    defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_text(stmt, 1, query.name, -1, SQLitePersistence.transientDestructor)
-    sqlite3_bind_int64(stmt, 2, query.readTime.seconds)
-    sqlite3_bind_int(stmt, 3, query.readTime.nanoseconds)
-    protoBytes.withUnsafeBytes { raw in
-      _ = sqlite3_bind_blob(stmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.transientDestructor)
-    }
-    let step = sqlite3_step(stmt)
-    guard step == SQLITE_DONE else {
-      throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+    try sqlite.withPreparedStatement(sql) { stmt in
+      try query.name.withCString { nameC in
+        try protoBytes.withUnsafeBytes { raw in
+          sqlite3_bind_text(stmt, 1, nameC, -1, SQLitePersistence.staticDestructor)
+          sqlite3_bind_int64(stmt, 2, query.readTime.seconds)
+          sqlite3_bind_int(stmt, 3, query.readTime.nanoseconds)
+          _ = sqlite3_bind_blob(stmt, 4, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
+          let step = sqlite3_step(stmt)
+          guard step == SQLITE_DONE else {
+            throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
+          }
+        }
+      }
     }
   }
 }

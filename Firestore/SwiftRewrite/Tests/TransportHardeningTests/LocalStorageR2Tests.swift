@@ -274,11 +274,11 @@ final class LocalStorageR2Tests: XCTestCase {
       "Expected incremental remote-key batched lookup, SQL was: \(tracedSQL)"
     )
     XCTAssertTrue(
-      tracedSQL.contains(where: { $0.contains("read_time_seconds >") }),
+      tracedSQL.contains(where: { $0.contains("read_time_seconds") && $0.contains("read_time_nanos") }),
       "Expected delta sinceReadTime query, SQL was: \(tracedSQL)"
     )
     XCTAssertFalse(
-      tracedSQL.contains(where: { $0.contains("WHERE collection_path = ?1;") && !$0.contains("read_time_seconds") }),
+      tracedSQL.contains(where: { $0.contains("document_type = 1") }),
       "Incremental QueryEngine must skip full collection scan when limbo-free version is valid"
     )
 
@@ -300,6 +300,67 @@ final class LocalStorageR2Tests: XCTestCase {
     let refilledResults = try localStore.executeQuery(query)
     let k2 = DocumentKey(path: ResourcePath(["scores", "d02"]))
     XCTAssertEqual(refilledResults.map(\.key), [k0, k2])
+  }
+
+  func testOverlayTrackingAcrossUpsertOverwriteAckRejectUserSwitchAndReopen() throws {
+    let dbURL = makeTempDBURL()
+    defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
+
+    let keyA = DocumentKey(path: ResourcePath(["items", "a"]))
+    let query = Query(path: ResourcePath(["items"]))
+
+    do {
+      let persistence = try SQLitePersistence(fileURL: dbURL)
+      defer { persistence.close() }
+      let store = LocalStore(persistence: persistence, initialUser: User(uid: "alice"), databaseID: testDBID)
+
+      // 1. Empty store: reading should execute zero document_overlays queries after initial probe.
+      _ = try store.executeQuery(query)
+      let probeCollector = SQLTraceCollector()
+      persistence.installSQLTrace { probeCollector.append($0) }
+      _ = try store.executeQuery(query)
+      persistence.installSQLTrace(nil)
+      XCTAssertFalse(
+        probeCollector.snapshot().contains(where: { $0.contains("document_overlays") }),
+        "Expected O(1) overlay short-circuit when no overlays exist"
+      )
+
+      // 2. Write two overlapping batches to the same key for alice.
+      let b1 = try store.writeLocally(
+        [.set(key: keyA, data: ObjectValue(["v": .integer(1)]), precondition: .none, transforms: [])],
+        writeTime: Timestamp(seconds: 10, nanoseconds: 0)
+      )
+      let b2 = try store.writeLocally(
+        [.set(key: keyA, data: ObjectValue(["v": .integer(2)]), precondition: .none, transforms: [])],
+        writeTime: Timestamp(seconds: 11, nanoseconds: 0)
+      )
+      XCTAssertEqual(try store.executeQuery(query).first?.data.value(for: FieldPath(["v"])), .integer(2))
+
+      // 3. Switch to bob: bob has no overlays and must not see alice's overlay.
+      try store.handleUserChange(User(uid: "bob"))
+      XCTAssertTrue(try store.executeQuery(query).isEmpty)
+
+      // 4. Switch back to alice, ack b1 (b2 overlay still active!).
+      try store.handleUserChange(User(uid: "alice"))
+      try store.acknowledgeBatch(batchID: b1, commitVersion: Timestamp(seconds: 20, nanoseconds: 0))
+      XCTAssertEqual(try store.executeQuery(query).first?.data.value(for: FieldPath(["v"])), .integer(2))
+
+      // 5. Reject b2 -> overlay removed, remote doc v=1 remains, and O(1) short-circuit resumes.
+      try store.rejectBatch(batchID: b2)
+      XCTAssertEqual(try store.executeQuery(query).first?.data.value(for: FieldPath(["v"])), .integer(1))
+
+      // 6. Write b3 and leave unacked across DB close & reopen.
+      _ = try store.writeLocally(
+        [.set(key: keyA, data: ObjectValue(["v": .integer(3)]), precondition: .none, transforms: [])],
+        writeTime: Timestamp(seconds: 30, nanoseconds: 0)
+      )
+    }
+
+    // 7. Reopen DB: must detect persisted overlay for alice and return v=3.
+    let reopened = try SQLitePersistence(fileURL: dbURL)
+    defer { reopened.close() }
+    let reopenedStore = LocalStore(persistence: reopened, initialUser: User(uid: "alice"), databaseID: testDBID)
+    XCTAssertEqual(try reopenedStore.executeQuery(query).first?.data.value(for: FieldPath(["v"])), .integer(3))
   }
 
   private func explainQueryPlan(persistence: SQLitePersistence, sql: String) throws -> String {
