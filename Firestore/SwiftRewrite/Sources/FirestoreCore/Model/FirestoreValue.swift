@@ -2,9 +2,9 @@
 //   C++:     Firestore/core/src/model/value_util.{h,cc}, object_value.{h,cc}
 //   Android: firebase-firestore/.../model/Values.java, ObjectValue.java
 //   Web:     packages/firestore/src/model/values.ts, object_value.ts
-// Swift divergence: native `indirect enum FirestoreValue` rather than raw protobuf structs,
-// preserving exact C++ `DoubleBitwiseEquals`, raw UTF-8 key equality (`RawUTF8Key`), and
-// Firestore canonical total ordering.
+// Swift divergence: native unboxed `enum FirestoreValue` (with `indirect` only on
+// `.serverTimestamp`) rather than raw protobuf structs, preserving exact C++
+// `DoubleBitwiseEquals`, raw UTF-8 key equality (`RawUTF8Key`), and Firestore canonical total ordering.
 
 import Foundation
 
@@ -13,13 +13,13 @@ import Foundation
 /// strings/map keys, treating `NaN == NaN`, and treating `-0.0 != +0.0`), while `compare`
 /// implements Firestore's canonical total ordering (`NaN` smallest, `-0.0 == +0.0`,
 /// `serverTimestamp` between `timestamp` and `string`, and plain UTF-8 segment compare on `.reference`).
-public indirect enum FirestoreValue: Sendable, Equatable {
+public enum FirestoreValue: Sendable, Equatable {
   case null
   case boolean(Bool)
   case integer(Int64)
   case double(Double)
   case timestamp(Timestamp)
-  case serverTimestamp(localWriteTime: Timestamp, previousValue: FirestoreValue?)
+  indirect case serverTimestamp(localWriteTime: Timestamp, previousValue: FirestoreValue?)
   case string(String)
   case bytes(Data)
   case reference(DocumentReferenceValue)
@@ -254,12 +254,24 @@ public struct ObjectValue: Sendable, Equatable {
   }
 
   public func value(for fieldPath: FieldPath) -> FirestoreValue? {
-    var current: FirestoreValue = .map(fields)
-    for segment in fieldPath.segments {
-      guard case .map(let dict) = current, let next = dict[RawUTF8Key(segment)] else {
+    let segs = fieldPath.segments
+    let count = segs.count
+    if count == 0 {
+      return .map(fields)
+    }
+    guard var current = fields[RawUTF8Key(segs[0])] else {
+      return nil
+    }
+    if count == 1 {
+      return current
+    }
+    var i = 1
+    while i < count {
+      guard case .map(let dict) = current, let next = dict[RawUTF8Key(segs[i])] else {
         return nil
       }
       current = next
+      i &+= 1
     }
     return current
   }

@@ -353,7 +353,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
         key: key,
         source: source.coreSource
       )
-      let meta = SnapshotMetadata(
+      let meta = SnapshotMetadata.shared(
         hasPendingWrites: hasPendingWrites,
         isFromCache: isFromCache
       )
@@ -469,7 +469,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
             }
           case .success(let viewSnap):
             let found = viewSnap.documents.first(where: { $0.key == docKey })
-            let meta = SnapshotMetadata(
+            let meta = SnapshotMetadata.shared(
               hasPendingWrites: found.map { $0.hasLocalMutations || $0.hasCommittedMutations } ?? false,
               isFromCache: viewSnap.isFromCache
             )

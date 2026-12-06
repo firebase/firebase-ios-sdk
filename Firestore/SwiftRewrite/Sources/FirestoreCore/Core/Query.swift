@@ -114,6 +114,7 @@ public struct Query: Sendable, Equatable {
   public let limitType: LimitType
   public let startAt: Bound?
   public let endAt: Bound?
+  private let cachedNormalizedOrderBys: [OrderBy]
 
   public init(
     path: ResourcePath = ResourcePath([]),
@@ -133,14 +134,19 @@ public struct Query: Sendable, Equatable {
     self.limitType = limitType
     self.startAt = startAt
     self.endAt = endAt
+    self.cachedNormalizedOrderBys = Self.computeNormalizedOrderBys(orderBy: orderBy, filters: filters)
   }
 
   public var isDocumentQuery: Bool {
     collectionGroup == nil && path.segments.count % 2 == 0 && !path.segments.isEmpty
   }
 
-  /// Mirrors `Query::CalculateNormalizedOrderBys` (`query.cc:96-132`).
+  /// Mirrors `Query::CalculateNormalizedOrderBys` (`query.cc:96-132`), cached once at `init`.
   public func normalizedOrderBys() -> [OrderBy] {
+    cachedNormalizedOrderBys
+  }
+
+  private static func computeNormalizedOrderBys(orderBy: [OrderBy], filters: [Filter]) -> [OrderBy] {
     var result = orderBy
     var seen = Set(orderBy.map(\.field))
     let lastDir = orderBy.last?.direction ?? .ascending
@@ -221,7 +227,7 @@ public struct Query: Sendable, Equatable {
   }
 
   public func matchesOrderBy(_ doc: MutableDocument) -> Bool {
-    for ob in normalizedOrderBys() {
+    for ob in cachedNormalizedOrderBys {
       if !ob.field.isKeyFieldPath && doc.data.value(for: ob.field) == nil {
         return false
       }
@@ -230,11 +236,13 @@ public struct Query: Sendable, Equatable {
   }
 
   public func matchesBounds(_ doc: MutableDocument) -> Bool {
-    let orders = normalizedOrderBys()
-    if let startAt, !startAt.sortsBeforeDocument(orders, doc) {
+    if startAt == nil && endAt == nil {
+      return true
+    }
+    if let startAt, !startAt.sortsBeforeDocument(cachedNormalizedOrderBys, doc) {
       return false
     }
-    if let endAt, !endAt.sortsAfterDocument(orders, doc) {
+    if let endAt, !endAt.sortsAfterDocument(cachedNormalizedOrderBys, doc) {
       return false
     }
     return true
@@ -252,7 +260,7 @@ public struct Query: Sendable, Equatable {
   }
 
   public func compare(_ lhs: MutableDocument, _ rhs: MutableDocument) -> FirestoreCompare.Result {
-    for ob in normalizedOrderBys() {
+    for ob in cachedNormalizedOrderBys {
       let cmp = ob.compare(lhs, rhs)
       if cmp != .same { return cmp }
     }

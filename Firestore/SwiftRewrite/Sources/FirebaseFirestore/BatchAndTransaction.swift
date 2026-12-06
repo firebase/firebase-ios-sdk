@@ -336,7 +336,7 @@ public final class Transaction: NSObject, @unchecked Sendable {
         firestore: firestore,
         key: document.key,
         document: found,
-        metadata: SnapshotMetadata(hasPendingWrites: false, isFromCache: false)
+        metadata: SnapshotMetadata.shared(hasPendingWrites: false, isFromCache: false)
       )
     } catch {
       throw FirestoreErrorMapper.map(error)

@@ -76,15 +76,18 @@ final class QueryEngine {
 
     let previousDocs = try localDocuments.getDocuments(Array(remoteKeys))
     var matchingPrevious = previousDocs.values.filter { $0.isFoundDocument && query.matches($0) }
-    matchingPrevious.sort { query.compare($0, $1) == .ascending }
-
-    if needsRefill(
-      query: query,
-      sortedPreviousResults: matchingPrevious,
-      remoteKeys: remoteKeys,
-      limboFreeSnapshotVersion: lastLimboFreeSnapshotVersion
-    ) {
-      return nil
+    var alreadySorted = false
+    if query.limit != nil {
+      matchingPrevious = sortAndLimit(matchingPrevious, query: query, applyLimit: false)
+      alreadySorted = true
+      if needsRefill(
+        query: query,
+        sortedPreviousResults: matchingPrevious,
+        remoteKeys: remoteKeys,
+        limboFreeSnapshotVersion: lastLimboFreeSnapshotVersion
+      ) {
+        return nil
+      }
     }
 
     // Fetch only remote documents updated after `lastLimboFreeSnapshotVersion` plus local overlays.
@@ -92,6 +95,12 @@ final class QueryEngine {
       query,
       sinceReadTime: lastLimboFreeSnapshotVersion
     )
+    if deltaDocs.isEmpty {
+      if alreadySorted {
+        return applyLimitOnly(matchingPrevious, query: query)
+      }
+      return sortAndLimit(matchingPrevious, query: query)
+    }
 
     var combined: [DocumentKey: MutableDocument] = [:]
     combined.reserveCapacity(matchingPrevious.count + deltaDocs.count)
@@ -137,16 +146,136 @@ final class QueryEngine {
     return sortAndLimit(Array(fetched.values), query: query)
   }
 
-  private func sortAndLimit(_ docs: [MutableDocument], query: Query) -> [MutableDocument] {
-    var matchedDocs = docs
-    matchedDocs.sort { query.compare($0, $1) == .ascending }
-    if let limit = query.limit, matchedDocs.count > limit {
-      if query.limitType == .last {
-        matchedDocs = Array(matchedDocs.suffix(limit))
-      } else {
-        matchedDocs = Array(matchedDocs.prefix(limit))
+  private func applyLimitOnly(_ sortedDocs: [MutableDocument], query: Query) -> [MutableDocument] {
+    guard let limit = query.limit, sortedDocs.count > limit else {
+      return sortedDocs
+    }
+    return query.limitType == .last ? Array(sortedDocs.suffix(limit)) : Array(sortedDocs.prefix(limit))
+  }
+
+  /// Pre-extracts the primary sort field once per document (`O(N)` lookups instead of `O(N log N)`),
+  /// and uses bounded top-K heap selection when `limit < docs.count / 4`.
+  private func sortAndLimit(
+    _ docs: [MutableDocument],
+    query: Query,
+    applyLimit: Bool = true
+  ) -> [MutableDocument] {
+    guard docs.count > 1 else {
+      return applyLimit ? applyLimitOnly(docs, query: query) : docs
+    }
+    let orderBys = query.normalizedOrderBys()
+    guard let primary = orderBys.first else {
+      return applyLimit ? applyLimitOnly(docs, query: query) : docs
+    }
+
+    if primary.field.isKeyFieldPath {
+      var sorted = docs
+      let asc = (primary.direction == .ascending)
+      sorted.sort { a, b in
+        let cmp = ResourcePath.compare(a.key.path, b.key.path)
+        return asc ? (cmp == .ascending) : (cmp == .descending)
+      }
+      return applyLimit ? applyLimitOnly(sorted, query: query) : sorted
+    }
+
+    let primaryDesc = (primary.direction == .descending)
+    let tailOrders = Array(orderBys.dropFirst())
+    var keyed: [(val: FirestoreValue?, doc: MutableDocument)] = []
+    keyed.reserveCapacity(docs.count)
+    for d in docs {
+      keyed.append((d.data.value(for: primary.field), d))
+    }
+
+    @inline(__always)
+    func comesBefore(
+      _ lhs: (val: FirestoreValue?, doc: MutableDocument),
+      _ rhs: (val: FirestoreValue?, doc: MutableDocument)
+    ) -> Bool {
+      if let lv = lhs.val, let rv = rhs.val {
+        let raw = FirestoreValue.compare(lv, rv)
+        if raw != .same {
+          return primaryDesc ? (raw == .descending) : (raw == .ascending)
+        }
+      }
+      for ob in tailOrders {
+        let cmp = ob.compare(lhs.doc, rhs.doc)
+        if cmp != .same { return cmp == .ascending }
+      }
+      return false
+    }
+
+    if applyLimit, let limit = query.limit, limit > 0, keyed.count > limit * 4 {
+      return selectTopK(keyed, limit: limit, limitToLast: query.limitType == .last, comesBefore: comesBefore)
+    }
+
+    keyed.sort(by: comesBefore)
+    if applyLimit, let limit = query.limit, keyed.count > limit {
+      let slice = query.limitType == .last ? keyed.suffix(limit) : keyed.prefix(limit)
+      return slice.map(\.doc)
+    }
+    return keyed.map(\.doc)
+  }
+
+  /// Bounded `O(N log K)` binary heap selecting the smallest `K` (or largest `K` for `.last`)
+  /// documents without sorting all `N` elements.
+  private func selectTopK(
+    _ items: [(val: FirestoreValue?, doc: MutableDocument)],
+    limit: Int,
+    limitToLast: Bool,
+    comesBefore: ((val: FirestoreValue?, doc: MutableDocument), (val: FirestoreValue?, doc: MutableDocument)) -> Bool
+  ) -> [MutableDocument] {
+    // Heap root holds the WORST element among the current K best so it can be evicted in O(log K).
+    @inline(__always)
+    func isWorse(_ a: (val: FirestoreValue?, doc: MutableDocument), _ b: (val: FirestoreValue?, doc: MutableDocument)) -> Bool {
+      limitToLast ? comesBefore(a, b) : comesBefore(b, a)
+    }
+
+    var heap: [(val: FirestoreValue?, doc: MutableDocument)] = []
+    heap.reserveCapacity(limit)
+
+    func siftUp(_ startIdx: Int) {
+      var child = startIdx
+      while child > 0 {
+        let parent = (child - 1) >> 1
+        if isWorse(heap[child], heap[parent]) {
+          heap.swapAt(child, parent)
+          child = parent
+        } else {
+          break
+        }
       }
     }
-    return matchedDocs
+
+    func siftDown(_ startIdx: Int) {
+      var parent = startIdx
+      let count = heap.count
+      while true {
+        let left = (parent << 1) + 1
+        if left >= count { break }
+        let right = left + 1
+        var worst = left
+        if right < count && isWorse(heap[right], heap[left]) {
+          worst = right
+        }
+        if isWorse(heap[worst], heap[parent]) {
+          heap.swapAt(parent, worst)
+          parent = worst
+        } else {
+          break
+        }
+      }
+    }
+
+    for item in items {
+      if heap.count < limit {
+        heap.append(item)
+        siftUp(heap.count - 1)
+      } else if isWorse(heap[0], item) {
+        heap[0] = item
+        siftDown(0)
+      }
+    }
+    heap.sort(by: comesBefore)
+    return heap.map(\.doc)
   }
 }

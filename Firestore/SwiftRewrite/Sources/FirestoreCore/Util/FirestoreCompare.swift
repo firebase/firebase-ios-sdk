@@ -6,6 +6,7 @@
 // and IEEE-754 bit patterns so Swift's canonical Unicode `String` equality cannot collapse
 // NFD/NFC keys or conflate `-0.0` with `+0.0`.
 
+import Darwin
 import Foundation
 
 /// Exact Firestore comparison & equality primitives matching
@@ -24,12 +25,11 @@ public enum FirestoreCompare {
     let fast: Result?? = lhs.utf8.withContiguousStorageIfAvailable { lbuf in
       rhs.utf8.withContiguousStorageIfAvailable { rbuf in
         let count = min(lbuf.count, rbuf.count)
-        var i = 0
-        while i < count {
-          let a = lbuf[i]
-          let b = rbuf[i]
-          if a != b { return a < b ? .ascending : .descending }
-          i &+= 1
+        if count > 0 && lbuf.baseAddress != rbuf.baseAddress {
+          let cmp = memcmp(lbuf.baseAddress!, rbuf.baseAddress!, count)
+          if cmp != 0 {
+            return cmp < 0 ? .ascending : .descending
+          }
         }
         if lbuf.count != rbuf.count {
           return lbuf.count < rbuf.count ? .ascending : .descending
@@ -63,7 +63,15 @@ public enum FirestoreCompare {
   /// Raw UTF-8 byte equality (distinguishes NFD `"cafe\u{0301}"` from NFC `"caf\u{00E9}"`).
   @inlinable
   public static func utf8Equal(_ lhs: String, _ rhs: String) -> Bool {
-    lhs.utf8.elementsEqual(rhs.utf8)
+    let fast: Bool?? = lhs.utf8.withContiguousStorageIfAvailable { lbuf in
+      rhs.utf8.withContiguousStorageIfAvailable { rbuf in
+        guard lbuf.count == rbuf.count else { return false }
+        if lbuf.isEmpty || lbuf.baseAddress == rbuf.baseAddress { return true }
+        return memcmp(lbuf.baseAddress!, rbuf.baseAddress!, lbuf.count) == 0
+      }
+    }
+    if let inner = fast, let result = inner { return result }
+    return lhs.utf8.elementsEqual(rhs.utf8)
   }
 
   /// Hashes raw UTF-8 bytes so hash identity matches `utf8Equal` rather than Swift's

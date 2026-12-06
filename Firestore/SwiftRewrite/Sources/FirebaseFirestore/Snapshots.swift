@@ -149,78 +149,117 @@ public final class DocumentChange: NSObject, @unchecked Sendable {
 }
 
 /// A `QuerySnapshot` contains zero or more `QueryDocumentSnapshot` objects representing the results of a query.
-// SAFETY: All stored snapshot fields (`query`, `documents`, `metadata`, changes) are immutable `let` constants.
+// SAFETY: Immutable `query`, `metadata`, `documents`, and `viewSnapshot`; lazy change caches are synchronized by `changesLock`.
 @objc(FIRQuerySnapshot)
 public final class QuerySnapshot: NSObject, @unchecked Sendable {
   @objc public let query: Query
   @objc public let metadata: SnapshotMetadata
   @objc public let documents: [QueryDocumentSnapshot]
 
-  private let allChanges: [DocumentChange]
-  private let nonMetadataChanges: [DocumentChange]
+  private let firestore: Firestore
+  private let viewSnapshot: ViewSnapshot
+  private let changesLock = NSLock()
+  private var cachedAllChanges: [DocumentChange]?
+  private var cachedNonMetadataChanges: [DocumentChange]?
 
   init(firestore: Firestore, query: Query, snapshot: ViewSnapshot) {
+    self.firestore = firestore
     self.query = query
-    self.metadata = SnapshotMetadata(
+    self.viewSnapshot = snapshot
+    self.metadata = SnapshotMetadata.shared(
       hasPendingWrites: snapshot.hasPendingWrites,
       isFromCache: snapshot.isFromCache
     )
-    self.documents = snapshot.documents.map { doc in
-      QueryDocumentSnapshot(
-        firestore: firestore,
-        document: doc,
-        metadata: SnapshotMetadata(
-          hasPendingWrites: snapshot.mutatedKeys.contains(doc.key),
-          isFromCache: snapshot.isFromCache
-        )
-      )
+    let isFromCache = snapshot.isFromCache
+    let hasMutated = !snapshot.mutatedKeys.isEmpty
+    let defaultDocMeta = SnapshotMetadata.shared(hasPendingWrites: false, isFromCache: isFromCache)
+    var docs: [QueryDocumentSnapshot] = []
+    docs.reserveCapacity(snapshot.documents.count)
+    for doc in snapshot.documents {
+      let docMeta = hasMutated
+        ? SnapshotMetadata.shared(hasPendingWrites: snapshot.mutatedKeys.contains(doc.key), isFromCache: isFromCache)
+        : defaultDocMeta
+      docs.append(QueryDocumentSnapshot(firestore: firestore, document: doc, metadata: docMeta))
     }
+    self.documents = docs
+    super.init()
+  }
+
+  private func buildChangesIfNeeded() -> (all: [DocumentChange], nonMeta: [DocumentChange]) {
+    changesLock.lock()
+    if let all = cachedAllChanges, let nonMeta = cachedNonMetadataChanges {
+      changesLock.unlock()
+      return (all, nonMeta)
+    }
+    changesLock.unlock()
 
     var all: [DocumentChange] = []
     var withoutMeta: [DocumentChange] = []
-    for change in snapshot.documentChanges {
-      let docSnap = QueryDocumentSnapshot(
-        firestore: firestore,
-        document: change.document,
-        metadata: SnapshotMetadata(
-          hasPendingWrites: snapshot.mutatedKeys.contains(change.document.key),
-          isFromCache: snapshot.isFromCache
-        )
-      )
-      let oldIdx = change.oldIndex.map(UInt.init) ?? UInt(NSNotFound)
-      let newIdx = change.newIndex.map(UInt.init) ?? UInt(NSNotFound)
-      switch change.type {
-      case .added:
-        let dc = DocumentChange(type: .added, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
-        all.append(dc)
-        withoutMeta.append(dc)
-      case .modified:
-        let dc = DocumentChange(type: .modified, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
-        all.append(dc)
-        withoutMeta.append(dc)
-      case .removed:
-        let dc = DocumentChange(type: .removed, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
-        all.append(dc)
-        withoutMeta.append(dc)
-      case .metadata:
-        let dc = DocumentChange(type: .modified, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
-        all.append(dc)
+    if viewSnapshot.synthesizeInitialAddedChanges {
+      all.reserveCapacity(documents.count)
+      for (idx, docSnap) in documents.enumerated() {
+        all.append(DocumentChange(type: .added, document: docSnap, oldIndex: UInt(NSNotFound), newIndex: UInt(idx)))
+      }
+      withoutMeta = all
+    } else {
+      let rawChanges = viewSnapshot.documentChanges
+      all.reserveCapacity(rawChanges.count)
+      withoutMeta.reserveCapacity(rawChanges.count)
+      let isFromCache = viewSnapshot.isFromCache
+      let hasMutated = !viewSnapshot.mutatedKeys.isEmpty
+      for change in rawChanges {
+        let docSnap: QueryDocumentSnapshot
+        if let newIdx = change.newIndex, newIdx < documents.count, documents[newIdx].key == change.document.key {
+          docSnap = documents[newIdx]
+        } else {
+          let docMeta = SnapshotMetadata.shared(
+            hasPendingWrites: hasMutated && viewSnapshot.mutatedKeys.contains(change.document.key),
+            isFromCache: isFromCache
+          )
+          docSnap = QueryDocumentSnapshot(firestore: firestore, document: change.document, metadata: docMeta)
+        }
+        let oldIdx = change.oldIndex.map(UInt.init) ?? UInt(NSNotFound)
+        let newIdx = change.newIndex.map(UInt.init) ?? UInt(NSNotFound)
+        switch change.type {
+        case .added:
+          let dc = DocumentChange(type: .added, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
+          all.append(dc)
+          withoutMeta.append(dc)
+        case .modified:
+          let dc = DocumentChange(type: .modified, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
+          all.append(dc)
+          withoutMeta.append(dc)
+        case .removed:
+          let dc = DocumentChange(type: .removed, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
+          all.append(dc)
+          withoutMeta.append(dc)
+        case .metadata:
+          let dc = DocumentChange(type: .modified, document: docSnap, oldIndex: oldIdx, newIndex: newIdx)
+          all.append(dc)
+        }
       }
     }
-    self.allChanges = all
-    self.nonMetadataChanges = withoutMeta
-    super.init()
+
+    changesLock.lock()
+    defer { changesLock.unlock() }
+    if let existingAll = cachedAllChanges, let existingNonMeta = cachedNonMetadataChanges {
+      return (existingAll, existingNonMeta)
+    }
+    cachedAllChanges = all
+    cachedNonMetadataChanges = withoutMeta
+    return (all, withoutMeta)
   }
 
   @objc public var isEmpty: Bool { documents.isEmpty }
   @objc public var count: Int { documents.count }
 
   @objc public var documentChanges: [DocumentChange] {
-    nonMetadataChanges
+    buildChangesIfNeeded().nonMeta
   }
 
   @objc(documentChangesWithIncludeMetadataChanges:)
   public func documentChanges(includeMetadataChanges: Bool) -> [DocumentChange] {
-    includeMetadataChanges ? allChanges : nonMetadataChanges
+    let pair = buildChangesIfNeeded()
+    return includeMetadataChanges ? pair.all : pair.nonMeta
   }
 }

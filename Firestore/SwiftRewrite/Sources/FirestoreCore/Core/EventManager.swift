@@ -17,6 +17,7 @@ public struct ViewSnapshot: Sendable, Equatable {
   public let syncStateChanged: Bool
   public let hasCachedResults: Bool
   public let mutatedKeys: Set<DocumentKey>
+  public let synthesizeInitialAddedChanges: Bool
 
   public init(
     query: Query,
@@ -26,7 +27,8 @@ public struct ViewSnapshot: Sendable, Equatable {
     hasPendingWrites: Bool,
     syncStateChanged: Bool,
     hasCachedResults: Bool = false,
-    mutatedKeys: Set<DocumentKey> = []
+    mutatedKeys: Set<DocumentKey> = [],
+    synthesizeInitialAddedChanges: Bool = false
   ) {
     self.query = query
     self.documents = documents
@@ -36,6 +38,7 @@ public struct ViewSnapshot: Sendable, Equatable {
     self.syncStateChanged = syncStateChanged
     self.hasCachedResults = hasCachedResults
     self.mutatedKeys = mutatedKeys
+    self.synthesizeInitialAddedChanges = synthesizeInitialAddedChanges
   }
 }
 

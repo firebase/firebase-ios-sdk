@@ -192,11 +192,18 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
       sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
     }
+    let prefixUTF8Count = colEnc.utf8.count
+    let parentSegments = path.segments
     var out: [DocumentKey: MutableDocument] = [:]
     while sqlite3_step(stmt) == SQLITE_ROW {
-      let pathStr = String(cString: sqlite3_column_text(stmt, 0))
-      let resPath = try EncodedPath.decode(pathStr)
-      let key = DocumentKey(path: resPath)
+      guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+      let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+      let buf = UnsafeBufferPointer(start: rawPtr, count: byteCount)
+      let key = try EncodedPath.decodeDocumentKey(
+        buf,
+        knownCollectionPrefixUTF8: prefixUTF8Count,
+        parentSegments: parentSegments
+      )
       out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1)
     }
     return out
@@ -235,8 +242,9 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
     var out: [DocumentKey: MutableDocument] = [:]
     while sqlite3_step(stmt) == SQLITE_ROW {
-      let pathStr = String(cString: sqlite3_column_text(stmt, 0))
-      let resPath = try EncodedPath.decode(pathStr)
+      guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+      let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+      let resPath = try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))
       let key = DocumentKey(path: resPath)
       out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1)
     }
@@ -254,8 +262,9 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     defer { sqlite3_finalize(stmt) }
     var out: [DocumentKey] = []
     while sqlite3_step(stmt) == SQLITE_ROW {
-      let pathStr = String(cString: sqlite3_column_text(stmt, 0))
-      out.append(DocumentKey(path: try EncodedPath.decode(pathStr)))
+      guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+      let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+      out.append(DocumentKey(path: try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))))
     }
     return out
   }

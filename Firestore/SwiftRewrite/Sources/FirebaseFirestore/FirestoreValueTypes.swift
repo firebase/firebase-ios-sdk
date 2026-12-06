@@ -257,6 +257,20 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
   @objc public let hasPendingWrites: Bool
   @objc public let isFromCache: Bool
 
+  private static let cachedSyncedServer = SnapshotMetadata(hasPendingWrites: false, isFromCache: false)
+  private static let cachedPendingServer = SnapshotMetadata(hasPendingWrites: true, isFromCache: false)
+  private static let cachedSyncedLocal = SnapshotMetadata(hasPendingWrites: false, isFromCache: true)
+  private static let cachedPendingLocal = SnapshotMetadata(hasPendingWrites: true, isFromCache: true)
+
+  static func shared(hasPendingWrites: Bool, isFromCache: Bool) -> SnapshotMetadata {
+    switch (hasPendingWrites, isFromCache) {
+    case (false, false): return cachedSyncedServer
+    case (true, false): return cachedPendingServer
+    case (false, true): return cachedSyncedLocal
+    case (true, true): return cachedPendingLocal
+    }
+  }
+
   init(hasPendingWrites: Bool, isFromCache: Bool) {
     self.hasPendingWrites = hasPendingWrites
     self.isFromCache = isFromCache

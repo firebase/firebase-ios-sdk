@@ -141,7 +141,7 @@ final class WatchChangeAggregator {
     key: DocumentKey,
     document: MutableDocument?,
     targetDataProvider: (Int32) -> TargetData?,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
+    hasRemoteKey: (Int32, DocumentKey) -> Bool
   ) {
     for tid in updatedTargets {
       if let doc = document, doc.isFoundDocument {
@@ -149,7 +149,7 @@ final class WatchChangeAggregator {
           tid,
           document: doc,
           targetDataProvider: targetDataProvider,
-          remoteKeysProvider: remoteKeysProvider
+          hasRemoteKey: hasRemoteKey
         )
       } else {
         removeDocumentFromTarget(
@@ -157,7 +157,7 @@ final class WatchChangeAggregator {
           key: key,
           updatedDocument: document,
           targetDataProvider: targetDataProvider,
-          remoteKeysProvider: remoteKeysProvider
+          hasRemoteKey: hasRemoteKey
         )
       }
     }
@@ -167,7 +167,7 @@ final class WatchChangeAggregator {
         key: key,
         updatedDocument: document,
         targetDataProvider: targetDataProvider,
-        remoteKeysProvider: remoteKeysProvider
+        hasRemoteKey: hasRemoteKey
       )
     }
   }
@@ -237,6 +237,8 @@ final class WatchChangeAggregator {
     bloomFilter: BloomFilter?,
     serializer: FirestoreSerializer,
     targetDataProvider: (Int32) -> TargetData?,
+    hasRemoteKey: (Int32, DocumentKey) -> Bool,
+    remoteKeyCount: (Int32) -> Int,
     remoteKeysProvider: (Int32) -> Set<DocumentKey>
   ) {
     guard let td = targetDataForActiveTarget(targetID, targetDataProvider: targetDataProvider) else {
@@ -253,7 +255,7 @@ final class WatchChangeAggregator {
           key: key,
           updatedDocument: MutableDocument(key: key, state: .noDocument, version: .zero),
           targetDataProvider: targetDataProvider,
-          remoteKeysProvider: remoteKeysProvider
+          hasRemoteKey: hasRemoteKey
         )
       }
       return
@@ -261,7 +263,7 @@ final class WatchChangeAggregator {
 
     let currentSize = getCurrentDocumentCountForTarget(
       targetID,
-      remoteKeysProvider: remoteKeysProvider
+      remoteKeyCount: remoteKeyCount
     )
     if Int32(currentSize) != expectedCount {
       // INVARIANT: A BloomFilter has zero false negatives, so any locally cached key missing from
@@ -279,7 +281,7 @@ final class WatchChangeAggregator {
               key: key,
               updatedDocument: nil,
               targetDataProvider: targetDataProvider,
-              remoteKeysProvider: remoteKeysProvider
+              hasRemoteKey: hasRemoteKey
             )
             removalCount += 1
           }
@@ -304,7 +306,7 @@ final class WatchChangeAggregator {
     snapshotVersion: SnapshotVersion,
     targetDataProvider: (Int32) -> TargetData?,
     isLimboTarget: (Int32) -> Bool,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
+    hasRemoteKey: (Int32, DocumentKey) -> Bool
   ) -> RemoteEvent {
     var targetChanges: [Int32: TargetChange] = [:]
 
@@ -319,13 +321,13 @@ final class WatchChangeAggregator {
       // `snapshotVersion` to resolve limbo or missing-document listeners deterministically.
       if state.current && td.target.isDocumentQuery {
         let key = DocumentKey(path: td.target.path)
-        if pendingDocumentUpdates[key] == nil && !remoteKeysProvider(tid).contains(key) {
+        if pendingDocumentUpdates[key] == nil && !hasRemoteKey(tid, key) {
           removeDocumentFromTarget(
             tid,
             key: key,
             updatedDocument: MutableDocument(key: key, state: .noDocument, version: snapshotVersion),
             targetDataProvider: targetDataProvider,
-            remoteKeysProvider: remoteKeysProvider
+            hasRemoteKey: hasRemoteKey
           )
         }
       }
@@ -372,11 +374,11 @@ final class WatchChangeAggregator {
     _ targetID: Int32,
     document: MutableDocument,
     targetDataProvider: (Int32) -> TargetData?,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
+    hasRemoteKey: (Int32, DocumentKey) -> Bool
   ) {
     guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else { return }
     let changeType: DocumentChange.ChangeType =
-      remoteKeysProvider(targetID).contains(document.key) ? .modified : .added
+      hasRemoteKey(targetID, document.key) ? .modified : .added
     var state = targetStates[targetID] ?? TargetState()
     state.addDocumentChange(document.key, type: changeType)
     targetStates[targetID] = state
@@ -390,11 +392,11 @@ final class WatchChangeAggregator {
     key: DocumentKey,
     updatedDocument: MutableDocument?,
     targetDataProvider: (Int32) -> TargetData?,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
+    hasRemoteKey: (Int32, DocumentKey) -> Bool
   ) {
     guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else { return }
     var state = targetStates[targetID] ?? TargetState()
-    if remoteKeysProvider(targetID).contains(key) {
+    if hasRemoteKey(targetID, key) {
       state.addDocumentChange(key, type: .removed)
     } else {
       state.removeDocumentChange(key)
@@ -408,11 +410,11 @@ final class WatchChangeAggregator {
 
   private func getCurrentDocumentCountForTarget(
     _ targetID: Int32,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
+    remoteKeyCount: (Int32) -> Int
   ) -> Int {
     let state = targetStates[targetID] ?? TargetState()
     let tc = state.toTargetChange()
-    return remoteKeysProvider(targetID).count + tc.addedDocuments.count - tc.removedDocuments.count
+    return remoteKeyCount(targetID) + tc.addedDocuments.count - tc.removedDocuments.count
   }
 
   private func resetTarget(
@@ -420,15 +422,16 @@ final class WatchChangeAggregator {
     targetDataProvider: (Int32) -> TargetData?,
     remoteKeysProvider: (Int32) -> Set<DocumentKey>
   ) {
-    targetStates[targetID] = TargetState()
-    for key in remoteKeysProvider(targetID) {
-      removeDocumentFromTarget(
-        targetID,
-        key: key,
-        updatedDocument: nil,
-        targetDataProvider: targetDataProvider,
-        remoteKeysProvider: remoteKeysProvider
-      )
+    guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else {
+      targetStates[targetID] = TargetState()
+      return
     }
+    var state = TargetState()
+    let existingKeys = remoteKeysProvider(targetID)
+    for key in existingKeys {
+      state.addDocumentChange(key, type: .removed)
+      pendingDocumentTargetMappings[key, default: []].insert(targetID)
+    }
+    targetStates[targetID] = state
   }
 }

@@ -104,11 +104,38 @@ extension FirestoreClient {
     return nil
   }
 
+  func hasRemoteKeyForAggregator(_ targetID: Int32, key: DocumentKey) -> Bool {
+    if let limbo = limboResolutionsByTarget[targetID] {
+      return limbo.documentReceived && limbo.key == key
+    }
+    guard let qCids = queryCanonicalsByTargetID[targetID] else { return false }
+    for qcid in qCids {
+      if let qv = queryViewsByCanonical[qcid], qv.view.syncedDocuments.contains(key) {
+        return true
+      }
+    }
+    return false
+  }
+
+  func remoteKeyCountForAggregator(_ targetID: Int32) -> Int {
+    if let limbo = limboResolutionsByTarget[targetID] {
+      return limbo.documentReceived ? 1 : 0
+    }
+    guard let qCids = queryCanonicalsByTargetID[targetID] else { return 0 }
+    if qCids.count == 1, let only = qCids.first {
+      return queryViewsByCanonical[only]?.view.syncedDocuments.count ?? 0
+    }
+    return remoteKeysForAggregator(targetID).count
+  }
+
   func remoteKeysForAggregator(_ targetID: Int32) -> Set<DocumentKey> {
     if let limbo = limboResolutionsByTarget[targetID] {
       return limbo.documentReceived ? [limbo.key] : []
     }
     guard let qCids = queryCanonicalsByTargetID[targetID] else { return [] }
+    if qCids.count == 1, let only = qCids.first {
+      return queryViewsByCanonical[only]?.view.syncedDocuments ?? []
+    }
     var keys: Set<DocumentKey> = []
     for qcid in qCids {
       if let qv = queryViewsByCanonical[qcid] {
@@ -159,7 +186,7 @@ extension FirestoreClient {
         key: key,
         document: doc,
         targetDataProvider: { self.targetDataForAggregator($0) },
-        remoteKeysProvider: { self.remoteKeysForAggregator($0) }
+        hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
       )
     case .existenceFilter(let targetID, let count, let bloom):
       watchAggregator.handleExistenceFilter(
@@ -168,6 +195,8 @@ extension FirestoreClient {
         bloomFilter: bloom,
         serializer: serializer,
         targetDataProvider: { self.targetDataForAggregator($0) },
+        hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) },
+        remoteKeyCount: { self.remoteKeyCountForAggregator($0) },
         remoteKeysProvider: { self.remoteKeysForAggregator($0) }
       )
     case .watchTargetChange(let type, let targetIDs, let resumeToken, let cause, let readTime):

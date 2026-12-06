@@ -326,37 +326,36 @@ extension FirestoreClient {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
     if source == .cache || (source == .default && !networkEnabled) {
       let docs = try localStore.executeQuery(query)
-      let changes = docs.enumerated().map { idx, doc in
-        DocumentChange(type: .added, document: doc, oldIndex: nil, newIndex: idx)
+      var mutated: Set<DocumentKey> = []
+      for doc in docs where doc.hasLocalMutations {
+        mutated.insert(doc.key)
       }
-      let mutated = Set(docs.filter(\.hasLocalMutations).map(\.key))
       return ViewSnapshot(
         query: query,
         documents: docs,
-        documentChanges: changes,
+        documentChanges: [],
         isFromCache: true,
         hasPendingWrites: !mutated.isEmpty,
         syncStateChanged: true,
         hasCachedResults: !docs.isEmpty,
-        mutatedKeys: mutated
+        mutatedKeys: mutated,
+        synthesizeInitialAddedChanges: true
       )
     }
     if source == .server && !networkEnabled {
       throw GRPCStatus(code: .unavailable, message: "Failed to get documents from server because the client is offline.")
     }
     let snap = try await getOneShotSnapshot(query: query, source: source)
-    let initialChanges = snap.documents.enumerated().map { idx, doc in
-      DocumentChange(type: .added, document: doc, oldIndex: nil, newIndex: idx)
-    }
     return ViewSnapshot(
       query: snap.query,
       documents: snap.documents,
-      documentChanges: initialChanges,
+      documentChanges: [],
       isFromCache: snap.isFromCache,
       hasPendingWrites: snap.hasPendingWrites,
       syncStateChanged: true,
       hasCachedResults: snap.hasCachedResults,
-      mutatedKeys: snap.mutatedKeys
+      mutatedKeys: snap.mutatedKeys,
+      synthesizeInitialAddedChanges: true
     )
   }
 
@@ -482,7 +481,7 @@ extension FirestoreClient {
       snapshotVersion: version,
       targetDataProvider: { self.targetDataForAggregator($0) },
       isLimboTarget: { self.limboResolutionsByTarget[$0] != nil },
-      remoteKeysProvider: { self.remoteKeysForAggregator($0) }
+      hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
     )
 
     updateLimboResolutionReceipts(for: remoteEvent)
