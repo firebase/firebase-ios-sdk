@@ -46,13 +46,15 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
 
     private let maxBytes: Int
+    private let maxSingleEntryBytes: Int
     private var totalBytes: Int = 0
     private var map: [DocumentKey: Node] = [:]
     private var head: Node?
     private var tail: Node?
 
-    init(maxBytes: Int = 2 * 1024 * 1024) {
+    init(maxBytes: Int = 2 * 1024 * 1024, maxSingleEntryBytes: Int = 64 * 1024) {
       self.maxBytes = maxBytes
+      self.maxSingleEntryBytes = maxSingleEntryBytes
     }
 
     func get(_ key: DocumentKey) -> MutableDocument? {
@@ -63,7 +65,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
     func updateIfPresent(_ doc: MutableDocument, costBytes: Int) {
       guard let existing = map[doc.key] else { return }
-      if costBytes > maxBytes {
+      if costBytes > maxSingleEntryBytes || costBytes > maxBytes {
         remove(doc.key)
         return
       }
@@ -75,7 +77,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
 
     func put(_ doc: MutableDocument, costBytes: Int) {
-      if costBytes > maxBytes {
+      if costBytes > maxSingleEntryBytes || costBytes > maxBytes {
         remove(doc.key)
         return
       }
@@ -203,9 +205,12 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       }
     }
     syncHotCacheWithRollbackGeneration()
+    let uncompressedCost: Int = payload.withUnsafeBytes { raw in
+      LocalBlobCompression.uncompressedByteCount(raw.bindMemory(to: UInt8.self)) + 256
+    }
     var stored = doc
     stored.readTime = readTime
-    hotCache.updateIfPresent(stored, costBytes: payload.count + 256)
+    hotCache.updateIfPresent(stored, costBytes: uncompressedCost)
   }
 
   func removeAll(_ keys: [DocumentKey]) throws {
@@ -246,9 +251,17 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       try enc.withCString { cstr in
         sqlite3_bind_text(stmt, 1, cstr, -1, SQLitePersistence.staticDestructor)
         if sqlite3_step(stmt) == SQLITE_ROW {
+          let blobPtr = sqlite3_column_blob(stmt, 3)
           let blobLen = Int(sqlite3_column_bytes(stmt, 3))
+          let uncompressedLen: Int
+          if let blobPtr, blobLen > 0 {
+            let buf = UnsafeBufferPointer(start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen)
+            uncompressedLen = LocalBlobCompression.uncompressedByteCount(buf)
+          } else {
+            uncompressedLen = 0
+          }
           let doc = try decodeRow(key: key, stmt: stmt, colOffset: 0)
-          hotCache.put(doc, costBytes: blobLen + 256)
+          hotCache.put(doc, costBytes: uncompressedLen + 256)
           return doc
         }
         return MutableDocument(key: key, state: .invalid)
@@ -268,16 +281,57 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
     var out: [DocumentKey: MutableDocument] = [:]
     out.reserveCapacity(keys.count)
+    syncHotCacheWithRollbackGeneration()
+    var missingKeys: [DocumentKey] = []
+    missingKeys.reserveCapacity(keys.count)
     for k in keys {
-      out[k] = MutableDocument(key: k, state: .invalid)
+      if let cached = hotCache.get(k) {
+        out[k] = cached
+      } else if out[k] == nil {
+        out[k] = MutableDocument(key: k, state: .invalid)
+        missingKeys.append(k)
+      }
     }
+    guard !missingKeys.isEmpty else { return out }
 
-    let uniqueKeys = keys.count == 1 ? keys : Array(Set(keys))
     let chunkSize = SQLitePersistence.maxBatchChunkSize
     var start = 0
-    while start < uniqueKeys.count {
-      let end = min(start + chunkSize, uniqueKeys.count)
-      try fetchChunk(uniqueKeys[start..<end], into: &out)
+    while start < missingKeys.count {
+      let end = min(start + chunkSize, missingKeys.count)
+      try fetchChunk(missingKeys[start..<end], metadataOnly: false, into: &out)
+      start = end
+    }
+    return out
+  }
+
+  func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
+    guard !keys.isEmpty else { return [:] }
+    guard sqlite.rawDB != nil else {
+      var invalid: [DocumentKey: MutableDocument] = [:]
+      for k in keys { invalid[k] = MutableDocument(key: k, state: .invalid) }
+      return invalid
+    }
+
+    var out: [DocumentKey: MutableDocument] = [:]
+    out.reserveCapacity(keys.count)
+    syncHotCacheWithRollbackGeneration()
+    var missingKeys: [DocumentKey] = []
+    missingKeys.reserveCapacity(keys.count)
+    for k in keys {
+      if let cached = hotCache.get(k) {
+        out[k] = cached
+      } else if out[k] == nil {
+        out[k] = MutableDocument(key: k, state: .invalid)
+        missingKeys.append(k)
+      }
+    }
+    guard !missingKeys.isEmpty else { return out }
+
+    let chunkSize = SQLitePersistence.maxBatchChunkSize
+    var start = 0
+    while start < missingKeys.count {
+      let end = min(start + chunkSize, missingKeys.count)
+      try fetchChunk(missingKeys[start..<end], metadataOnly: true, into: &out)
       start = end
     }
     return out
@@ -285,6 +339,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
   private func fetchChunk(
     _ chunk: ArraySlice<DocumentKey>,
+    metadataOnly: Bool,
     into out: inout [DocumentKey: MutableDocument]
   ) throws {
     let placeholders = (1...chunk.count).map { "?\($0)" }.joined(separator: ", ")
@@ -304,7 +359,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
         let byteCount = Int(sqlite3_column_bytes(stmt, 0))
         let resPath = try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))
         let key = DocumentKey(path: resPath)
-        out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1)
+        out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1, metadataOnly: metadataOnly)
       }
     }
   }
@@ -609,7 +664,12 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
   }
 
-  private func decodeRow(key: DocumentKey, stmt: OpaquePointer, colOffset: Int32) throws -> MutableDocument {
+  private func decodeRow(
+    key: DocumentKey,
+    stmt: OpaquePointer,
+    colOffset: Int32,
+    metadataOnly: Bool = false
+  ) throws -> MutableDocument {
     let typeRaw = sqlite3_column_int(stmt, colOffset)
     let readSec = sqlite3_column_int64(stmt, colOffset + 1)
     let readNanos = sqlite3_column_int(stmt, colOffset + 2)
@@ -625,6 +685,14 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       start: blobPtr.assumingMemoryBound(to: UInt8.self),
       count: blobLen
     )
+    if metadataOnly {
+      return try localSerializer.decodeMaybeDocumentMetadata(
+        bytes: buf,
+        key: key,
+        state: state,
+        readTime: readTime
+      )
+    }
     return try localSerializer.decodeMaybeDocument(
       bytes: buf,
       key: key,

@@ -108,7 +108,7 @@ public final class LocalStore {
   ) throws -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("applyRemoteDocuments") {
       let keys = documents.map(\.key)
-      let existingDocs = try backend.remoteDocumentCache.getAll(keys)
+      let existingDocs = try backend.remoteDocumentCache.getAllMetadata(keys)
       var changedKeys: Set<DocumentKey> = []
       changedKeys.reserveCapacity(documents.count)
       var existenceStateChanged: Set<DocumentKey> = []
@@ -181,29 +181,92 @@ public final class LocalStore {
     writeTime: Timestamp
   ) throws -> (batchID: Int32, updatedDocs: [DocumentKey: MutableDocument]) {
     try backend.runTransaction("writeLocally") {
-      let keys = Set(mutations.map(\.key))
-      let needsBaseDocs = mutations.contains { m in
-        if case .patch(_, _, _, _, let transforms) = m {
-          return transforms.contains {
-            if case .increment = $0.operation { return true }
-            return false
-          }
-        }
-        return false
-      }
-      let existingDocs = needsBaseDocs ? try localDocuments.getDocuments(Array(keys)) : [:]
-      let baseMutations = needsBaseDocs ? computeBaseMutations(for: mutations, existingDocs: existingDocs) : []
+      let (keys, keysNeedingState, needsBaseDocs) = classifyMutationsForWrite(mutations)
+      var (localDocs, masks) = try localDocuments.loadLocalStateForWrite(keys: keysNeedingState)
+      let baseMutations = needsBaseDocs ? computeBaseMutations(for: mutations, existingDocs: localDocs) : []
       let batch = try mutationQueue.addMutationBatch(
         localWriteTime: writeTime,
         baseMutations: baseMutations,
         mutations: mutations
       )
-      let updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
+      let updated = try localDocuments.applyNewBatchAndSaveOverlays(
+        batch,
+        keys: keys,
+        docs: &localDocs,
+        masks: &masks
+      )
       if !updated.isEmpty {
         try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
       }
+      if mutations.count >= 100 {
+        persistence?.scheduleTruncateCheckpointAfterCommit()
+      }
       return (batch.batchID, updated)
     }
+  }
+
+  /// Classifies a write batch into all touched keys, keys requiring prior remote/overlay state,
+  /// and whether `baseMutations` must be computed for `.increment` transforms.
+  private func classifyMutationsForWrite(
+    _ mutations: [Mutation]
+  ) -> (keys: Set<DocumentKey>, keysNeedingState: [DocumentKey], needsBaseDocs: Bool) {
+    if mutations.count == 1, let only = mutations.first {
+      let key = only.key
+      switch only {
+      case .set(_, _, .none, let transforms) where transforms.isEmpty:
+        return ([key], [], false)
+      case .delete(_, .none):
+        return ([key], [], false)
+      case .patch(_, _, _, _, let transforms):
+        let hasIncrement = transforms.contains {
+          if case .increment = $0.operation { return true }
+          return false
+        }
+        return ([key], [key], hasIncrement)
+      default:
+        return ([key], [key], false)
+      }
+    }
+
+    var keys: Set<DocumentKey> = []
+    keys.reserveCapacity(mutations.count)
+    var keyCounts: [DocumentKey: Int] = [:]
+    keyCounts.reserveCapacity(mutations.count)
+    var needsBaseDocs = false
+    var hasDuplicates = false
+
+    for m in mutations {
+      let k = m.key
+      keys.insert(k)
+      let nextCount = (keyCounts[k] ?? 0) + 1
+      keyCounts[k] = nextCount
+      if nextCount > 1 { hasDuplicates = true }
+      if !needsBaseDocs, case .patch(_, _, _, _, let transforms) = m {
+        if transforms.contains(where: { if case .increment = $0.operation { return true }; return false }) {
+          needsBaseDocs = true
+        }
+      }
+    }
+
+    var keysNeedingState: [DocumentKey] = []
+    var seenNeedingState: Set<DocumentKey> = []
+    for m in mutations {
+      let k = m.key
+      if keyCounts[k] == 1 {
+        switch m {
+        case .set(_, _, .none, let transforms) where transforms.isEmpty:
+          continue
+        case .delete(_, .none):
+          continue
+        default:
+          break
+        }
+      }
+      if !hasDuplicates || seenNeedingState.insert(k).inserted {
+        keysNeedingState.append(k)
+      }
+    }
+    return (keys, keysNeedingState, needsBaseDocs)
   }
 
   private func computeBaseMutations(
@@ -262,10 +325,11 @@ public final class LocalStore {
     batchID: Int32,
     commitVersion: SnapshotVersion,
     mutationResults: [MutationResult] = [],
-    pinnedViewKeys: Set<DocumentKey> = []
+    pinnedViewKeys: Set<DocumentKey> = [],
+    preloadedBatch: MutationBatch? = nil
   ) throws -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("acknowledgeBatch") {
-      guard let batch = try mutationQueue.lookupMutationBatch(batchID) else {
+      guard let batch = try preloadedBatch ?? mutationQueue.lookupMutationBatch(batchID) else {
         return [:]
       }
       let keys = batch.keys
@@ -298,9 +362,13 @@ public final class LocalStore {
       try overlayCache.removeOverlays(forBatchID: batchID)
       let updated: [DocumentKey: MutableDocument]
       if try mutationQueue.hasPendingMutations() {
-        updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
+        updated = try localDocuments.recalculateAndSaveOverlays(
+          for: keys,
+          preloadedRemoteDocs: updatedRemote
+        )
       } else {
         updated = updatedRemote
+        persistence?.scheduleTruncateCheckpointIfWALExceeds(bytes: 256 * 1024)
       }
       if !updated.isEmpty {
         try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
@@ -433,7 +501,7 @@ public final class LocalStore {
       try backend.targetCache.removeMatchingKeys(forTargetID: umbrellaTD.targetID)
       try backend.targetCache.addMatchingKeys(keys, forTargetID: umbrellaTD.targetID)
 
-      let existingDocs = try backend.remoteDocumentCache.getAll(Array(keys))
+      let existingDocs = try backend.remoteDocumentCache.getAllMetadata(Array(keys))
       var changedKeys: Set<DocumentKey> = []
       for doc in documents {
         let existing = existingDocs[doc.key]

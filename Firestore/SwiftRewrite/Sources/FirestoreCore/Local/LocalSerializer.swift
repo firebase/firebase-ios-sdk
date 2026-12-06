@@ -75,6 +75,83 @@ public struct LocalSerializer: Sendable {
     return try decodeUncompressedMaybeDocument(bytes: bytes, key: key, state: state, readTime: readTime)
   }
 
+  /// Decodes only document metadata (`state`, `version`, `syncState`, `readTime`) without
+  /// deserializing the field map (`fieldNumber == 4`), used by `applyRemoteDocuments` version guards.
+  public func decodeMaybeDocumentMetadata(
+    bytes: UnsafeBufferPointer<UInt8>,
+    key: DocumentKey,
+    state: MutableDocument.State,
+    readTime: SnapshotVersion
+  ) throws -> MutableDocument {
+    if bytes.first == LocalBlobCompression.lz4MagicByte {
+      var decompressed: [UInt8] = []
+      _ = try LocalBlobCompression.decompressIfNeeded(bytes, into: &decompressed)
+      return try decompressed.withUnsafeBufferPointer { buf in
+        try decodeUncompressedMaybeDocumentMetadata(bytes: buf, key: key, state: state, readTime: readTime)
+      }
+    }
+    return try decodeUncompressedMaybeDocumentMetadata(bytes: bytes, key: key, state: state, readTime: readTime)
+  }
+
+  private func decodeUncompressedMaybeDocumentMetadata(
+    bytes: UnsafeBufferPointer<UInt8>,
+    key: DocumentKey,
+    state: MutableDocument.State,
+    readTime: SnapshotVersion
+  ) throws -> MutableDocument {
+    var r = UnsafeProtobufReader(bytes)
+    var versionSeconds: Int64 = 0
+    var versionNanos: Int32 = 0
+    var syncCode: Int32 = 0
+
+    while let (fn, wt) = try r.nextTag() {
+      switch fn {
+      case 1:
+        try r.expectWireType(wt, .varint)
+        versionSeconds = try r.readInt64()
+      case 2:
+        try r.expectWireType(wt, .varint)
+        versionNanos = try r.readInt32()
+      case 3:
+        try r.expectWireType(wt, .varint)
+        syncCode = try r.readInt32()
+      case 4:
+        // Fields 1..3 are always written before field 4 by `encodeMaybeDocument`; stop early.
+        let version = Timestamp(seconds: versionSeconds, nanoseconds: versionNanos)
+        let syncState: MutableDocument.DocumentSyncState
+        switch syncCode {
+        case 1: syncState = .hasLocalMutations
+        case 2: syncState = .hasCommittedMutations
+        default: syncState = .synced
+        }
+        return MutableDocument(
+          key: key,
+          state: state,
+          version: version,
+          readTime: readTime,
+          syncState: syncState
+        )
+      default:
+        try r.skip(wireType: wt)
+      }
+    }
+
+    let version = Timestamp(seconds: versionSeconds, nanoseconds: versionNanos)
+    let syncState: MutableDocument.DocumentSyncState
+    switch syncCode {
+    case 1: syncState = .hasLocalMutations
+    case 2: syncState = .hasCommittedMutations
+    default: syncState = .synced
+    }
+    return MutableDocument(
+      key: key,
+      state: state,
+      version: version,
+      readTime: readTime,
+      syncState: syncState
+    )
+  }
+
   private func decodeUncompressedMaybeDocument(
     bytes: UnsafeBufferPointer<UInt8>,
     key: DocumentKey,
@@ -159,12 +236,13 @@ public struct LocalSerializer: Sendable {
         try remoteSerializer.writeMutation(baseMutation, to: &bw)
       }
     }
-    return w.data
+    return LocalBlobCompression.compressIfBeneficial(w.data)
   }
 
-  /// Decodes a `WriteBatch` protobuf payload back into a `MutationBatch`.
+  /// Decodes a `WriteBatch` protobuf payload (uncompressed or LZ4-framed) back into a `MutationBatch`.
   public func decodeMutationBatch(_ data: Data) throws -> MutationBatch {
-    var r = ProtobufReader(data)
+    let rawData = try LocalBlobCompression.decompressDataIfNeeded(data)
+    var r = ProtobufReader(rawData)
     var batchID: Int32 = 0
     var localWriteTime: Timestamp = .zero
     var baseMutations: [Mutation] = []

@@ -146,14 +146,35 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   func nextMutationBatch(after batchID: Int32) throws -> MutationBatch? {
-    guard sqlite.rawDB != nil, try hasPendingMutations() else { return nil }
-    let sql = "SELECT mutations FROM mutations WHERE uid = ?1 AND batch_id > ?2 ORDER BY batch_id ASC LIMIT 1;"
+    try nextMutationBatches(after: batchID, limit: 1).first
+  }
+
+  func nextMutationBatches(after batchID: Int32, limit: Int) throws -> [MutationBatch] {
+    guard limit > 0, sqlite.rawDB != nil, try hasPendingMutations() else { return [] }
+    let sql = "SELECT mutations FROM mutations WHERE uid = ?1 AND batch_id > ?2 ORDER BY batch_id ASC LIMIT ?3;"
     return try sqlite.withPreparedStatement(sql) { stmt in
       try uid.withCString { uidC in
         sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
         sqlite3_bind_int(stmt, 2, batchID)
-        if sqlite3_step(stmt) == SQLITE_ROW {
-          return try decodeBatch(stmt: stmt, col: 0)
+        sqlite3_bind_int(stmt, 3, Int32(limit))
+        var out: [MutationBatch] = []
+        out.reserveCapacity(limit)
+        while sqlite3_step(stmt) == SQLITE_ROW {
+          if let b = try decodeBatch(stmt: stmt, col: 0) { out.append(b) }
+        }
+        return out
+      }
+    }
+  }
+
+  func highestPendingBatchID() throws -> Int32? {
+    guard sqlite.rawDB != nil, try hasPendingMutations() else { return nil }
+    let sql = "SELECT MAX(batch_id) FROM mutations WHERE uid = ?1;"
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      uid.withCString { uidC in
+        sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
+        if sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL {
+          return sqlite3_column_int(stmt, 0)
         }
         return nil
       }

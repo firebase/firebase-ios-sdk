@@ -12,19 +12,17 @@ extension FirestoreClient {
   // MARK: - Pending Writes Waiters & Public Write APIs
 
   public func waitForPendingWrites(_ completion: @escaping @Sendable () -> Void) async throws {
-    let batches = try localStore.mutationQueue.allMutationBatches()
-    if let last = batches.last {
-      pendingWritesWaiters[last.batchID, default: []].append(completion)
+    if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
+      pendingWritesWaiters[lastBatchID, default: []].append(completion)
     } else {
       completion()
     }
   }
 
   public func waitForPendingWrites() async throws {
-    let batches = try localStore.mutationQueue.allMutationBatches()
-    guard let last = batches.last else { return }
+    guard let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() else { return }
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-      pendingWritesWaiters[last.batchID, default: []].append {
+      pendingWritesWaiters[lastBatchID, default: []].append {
         cont.resume()
       }
     }
@@ -120,7 +118,7 @@ extension FirestoreClient {
       try await fillWritePipeline()
     } catch {
       guard !isTerminated, networkEnabled else { return }
-      let hasPending = ((try? localStore.mutationQueue.allMutationBatches()) ?? []).isEmpty == false
+      let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
       if hasPending {
         scheduleWriteReconnect()
       }
@@ -130,13 +128,18 @@ extension FirestoreClient {
   func fillWritePipeline() async throws {
     guard networkEnabled else { return }
     let gen = userGeneration
-    let allBatches = try localStore.mutationQueue.allMutationBatches()
     let availableSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
     guard availableSlots > 0 else { return }
-    let toSend = Array(allBatches.filter { !inFlightBatchIDs.contains($0.batchID) }.prefix(availableSlots))
+    let lastQueuedBatchID = inFlightBatchIDs.last ?? -1
+    var toSend = try localStore.mutationQueue.nextMutationBatches(
+      after: lastQueuedBatchID,
+      limit: availableSlots
+    )
     guard !toSend.isEmpty else { return }
 
+    var didOpenStream = false
     if writeStream == nil {
+      didOpenStream = true
       guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
       let stream = try await transport.openBidiStream(path: Self.writeRPCPath, metadata: md)
       // INVARIANT: Re-check lifecycle state after suspending across token fetch and stream open;
@@ -163,14 +166,25 @@ extension FirestoreClient {
     // INVARIANT: Production `firestore.googleapis.com` requires waiting for the handshake
     // `WriteResponse` and echoing its `stream_token` before sending mutation batches.
     guard writeStreamHandshakeComplete, let ws = writeStream else { return }
-    let refreshedBatches = try localStore.mutationQueue.allMutationBatches()
-    let refreshedSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
-    guard refreshedSlots > 0 else { return }
-    let refreshedToSend = Array(
-      refreshedBatches.filter { !inFlightBatchIDs.contains($0.batchID) }.prefix(refreshedSlots)
-    )
+    if didOpenStream {
+      let refreshedSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
+      guard refreshedSlots > 0 else { return }
+      let refreshedAfter = inFlightBatchIDs.last ?? -1
+      toSend = try localStore.mutationQueue.nextMutationBatches(
+        after: refreshedAfter,
+        limit: refreshedSlots
+      )
+      guard !toSend.isEmpty else { return }
+    }
     let streamToken = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
-    for batch in refreshedToSend {
+    for batch in toSend {
+      guard writeStream != nil, writeStreamHandshakeComplete, !isTerminated, gen == userGeneration, networkEnabled else {
+        break
+      }
+      if inFlightBatchIDs.contains(batch.batchID) { continue }
+      if let acked = try? localStore.mutationQueue.highestAcknowledgedBatchID(), batch.batchID <= acked {
+        continue
+      }
       inFlightBatchIDs.append(batch.batchID)
       writeStreamRequestCount += 1
       let reqBytes = try serializer.encodeWriteMutationsBytes(mutations: batch.mutations, streamToken: streamToken)
@@ -217,7 +231,8 @@ extension FirestoreClient {
         batchID: batchID,
         commitVersion: commitVer,
         mutationResults: results,
-        pinnedViewKeys: viewKeys
+        pinnedViewKeys: viewKeys,
+        preloadedBatch: batch
       )) ?? [:]
       if !queryViewsByCanonical.isEmpty {
         await emitLocalDocChanges(updated)

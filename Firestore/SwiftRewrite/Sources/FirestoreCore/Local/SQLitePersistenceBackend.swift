@@ -121,6 +121,11 @@ final class SQLitePersistenceBackend: PersistenceBackend {
   }
 
   func close() {
+    (remoteDocumentCache as? SQLiteRemoteDocumentCache)?.clearHotCache()
+    (targetCache as? SQLiteTargetCache)?.clearInMemoryCaches()
+    indexManager.clearInMemoryCaches()
+    queues.removeAll(keepingCapacity: false)
+    overlays.removeAll(keepingCapacity: false)
     sqlite.close()
   }
 }

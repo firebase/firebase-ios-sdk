@@ -112,12 +112,15 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
 
 final class MemoryMutationQueue: MutationQueue {
   private var batches: [MutationBatch] = []
+  private var headIndex: Int = 0
+  private var batchByID: [Int32: MutationBatch] = [:]
+  private var batchIDsByKey: [DocumentKey: [Int32]] = [:]
   private var nextBatchID: Int32 = 1
   private var lastAcked: Int32 = -1
   private var streamToken: Data = Data()
 
   func hasPendingMutations() throws -> Bool {
-    !batches.isEmpty
+    headIndex < batches.count
   }
 
   func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch {
@@ -125,27 +128,121 @@ final class MemoryMutationQueue: MutationQueue {
     nextBatchID += 1
     let batch = MutationBatch(batchID: id, localWriteTime: localWriteTime, baseMutations: baseMutations, mutations: mutations)
     batches.append(batch)
+    batchByID[id] = batch
+    for key in batch.keys {
+      batchIDsByKey[key, default: []].append(id)
+    }
     return batch
   }
 
   func lookupMutationBatch(_ batchID: Int32) throws -> MutationBatch? {
-    batches.first(where: { $0.batchID == batchID })
+    batchByID[batchID]
   }
 
   func nextMutationBatch(after batchID: Int32) throws -> MutationBatch? {
-    batches.first(where: { $0.batchID > batchID })
+    let idx = firstIndexAfter(batchID)
+    return idx < batches.count ? batches[idx] : nil
+  }
+
+  func nextMutationBatches(after batchID: Int32, limit: Int) throws -> [MutationBatch] {
+    guard limit > 0, headIndex < batches.count else { return [] }
+    let start = firstIndexAfter(batchID)
+    guard start < batches.count else { return [] }
+    let end = min(start + limit, batches.count)
+    return Array(batches[start..<end])
+  }
+
+  func highestPendingBatchID() throws -> Int32? {
+    headIndex < batches.count ? batches.last?.batchID : nil
   }
 
   func allMutationBatches() throws -> [MutationBatch] {
-    batches
+    if headIndex == 0 { return batches }
+    if headIndex >= batches.count { return [] }
+    return Array(batches[headIndex...])
   }
 
   func allMutationBatchesAffecting(_ keys: Set<DocumentKey>) throws -> [MutationBatch] {
-    batches.filter { !$0.keys.isDisjoint(with: keys) }
+    guard !keys.isEmpty, headIndex < batches.count else { return [] }
+    if keys.count == 1, let onlyKey = keys.first {
+      guard let ids = batchIDsByKey[onlyKey], !ids.isEmpty else { return [] }
+      var out: [MutationBatch] = []
+      out.reserveCapacity(ids.count)
+      for id in ids {
+        if let batch = batchByID[id] { out.append(batch) }
+      }
+      return out
+    }
+    var matchingIDs: Set<Int32> = []
+    for key in keys {
+      if let ids = batchIDsByKey[key] {
+        matchingIDs.formUnion(ids)
+      }
+    }
+    guard !matchingIDs.isEmpty else { return [] }
+    var out: [MutationBatch] = []
+    out.reserveCapacity(matchingIDs.count)
+    for id in matchingIDs.sorted() {
+      if let batch = batchByID[id] { out.append(batch) }
+    }
+    return out
   }
 
   func removeMutationBatch(_ batch: MutationBatch) throws {
-    batches.removeAll(where: { $0.batchID == batch.batchID })
+    guard batchByID.removeValue(forKey: batch.batchID) != nil else { return }
+    for key in batch.keys {
+      if var ids = batchIDsByKey[key] {
+        ids.removeAll(where: { $0 == batch.batchID })
+        if ids.isEmpty {
+          batchIDsByKey.removeValue(forKey: key)
+        } else {
+          batchIDsByKey[key] = ids
+        }
+      }
+    }
+    if headIndex < batches.count && batches[headIndex].batchID == batch.batchID {
+      headIndex += 1
+      if headIndex == batches.count {
+        batches.removeAll(keepingCapacity: batches.capacity <= 1024)
+        headIndex = 0
+      } else if headIndex >= 64 && headIndex * 2 >= batches.count {
+        batches.removeFirst(headIndex)
+        headIndex = 0
+      }
+    } else if let idx = exactIndex(of: batch.batchID) {
+      batches.remove(at: idx)
+    }
+  }
+
+  private func firstIndexAfter(_ batchID: Int32) -> Int {
+    var low = headIndex
+    var high = batches.count
+    while low < high {
+      let mid = low + ((high - low) >> 1)
+      if batches[mid].batchID <= batchID {
+        low = mid + 1
+      } else {
+        high = mid
+      }
+    }
+    return low
+  }
+
+  private func exactIndex(of batchID: Int32) -> Int? {
+    var low = headIndex
+    var high = batches.count
+    while low < high {
+      let mid = low + ((high - low) >> 1)
+      let midID = batches[mid].batchID
+      if midID < batchID {
+        low = mid + 1
+      } else if midID > batchID {
+        high = mid
+      } else {
+        return mid
+      }
+    }
+    return nil
   }
 
   func highestAcknowledgedBatchID() throws -> Int32 { lastAcked }

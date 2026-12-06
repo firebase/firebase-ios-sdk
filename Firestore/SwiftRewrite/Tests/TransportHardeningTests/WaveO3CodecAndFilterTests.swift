@@ -228,7 +228,7 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
 
     let persistence = try SQLitePersistence(fileURL: dbURL)
     defer { persistence.close() }
-    XCTAssertEqual(try persistence.querySingleString("PRAGMA wal_autocheckpoint;"), "1000")
+    XCTAssertEqual(try persistence.querySingleString("PRAGMA wal_autocheckpoint;"), "128")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA journal_size_limit;"), "524288")
 
     let remote = FirestoreSerializer(databaseID: dbID)
@@ -303,5 +303,111 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
     for bad in badCompressedSamples {
       XCTAssertThrowsError(try local.decodeMaybeDocument(bad, key: key, state: .found, readTime: .zero))
     }
+
+    // 4. MutationBatch LZ4 compression round-trip.
+    let bigBatch = MutationBatch(
+      batchID: 42,
+      localWriteTime: Timestamp(seconds: 1000, nanoseconds: 0),
+      mutations: [
+        .set(
+          key: key,
+          data: ObjectValue([RawUTF8Key("body"): .string(bigText)]),
+          precondition: .none,
+          transforms: []
+        )
+      ]
+    )
+    let encodedBatch = try local.encodeMutationBatch(bigBatch)
+    XCTAssertEqual(encodedBatch.first, 0x01, "Expected 0x01 LZ4 magic prefix for compressible MutationBatch")
+    XCTAssertLessThan(encodedBatch.count, bigText.utf8.count / 2)
+    XCTAssertEqual(try local.decodeMutationBatch(encodedBatch), bigBatch)
+  }
+
+  func testIncrementalWriteOverlaysAvoidHistoricalMutationScanAndCompressDisk() throws {
+    let dbURL = makeTempDBURL()
+    defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
+
+    let persistence = try SQLitePersistence(fileURL: dbURL)
+    defer { persistence.close() }
+    let store = LocalStore(persistence: persistence, initialUser: .unauthenticated, databaseID: dbID)
+
+    // Seed 50 documents in one offline WriteBatch (size B = 50).
+    let seedMutations: [Mutation] = (0..<50).map { i in
+      let k = DocumentKey(path: ResourcePath(["orders", String(format: "ord_%03d", i)]))
+      return .set(
+        key: k,
+        data: ObjectValue([
+          RawUTF8Key("counter"): .integer(10),
+          RawUTF8Key("tags"): .array([.string("seed")]),
+          RawUTF8Key("payload"): .string(String(repeating: "order-line-item-text-", count: 30)),
+        ]),
+        precondition: .none,
+        transforms: []
+      )
+    }
+    _ = try store.writeLocally(seedMutations, writeTime: Timestamp(seconds: 100, nanoseconds: 0))
+
+    // Subsequent transform merge write must NOT query `mutations` or `document_mutations`!
+    final class TraceBox: @unchecked Sendable {
+      let lock = NSLock()
+      var statements: [String] = []
+      func append(_ s: String) {
+        lock.lock()
+        statements.append(s)
+        lock.unlock()
+      }
+    }
+    let trace = TraceBox()
+    persistence.installSQLTrace { trace.append($0) }
+
+    let targetKey = DocumentKey(path: ResourcePath(["orders", "ord_025"]))
+    _ = try store.writeLocally(
+      [
+        .patch(
+          key: targetKey,
+          data: ObjectValue([RawUTF8Key("status"): .string("merged")]),
+          mask: [FieldPath(["status"])],
+          precondition: .none,
+          transforms: [
+            FieldTransform(fieldPath: FieldPath(["counter"]), operation: .increment(.integer(5))),
+            FieldTransform(fieldPath: FieldPath(["tags"]), operation: .arrayUnion([.string("vip")])),
+            FieldTransform(fieldPath: FieldPath(["updatedAt"]), operation: .serverTimestamp),
+          ]
+        )
+      ],
+      writeTime: Timestamp(seconds: 200, nanoseconds: 0)
+    )
+    persistence.installSQLTrace(nil)
+
+    XCTAssertFalse(
+      trace.statements.contains { $0.contains("SELECT") && ($0.contains("FROM mutations") || $0.contains("FROM document_mutations")) },
+      "Incremental local write must not re-read historical mutation batches: \(trace.statements)"
+    )
+
+    let fetched = try store.executeQuery(Query(path: ResourcePath(["orders", "ord_025"])))
+    XCTAssertEqual(fetched.count, 1)
+    let doc = try XCTUnwrap(fetched.first)
+    XCTAssertEqual(doc.data.value(for: FieldPath(["counter"])), .integer(15))
+    XCTAssertEqual(doc.data.value(for: FieldPath(["status"])), .string("merged"))
+    XCTAssertEqual(doc.data.value(for: FieldPath(["tags"])), .array([.string("seed"), .string("vip")]))
+    if case .serverTimestamp(let ts, _) = doc.data.value(for: FieldPath(["updatedAt"])) {
+      XCTAssertEqual(ts, Timestamp(seconds: 200, nanoseconds: 0))
+    } else {
+      XCTFail("Expected serverTimestamp sentinel on updatedAt")
+    }
+
+    // Pure unconditional `.set` on a brand-new key must not read remote_documents or document_overlays!
+    let setTrace = TraceBox()
+    persistence.installSQLTrace { setTrace.append($0) }
+    let freshKey = DocumentKey(path: ResourcePath(["orders", "ord_fresh"]))
+    _ = try store.writeLocally(
+      [.set(key: freshKey, data: ObjectValue([RawUTF8Key("v"): .integer(1)]), precondition: .none, transforms: [])],
+      writeTime: Timestamp(seconds: 210, nanoseconds: 0)
+    )
+    persistence.installSQLTrace(nil)
+    XCTAssertFalse(
+      setTrace.statements.contains { $0.contains("SELECT") && ($0.contains("FROM remote_documents") || $0.contains("FROM document_overlays")) },
+      "Unconditional setData must not read remote_documents or document_overlays: \(setTrace.statements)"
+    )
   }
 }

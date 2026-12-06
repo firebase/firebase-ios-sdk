@@ -54,7 +54,7 @@ final class LocalDocumentsView {
       return doc.isFoundDocument ? [key: doc] : [:]
     } else if let cg = query.collectionGroup {
       let overlays = try overlayCache.getOverlays(inCollectionGroup: cg, sinceBatchID: -1)
-      let wirePredicate = (sinceReadTime == .zero && overlays.isEmpty) ? WireFieldPredicate.extract(from: query) : nil
+      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
       var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
         cg, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
       )
@@ -65,7 +65,7 @@ final class LocalDocumentsView {
       return docs.filter { query.matches($0.value) }
     } else {
       let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
-      let wirePredicate = (sinceReadTime == .zero && overlays.isEmpty) ? WireFieldPredicate.extract(from: query) : nil
+      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
       var docs = try remoteDocumentCache.getDocumentsInCollection(
         query.path, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
       )
@@ -78,12 +78,18 @@ final class LocalDocumentsView {
   }
 
   /// Ensures base remote documents are loaded for any overlaid key not returned by a delta
-  /// `sinceReadTime` query, so patch overlays apply onto the true base document.
+  /// `sinceReadTime` or wire-filtered query, so patch overlays apply onto the true base document.
   private func populateMissingBaseDocuments(
     for overlays: [DocumentKey: Overlay],
     into docs: inout [DocumentKey: MutableDocument]
   ) throws {
-    let missingKeys = overlays.keys.filter { docs[$0] == nil }
+    var missingKeys: [DocumentKey] = []
+    for (key, ov) in overlays where docs[key] == nil {
+      if case .delete(_, .none) = ov.mutation {
+        continue
+      }
+      missingKeys.append(key)
+    }
     guard !missingKeys.isEmpty else { return }
     let baseDocs = try remoteDocumentCache.getAll(missingKeys)
     for (k, d) in baseDocs {
@@ -151,29 +157,119 @@ final class LocalDocumentsView {
     return docs
   }
 
+  enum MutatedFieldMask {
+    case fields(Set<FieldPath>)
+    case fullDocument
+
+    var asOptionalSet: Set<FieldPath>? {
+      switch self {
+      case .fields(let s): return s
+      case .fullDocument: return nil
+      }
+    }
+
+    static func from(_ mask: Set<FieldPath>?) -> MutatedFieldMask {
+      if let mask { return .fields(mask) }
+      return .fullDocument
+    }
+  }
+
+  /// Loads base remote documents and existing collapsed overlays for `keys` in O(1) per key
+  /// (without touching historical `mutations` rows) so a newly appended `MutationBatch` can be
+  /// applied incrementally in memory.
+  func loadLocalStateForWrite(
+    keys: [DocumentKey]
+  ) throws -> (docs: [DocumentKey: MutableDocument], masks: [DocumentKey: MutatedFieldMask]) {
+    guard !keys.isEmpty else { return ([:], [:]) }
+    var docs = try remoteDocumentCache.getAll(keys)
+    let overlays = try overlayCache.getOverlays(for: keys)
+    var masks: [DocumentKey: MutatedFieldMask] = [:]
+    masks.reserveCapacity(keys.count)
+    for (key, ov) in overlays {
+      var doc = docs[key] ?? MutableDocument(key: key, state: .invalid)
+      let nextMask = ov.mutation.applyToLocalView(&doc, previousMask: Set<FieldPath>(), localWriteTime: .zero)
+      docs[key] = doc
+      masks[key] = .from(nextMask)
+    }
+    return (docs, masks)
+  }
+
+  /// Applies a newly appended `MutationBatch` incrementally on top of the current local state
+  /// (`docs`, `masks`) in O(|batch.mutations|) without reading or replaying prior batches, then
+  /// persists the updated collapsed overlays.
+  func applyNewBatchAndSaveOverlays(
+    _ batch: MutationBatch,
+    keys: Set<DocumentKey>,
+    docs: inout [DocumentKey: MutableDocument],
+    masks: inout [DocumentKey: MutatedFieldMask]
+  ) throws -> [DocumentKey: MutableDocument] {
+    guard !keys.isEmpty else { return [:] }
+    applyBatchMutations(batch, filterKeys: nil, docs: &docs, masks: &masks)
+
+    var newOverlays: [DocumentKey: Mutation] = [:]
+    newOverlays.reserveCapacity(keys.count)
+    var updatedDocs: [DocumentKey: MutableDocument] = [:]
+    updatedDocs.reserveCapacity(keys.count)
+    for k in keys {
+      let doc = docs[k] ?? MutableDocument(key: k, state: .invalid)
+      updatedDocs[k] = doc
+      let mask = (masks[k] ?? .fields([])).asOptionalSet
+      if let overlayMutation = Mutation.calculateOverlay(document: doc, mutatedMask: mask) {
+        newOverlays[k] = overlayMutation
+      }
+    }
+    if !newOverlays.isEmpty {
+      try overlayCache.saveOverlays(largestBatchID: batch.batchID, overlays: newOverlays)
+    }
+    return updatedDocs
+  }
+
+  private func applyBatchMutations(
+    _ batch: MutationBatch,
+    filterKeys: Set<DocumentKey>?,
+    docs: inout [DocumentKey: MutableDocument],
+    masks: inout [DocumentKey: MutatedFieldMask]
+  ) {
+    for m in batch.baseMutations {
+      let k = m.key
+      if let filterKeys, !filterKeys.contains(k) { continue }
+      var doc = docs[k] ?? MutableDocument(key: k, state: .invalid)
+      let prevMask = (masks[k] ?? .fields([])).asOptionalSet
+      let nextMask = m.applyToLocalView(&doc, previousMask: prevMask, localWriteTime: batch.localWriteTime)
+      docs[k] = doc
+      masks[k] = .from(nextMask)
+    }
+    for m in batch.mutations {
+      let k = m.key
+      if let filterKeys, !filterKeys.contains(k) { continue }
+      var doc = docs[k] ?? MutableDocument(key: k, state: .invalid)
+      let prevMask = (masks[k] ?? .fields([])).asOptionalSet
+      let nextMask = m.applyToLocalView(&doc, previousMask: prevMask, localWriteTime: batch.localWriteTime)
+      docs[k] = doc
+      masks[k] = .from(nextMask)
+    }
+  }
+
   /// Recalculates and persists the collapsed overlay for every key in `keys` by replaying
   /// all remaining unacknowledged mutation batches from `mutationQueue` on top of the base
   /// remote document (mirrors `LocalDocumentsView::RecalculateAndSaveOverlays`).
   @discardableResult
-  func recalculateAndSaveOverlays(for keys: Set<DocumentKey>) throws -> [DocumentKey: MutableDocument] {
+  func recalculateAndSaveOverlays(
+    for keys: Set<DocumentKey>,
+    preloadedRemoteDocs: [DocumentKey: MutableDocument]? = nil
+  ) throws -> [DocumentKey: MutableDocument] {
     guard !keys.isEmpty else { return [:] }
-    var docs = try remoteDocumentCache.getAll(Array(keys))
+    var docs = try preloadedRemoteDocs ?? remoteDocumentCache.getAll(Array(keys))
     let batches = try mutationQueue.allMutationBatchesAffecting(keys)
 
-    var masks: [DocumentKey: Set<FieldPath>?] = [:]
+    var masks: [DocumentKey: MutatedFieldMask] = [:]
     var largestBatchByKey: [DocumentKey: Int32] = [:]
-    for k in keys {
-      masks[k] = Set<FieldPath>()
-    }
+    masks.reserveCapacity(keys.count)
 
     for batch in batches {
-      for k in batch.keys where keys.contains(k) {
-        var doc = docs[k] ?? MutableDocument(key: k, state: .invalid)
-        let prevMask = masks[k] ?? Set<FieldPath>()
-        let nextMask = batch.applyToLocalDocument(&doc, previousMask: prevMask)
-        docs[k] = doc
-        masks[k] = nextMask
-        largestBatchByKey[k] = batch.batchID
+      applyBatchMutations(batch, filterKeys: keys, docs: &docs, masks: &masks)
+      for m in batch.mutations where keys.contains(m.key) {
+        largestBatchByKey[m.key] = batch.batchID
       }
     }
 
@@ -181,7 +277,10 @@ final class LocalDocumentsView {
     for k in keys {
       guard let batchID = largestBatchByKey[k],
         let doc = docs[k],
-        let overlayMutation = Mutation.calculateOverlay(document: doc, mutatedMask: masks[k] ?? nil)
+        let overlayMutation = Mutation.calculateOverlay(
+          document: doc,
+          mutatedMask: (masks[k] ?? .fields([])).asOptionalSet
+        )
       else {
         continue
       }

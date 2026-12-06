@@ -273,6 +273,7 @@ public final class SQLitePersistence {
       transactionDepth = 0
       sqlite3_trace_v2(db, 0, nil, nil)
       traceBox = nil
+      sqlite3_db_release_memory(db)
       sqlite3_close_v2(db)
       self.db = nil
     }
@@ -545,9 +546,9 @@ public final class SQLitePersistence {
       guard mode == "wal" else {
         throw SQLiteError.walNotEnabled(actual: mode)
       }
-      // Keep default 1000-page autocheckpoint (avoids extra fsyncs on small write bursts)
-      // while capping post-checkpoint WAL file size to 512 KB.
-      try execute("PRAGMA wal_autocheckpoint = 1000;")
+      // Checkpoint every 128 pages (~512 KB) to match `journal_size_limit`, bounding WAL
+      // amplification on short live-write bursts without adding per-write fsync overhead.
+      try execute("PRAGMA wal_autocheckpoint = 128;")
       try execute("PRAGMA journal_size_limit = 524288;")
     }
     try execute("PRAGMA synchronous = NORMAL;")
@@ -564,6 +565,16 @@ public final class SQLitePersistence {
       pendingTruncateCheckpoint = true
     } else {
       checkpointWAL(truncate: true)
+    }
+  }
+
+  /// Schedules a post-commit WAL truncation checkpoint only when the on-disk `-wal` file currently
+  /// exceeds `threshold` bytes (checked via lightweight `stat(2)` so small commits pay zero fsync).
+  internal func scheduleTruncateCheckpointIfWALExceeds(bytes threshold: Int64) {
+    guard let walPath = fileURL.map({ $0.path + "-wal" }) else { return }
+    var st = stat()
+    if stat(walPath, &st) == 0 && Int64(st.st_size) >= threshold {
+      scheduleTruncateCheckpointAfterCommit()
     }
   }
 

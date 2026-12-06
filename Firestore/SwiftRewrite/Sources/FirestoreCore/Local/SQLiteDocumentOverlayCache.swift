@@ -42,10 +42,7 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
             sqlite3_bind_text(stmt, 3, docC, -1, SQLitePersistence.staticDestructor)
             if sqlite3_step(stmt) == SQLITE_ROW {
               let batchID = sqlite3_column_int(stmt, 0)
-              let ptr = sqlite3_column_blob(stmt, 1)
-              let len = Int(sqlite3_column_bytes(stmt, 1))
-              if let ptr, len > 0 {
-                let mut = try serializer.decodeMutationBytes(Data(bytes: ptr, count: len))
+              if let mut = try decodeOverlayMutation(stmt: stmt, col: 1) {
                 return Overlay(largestBatchID: batchID, mutation: mut)
               }
             }
@@ -106,11 +103,8 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
           while sqlite3_step(stmt) == SQLITE_ROW {
             let docID = String(cString: sqlite3_column_text(stmt, 0))
             let batchID = sqlite3_column_int(stmt, 1)
-            let ptr = sqlite3_column_blob(stmt, 2)
-            let len = Int(sqlite3_column_bytes(stmt, 2))
-            if let ptr, len > 0 {
+            if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
               let key = DocumentKey(path: ResourcePath(collectionPath.segments + [docID]))
-              let mut = try serializer.decodeMutationBytes(Data(bytes: ptr, count: len))
               out[key] = Overlay(largestBatchID: batchID, mutation: mut)
             }
           }
@@ -135,7 +129,7 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
         sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
         sqlite3_bind_int(stmt, 5, largestBatchID)
         for (key, mutation) in overlays {
-          let bytes = try serializer.encodeMutationBytes(mutation)
+          let bytes = LocalBlobCompression.compressIfBeneficial(try serializer.encodeMutationBytes(mutation))
           let colEnc = EncodedPath.encode(key.collectionPath)
           let docID = key.documentID
           let grp = key.collectionGroup
@@ -197,11 +191,8 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
           while sqlite3_step(stmt) == SQLITE_ROW {
             let docID = String(cString: sqlite3_column_text(stmt, 0))
             let batchID = sqlite3_column_int(stmt, 1)
-            let ptr = sqlite3_column_blob(stmt, 2)
-            let len = Int(sqlite3_column_bytes(stmt, 2))
-            if let ptr, len > 0 {
+            if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
               let key = DocumentKey(path: ResourcePath(path.segments + [docID]))
-              let mut = try serializer.decodeMutationBytes(Data(bytes: ptr, count: len))
               out[key] = Overlay(largestBatchID: batchID, mutation: mut)
             }
           }
@@ -231,11 +222,8 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
               UnsafeBufferPointer(start: colRaw, count: Int(sqlite3_column_bytes(stmt, 0))))
             let docID = String(cString: sqlite3_column_text(stmt, 1))
             let batchID = sqlite3_column_int(stmt, 2)
-            let ptr = sqlite3_column_blob(stmt, 3)
-            let len = Int(sqlite3_column_bytes(stmt, 3))
-            if let ptr, len > 0 {
+            if let mut = try decodeOverlayMutation(stmt: stmt, col: 3) {
               let key = DocumentKey(path: ResourcePath(colPath.segments + [docID]))
-              let mut = try serializer.decodeMutationBytes(Data(bytes: ptr, count: len))
               out[key] = Overlay(largestBatchID: batchID, mutation: mut)
             }
           }
@@ -243,5 +231,13 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
         }
       }
     }
+  }
+
+  private func decodeOverlayMutation(stmt: OpaquePointer, col: Int32) throws -> Mutation? {
+    guard let ptr = sqlite3_column_blob(stmt, col) else { return nil }
+    let len = Int(sqlite3_column_bytes(stmt, col))
+    guard len > 0 else { return nil }
+    let rawData = try LocalBlobCompression.decompressDataIfNeeded(Data(bytes: ptr, count: len))
+    return try serializer.decodeMutationBytes(rawData)
   }
 }

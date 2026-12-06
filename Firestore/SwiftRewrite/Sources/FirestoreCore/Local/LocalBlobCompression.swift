@@ -103,4 +103,27 @@ internal enum LocalBlobCompression {
     }
     return true
   }
+
+  /// Returns the uncompressed byte length of `buf` (reading the 4-byte LE header if LZ4-framed).
+  static func uncompressedByteCount(_ buf: UnsafeBufferPointer<UInt8>) -> Int {
+    guard let base = buf.baseAddress, buf.count >= headerSize, base[0] == lz4MagicByte else {
+      return buf.count
+    }
+    let rawLen = UnsafeRawPointer(base + 1).loadUnaligned(as: UInt32.self)
+    return Int(UInt32(littleEndian: rawLen))
+  }
+
+  /// Transparently decompresses an `0x01`-prefixed LZ4 `Data` payload, or returns `data` unchanged
+  /// if it is an uncompressed protobuf payload.
+  static func decompressDataIfNeeded(_ data: Data) throws -> Data {
+    guard data.first == lz4MagicByte else { return data }
+    return try data.withUnsafeBytes { raw in
+      let buf = raw.bindMemory(to: UInt8.self)
+      var scratch: [UInt8] = []
+      guard try decompressIfNeeded(buf, into: &scratch) else {
+        return data
+      }
+      return Data(scratch)
+    }
+  }
 }

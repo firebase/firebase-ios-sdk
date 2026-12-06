@@ -22,6 +22,11 @@ final class SQLiteIndexManager {
     self.cachedRollbackGen = sqlite.rollbackGeneration
   }
 
+  func clearInMemoryCaches() {
+    hasAnyIndexesCache = nil
+    indexesByGroupCache.removeAll(keepingCapacity: false)
+  }
+
   private func syncCacheWithRollbackGeneration() {
     if cachedRollbackGen != sqlite.rollbackGeneration {
       cachedRollbackGen = sqlite.rollbackGeneration

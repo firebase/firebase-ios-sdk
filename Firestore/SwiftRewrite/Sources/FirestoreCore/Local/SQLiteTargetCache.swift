@@ -78,9 +78,16 @@ final class SQLiteTargetCache: TargetCache {
   }
 
   func addTargetData(_ targetData: TargetData) throws {
+    let prevCount = inMemoryTargetsByCanonical.count
+    let prevHighestID = highestTargetID
+    let prevHighestSeq = highestSeq
     inMemoryTargetsByCanonical[targetData.target.canonicalID] = targetData
     highestTargetID = max(highestTargetID, targetData.targetID)
     highestSeq = max(highestSeq, targetData.sequenceNumber)
+    let globalsChanged =
+      inMemoryTargetsByCanonical.count != prevCount
+      || highestTargetID != prevHighestID
+      || highestSeq != prevHighestSeq
     guard sqlite.rawDB != nil else { return }
     let protoBytes = try localSerializer.encodeTargetData(targetData)
     let sql = """
@@ -118,7 +125,9 @@ final class SQLiteTargetCache: TargetCache {
         }
       }
     }
-    saveGlobals()
+    if globalsChanged {
+      saveGlobals()
+    }
   }
 
   func updateTargetData(_ targetData: TargetData) throws {
@@ -272,5 +281,9 @@ final class SQLiteTargetCache: TargetCache {
       return rows
     }) ?? []
     return out.isEmpty ? Array(inMemoryTargetsByCanonical.values) : out
+  }
+
+  func clearInMemoryCaches() {
+    inMemoryTargetsByCanonical.removeAll(keepingCapacity: false)
   }
 }

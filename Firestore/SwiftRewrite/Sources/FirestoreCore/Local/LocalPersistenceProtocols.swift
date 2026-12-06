@@ -42,6 +42,7 @@ protocol RemoteDocumentCache: AnyObject {
   func removeAll(_ keys: [DocumentKey]) throws
   func get(_ key: DocumentKey) throws -> MutableDocument
   func getAll(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument]
+  func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument]
   func getDocumentsInCollection(_ path: ResourcePath, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument]
   func getDocumentsInCollection(
     _ path: ResourcePath,
@@ -58,6 +59,9 @@ protocol RemoteDocumentCache: AnyObject {
 }
 
 extension RemoteDocumentCache {
+  func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
+    try getAll(keys)
+  }
   func getDocumentsInCollection(
     _ path: ResourcePath,
     sinceReadTime: SnapshotVersion,
@@ -90,6 +94,8 @@ protocol MutationQueue: AnyObject {
   func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch
   func lookupMutationBatch(_ batchID: Int32) throws -> MutationBatch?
   func nextMutationBatch(after batchID: Int32) throws -> MutationBatch?
+  func nextMutationBatches(after batchID: Int32, limit: Int) throws -> [MutationBatch]
+  func highestPendingBatchID() throws -> Int32?
   func allMutationBatches() throws -> [MutationBatch]
   func allMutationBatchesAffecting(_ keys: Set<DocumentKey>) throws -> [MutationBatch]
   func removeMutationBatch(_ batch: MutationBatch) throws
