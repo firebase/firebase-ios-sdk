@@ -20,23 +20,38 @@ final class PublicAPIIntegrationTests: XCTestCase {
     tempDirs.removeAll()
   }
 
-  private func emulatorHostAndPort() throws -> (String, Int) {
-    guard let raw = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
-      throw XCTSkip("FIRESTORE_EMULATOR_HOST not set")
+  private func resolvedBackend() throws -> (host: String, sslEnabled: Bool, defaultProjectID: String) {
+    let env = ProcessInfo.processInfo.environment
+    if let backend = env["TARGET_BACKEND"]?.lowercased(), !backend.isEmpty, backend != "emulator" {
+      let host: String
+      switch backend {
+      case "nightly":
+        host = env["DATASTORE_HOST"] ?? "nam5-test-firestore.sandbox.googleapis.com"
+      case "prod":
+        host = env["DATASTORE_HOST"] ?? "firestore.googleapis.com"
+      case "qa":
+        host = env["DATASTORE_HOST"] ?? "staging-firestore.sandbox.googleapis.com"
+      default:
+        throw XCTSkip("Unsupported TARGET_BACKEND: \(backend)")
+      }
+      let pid = env["PROJECT_ID"] ?? (backend == "nightly" ? "firestore-sdk-nightly" : "test-db")
+      return (host, true, pid)
     }
-    let parts = raw.split(separator: ":")
-    let host = String(parts[0])
-    let port = parts.count == 2 ? (Int(parts[1]) ?? 8080) : 8080
-    return (host, port)
+    guard let raw = env["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
+      throw XCTSkip("FIRESTORE_EMULATOR_HOST or TARGET_BACKEND not set")
+    }
+    return (raw, false, "demo-pub-\(UUID().uuidString.prefix(8).lowercased())")
   }
 
   private func makeFirestore(
     projectID: String? = nil,
     persistenceEnabled: Bool = true
   ) throws -> Firestore {
-    let (host, port) = try emulatorHostAndPort()
-    let pid = projectID ?? "demo-pub-\(UUID().uuidString.prefix(8).lowercased())"
+    let backend = try resolvedBackend()
+    let pid = projectID ?? backend.defaultProjectID
     let settings = FirestoreSettings()
+    settings.host = backend.host
+    settings.isSSLEnabled = backend.sslEnabled
     settings.isPersistenceEnabled = persistenceEnabled
     if persistenceEnabled {
       let dir = FileManager.default.temporaryDirectory
@@ -46,7 +61,6 @@ final class PublicAPIIntegrationTests: XCTestCase {
       tempDirs.append(dir)
     }
     let fs = Firestore(projectID: pid, settings: settings)
-    fs.useEmulator(withHost: host, port: port)
     createdInstances.append(fs)
     return fs
   }

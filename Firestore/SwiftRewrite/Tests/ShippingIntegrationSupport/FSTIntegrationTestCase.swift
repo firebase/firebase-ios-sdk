@@ -91,7 +91,8 @@ final class FSTEventAccumulator<EventType: AnyObject>: NSObject, @unchecked Send
     expectation = exp
     lock.unlock()
 
-    let waitResult = XCTWaiter.wait(for: [exp], timeout: 10.0)
+    let timeout: TimeInterval = FSTIntegrationTestCase.isRunningAgainstEmulator() ? 10.0 : 25.0
+    let waitResult = XCTWaiter.wait(for: [exp], timeout: timeout)
     if waitResult != .completed {
       XCTFail("Timed out waiting for \(count) event(s): \(name)")
     }
@@ -150,7 +151,9 @@ final class FSTEventAccumulator<EventType: AnyObject>: NSObject, @unchecked Send
 }
 
 extension XCTestCase {
-  func defaultExpectationWaitSeconds() -> Double { 10.0 }
+  func defaultExpectationWaitSeconds() -> Double {
+    FSTIntegrationTestCase.isRunningAgainstEmulator() ? 10.0 : 25.0
+  }
 
   func awaitExpectations() {
     waitForExpectations(timeout: defaultExpectationWaitSeconds())
@@ -214,16 +217,61 @@ open class FSTIntegrationTestCase: XCTestCase {
     super.tearDown()
   }
 
-  class func projectID() -> String { "test-db" }
-  class func databaseID() -> String { "(default)" }
+  class func projectID() -> String {
+    if let pid = ProcessInfo.processInfo.environment["PROJECT_ID"], !pid.isEmpty {
+      return pid
+    }
+    if targetBackend() == .nightly {
+      return "firestore-sdk-nightly"
+    }
+    return "test-db"
+  }
+
+  class func databaseID() -> String {
+    if let dbID = ProcessInfo.processInfo.environment["DATABASE_ID"], !dbID.isEmpty {
+      return dbID
+    }
+    return "(default)"
+  }
+
   class func backendEdition() -> FSTBackendEdition { .standard }
-  class func targetBackend() -> FSTTargetBackend { .emulator }
-  class func isRunningAgainstEmulator() -> Bool { true }
+
+  class func targetBackend() -> FSTTargetBackend {
+    let raw = ProcessInfo.processInfo.environment["TARGET_BACKEND"]?.lowercased()
+    switch raw {
+    case "prod": return .prod
+    case "nightly": return .nightly
+    case "qa": return .qa
+    case "emulator", nil, "": return .emulator
+    default: return .emulator
+    }
+  }
+
+  class func isRunningAgainstEmulator() -> Bool {
+    targetBackend() == .emulator
+  }
 
   class func settings() -> FirestoreSettings {
     let s = FirestoreSettings()
-    s.host = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"] ?? "127.0.0.1:8080"
-    s.isSSLEnabled = false
+    let env = ProcessInfo.processInfo.environment
+    switch targetBackend() {
+    case .emulator:
+      s.host = env["FIRESTORE_EMULATOR_HOST"] ?? "127.0.0.1:8080"
+      s.isSSLEnabled = false
+    case .nightly:
+      s.host =
+        env["DATASTORE_HOST"]
+        ?? (backendEdition() == .enterprise
+          ? "us-central1-test-firestore.sandbox.googleapis.com"
+          : "nam5-test-firestore.sandbox.googleapis.com")
+      s.isSSLEnabled = true
+    case .prod:
+      s.host = env["DATASTORE_HOST"] ?? "firestore.googleapis.com"
+      s.isSSLEnabled = true
+    case .qa:
+      s.host = env["DATASTORE_HOST"] ?? "staging-firestore.sandbox.googleapis.com"
+      s.isSSLEnabled = true
+    }
     return s
   }
 

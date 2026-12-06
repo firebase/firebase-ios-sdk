@@ -19,6 +19,7 @@
 extern "C" FIRFirestore *FSTCreateSwiftTestFirestore(const char *projectID,
                                                      const char *databaseID,
                                                      const char *host,
+                                                     bool sslEnabled,
                                                      const char *persistenceDir);
 
 void LoadXCTestCaseAwait() {}
@@ -62,7 +63,7 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 @implementation XCTestCase (Await)
 
 - (double)defaultExpectationWaitSeconds {
-  return 10.0;
+  return [FSTIntegrationTestCase isRunningAgainstEmulator] ? 10.0 : 25.0;
 }
 
 - (void)awaitExpectations {
@@ -167,7 +168,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
     _expectation = exp;
   }
 
-  XCTWaiterResult waitRes = [XCTWaiter waitForExpectations:@[ exp ] timeout:10.0];
+  NSTimeInterval timeout = [FSTIntegrationTestCase isRunningAgainstEmulator] ? 10.0 : 25.0;
+  XCTWaiterResult waitRes = [XCTWaiter waitForExpectations:@[ exp ] timeout:timeout];
   if (waitRes != XCTWaiterResultCompleted) {
     XCTFail(@"Timed out waiting for %lu event(s): %@", (unsigned long)events, name);
   }
@@ -240,10 +242,15 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 + (NSString *)projectID {
+  NSString *pid = NSProcessInfo.processInfo.environment[@"PROJECT_ID"];
+  if (pid.length > 0) return pid;
+  if ([self targetBackend] == FSTTargetBackendNightly) return @"firestore-sdk-nightly";
   return @"test-db";
 }
 
 + (NSString *)databaseID {
+  NSString *dbID = NSProcessInfo.processInfo.environment[@"DATABASE_ID"];
+  if (dbID.length > 0) return dbID;
   return @"(default)";
 }
 
@@ -252,20 +259,43 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 + (FSTTargetBackend)targetBackend {
+  NSString *raw = NSProcessInfo.processInfo.environment[@"TARGET_BACKEND"].lowercaseString;
+  if ([raw isEqualToString:@"prod"]) return FSTTargetBackendProd;
+  if ([raw isEqualToString:@"nightly"]) return FSTTargetBackendNightly;
+  if ([raw isEqualToString:@"qa"]) return FSTTargetBackendQA;
   return FSTTargetBackendEmulator;
 }
 
 + (void)switchToEnterpriseMode {}
 
 + (bool)isRunningAgainstEmulator {
-  return true;
+  return [self targetBackend] == FSTTargetBackendEmulator;
 }
 
 + (FIRFirestoreSettings *)settings {
   FIRFirestoreSettings *s = [[FIRFirestoreSettings alloc] init];
-  NSString *emuHost = NSProcessInfo.processInfo.environment[@"FIRESTORE_EMULATOR_HOST"] ?: @"127.0.0.1:8080";
-  s.host = emuHost;
-  s.sslEnabled = NO;
+  NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+  switch ([self targetBackend]) {
+    case FSTTargetBackendEmulator:
+      s.host = env[@"FIRESTORE_EMULATOR_HOST"] ?: @"127.0.0.1:8080";
+      s.sslEnabled = NO;
+      break;
+    case FSTTargetBackendNightly:
+      s.host = env[@"DATASTORE_HOST"]
+                   ?: ([self backendEdition] == FSTBackendEditionEnterprise
+                           ? @"us-central1-test-firestore.sandbox.googleapis.com"
+                           : @"nam5-test-firestore.sandbox.googleapis.com");
+      s.sslEnabled = YES;
+      break;
+    case FSTTargetBackendProd:
+      s.host = env[@"DATASTORE_HOST"] ?: @"firestore.googleapis.com";
+      s.sslEnabled = YES;
+      break;
+    case FSTTargetBackendQA:
+      s.host = env[@"DATASTORE_HOST"] ?: @"staging-firestore.sandbox.googleapis.com";
+      s.sslEnabled = YES;
+      break;
+  }
   return s;
 }
 
@@ -304,11 +334,12 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 - (FIRFirestore *)firestoreWithProjectID:(NSString *)projectID {
-  NSString *emuHost = NSProcessInfo.processInfo.environment[@"FIRESTORE_EMULATOR_HOST"] ?: @"127.0.0.1:8080";
+  FIRFirestoreSettings *s = [FSTIntegrationTestCase settings];
   NSString *dir = [_tempRootPath
       stringByAppendingPathComponent:[NSString stringWithFormat:@"db%lu", (unsigned long)self.firestores.count]];
   FIRFirestore *fs = FSTCreateSwiftTestFirestore(
-      projectID.UTF8String, [FSTIntegrationTestCase databaseID].UTF8String, emuHost.UTF8String, dir.UTF8String);
+      projectID.UTF8String, [FSTIntegrationTestCase databaseID].UTF8String, s.host.UTF8String,
+      s.sslEnabled, dir.UTF8String);
   [self.firestores addObject:fs];
   return fs;
 }
@@ -611,7 +642,7 @@ FIRFirestore *FSTTestFirestore(void) {
   static FIRFirestore *shared = nil;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    shared = FSTCreateSwiftTestFirestore("test-project", "(default)", "127.0.0.1:8080", "");
+    shared = FSTCreateSwiftTestFirestore("test-project", "(default)", "127.0.0.1:8080", false, "");
   });
   return shared;
 }
@@ -653,20 +684,111 @@ FIRApp *AppForUnitTesting(FIROptions *options) {
 }  // namespace firestore
 }  // namespace firebase
 
-@implementation FSTTestingHooksBloomFilter
+extern "C" uint64_t FSTStartCapturingExistenceFilterMismatches(void);
+extern "C" NSArray<NSDictionary *> *FSTStopCapturingExistenceFilterMismatches(uint64_t captureID);
+extern "C" bool FSTBloomFilterMightContain(NSData *bitmap,
+                                           int32_t padding,
+                                           int32_t hashCount,
+                                           const char *fullDocumentName);
+
+@interface FSTTestingHooksBloomFilter ()
+- (instancetype)initWithApplied:(BOOL)applied
+                      hashCount:(int)hashCount
+                   bitmapLength:(int)bitmapLength
+                        padding:(int)padding
+                      projectID:(NSString *)projectID
+                     databaseID:(NSString *)databaseID
+                         bitmap:(NSData *)bitmap;
+@end
+
+@implementation FSTTestingHooksBloomFilter {
+  NSString *_projectID;
+  NSString *_databaseID;
+  NSData *_bitmap;
+}
+
+- (instancetype)initWithApplied:(BOOL)applied
+                      hashCount:(int)hashCount
+                   bitmapLength:(int)bitmapLength
+                        padding:(int)padding
+                      projectID:(NSString *)projectID
+                     databaseID:(NSString *)databaseID
+                         bitmap:(NSData *)bitmap {
+  if ((self = [super init])) {
+    _applied = applied;
+    _hashCount = hashCount;
+    _bitmapLength = bitmapLength;
+    _padding = padding;
+    _projectID = [projectID copy];
+    _databaseID = [databaseID copy];
+    _bitmap = [bitmap copy];
+  }
+  return self;
+}
+
 - (BOOL)mightContain:(FIRDocumentReference *)documentRef {
-  return NO;
+  if (!_bitmap || !documentRef) {
+    return NO;
+  }
+  NSString *fullName = [NSString stringWithFormat:@"projects/%@/databases/%@/documents/%@",
+                                                  _projectID, _databaseID, documentRef.path];
+  return FSTBloomFilterMightContain(_bitmap, self.padding, self.hashCount, fullName.UTF8String)
+             ? YES
+             : NO;
 }
 @end
 
+@interface FSTTestingHooksExistenceFilterMismatchInfo ()
+- (instancetype)initWithLocalCacheCount:(int)localCacheCount
+                   existenceFilterCount:(int)existenceFilterCount
+                            bloomFilter:(nullable FSTTestingHooksBloomFilter *)bloomFilter;
+@end
+
 @implementation FSTTestingHooksExistenceFilterMismatchInfo
+- (instancetype)initWithLocalCacheCount:(int)localCacheCount
+                   existenceFilterCount:(int)existenceFilterCount
+                            bloomFilter:(nullable FSTTestingHooksBloomFilter *)bloomFilter {
+  if ((self = [super init])) {
+    _localCacheCount = localCacheCount;
+    _existenceFilterCount = existenceFilterCount;
+    _bloomFilter = bloomFilter;
+  }
+  return self;
+}
 @end
 
 @implementation FSTTestingHooks
 + (NSArray<FSTTestingHooksExistenceFilterMismatchInfo *> *)
     captureExistenceFilterMismatchesDuringBlock:(void (^)())block {
-  if (block) block();
-  return @[];
+  uint64_t captureID = FSTStartCapturingExistenceFilterMismatches();
+  @try {
+    if (block) block();
+  } @finally {
+  }
+  NSArray<NSDictionary *> *rawEvents = FSTStopCapturingExistenceFilterMismatches(captureID);
+  NSMutableArray<FSTTestingHooksExistenceFilterMismatchInfo *> *result =
+      [NSMutableArray arrayWithCapacity:rawEvents.count];
+  for (NSDictionary *dict in rawEvents) {
+    FSTTestingHooksBloomFilter *bf = nil;
+    NSData *bitmap = dict[@"bitmap"];
+    if (bitmap) {
+      bf = [[FSTTestingHooksBloomFilter alloc]
+          initWithApplied:[dict[@"applied"] boolValue]
+                hashCount:[dict[@"hashCount"] intValue]
+             bitmapLength:[dict[@"bitmapLength"] intValue]
+                  padding:[dict[@"padding"] intValue]
+                projectID:dict[@"projectID"]
+               databaseID:dict[@"databaseID"]
+                   bitmap:bitmap];
+    }
+    FSTTestingHooksExistenceFilterMismatchInfo *info =
+        [[FSTTestingHooksExistenceFilterMismatchInfo alloc]
+            initWithLocalCacheCount:[dict[@"localCacheCount"] intValue]
+               existenceFilterCount:[dict[@"existenceFilterCount"] intValue]
+                        bloomFilter:bf];
+    [result addObject:info];
+  }
+  return result;
 }
 @end
 

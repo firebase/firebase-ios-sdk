@@ -1782,6 +1782,7 @@ func firestoreTargets() -> [Target] {
         name: "FirebaseSwiftFirestoreObjCIntegrationBridge",
         dependencies: [
           "FirebaseFirestore",
+          "FirestoreCore",
         ],
         path: "Firestore/SwiftRewrite/Tests/ObjCIntegrationBridge",
         swiftSettings: [

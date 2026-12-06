@@ -7,6 +7,64 @@
 
 import Foundation
 
+/// Snapshot of a Watch existence-filter mismatch reported to internal testing hooks.
+public struct ExistenceFilterMismatchInfo: Sendable {
+  public let localCacheCount: Int32
+  public let existenceFilterCount: Int32
+  public let projectID: String
+  public let databaseID: String
+  public let bloomFilter: BloomFilter?
+  public let bloomFilterApplied: Bool
+
+  public init(
+    localCacheCount: Int32,
+    existenceFilterCount: Int32,
+    projectID: String,
+    databaseID: String,
+    bloomFilter: BloomFilter?,
+    bloomFilterApplied: Bool
+  ) {
+    self.localCacheCount = localCacheCount
+    self.existenceFilterCount = existenceFilterCount
+    self.projectID = projectID
+    self.databaseID = databaseID
+    self.bloomFilter = bloomFilter
+    self.bloomFilterApplied = bloomFilterApplied
+  }
+}
+
+/// Process-wide testing hook registry mirroring C++ `util::TestingHooks` for existence filter tests.
+public final class ExistenceFilterTestingHooks: @unchecked Sendable {
+  public static let shared = ExistenceFilterTestingHooks()
+  private let lock = NSLock()
+  private var nextToken: UInt64 = 1
+  private var observers: [UInt64: @Sendable (ExistenceFilterMismatchInfo) -> Void] = [:]
+
+  public func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void) -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    let token = nextToken
+    nextToken &+= 1
+    observers[token] = observer
+    return token
+  }
+
+  public func removeObserver(_ token: UInt64) {
+    lock.lock()
+    observers.removeValue(forKey: token)
+    lock.unlock()
+  }
+
+  func notify(_ info: ExistenceFilterMismatchInfo) {
+    lock.lock()
+    let snapshot = observers.isEmpty ? [] : Array(observers.values)
+    lock.unlock()
+    for cb in snapshot {
+      cb(info)
+    }
+  }
+}
+
 /// Mirrors `local/query_purpose.h` (`QueryPurpose`).
 enum QueryPurpose: Sendable, Equatable {
   case listen
@@ -299,6 +357,17 @@ final class WatchChangeAggregator {
           ? .existenceFilterMismatchBloom
           : .existenceFilterMismatch
       }
+
+      ExistenceFilterTestingHooks.shared.notify(
+        ExistenceFilterMismatchInfo(
+          localCacheCount: Int32(currentSize),
+          existenceFilterCount: expectedCount,
+          projectID: serializer.databaseID.projectID,
+          databaseID: serializer.databaseID.databaseID,
+          bloomFilter: bloomFilter,
+          bloomFilterApplied: bloomSuccess
+        )
+      )
     }
   }
 
