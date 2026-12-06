@@ -53,16 +53,26 @@ final class LocalDocumentsView {
       let doc = try getDocument(key)
       return doc.isFoundDocument ? [key: doc] : [:]
     } else if let cg = query.collectionGroup {
-      var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(cg, sinceReadTime: sinceReadTime)
       let overlays = try overlayCache.getOverlays(inCollectionGroup: cg, sinceBatchID: -1)
-      try populateMissingBaseDocuments(for: overlays, into: &docs)
-      applyOverlays(overlays, into: &docs)
+      let wirePredicate = (sinceReadTime == .zero && overlays.isEmpty) ? WireFieldPredicate.extract(from: query) : nil
+      var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
+        cg, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
+      )
+      if !overlays.isEmpty {
+        try populateMissingBaseDocuments(for: overlays, into: &docs)
+        applyOverlays(overlays, into: &docs)
+      }
       return docs.filter { query.matches($0.value) }
     } else {
-      var docs = try remoteDocumentCache.getDocumentsInCollection(query.path, sinceReadTime: sinceReadTime)
       let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
-      try populateMissingBaseDocuments(for: overlays, into: &docs)
-      applyOverlays(overlays, into: &docs)
+      let wirePredicate = (sinceReadTime == .zero && overlays.isEmpty) ? WireFieldPredicate.extract(from: query) : nil
+      var docs = try remoteDocumentCache.getDocumentsInCollection(
+        query.path, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
+      )
+      if !overlays.isEmpty {
+        try populateMissingBaseDocuments(for: overlays, into: &docs)
+        applyOverlays(overlays, into: &docs)
+      }
       return docs.filter { query.matches($0.value) }
     }
   }

@@ -5,11 +5,29 @@
 // Swift divergence: uses chunked `IN (?1, ..., ?N)` prepared statements (chunks of 500) and
 // `LocalSerializer` binary protobuf payloads via `libsqlite3`.
 
+import Dispatch
 import Foundation
 import SQLite3
 
 /// SQLite implementation of `RemoteDocumentCache`.
 final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
+  private struct RawRowMeta: Sendable {
+    let pathOffset: Int
+    let pathLength: Int
+    let blobOffset: Int
+    let blobLength: Int
+    let stateRaw: Int32
+    let readSec: Int64
+    let readNanos: Int32
+  }
+
+  private struct CollectionPrefixInfo: Sendable {
+    let prefixLen: Int
+    let parentSegments: [String]
+  }
+
+  private static let parallelDecodeThreshold = 64
+
   private let sqlite: SQLitePersistence
   private let localSerializer: LocalSerializer
 
@@ -158,6 +176,14 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     _ path: ResourcePath,
     sinceReadTime: SnapshotVersion
   ) throws -> [DocumentKey: MutableDocument] {
+    try getDocumentsInCollection(path, sinceReadTime: sinceReadTime, wirePredicate: nil)
+  }
+
+  func getDocumentsInCollection(
+    _ path: ResourcePath,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
+  ) throws -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let colEnc = EncodedPath.encode(path)
     let sql: String
@@ -175,8 +201,10 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           AND (read_time_seconds, read_time_nanos) > (?2, ?3);
         """
     }
-    let prefixUTF8Count = colEnc.utf8.count
-    let parentSegments = path.segments
+    let prefixInfo = CollectionPrefixInfo(
+      prefixLen: colEnc.utf8.count,
+      parentSegments: path.segments
+    )
     return try sqlite.withPreparedStatement(sql) { stmt in
       try colEnc.withCString { colC in
         sqlite3_bind_text(stmt, 1, colC, -1, SQLitePersistence.staticDestructor)
@@ -184,19 +212,11 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
           sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
         }
-        var out: [DocumentKey: MutableDocument] = [:]
-        while sqlite3_step(stmt) == SQLITE_ROW {
-          guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
-          let byteCount = Int(sqlite3_column_bytes(stmt, 0))
-          let buf = UnsafeBufferPointer(start: rawPtr, count: byteCount)
-          let key = try EncodedPath.decodeDocumentKey(
-            buf,
-            knownCollectionPrefixUTF8: prefixUTF8Count,
-            parentSegments: parentSegments
-          )
-          out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1)
-        }
-        return out
+        return try collectAndDecodeScanRows(
+          stmt: stmt,
+          wirePredicate: wirePredicate,
+          knownPrefix: prefixInfo
+        )
       }
     }
   }
@@ -204,6 +224,14 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
   func getDocumentsInCollectionGroup(
     _ collectionGroup: String,
     sinceReadTime: SnapshotVersion
+  ) throws -> [DocumentKey: MutableDocument] {
+    try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime, wirePredicate: nil)
+  }
+
+  func getDocumentsInCollectionGroup(
+    _ collectionGroup: String,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
   ) throws -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let sql: String
@@ -228,17 +256,201 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
           sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
         }
-        var out: [DocumentKey: MutableDocument] = [:]
-        while sqlite3_step(stmt) == SQLITE_ROW {
-          guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
-          let byteCount = Int(sqlite3_column_bytes(stmt, 0))
-          let resPath = try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))
-          let key = DocumentKey(path: resPath)
-          out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1)
-        }
-        return out
+        return try collectAndDecodeScanRows(
+          stmt: stmt,
+          wirePredicate: wirePredicate,
+          knownPrefix: nil
+        )
       }
     }
+  }
+
+  private func collectAndDecodeScanRows(
+    stmt: OpaquePointer,
+    wirePredicate: WireFieldPredicate?,
+    knownPrefix: CollectionPrefixInfo?
+  ) throws -> [DocumentKey: MutableDocument] {
+    var pathSlab: [UInt8] = []
+    var blobSlab: [UInt8] = []
+    var entries: [RawRowMeta] = []
+    let remoteSerializer = localSerializer.remoteSerializer
+
+    while sqlite3_step(stmt) == SQLITE_ROW {
+      let typeRaw = sqlite3_column_int(stmt, 1)
+      let blobPtr = sqlite3_column_blob(stmt, 4)
+      let blobLen = Int(sqlite3_column_bytes(stmt, 4))
+
+      if let wirePredicate {
+        guard typeRaw == MutableDocument.State.found.rawValue, let blobPtr, blobLen > 0 else {
+          continue
+        }
+        let rawBuf = UnsafeBufferPointer(start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen)
+        if !wirePredicate.mightMatch(maybeDocumentBytes: rawBuf, serializer: remoteSerializer) {
+          continue
+        }
+      }
+
+      guard let pathPtr = sqlite3_column_text(stmt, 0) else { continue }
+      let pathLen = Int(sqlite3_column_bytes(stmt, 0))
+      let pathOffset = pathSlab.count
+      pathSlab.append(contentsOf: UnsafeBufferPointer(start: pathPtr, count: pathLen))
+
+      let blobOffset = blobSlab.count
+      if let blobPtr, blobLen > 0 {
+        blobSlab.append(
+          contentsOf: UnsafeBufferPointer(
+            start: blobPtr.assumingMemoryBound(to: UInt8.self),
+            count: blobLen
+          )
+        )
+      }
+
+      entries.append(
+        RawRowMeta(
+          pathOffset: pathOffset,
+          pathLength: pathLen,
+          blobOffset: blobOffset,
+          blobLength: blobLen,
+          stateRaw: typeRaw,
+          readSec: sqlite3_column_int64(stmt, 2),
+          readNanos: sqlite3_column_int(stmt, 3)
+        )
+      )
+    }
+
+    guard !entries.isEmpty else { return [:] }
+    return try decodeCollectedRows(
+      entries: entries,
+      pathSlab: pathSlab,
+      blobSlab: blobSlab,
+      knownPrefix: knownPrefix
+    )
+  }
+
+  private func decodeCollectedRows(
+    entries: [RawRowMeta],
+    pathSlab: [UInt8],
+    blobSlab: [UInt8],
+    knownPrefix: CollectionPrefixInfo?
+  ) throws -> [DocumentKey: MutableDocument] {
+    let serializer = self.localSerializer
+    let workerCount =
+      entries.count >= Self.parallelDecodeThreshold
+      ? min(ProcessInfo.processInfo.activeProcessorCount, max(1, entries.count / Self.parallelDecodeThreshold))
+      : 1
+
+    if workerCount <= 1 {
+      return try pathSlab.withUnsafeBufferPointer { pathBuf in
+        try blobSlab.withUnsafeBufferPointer { blobBuf in
+          var out: [DocumentKey: MutableDocument] = [:]
+          out.reserveCapacity(entries.count)
+          let pathBase = pathBuf.baseAddress
+          let blobBase = blobBuf.baseAddress
+          for meta in entries {
+            let (key, doc) = try Self.decodeOneMeta(
+              meta,
+              pathBase: pathBase,
+              blobBase: blobBase,
+              knownPrefix: knownPrefix,
+              serializer: serializer
+            )
+            out[key] = doc
+          }
+          return out
+        }
+      }
+    }
+
+    let chunkSize = (entries.count + workerCount - 1) / workerCount
+    let chunkCount = (entries.count + chunkSize - 1) / chunkSize
+    typealias ChunkResult = Result<[(DocumentKey, MutableDocument)], any Error>
+    let resultsPtr = UnsafeMutablePointer<ChunkResult?>.allocate(capacity: chunkCount)
+    resultsPtr.initialize(repeating: nil, count: chunkCount)
+    defer {
+      resultsPtr.deinitialize(count: chunkCount)
+      resultsPtr.deallocate()
+    }
+    // `concurrentPerform` is synchronous and joins all workers before returning; each chunk
+    // writes strictly to its own disjoint slot `chunkIdx`.
+    let resultsAddr = UInt(bitPattern: resultsPtr)
+
+    DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIdx in
+      let start = chunkIdx * chunkSize
+      let end = min(start + chunkSize, entries.count)
+      var localPairs: [(DocumentKey, MutableDocument)] = []
+      localPairs.reserveCapacity(end - start)
+      let chunkResult: ChunkResult
+      do {
+        try pathSlab.withUnsafeBufferPointer { pathBuf in
+          try blobSlab.withUnsafeBufferPointer { blobBuf in
+            let pathBase = pathBuf.baseAddress
+            let blobBase = blobBuf.baseAddress
+            for i in start..<end {
+              localPairs.append(
+                try Self.decodeOneMeta(
+                  entries[i],
+                  pathBase: pathBase,
+                  blobBase: blobBase,
+                  knownPrefix: knownPrefix,
+                  serializer: serializer
+                )
+              )
+            }
+          }
+        }
+        chunkResult = .success(localPairs)
+      } catch {
+        chunkResult = .failure(error)
+      }
+      if let slotBase = UnsafeMutablePointer<ChunkResult?>(bitPattern: resultsAddr) {
+        slotBase[chunkIdx] = chunkResult
+      }
+    }
+
+    var out: [DocumentKey: MutableDocument] = [:]
+    out.reserveCapacity(entries.count)
+    for c in 0..<chunkCount {
+      guard let res = resultsPtr[c] else { continue }
+      let pairs = try res.get()
+      for (k, d) in pairs {
+        out[k] = d
+      }
+    }
+    return out
+  }
+
+  private static func decodeOneMeta(
+    _ meta: RawRowMeta,
+    pathBase: UnsafePointer<UInt8>?,
+    blobBase: UnsafePointer<UInt8>?,
+    knownPrefix: CollectionPrefixInfo?,
+    serializer: LocalSerializer
+  ) throws -> (DocumentKey, MutableDocument) {
+    let key: DocumentKey
+    if let pathBase, meta.pathLength > 0 {
+      let pSlice = UnsafeBufferPointer(start: pathBase + meta.pathOffset, count: meta.pathLength)
+      if let knownPrefix {
+        key = try EncodedPath.decodeDocumentKey(
+          pSlice,
+          knownCollectionPrefixUTF8: knownPrefix.prefixLen,
+          parentSegments: knownPrefix.parentSegments
+        )
+      } else {
+        key = DocumentKey(path: try EncodedPath.decodeUTF8(pSlice))
+      }
+    } else {
+      key = DocumentKey(path: ResourcePath([]))
+    }
+    let state = MutableDocument.State(rawValue: meta.stateRaw) ?? .invalid
+    let readTime = Timestamp(seconds: meta.readSec, nanoseconds: meta.readNanos)
+    let doc: MutableDocument
+    if let blobBase, meta.blobLength > 0 {
+      let bSlice = UnsafeBufferPointer(start: blobBase + meta.blobOffset, count: meta.blobLength)
+      doc = try serializer.decodeMaybeDocument(bytes: bSlice, key: key, state: state, readTime: readTime)
+    } else {
+      doc = MutableDocument(key: key, state: state, version: .zero, readTime: readTime)
+    }
+    return (key, doc)
   }
 
   func allKeys() throws -> [DocumentKey] {
@@ -267,8 +479,12 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     guard let blobPtr, blobLen > 0 else {
       return MutableDocument(key: key, state: state, version: .zero, readTime: readTime)
     }
+    let buf = UnsafeBufferPointer(
+      start: blobPtr.assumingMemoryBound(to: UInt8.self),
+      count: blobLen
+    )
     return try localSerializer.decodeMaybeDocument(
-      Data(bytes: blobPtr, count: blobLen),
+      bytes: buf,
       key: key,
       state: state,
       readTime: readTime

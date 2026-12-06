@@ -38,7 +38,7 @@ public struct LocalSerializer: Sendable {
     w.writeEnum(fieldNumber: 3, rawValue: syncCode)
     if doc.isFoundDocument {
       try w.writeMessage(fieldNumber: 4) { docWriter in
-        try remoteSerializer.writeDocument(key: doc.key, data: doc.data, to: &docWriter)
+        try remoteSerializer.writeDocumentFieldsLocal(data: doc.data, to: &docWriter)
       }
     }
     return w.data
@@ -51,7 +51,20 @@ public struct LocalSerializer: Sendable {
     state: MutableDocument.State,
     readTime: SnapshotVersion
   ) throws -> MutableDocument {
-    var r = ProtobufReader(data)
+    try data.withUnsafeBytes { raw in
+      let buf = raw.bindMemory(to: UInt8.self)
+      return try decodeMaybeDocument(bytes: buf, key: key, state: state, readTime: readTime)
+    }
+  }
+
+  /// Zero-copy decode of a local `MaybeDocument` protobuf payload directly from borrowed bytes.
+  public func decodeMaybeDocument(
+    bytes: UnsafeBufferPointer<UInt8>,
+    key: DocumentKey,
+    state: MutableDocument.State,
+    readTime: SnapshotVersion
+  ) throws -> MutableDocument {
+    var r = UnsafeProtobufReader(bytes)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
     var syncCode: Int32 = 0
@@ -71,8 +84,7 @@ public struct LocalSerializer: Sendable {
       case 4:
         try r.expectWireType(wt, .lengthDelimited)
         var docReader = try r.readSubmessage()
-        let decodedDoc = try remoteSerializer.readDocument(from: &docReader)
-        objectValue = decodedDoc.data
+        objectValue = try remoteSerializer.readDocumentFields(from: &docReader)
       default:
         try r.skip(wireType: wt)
       }

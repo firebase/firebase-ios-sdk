@@ -1,0 +1,184 @@
+// Cross-SDK provenance:
+//   Swift-native optimization: conservative wire-level pre-filter for cold SQLite collection scans.
+//   Evaluates top-level conjunctive field filters directly against raw `MaybeDocument` protobuf
+//   bytes using `UnsafeProtobufReader` so non-matching rows are rejected with zero full-document
+//   allocation while matching rows still pass through full decode and `Query.matches`.
+
+import Foundation
+
+/// Conservative wire-level pre-filter extracted from top-level conjunctive query filters.
+///
+/// Safety invariant (one-sided soundness):
+/// - Returning `false` guarantees `Query.matches(doc)` is `false` (for live documents with no
+///   active local overlay).
+/// - Returning `true` allows the row to proceed to full decode and exact `Query.matches(doc)`.
+public struct WireFieldPredicate: Sendable {
+  public struct Condition: Sendable {
+    public let keyUTF8: [UInt8]
+    public let op: FilterOperator
+    public let rhs: FirestoreValue
+
+    public init(fieldName: String, op: FilterOperator, rhs: FirestoreValue) {
+      self.keyUTF8 = Array(fieldName.utf8)
+      self.op = op
+      self.rhs = rhs
+    }
+  }
+
+  public let conditions: [Condition]
+
+  public init(conditions: [Condition]) {
+    self.conditions = conditions
+  }
+
+  /// Extracts all top-level conjunctive single-segment field filters from `query`.
+  /// Returns `nil` when no top-level filter can be safely pre-filtered (for example, queries
+  /// with no filters, only `__name__` filters, nested field paths, or top-level `OR` filters).
+  public static func extract(from query: Query) -> WireFieldPredicate? {
+    guard !query.filters.isEmpty else { return nil }
+    var extracted: [Condition] = []
+    func collect(_ filter: Filter) {
+      switch filter {
+      case .field(let fieldPath, let op, let rhs):
+        if fieldPath.segments.count == 1 && !fieldPath.isKeyFieldPath {
+          extracted.append(Condition(fieldName: fieldPath.segments[0], op: op, rhs: rhs))
+        }
+      case .and(let sub):
+        for child in sub { collect(child) }
+      case .or:
+        // Conservative: skip OR branches so we never reject a row matching another branch.
+        break
+      }
+    }
+    for f in query.filters {
+      collect(f)
+    }
+    return extracted.isEmpty ? nil : WireFieldPredicate(conditions: extracted)
+  }
+
+  /// Evaluates the predicate directly on a raw `remote_documents.contents` `MaybeDocument` BLOB.
+  /// Returns `false` only when guaranteed to fail `query.matches`; returns `true` on match or
+  /// on any malformed/unexpected wire state so the full decoder handles errors identically.
+  public func mightMatch(
+    maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+    serializer: FirestoreSerializer
+  ) -> Bool {
+    guard !conditions.isEmpty else { return true }
+    do {
+      var outer = UnsafeProtobufReader(maybeDocumentBytes)
+      var docReader: UnsafeProtobufReader? = nil
+      while let (fn, wt) = try outer.nextTag() {
+        if fn == 4 {
+          try outer.expectWireType(wt, .lengthDelimited)
+          docReader = try outer.readSubmessage()
+        } else {
+          try outer.skip(wireType: wt)
+        }
+      }
+      guard var doc = docReader else {
+        // Document payload has no embedded Document message -> all top-level fields are missing.
+        return false
+      }
+
+      // Single-condition fast path avoids allocating a `[FirestoreValue?]` array.
+      if conditions.count == 1 {
+        let cond = conditions[0]
+        var matchedValue: FirestoreValue? = nil
+        try scanDocumentFields(&doc, serializer: serializer) { keySlice, entryReader in
+          if bytesEqual(keySlice, cond.keyUTF8) {
+            matchedValue = try readEntryValue(from: &entryReader, serializer: serializer)
+          }
+        }
+        guard let val = matchedValue else { return false }
+        return Filter.matchesFieldValue(val, op: cond.op, rhs: cond.rhs)
+      }
+
+      var matchedValues = [FirestoreValue?](repeating: nil, count: conditions.count)
+      try scanDocumentFields(&doc, serializer: serializer) { keySlice, entryReader in
+        var decodedForThisKey: FirestoreValue? = nil
+        var didDecode = false
+        for idx in 0..<conditions.count {
+          if bytesEqual(keySlice, conditions[idx].keyUTF8) {
+            if !didDecode {
+              decodedForThisKey = try readEntryValue(from: &entryReader, serializer: serializer)
+              didDecode = true
+            }
+            matchedValues[idx] = decodedForThisKey
+          }
+        }
+      }
+      for idx in 0..<conditions.count {
+        guard let val = matchedValues[idx] else { return false }
+        if !Filter.matchesFieldValue(val, op: conditions[idx].op, rhs: conditions[idx].rhs) {
+          return false
+        }
+      }
+      return true
+    } catch {
+      // Conservative fallback: let the full decoder handle malformed bytes identically.
+      return true
+    }
+  }
+
+  private func scanDocumentFields(
+    _ doc: inout UnsafeProtobufReader,
+    serializer: FirestoreSerializer,
+    onEntry: (UnsafeBufferPointer<UInt8>, inout UnsafeProtobufReader) throws -> Void
+  ) throws {
+    while let (fn, wt) = try doc.nextTag() {
+      if fn == 2 {
+        try doc.expectWireType(wt, .lengthDelimited)
+        var entry = try doc.readSubmessage()
+        var keySlice = UnsafeBufferPointer<UInt8>(start: nil, count: 0)
+        // Map entry layout: field 1 = key (string), field 2 = value (Value).
+        // Save a copy of the entry reader from its start in case field 2 precedes field 1.
+        let entryStart = entry
+        var foundKey = false
+        while let (efn, ewt) = try entry.nextTag() {
+          if efn == 1 {
+            try entry.expectWireType(ewt, .lengthDelimited)
+            keySlice = try entry.readLengthDelimitedSlice()
+            foundKey = true
+            break
+          } else {
+            try entry.skip(wireType: ewt)
+          }
+        }
+        if foundKey {
+          var valueReader = entryStart
+          try onEntry(keySlice, &valueReader)
+        }
+      } else {
+        try doc.skip(wireType: wt)
+      }
+    }
+  }
+
+  private func readEntryValue(
+    from entry: inout UnsafeProtobufReader,
+    serializer: FirestoreSerializer
+  ) throws -> FirestoreValue {
+    var value: FirestoreValue? = nil
+    while let (fn, wt) = try entry.nextTag() {
+      if fn == 2 {
+        try entry.expectWireType(wt, .lengthDelimited)
+        var valSub = try entry.readSubmessage()
+        value = try serializer.readValue(from: &valSub)
+      } else {
+        try entry.skip(wireType: wt)
+      }
+    }
+    return value ?? .null
+  }
+
+  @inline(__always)
+  private func bytesEqual(_ slice: UnsafeBufferPointer<UInt8>, _ target: [UInt8]) -> Bool {
+    guard slice.count == target.count else { return false }
+    if slice.isEmpty { return true }
+    guard let sPtr = slice.baseAddress else { return false }
+    return target.withUnsafeBufferPointer { tBuf in
+      guard let tPtr = tBuf.baseAddress else { return false }
+      return memcmp(sPtr, tPtr, slice.count) == 0
+    }
+  }
+}

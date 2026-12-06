@@ -87,6 +87,14 @@ public indirect enum Filter: Sendable, Equatable {
       fieldValue = v
     }
 
+    return matchesFieldValue(fieldValue, op: op, rhs: rhs)
+  }
+
+  internal static func matchesFieldValue(
+    _ fieldValue: FirestoreValue,
+    op: FilterOperator,
+    rhs: FirestoreValue
+  ) -> Bool {
     switch op {
     case .equal:
       return FirestoreValue.compare(fieldValue, rhs) == .same

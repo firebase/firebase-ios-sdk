@@ -43,8 +43,36 @@ protocol RemoteDocumentCache: AnyObject {
   func get(_ key: DocumentKey) throws -> MutableDocument
   func getAll(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument]
   func getDocumentsInCollection(_ path: ResourcePath, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollection(
+    _ path: ResourcePath,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
+  ) throws -> [DocumentKey: MutableDocument]
   func getDocumentsInCollectionGroup(_ collectionGroup: String, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollectionGroup(
+    _ collectionGroup: String,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
+  ) throws -> [DocumentKey: MutableDocument]
   func allKeys() throws -> [DocumentKey]
+}
+
+extension RemoteDocumentCache {
+  func getDocumentsInCollection(
+    _ path: ResourcePath,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
+  ) throws -> [DocumentKey: MutableDocument] {
+    try getDocumentsInCollection(path, sinceReadTime: sinceReadTime)
+  }
+
+  func getDocumentsInCollectionGroup(
+    _ collectionGroup: String,
+    sinceReadTime: SnapshotVersion,
+    wirePredicate: WireFieldPredicate?
+  ) throws -> [DocumentKey: MutableDocument] {
+    try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime)
+  }
 }
 
 protocol DocumentOverlayCache: AnyObject {
