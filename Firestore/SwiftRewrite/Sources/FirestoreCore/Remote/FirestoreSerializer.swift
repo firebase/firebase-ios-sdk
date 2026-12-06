@@ -1027,7 +1027,7 @@ public struct FirestoreSerializer: Sendable {
   ) -> GRPCMetadata {
     var md = GRPCMetadata([
       ("google-cloud-resource-prefix", databaseName),
-      ("x-goog-request-params", "project_id=\(databaseID.projectID)&database_id=\(databaseID.databaseID)"),
+      ("x-goog-request-params", databaseName),
       ("x-goog-api-client", "gl-swift/ fire/13.3.0-proto grpc/"),
     ])
     if let authToken, !authToken.isEmpty {

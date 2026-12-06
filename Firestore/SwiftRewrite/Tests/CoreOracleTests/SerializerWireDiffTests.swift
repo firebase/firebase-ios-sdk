@@ -132,7 +132,7 @@ final class SerializerWireDiffTests: XCTestCase {
       gmpAppID: "1:123:ios:abc"
     )
     XCTAssertEqual(md.firstValue(for: "google-cloud-resource-prefix"), "projects/test-project/databases/(default)")
-    XCTAssertEqual(md.firstValue(for: "x-goog-request-params"), "project_id=test-project&database_id=(default)")
+    XCTAssertEqual(md.firstValue(for: "x-goog-request-params"), "projects/test-project/databases/(default)")
     XCTAssertEqual(md.firstValue(for: "authorization"), "Bearer tok_auth")
     XCTAssertEqual(md.firstValue(for: "x-firebase-appcheck"), "tok_appcheck")
     XCTAssertEqual(md.firstValue(for: "x-firebase-gmpid"), "1:123:ios:abc")
