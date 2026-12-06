@@ -1,5 +1,6 @@
 @testable import FirebaseFirestore
 import Foundation
+import os
 import XCTest
 
 /// Representative port of shipping `firebase-ios-sdk/Firestore/Example/Tests/Integration/API/`
@@ -704,5 +705,97 @@ final class PublicAPIIntegrationTests: XCTestCase {
     ])
     let decodedConflict = try await conflictRef.getDocument(as: Player.self, source: .server)
     XCTAssertEqual(decodedConflict.id, "conflict")
+  }
+
+  // MARK: - 10. Live Production Security Rules PERMISSION_DENIED Enforcement
+
+  func testProductionSecurityRulesPermissionDeniedAcrossAllRPCs() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard env["TARGET_BACKEND"]?.lowercased() == "prod",
+      env["DATABASE_ID"] == "swift-rewrite-test"
+    else {
+      throw XCTSkip("Requires TARGET_BACKEND=prod and DATABASE_ID=swift-rewrite-test with restricted sub-path rules")
+    }
+
+    let db = try makeFirestore()
+    let deniedCol = db.collection("swift_rewrite_denied")
+    let deniedDoc = deniedCol.document(uniqueName("doc"))
+    let authOnlyDoc = db.collection("swift_rewrite_auth_only").document(uniqueName("doc"))
+
+    // 1. Server read -> PERMISSION_DENIED
+    do {
+      _ = try await deniedDoc.getDocument(source: .server)
+      XCTFail("Expected server read on denied path to throw permissionDenied")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
+    }
+
+    // 2. WriteStream setData -> PERMISSION_DENIED + local optimistic cache rolled back
+    do {
+      try await deniedDoc.setData(["secret": "should-be-rejected"])
+      XCTFail("Expected setData on denied path to throw permissionDenied")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
+    }
+    do {
+      _ = try await deniedDoc.getDocument(source: .cache)
+      XCTFail("Expected rolled-back denied write to be absent from cache")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.unavailable.rawValue)
+    }
+
+    // 3. WatchStream listener -> PERMISSION_DENIED without breaking sibling allowed listener
+    let allowedDoc = db.collection(uniqueName("allowed")).document("ok")
+    try await allowedDoc.setData(["ok": true])
+
+    let deniedExp = expectation(description: "denied listener error")
+    let deniedReg = deniedDoc.addSnapshotListener { snap, err in
+      XCTAssertNil(snap)
+      let nsErr = err as NSError?
+      XCTAssertEqual(nsErr?.domain, FirestoreErrorDomain)
+      XCTAssertEqual(nsErr?.code, FirestoreErrorCode.permissionDenied.rawValue)
+      deniedExp.fulfill()
+    }
+    await fulfillment(of: [deniedExp], timeout: 15.0)
+    deniedReg.remove()
+
+    let allowedSnap = try await allowedDoc.getDocument(source: .server)
+    XCTAssertEqual(allowedSnap["ok"] as? Bool, true)
+
+    // 4. Transaction -> PERMISSION_DENIED (permanent error, single attempt)
+    let txAttempts = OSAllocatedUnfairLock(initialState: 0)
+    do {
+      _ = try await db.runTransaction(withOptions: TransactionOptions(maxAttempts: 3)) { tx in
+        txAttempts.withLock { $0 += 1 }
+        _ = try await tx.getDocument(deniedDoc)
+        return 0
+      }
+      XCTFail("Expected transaction on denied path to throw permissionDenied")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
+    }
+    XCTAssertEqual(txAttempts.withLock { $0 }, 1, "Permanent PERMISSION_DENIED should not retry transaction")
+
+    // 5. RunAggregationQuery -> PERMISSION_DENIED
+    do {
+      _ = try await deniedCol.count.aggregation(source: .server)
+      XCTFail("Expected aggregation on denied path to throw permissionDenied")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
+    }
+
+    // 6. Auth-required path without auth token -> PERMISSION_DENIED
+    do {
+      _ = try await authOnlyDoc.getDocument(source: .server)
+      XCTFail("Expected unauthenticated read on auth-only path to throw permissionDenied")
+    } catch let err as NSError {
+      XCTAssertEqual(err.domain, FirestoreErrorDomain)
+      XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
+    }
   }
 }
