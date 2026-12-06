@@ -226,6 +226,7 @@ public final class SQLitePersistence {
   private var traceBox: TraceBox?
   private var statementCache: [String: OpaquePointer] = [:]
   private var transactionDepth: Int = 0
+  private var pendingTruncateCheckpoint: Bool = false
   internal private(set) var rollbackGeneration: Int = 0
   private var overlayStateByUser: [String: TrackingState] = [:]
   private var mutationStateByUser: [String: TrackingState] = [:]
@@ -343,10 +344,15 @@ public final class SQLitePersistence {
       let result = try block()
       try stepCachedControlStatement("COMMIT;")
       transactionDepth = 0
+      if pendingTruncateCheckpoint {
+        pendingTruncateCheckpoint = false
+        checkpointWAL(truncate: true)
+      }
       return result
     } catch {
       try? stepCachedControlStatement("ROLLBACK;")
       transactionDepth = 0
+      pendingTruncateCheckpoint = false
       invalidateTrackingAfterRollback()
       throw error
     }
@@ -366,10 +372,15 @@ public final class SQLitePersistence {
       let result = try block()
       try stepCachedControlStatement("COMMIT;")
       transactionDepth = 0
+      if pendingTruncateCheckpoint {
+        pendingTruncateCheckpoint = false
+        checkpointWAL(truncate: true)
+      }
       return result
     } catch {
       try? stepCachedControlStatement("ROLLBACK;")
       transactionDepth = 0
+      pendingTruncateCheckpoint = false
       invalidateTrackingAfterRollback()
       throw error
     }
@@ -534,6 +545,10 @@ public final class SQLitePersistence {
       guard mode == "wal" else {
         throw SQLiteError.walNotEnabled(actual: mode)
       }
+      // Keep default 1000-page autocheckpoint (avoids extra fsyncs on small write bursts)
+      // while capping post-checkpoint WAL file size to 512 KB.
+      try execute("PRAGMA wal_autocheckpoint = 1000;")
+      try execute("PRAGMA journal_size_limit = 524288;")
     }
     try execute("PRAGMA synchronous = NORMAL;")
     try execute("PRAGMA temp_store = MEMORY;")
@@ -541,6 +556,22 @@ public final class SQLitePersistence {
     try execute("PRAGMA mmap_size = 0;")
     try execute("PRAGMA busy_timeout = 5000;")
     try execute("PRAGMA foreign_keys = OFF;")
+  }
+
+  /// Schedules a post-commit WAL truncation checkpoint once the active outer transaction finishes.
+  internal func scheduleTruncateCheckpointAfterCommit() {
+    if transactionDepth > 0 {
+      pendingTruncateCheckpoint = true
+    } else {
+      checkpointWAL(truncate: true)
+    }
+  }
+
+  /// Runs a non-blocking passive (or truncating) WAL checkpoint to reclaim WAL disk space.
+  public func checkpointWAL(truncate: Bool = false) {
+    guard let db else { return }
+    let mode = truncate ? SQLITE_CHECKPOINT_TRUNCATE : SQLITE_CHECKPOINT_PASSIVE
+    sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil)
   }
 
   /// Returns the current SQLite schema version from `PRAGMA user_version`.

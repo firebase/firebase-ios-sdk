@@ -164,6 +164,9 @@ public final class LocalStore {
       for (k, synth) in syntheticRemoved where result[k] == nil {
         result[k] = synth
       }
+      if documents.count >= 100 {
+        persistence?.scheduleTruncateCheckpointAfterCommit()
+      }
       return result
     }
   }

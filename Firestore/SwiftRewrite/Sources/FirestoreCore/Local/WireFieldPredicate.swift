@@ -63,7 +63,32 @@ public struct WireFieldPredicate: Sendable {
     maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
     serializer: FirestoreSerializer
   ) -> Bool {
+    var scratch: [UInt8] = []
+    return mightMatch(maybeDocumentBytes: maybeDocumentBytes, serializer: serializer, scratch: &scratch)
+  }
+
+  public func mightMatch(
+    maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+    serializer: FirestoreSerializer,
+    scratch: inout [UInt8]
+  ) -> Bool {
     guard !conditions.isEmpty else { return true }
+    do {
+      if try LocalBlobCompression.decompressIfNeeded(maybeDocumentBytes, into: &scratch) {
+        return scratch.withUnsafeBufferPointer { buf in
+          mightMatchUncompressed(buf, serializer: serializer)
+        }
+      }
+      return mightMatchUncompressed(maybeDocumentBytes, serializer: serializer)
+    } catch {
+      return true
+    }
+  }
+
+  private func mightMatchUncompressed(
+    _ maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+    serializer: FirestoreSerializer
+  ) -> Bool {
     do {
       var outer = UnsafeProtobufReader(maybeDocumentBytes)
       var docReader: UnsafeProtobufReader? = nil

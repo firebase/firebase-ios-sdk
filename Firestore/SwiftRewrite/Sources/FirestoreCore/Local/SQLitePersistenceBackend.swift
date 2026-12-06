@@ -115,6 +115,7 @@ final class SQLitePersistenceBackend: PersistenceBackend {
     }
     if removed > 0 {
       try? sqlite.execute("PRAGMA incremental_vacuum(64);")
+      sqlite.checkpointWAL(truncate: false)
     }
     return removed
   }

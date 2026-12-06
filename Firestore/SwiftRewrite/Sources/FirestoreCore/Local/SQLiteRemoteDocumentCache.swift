@@ -410,6 +410,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     var pathSlab: [UInt8] = []
     var blobSlab: [UInt8] = []
     var entries: [RawRowMeta] = []
+    var decompressScratch: [UInt8] = []
     let remoteSerializer = localSerializer.remoteSerializer
 
     while sqlite3_step(stmt) == SQLITE_ROW {
@@ -422,7 +423,11 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           continue
         }
         let rawBuf = UnsafeBufferPointer(start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen)
-        if !wirePredicate.mightMatch(maybeDocumentBytes: rawBuf, serializer: remoteSerializer) {
+        if !wirePredicate.mightMatch(
+          maybeDocumentBytes: rawBuf,
+          serializer: remoteSerializer,
+          scratch: &decompressScratch
+        ) {
           continue
         }
       }

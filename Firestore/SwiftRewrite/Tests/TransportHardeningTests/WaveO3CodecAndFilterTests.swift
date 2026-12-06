@@ -221,4 +221,87 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
     let betaResults = try store.executeQuery(betaQuery)
     XCTAssertTrue(betaResults.contains(where: { $0.key == k0 }), "Overlaid document must not be filtered out by WireFieldPredicate")
   }
+
+  func testLZ4BlobCompressionRoundTripFuzzHeadersAndWALBounds() throws {
+    let dbURL = makeTempDBURL()
+    defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
+
+    let persistence = try SQLitePersistence(fileURL: dbURL)
+    defer { persistence.close() }
+    XCTAssertEqual(try persistence.querySingleString("PRAGMA wal_autocheckpoint;"), "1000")
+    XCTAssertEqual(try persistence.querySingleString("PRAGMA journal_size_limit;"), "524288")
+
+    let remote = FirestoreSerializer(databaseID: dbID)
+    let local = LocalSerializer(remoteSerializer: remote)
+    let key = DocumentKey(canonical: "col/bigdoc")
+
+    // 1. Compressible > 512 B doc produces 0x01 LZ4 envelope and round-trips identically.
+    let bigText = String(repeating: "firestore-lz4-compressible-payload-", count: 60)
+    let compressibleDoc = MutableDocument(
+      key: key,
+      state: .found,
+      version: Timestamp(seconds: 77, nanoseconds: 0),
+      readTime: Timestamp(seconds: 77, nanoseconds: 0),
+      data: ObjectValue([
+        RawUTF8Key("status"): .string("active"),
+        RawUTF8Key("body"): .string(bigText),
+      ])
+    )
+    let compressedBlob = try local.encodeMaybeDocument(compressibleDoc)
+    XCTAssertEqual(compressedBlob.first, 0x01, "Expected 0x01 LZ4 magic prefix for compressible >512B doc")
+    XCTAssertLessThan(compressedBlob.count, bigText.utf8.count / 2)
+    let decodedCompressed = try local.decodeMaybeDocument(
+      compressedBlob, key: key, state: .found, readTime: compressibleDoc.readTime
+    )
+    XCTAssertEqual(decodedCompressed, compressibleDoc)
+
+    // Verify WireFieldPredicate works directly on 0x01-prefixed LZ4 BLOBs!
+    let matchPred = try XCTUnwrap(
+      WireFieldPredicate.extract(
+        from: Query(path: ResourcePath(["col"]), filters: [.field(FieldPath(["status"]), .equal, .string("active"))])
+      )
+    )
+    let missPred = try XCTUnwrap(
+      WireFieldPredicate.extract(
+        from: Query(path: ResourcePath(["col"]), filters: [.field(FieldPath(["status"]), .equal, .string("archived"))])
+      )
+    )
+    compressedBlob.withUnsafeBytes { raw in
+      let buf = raw.bindMemory(to: UInt8.self)
+      XCTAssertTrue(matchPred.mightMatch(maybeDocumentBytes: buf, serializer: remote))
+      XCTAssertFalse(missPred.mightMatch(maybeDocumentBytes: buf, serializer: remote))
+    }
+
+    // 2. High-entropy incompressible > 512 B doc falls back to uncompressed (first byte != 0x01).
+    var rng: UInt64 = 0x1234_5678_9ABC_DEF0
+    var randomBytes = Data(capacity: 1024)
+    for _ in 0..<1024 {
+      rng = rng &* 6364136223846793005 &+ 1442695040888963407
+      randomBytes.append(UInt8(truncatingIfNeeded: rng >> 56))
+    }
+    let incompressibleDoc = MutableDocument(
+      key: key,
+      state: .found,
+      version: Timestamp(seconds: 88, nanoseconds: 0),
+      readTime: Timestamp(seconds: 88, nanoseconds: 0),
+      data: ObjectValue([RawUTF8Key("bin"): .bytes(randomBytes)])
+    )
+    let rawBlob = try local.encodeMaybeDocument(incompressibleDoc)
+    XCTAssertNotEqual(rawBlob.first, 0x01, "Incompressible payload should remain uncompressed")
+    XCTAssertEqual(
+      try local.decodeMaybeDocument(rawBlob, key: key, state: .found, readTime: incompressibleDoc.readTime),
+      incompressibleDoc
+    )
+
+    // 3. Malformed / zip-bomb 0x01 headers must throw ProtobufWireError without trapping or OOM.
+    let badCompressedSamples: [Data] = [
+      Data([0x01]),                                           // truncated header
+      Data([0x01, 0x00, 0x00, 0x00, 0x00, 0xFF]),             // uncompressed length == 0
+      Data([0x01, 0xFF, 0xFF, 0xFF, 0x7F, 0x00]),             // > 32 MiB zip-bomb length
+      Data([0x01, 0x40, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE]), // truncated/corrupt LZ4 body
+    ]
+    for bad in badCompressedSamples {
+      XCTAssertThrowsError(try local.decodeMaybeDocument(bad, key: key, state: .found, readTime: .zero))
+    }
+  }
 }

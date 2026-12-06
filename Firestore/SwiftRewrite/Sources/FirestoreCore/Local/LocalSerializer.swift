@@ -41,7 +41,7 @@ public struct LocalSerializer: Sendable {
         try remoteSerializer.writeDocumentFieldsLocal(data: doc.data, to: &docWriter)
       }
     }
-    return w.data
+    return LocalBlobCompression.compressIfBeneficial(w.data)
   }
 
   /// Decodes a local `MaybeDocument` protobuf payload back into a `MutableDocument`.
@@ -57,8 +57,25 @@ public struct LocalSerializer: Sendable {
     }
   }
 
-  /// Zero-copy decode of a local `MaybeDocument` protobuf payload directly from borrowed bytes.
+  /// Zero-copy decode of a local `MaybeDocument` protobuf payload directly from borrowed bytes,
+  /// transparently decompressing `0x01`-prefixed LZ4 BLOBs when present.
   public func decodeMaybeDocument(
+    bytes: UnsafeBufferPointer<UInt8>,
+    key: DocumentKey,
+    state: MutableDocument.State,
+    readTime: SnapshotVersion
+  ) throws -> MutableDocument {
+    if bytes.first == LocalBlobCompression.lz4MagicByte {
+      var decompressed: [UInt8] = []
+      _ = try LocalBlobCompression.decompressIfNeeded(bytes, into: &decompressed)
+      return try decompressed.withUnsafeBufferPointer { buf in
+        try decodeUncompressedMaybeDocument(bytes: buf, key: key, state: state, readTime: readTime)
+      }
+    }
+    return try decodeUncompressedMaybeDocument(bytes: bytes, key: key, state: state, readTime: readTime)
+  }
+
+  private func decodeUncompressedMaybeDocument(
     bytes: UnsafeBufferPointer<UInt8>,
     key: DocumentKey,
     state: MutableDocument.State,
