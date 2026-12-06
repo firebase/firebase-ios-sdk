@@ -625,6 +625,151 @@ final class TransportHardeningTests: XCTestCase {
     }
   }
 
+  // MARK: - 4b. Live Production Auth Token Invalidation, OAuth Bearer Auth & User Switch on Named DB
+
+  private actor RotatingProdAuthProvider: AuthTokenProvider {
+    private var invalidatedCount = 0
+    private var tokenFetches = 0
+    private let refreshedToken: String?
+
+    init(refreshedToken: String?) {
+      self.refreshedToken = refreshedToken
+    }
+
+    var invalidations: Int {
+      invalidatedCount
+    }
+
+    func token(forceRefresh: Bool) async throws -> String? {
+      tokenFetches += 1
+      if invalidatedCount == 0 {
+        // Deliberately invalid Bearer token so firestore.googleapis.com returns gRPC UNAUTHENTICATED.
+        return "invalid.expired.swift-rewrite-probe-token"
+      }
+      return refreshedToken
+    }
+
+    func invalidateToken() async {
+      invalidatedCount += 1
+    }
+  }
+
+  func testLiveProductionAuthInvalidationRecoveryAndUserSwitchOnNamedDB() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard env["TARGET_BACKEND"]?.lowercased() == "prod",
+      let projectID = env["PROJECT_ID"], !projectID.isEmpty
+    else {
+      throw XCTSkip("Set TARGET_BACKEND=prod and PROJECT_ID to run live prod auth recovery test")
+    }
+    let databaseID = (env["DATABASE_ID"].flatMap { $0.isEmpty ? nil : $0 }) ?? "(default)"
+    let validToken = env["LIVE_PROD_ACCESS_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+
+    let tmpDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("prod-auth-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let authProvider = RotatingProdAuthProvider(refreshedToken: validToken)
+    let transport = NWConnectionHTTP2Transport(
+      configuration: HTTP2TransportConfiguration(
+        host: "firestore.googleapis.com",
+        port: 443,
+        useTLS: true,
+        keepaliveIntervalSeconds: 30.0,
+        keepaliveTimeoutSeconds: 10.0,
+        enablePathMonitor: false
+      )
+    )
+    let dbID = DatabaseID(projectID: projectID, databaseID: databaseID)
+    let engine = try FirestoreEngine(
+      databaseID: dbID,
+      persistenceMode: .sqlite(fileURL: tmpDir.appendingPathComponent("main.sqlite3")),
+      initialUser: User(uid: "user-a"),
+      transport: transport,
+      authProvider: authProvider
+    )
+    defer { Task { await engine.terminate() } }
+
+    let colName = "auth-probe-\(UUID().uuidString.prefix(8).lowercased())"
+    let key1 = DocumentKey(canonical: "\(colName)/doc1")
+    let syncedFromServer = LockedBox(false)
+
+    // 1. Start Watch on a live doc: initial invalid Bearer token triggers GFE UNAUTHENTICATED ->
+    //    WatchStream calls authProvider.invalidateToken() -> reconnects with valid token & syncs.
+    let token = try await engine.listen(
+      to: Query(path: ResourcePath([colName])),
+      includeMetadataChanges: true
+    ) { result in
+      if case .success(let snap) = result, !snap.isFromCache,
+        snap.documents.contains(where: { $0.key == key1 && !$0.hasLocalMutations })
+      {
+        syncedFromServer.withLock { $0 = true }
+      }
+    }
+
+    // 2. Write a document: WriteStream also sees UNAUTHENTICATED on initial token, invalidates,
+    //    retries with the valid token, and commits to firestore.googleapis.com.
+    let m1: [Mutation] = [
+      .set(
+        key: key1,
+        data: ObjectValue(stringKeyed: ["phase": .string("recovered"), "n": .integer(1)]),
+        precondition: .none,
+        transforms: []
+      )
+    ]
+    try await engine.writeAndWait(m1)
+
+    try await waitUntil(timeoutSeconds: 15.0, "Watch recovered from UNAUTHENTICATED and synced doc1") {
+      syncedFromServer.withLock { $0 }
+    }
+    let invalidations = await authProvider.invalidations
+    XCTAssertGreaterThanOrEqual(
+      invalidations,
+      1,
+      "Expected live GFE UNAUTHENTICATED to trigger authProvider.invalidateToken()"
+    )
+    try await engine.unlisten(token: token)
+
+    // 3. Switch user while online: verifies clean stream teardown/reconnect & per-user SQLite isolation.
+    try await engine.handleUserChange(User(uid: "user-b"))
+    let key2 = DocumentKey(canonical: "\(colName)/doc2")
+    let m2: [Mutation] = [
+      .set(
+        key: key2,
+        data: ObjectValue(stringKeyed: ["phase": .string("user-b"), "n": .integer(2)]),
+        precondition: .none,
+        transforms: []
+      )
+    ]
+    try await engine.writeAndWait(m2)
+    let fetched = try await engine.getDocument(key: key2, source: .server)
+    XCTAssertTrue(fetched.document.isFoundDocument)
+    XCTAssertEqual(fetched.document.data.value(for: FieldPath(["phase"])), FirestoreValue.string("user-b"))
+
+    // 4. Verify live network toggle + cache read + reconnect write on named DB.
+    try await engine.disableNetwork()
+    let cachedDoc = try await engine.getDocument(key: key2, source: .cache)
+    XCTAssertTrue(cachedDoc.document.isFoundDocument)
+    let key3 = DocumentKey(canonical: "\(colName)/doc3")
+    let m3: [Mutation] = [
+      .set(
+        key: key3,
+        data: ObjectValue(stringKeyed: ["phase": .string("offline-then-online")]),
+        precondition: .none,
+        transforms: []
+      )
+    ]
+    let offlineWriteTask = Task {
+      try await engine.writeAndWait(m3)
+    }
+    try await Task.sleep(nanoseconds: 150_000_000)
+    try await engine.enableNetwork()
+    try await offlineWriteTask.value
+    try await engine.waitForPendingWrites()
+    let serverDoc3 = try await engine.getDocument(key: key3, source: .server)
+    XCTAssertEqual(serverDoc3.document.data.value(for: FieldPath(["phase"])), FirestoreValue.string("offline-then-online"))
+  }
+
   private func waitUntil(timeoutSeconds: Double = 6.0, _ label: String, predicate: @Sendable () -> Bool) async throws {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     while Date() < deadline {

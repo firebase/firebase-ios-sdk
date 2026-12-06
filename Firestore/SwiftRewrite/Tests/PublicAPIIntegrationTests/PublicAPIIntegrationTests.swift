@@ -20,8 +20,15 @@ final class PublicAPIIntegrationTests: XCTestCase {
     tempDirs.removeAll()
   }
 
-  private func resolvedBackend() throws -> (host: String, sslEnabled: Bool, defaultProjectID: String) {
+  private func resolvedBackend() throws -> (
+    host: String,
+    sslEnabled: Bool,
+    defaultProjectID: String,
+    defaultDatabaseID: String,
+    isRemote: Bool
+  ) {
     let env = ProcessInfo.processInfo.environment
+    let dbID = (env["DATABASE_ID"].flatMap { $0.isEmpty ? nil : $0 }) ?? "(default)"
     if let backend = env["TARGET_BACKEND"]?.lowercased(), !backend.isEmpty, backend != "emulator" {
       let host: String
       switch backend {
@@ -35,20 +42,30 @@ final class PublicAPIIntegrationTests: XCTestCase {
         throw XCTSkip("Unsupported TARGET_BACKEND: \(backend)")
       }
       let pid = env["PROJECT_ID"] ?? (backend == "nightly" ? "firestore-sdk-nightly" : "test-db")
-      return (host, true, pid)
+      return (host, true, pid, dbID, true)
     }
     guard let raw = env["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
       throw XCTSkip("FIRESTORE_EMULATOR_HOST or TARGET_BACKEND not set")
     }
-    return (raw, false, "demo-pub-\(UUID().uuidString.prefix(8).lowercased())")
+    return (raw, false, "demo-pub-\(UUID().uuidString.prefix(8).lowercased())", dbID, false)
+  }
+
+  private func isRunningRemotely() -> Bool {
+    (try? resolvedBackend().isRemote) ?? false
+  }
+
+  private func uniqueName(_ prefix: String) -> String {
+    "\(prefix)-\(UUID().uuidString.prefix(8).lowercased())"
   }
 
   private func makeFirestore(
     projectID: String? = nil,
+    databaseID: String? = nil,
     persistenceEnabled: Bool = true
   ) throws -> Firestore {
     let backend = try resolvedBackend()
     let pid = projectID ?? backend.defaultProjectID
+    let did = databaseID ?? backend.defaultDatabaseID
     let settings = FirestoreSettings()
     settings.host = backend.host
     settings.isSSLEnabled = backend.sslEnabled
@@ -60,7 +77,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
       settings.persistenceDirectoryURL = dir
       tempDirs.append(dir)
     }
-    let fs = Firestore(projectID: pid, settings: settings)
+    let fs = Firestore(projectID: pid, databaseID: did, settings: settings)
     createdInstances.append(fs)
     return fs
   }
@@ -116,12 +133,13 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testCRUDMergeMergeFieldsDottedUpdateAndDelete() async throws {
     let db = try makeFirestore()
-    let col = db.collection("cities")
+    let colName = uniqueName("cities")
+    let col = db.collection(colName)
     let doc = col.document("sf")
 
     XCTAssertEqual(doc.documentID, "sf")
-    XCTAssertEqual(doc.path, "cities/sf")
-    XCTAssertEqual(doc.parent.collectionID, "cities")
+    XCTAssertEqual(doc.path, "\(colName)/sf")
+    XCTAssertEqual(doc.parent.collectionID, colName)
     XCTAssertEqual(col.document().documentID.count, 20)
 
     // Non-existent doc
@@ -187,8 +205,9 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testAllFirestoreValueTypesRoundTrip() async throws {
     let db = try makeFirestore()
-    let otherRef = db.collection("other").document("target")
-    let doc = db.collection("types").document("all")
+    let otherCol = uniqueName("other")
+    let otherRef = db.collection(otherCol).document("target")
+    let doc = db.collection(uniqueName("types")).document("all")
     let ts = Timestamp(seconds: 1_700_000_123, nanoseconds: 456_000_000)
     let bytes = Data([0x00, 0x01, 0xFE, 0xFF])
     let gp = GeoPoint(latitude: 37.7749, longitude: -122.4194)
@@ -220,7 +239,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     XCTAssertEqual(snap["bytesVal"] as? Data, bytes)
     XCTAssertEqual(snap["timestampVal"] as? Timestamp, ts)
     XCTAssertEqual(snap["geoVal"] as? GeoPoint, gp)
-    XCTAssertEqual((snap["refVal"] as? DocumentReference)?.path, "other/target")
+    XCTAssertEqual((snap["refVal"] as? DocumentReference)?.path, "\(otherCol)/target")
     XCTAssertEqual((snap["vecVal"] as? VectorValue)?.array, [1.5, -2.25, 3.0])
     XCTAssertEqual(snap["nestedMap.k"] as? String, "v")
   }
@@ -229,7 +248,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testWriteBatchAtomicCommitAndFailure() async throws {
     let db = try makeFirestore()
-    let col = db.collection("batches")
+    let col = db.collection(uniqueName("batches"))
     let d1 = col.document("d1")
     let d2 = col.document("d2")
     let d3 = col.document("d3")
@@ -276,8 +295,9 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testTransactionReadModifyWriteAndReadAfterWriteGuard() async throws {
     let db = try makeFirestore()
-    let counterRef = db.collection("counters").document("c1")
-    let logRef = db.collection("counters").document("log")
+    let counterCol = db.collection(uniqueName("counters"))
+    let counterRef = counterCol.document("c1")
+    let logRef = counterCol.document("log")
     try await counterRef.setData(["count": 10])
 
     let newCount: Int64 = try await db.runTransaction { tx in
@@ -313,7 +333,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testFieldValueTransformsAndServerTimestampBehaviors() async throws {
     let db = try makeFirestore()
-    let doc = db.collection("transforms").document("t1")
+    let doc = db.collection(uniqueName("transforms")).document("t1")
 
     try await doc.setData([
       "tags": ["a", "b"],
@@ -365,7 +385,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testQueriesFiltersCollectionGroupAndCursors() async throws {
     let db = try makeFirestore()
-    let col = db.collection("cities")
+    let col = db.collection(uniqueName("cities"))
+    let remote = isRunningRemotely()
 
     let seed: [(String, [String: Any])] = [
       ("sf", ["name": "San Francisco", "state": "CA", "pop": 870, "tags": ["west", "tech"]]),
@@ -380,24 +401,41 @@ final class PublicAPIIntegrationTests: XCTestCase {
     }
     try await batch.commit()
 
-    // Filter + order + limit
-    let westTech = try await col
-      .whereField("tags", arrayContains: "tech")
-      .order(by: "pop", descending: true)
-      .getDocuments(source: .server)
-    XCTAssertEqual(westTech.documents.map(\.documentID), ["sf", "sea", "bos"])
+    // Filter + order + limit (requires composite index on production)
+    if !remote {
+      let westTech = try await col
+        .whereField("tags", arrayContains: "tech")
+        .order(by: "pop", descending: true)
+        .getDocuments(source: .server)
+      XCTAssertEqual(westTech.documents.map(\.documentID), ["sf", "sea", "bos"])
 
-    // Composite OR filter
-    let caOrNy = try await col
-      .whereFilter(
-        Filter.orFilter([
-          Filter.whereField("state", isEqualTo: "NY"),
-          Filter.whereField("state", isEqualTo: "MA"),
-        ])
-      )
-      .order(by: "pop")
-      .getDocuments(source: .server)
-    XCTAssertEqual(caOrNy.documents.map(\.documentID), ["bos", "nyc"])
+      // Composite OR filter with orderBy (requires composite index on production)
+      let caOrNy = try await col
+        .whereFilter(
+          Filter.orFilter([
+            Filter.whereField("state", isEqualTo: "NY"),
+            Filter.whereField("state", isEqualTo: "MA"),
+          ])
+        )
+        .order(by: "pop")
+        .getDocuments(source: .server)
+      XCTAssertEqual(caOrNy.documents.map(\.documentID), ["bos", "nyc"])
+    } else {
+      let westTech = try await col
+        .whereField("tags", arrayContains: "tech")
+        .getDocuments(source: .server)
+      XCTAssertEqual(Set(westTech.documents.map(\.documentID)), ["sf", "sea", "bos"])
+
+      let caOrNy = try await col
+        .whereFilter(
+          Filter.orFilter([
+            Filter.whereField("state", isEqualTo: "NY"),
+            Filter.whereField("state", isEqualTo: "MA"),
+          ])
+        )
+        .getDocuments(source: .server)
+      XCTAssertEqual(Set(caOrNy.documents.map(\.documentID)), ["bos", "nyc"])
+    }
 
     // `in` and `arrayContainsAny`
     let inStates = try await col
@@ -426,23 +464,31 @@ final class PublicAPIIntegrationTests: XCTestCase {
       .getDocuments(source: .server)
     XCTAssertEqual(Set(byID.documents.map(\.documentID)), ["sf", "bos"])
 
-    // Collection group query across subcollections
-    let sub1 = col.document("sf").collection("landmarks").document("ggb")
-    let sub2 = col.document("nyc").collection("landmarks").document("sol")
+    // Collection group query across subcollections (unindexed CG orderBy requires single-field CG exemption on prod)
+    let cgName = uniqueName("landmarks")
+    let sub1 = col.document("sf").collection(cgName).document("ggb")
+    let sub2 = col.document("nyc").collection(cgName).document("sol")
     try await sub1.setData(["name": "Golden Gate", "kind": "bridge"])
     try await sub2.setData(["name": "Statue of Liberty", "kind": "monument"])
 
-    let allLandmarks = try await db.collectionGroup("landmarks")
-      .order(by: "name")
-      .getDocuments(source: .server)
-    XCTAssertEqual(allLandmarks.documents.map(\.documentID), ["ggb", "sol"])
+    if !remote {
+      let allLandmarks = try await db.collectionGroup(cgName)
+        .order(by: "name")
+        .getDocuments(source: .server)
+      XCTAssertEqual(allLandmarks.documents.map(\.documentID), ["ggb", "sol"])
+    } else {
+      let allLandmarks = try await db.collectionGroup(cgName)
+        .getDocuments(source: .server)
+      XCTAssertEqual(Set(allLandmarks.documents.map(\.documentID)), ["ggb", "sol"])
+    }
   }
 
   // MARK: - 7. FirestoreSource & Real-Time Listeners / AsyncSequence (FIRFirestoreSourceTests / FIRListenerRegistrationTests)
 
   func testFirestoreSourceAndRealtimeSnapshotsAsyncStream() async throws {
     let db = try makeFirestore()
-    let col = db.collection("stream_items")
+    let streamCol = uniqueName("stream_items")
+    let col = db.collection(streamCol)
     let doc = col.document("item1")
 
     // Cache miss throws unavailable
@@ -454,11 +500,15 @@ final class PublicAPIIntegrationTests: XCTestCase {
       XCTAssertEqual(err.code, FirestoreErrorCode.unavailable.rawValue)
     }
 
-    // Listen via AsyncThrowingStream on a second client pointing at same Emulator project
-    let db2 = try makeFirestore(projectID: db.databaseID.projectID, persistenceEnabled: false)
+    // Listen via AsyncThrowingStream on a second client pointing at same project/database
+    let db2 = try makeFirestore(
+      projectID: db.databaseID.projectID,
+      databaseID: db.databaseID.databaseID,
+      persistenceEnabled: false
+    )
     let streamTask = Task<[Int64], any Error> {
       var observed: [Int64] = []
-      for try await snap in db2.collection("stream_items").order(by: "seq").snapshots {
+      for try await snap in db2.collection(streamCol).order(by: "seq").snapshots {
         let seqs = snap.documents.compactMap { $0["seq"] as? Int64 }
         if !seqs.isEmpty {
           observed = seqs
@@ -500,7 +550,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testAggregateQueryAndBundlesPublicAPI() async throws {
     let db = try makeFirestore()
-    let col = db.collection("sales")
+    let col = db.collection(uniqueName("sales"))
+    let remote = isRunningRemotely()
     try await col.document("s1").setData(["region": "west", "amount": 10])
     try await col.document("s2").setData(["region": "west", "amount": 20])
     try await col.document("s3").setData(["region": "west", "amount": 30])
@@ -512,27 +563,36 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
     let sumField = AggregateField.sum("amount")
     let avgField = AggregateField.average("amount")
-    let aggSnap = try await westQuery
+    // Filtered sum/avg requires a composite index on production; unfiltered sum/avg uses the single-field index.
+    let aggQuery = remote ? col : westQuery
+    let aggSnap = try await aggQuery
       .aggregate([.count(), sumField, avgField])
       .aggregation(source: .server)
-    XCTAssertEqual(aggSnap.count, NSNumber(value: 3))
-    XCTAssertEqual(aggSnap.value(forField: sumField) as? Int64, 60)
-    XCTAssertEqual(aggSnap.value(forField: avgField) as? Double ?? 0, 20.0, accuracy: 1e-9)
+    if remote {
+      XCTAssertEqual(aggSnap.count, NSNumber(value: 4))
+      XCTAssertEqual(aggSnap.value(forField: sumField) as? Int64, 1059)
+      XCTAssertEqual(aggSnap.value(forField: avgField) as? Double ?? 0, 264.75, accuracy: 1e-9)
+    } else {
+      XCTAssertEqual(aggSnap.count, NSNumber(value: 3))
+      XCTAssertEqual(aggSnap.value(forField: sumField) as? Int64, 60)
+      XCTAssertEqual(aggSnap.value(forField: avgField) as? Double ?? 0, 20.0, accuracy: 1e-9)
+    }
 
     // Public loadBundle + getQuery(named:)
     let pid = db.databaseID.projectID
+    let did = db.databaseID.databaseID
     func frame(_ json: String) -> Data {
       let bytes = Data(json.utf8)
       return Data("\(bytes.count)".utf8) + bytes
     }
     let namedQueryJSON = """
-    {"namedQuery":{"name":"featured","readTime":"2026-01-01T00:00:05Z","bundledQuery":{"parent":"projects/\(pid)/databases/(default)/documents","structuredQuery":{"from":[{"collectionId":"articles"}]},"limitType":"FIRST"}}}
+    {"namedQuery":{"name":"featured","readTime":"2026-01-01T00:00:05Z","bundledQuery":{"parent":"projects/\(pid)/databases/\(did)/documents","structuredQuery":{"from":[{"collectionId":"articles"}]},"limitType":"FIRST"}}}
     """
     let docMetaJSON = """
-    {"documentMetadata":{"name":"projects/\(pid)/databases/(default)/documents/articles/a1","readTime":"2026-01-01T00:00:05Z","exists":true,"queries":["featured"]}}
+    {"documentMetadata":{"name":"projects/\(pid)/databases/\(did)/documents/articles/a1","readTime":"2026-01-01T00:00:05Z","exists":true,"queries":["featured"]}}
     """
     let docJSON = """
-    {"document":{"name":"projects/\(pid)/databases/(default)/documents/articles/a1","fields":{"title":{"stringValue":"Swift Native"}},"createTime":"2026-01-01T00:00:01Z","updateTime":"2026-01-01T00:00:04Z"}}
+    {"document":{"name":"projects/\(pid)/databases/\(did)/documents/articles/a1","fields":{"title":{"stringValue":"Swift Native"}},"createTime":"2026-01-01T00:00:01Z","updateTime":"2026-01-01T00:00:04Z"}}
     """
     let body = frame(namedQueryJSON) + frame(docMetaJSON) + frame(docJSON)
     let metaJSON = """
@@ -573,7 +633,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
 
   func testDirectCodableRoundTripWithPropertyWrappers() async throws {
     let db = try makeFirestore()
-    let col = db.collection("players")
+    let col = db.collection(uniqueName("players"))
 
     let input = Player(
       id: "ignored-on-write",
@@ -619,7 +679,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     let snakeDec = Firestore.Decoder()
     snakeDec.keyDecodingStrategy = .convertFromSnakeCase
 
-    let profRef = db.collection("profiles").document("p1")
+    let profRef = db.collection(uniqueName("profiles")).document("p1")
     try profRef.setData(from: Profile(firstName: "Grace", loginCount: 7), encoder: snakeEnc)
     try await db.waitForPendingWrites()
     let rawProf = try await profRef.getDocument(source: .server)
@@ -629,7 +689,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     XCTAssertEqual(decodedProf, Profile(firstName: "Grace", loginCount: 7))
 
     // @DocumentID ignores conflicting fields and populates from document reference (matching shipping SDK)
-    let conflictRef = db.collection("players").document("conflict")
+    let conflictRef = col.document("conflict")
     try await conflictRef.setData([
       "id": "real-field-conflict",
       "displayName": "Bad",

@@ -108,7 +108,10 @@ final class FSTEventAccumulator<EventType: AnyObject>: NSObject, @unchecked Send
   @discardableResult
   func awaitEvent(withName name: String) -> EventType {
     let items = awaitEvents(1, name: name)
-    return items.first!
+    if let first = items.first {
+      return first
+    }
+    fatalError("Timed out waiting for event '\(name)' — no event available to return")
   }
 
   func awaitLocalEvent() -> EventType {
