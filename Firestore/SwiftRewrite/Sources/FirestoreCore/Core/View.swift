@@ -174,55 +174,18 @@ final class View {
     if !anyApplied && previousChanges == nil {
       sorted = oldSorted
     } else if canTrackIncremental {
-      sorted = oldSorted
-      for delta in appliedDelta {
-        switch (delta.oldDoc, delta.newDoc) {
-        case (let old?, let new?):
-          if let oldIdx = exactIndex(of: old, in: sorted) {
-            if query.compare(old, new) == .same {
-              sorted[oldIdx] = new
-            } else {
-              sorted.remove(at: oldIdx)
-              let insIdx = lowerBound(of: new, in: sorted)
-              sorted.insert(new, at: insIdx)
-            }
-          } else {
-            let insIdx = lowerBound(of: new, in: sorted)
-            sorted.insert(new, at: insIdx)
-          }
-        case (nil, let new?):
-          let insIdx = lowerBound(of: new, in: sorted)
-          sorted.insert(new, at: insIdx)
-        case (let old?, nil):
-          if let oldIdx = exactIndex(of: old, in: sorted) {
-            sorted.remove(at: oldIdx)
-          }
-        case (nil, nil):
-          break
-        }
-      }
+      sorted = applyIncrementalSortDelta(appliedDelta, to: oldSorted)
     } else {
       sorted = Array(nextByKey.values)
       sorted.sort { query.compare($0, $1) == .ascending }
     }
 
-    // Drop documents out to meet limitToFirst / limitToLast requirement (view.cc:291-306).
-    if let limit = query.limit, sorted.count > limit {
-      let overflowCount = sorted.count - limit
-      let dropped: ArraySlice<MutableDocument>
-      if query.limitType == .first {
-        dropped = sorted[(sorted.count - overflowCount)...]
-        sorted = Array(sorted.prefix(limit))
-      } else {
-        dropped = sorted[..<overflowCount]
-        sorted = Array(sorted.suffix(limit))
-      }
-      for oldDoc in dropped {
-        nextByKey.removeValue(forKey: oldDoc.key)
-        newMutatedKeys.remove(oldDoc.key)
-        addChange(&changesByKey, type: .removed, doc: oldDoc)
-      }
-    }
+    trimLimitOverflow(
+      sorted: &sorted,
+      nextByKey: &nextByKey,
+      newMutatedKeys: &newMutatedKeys,
+      changesByKey: &changesByKey
+    )
 
     return DocumentChanges(
       documents: sorted,
@@ -231,6 +194,64 @@ final class View {
       mutatedKeys: newMutatedKeys,
       needsRefill: needsRefill
     )
+  }
+
+  private func applyIncrementalSortDelta(
+    _ appliedDelta: [(oldDoc: MutableDocument?, newDoc: MutableDocument?)],
+    to oldSorted: [MutableDocument]
+  ) -> [MutableDocument] {
+    var sorted = oldSorted
+    for delta in appliedDelta {
+      switch (delta.oldDoc, delta.newDoc) {
+      case (let old?, let new?):
+        if let oldIdx = exactIndex(of: old, in: sorted) {
+          if query.compare(old, new) == .same {
+            sorted[oldIdx] = new
+          } else {
+            sorted.remove(at: oldIdx)
+            let insIdx = lowerBound(of: new, in: sorted)
+            sorted.insert(new, at: insIdx)
+          }
+        } else {
+          let insIdx = lowerBound(of: new, in: sorted)
+          sorted.insert(new, at: insIdx)
+        }
+      case (nil, let new?):
+        let insIdx = lowerBound(of: new, in: sorted)
+        sorted.insert(new, at: insIdx)
+      case (let old?, nil):
+        if let oldIdx = exactIndex(of: old, in: sorted) {
+          sorted.remove(at: oldIdx)
+        }
+      case (nil, nil):
+        break
+      }
+    }
+    return sorted
+  }
+
+  /// Drops documents outside `limitToFirst` / `limitToLast` bounds (view.cc:291-306).
+  private func trimLimitOverflow(
+    sorted: inout [MutableDocument],
+    nextByKey: inout [DocumentKey: MutableDocument],
+    newMutatedKeys: inout Set<DocumentKey>,
+    changesByKey: inout [DocumentKey: DocumentChange]
+  ) {
+    guard let limit = query.limit, sorted.count > limit else { return }
+    let overflowCount = sorted.count - limit
+    let dropped: ArraySlice<MutableDocument>
+    if query.limitType == .first {
+      dropped = sorted[(sorted.count - overflowCount)...]
+      sorted = Array(sorted.prefix(limit))
+    } else {
+      dropped = sorted[..<overflowCount]
+      sorted = Array(sorted.suffix(limit))
+    }
+    for oldDoc in dropped {
+      nextByKey.removeValue(forKey: oldDoc.key)
+      newMutatedKeys.remove(oldDoc.key)
+      addChange(&changesByKey, type: .removed, doc: oldDoc)
+    }
   }
 
   func applyChanges(
