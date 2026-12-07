@@ -109,7 +109,7 @@ public final class SQLitePersistence {
     /// Inspects `URL.resourceValues(forKeys: [.fileProtectionKey])` on the database file and its
     /// parent directory so opening SQLite preserves stricter `.complete` or `.completeUnlessOpen`
     /// protection without invoking Required-Reason file timestamp APIs.
-    private static func existingFileProtection(for fileURL: URL?) -> FileProtectionType? {
+    private static func existingFileProtection(for fileURL: URL?) -> URLFileProtection? {
       guard let fileURL else { return nil }
       let candidates = [fileURL, fileURL.deletingLastPathComponent()]
       for url in candidates {
