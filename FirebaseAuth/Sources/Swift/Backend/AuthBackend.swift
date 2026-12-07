@@ -23,7 +23,7 @@ protocol AuthBackendProtocol: Sendable {
 
 final class AuthBackend: AuthBackendProtocol {
   static func authUserAgent() -> String {
-    return "FirebaseAuth.iOS/\(FirebaseVersion()) \(FirebaseUserAgent.standard)"
+    return "FirebaseAuth.iOS/\(FirebaseVersion()) \(HTTPUserAgent.standard)"
   }
 
   private let rpcIssuer: any AuthBackendRPCIssuerProtocol
