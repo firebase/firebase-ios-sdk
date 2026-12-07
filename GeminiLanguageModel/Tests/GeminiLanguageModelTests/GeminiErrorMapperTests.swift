@@ -20,7 +20,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
 
@@ -285,7 +285,7 @@
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func mapInvalidResponseFromKeyNotFoundDecodingError() throws {
       struct Response: Decodable {
-        let candidates: [Candidate]
+        let candidates: [GenerateContent.Candidate]
       }
       let decodingError = try #require(makeDecodingError(decoding: "{}", as: Response.self))
 
@@ -317,21 +317,21 @@
     @Test
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsForPromptSafety() {
-      let promptFeedback = PromptFeedback { $0.blockReason = .safety }
-      let chunk = GenerateContentResponse { $0.promptFeedback = promptFeedback }
+      let promptFeedback = GenerateContent.PromptFeedback { $0.blockReason = .safety }
+      let chunk = GenerateContent.Response { $0.promptFeedback = promptFeedback }
 
       #expect(throws: LanguageModelError.self) {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
       }
     }
 
-    @Test(arguments: [PromptFeedback.BlockReason.modelArmor, .jailbreak])
+    @Test(arguments: [GenerateContent.PromptFeedback.BlockReason.modelArmor, .jailbreak])
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsGuardrailViolationForPromptBlockReason(
-      _ blockReason: PromptFeedback.BlockReason
+      _ blockReason: GenerateContent.PromptFeedback.BlockReason
     ) {
-      let promptFeedback = PromptFeedback { $0.blockReason = blockReason }
-      let chunk = GenerateContentResponse { $0.promptFeedback = promptFeedback }
+      let promptFeedback = GenerateContent.PromptFeedback { $0.blockReason = blockReason }
+      let chunk = GenerateContent.Response { $0.promptFeedback = promptFeedback }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -346,9 +346,9 @@
     @Test
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsRefusalForPromptOther() async throws {
-      let blockReason = PromptFeedback.BlockReason.other
-      let promptFeedback = PromptFeedback { $0.blockReason = blockReason }
-      let chunk = GenerateContentResponse { $0.promptFeedback = promptFeedback }
+      let blockReason = GenerateContent.PromptFeedback.BlockReason.other
+      let promptFeedback = GenerateContent.PromptFeedback { $0.blockReason = blockReason }
+      let chunk = GenerateContent.Response { $0.promptFeedback = promptFeedback }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -365,11 +365,11 @@
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsForCandidateSafety() {
       let finishMessage = "Safety policy triggered"
-      let candidate = Candidate {
+      let candidate = GenerateContent.Candidate {
         $0.finishReason = .safety
         $0.finishMessage = finishMessage
       }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -385,11 +385,11 @@
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsForCandidateModelArmor() {
       let finishMessage = "Model Armor blocked the response"
-      let candidate = Candidate {
+      let candidate = GenerateContent.Candidate {
         $0.finishReason = .modelArmor
         $0.finishMessage = finishMessage
       }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -405,11 +405,11 @@
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsRefusalForCandidateRecitation() async throws {
       let finishMessage = "Recitation check failed"
-      let candidate = Candidate {
+      let candidate = GenerateContent.Candidate {
         $0.finishReason = .recitation
         $0.finishMessage = finishMessage
       }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -426,11 +426,11 @@
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsUnsupportedLanguageForCandidateLanguage() {
       let finishMessage = "Language not supported"
-      let candidate = Candidate {
+      let candidate = GenerateContent.Candidate {
         $0.finishReason = .language
         $0.finishMessage = finishMessage
       }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       do {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -446,8 +446,8 @@
     @Test
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsPassesForSafeContent() throws {
-      let candidate = Candidate { $0.finishReason = .stop }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let candidate = GenerateContent.Candidate { $0.finishReason = .stop }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       try GeminiErrorMapper.checkGuardrails(in: chunk)
     }
@@ -503,8 +503,8 @@
     @Test
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func checkGuardrailsThrowsRefusalForCandidateOtherWithoutMessage() {
-      let candidate = Candidate { $0.finishReason = .other }
-      let chunk = GenerateContentResponse { $0.candidates = [candidate] }
+      let candidate = GenerateContent.Candidate { $0.finishReason = .other }
+      let chunk = GenerateContent.Response { $0.candidates = [candidate] }
 
       #expect(throws: LanguageModelError.self) {
         try GeminiErrorMapper.checkGuardrails(in: chunk)
@@ -521,7 +521,7 @@
     /// - Returns: The `DecodingError` thrown while decoding, or `nil` if decoding succeeded.
     private func makeDecodingError<T: Decodable>(
       decoding json: String,
-      as type: T.Type = GenerateContentResponse.self
+      as type: T.Type = GenerateContent.Response.self
     ) -> DecodingError? {
       do {
         _ = try JSONDecoder().decode(type, from: Data(json.utf8))

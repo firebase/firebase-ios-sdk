@@ -17,16 +17,18 @@
 
 import Foundation
 
-/// A list of the top candidate tokens and their log probabilities at each decoding step. This can
-/// be used to see what other tokens the model considered.
-package struct TopCandidates: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The list of candidate tokens, sorted by log probability in descending order.
-  package var candidates: [LogprobsResultCandidate]?
+extension GenerateContent {
+  /// A list of the top candidate tokens and their log probabilities at each decoding step. This can
+  /// be used to see what other tokens the model considered.
+  public struct TopCandidates: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The list of candidate tokens, sorted by log probability in descending order.
+    public var candidates: [GenerateContent.LogprobsResultCandidate]?
 
-  /// Initializes a new `TopCandidates`.
-  package init() {}
+    /// Initializes a new `TopCandidates`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case candidates
+    enum CodingKeys: String, CodingKey {
+      case candidates
+    }
   }
 }

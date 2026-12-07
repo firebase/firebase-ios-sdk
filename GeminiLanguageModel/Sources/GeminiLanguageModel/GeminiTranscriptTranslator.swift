@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   /// Translates Apple's `FoundationModels.Transcript` into Gemini API content requests.
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
@@ -35,12 +35,12 @@
     static func translate(
       _ transcript: Transcript
     ) throws -> (
-      contents: [Content], systemInstruction: Content?
+      contents: [Shared.Content], systemInstruction: Shared.Content?
     ) {
-      var turns: [(role: String, parts: [Part])] = []
-      var systemInstructionParts: [Part] = []
+      var turns: [(role: String, parts: [Shared.Part])] = []
+      var systemInstructionParts: [Shared.Part] = []
 
-      func appendPart(_ part: Part, role: String) {
+      func appendPart(_ part: Shared.Part, role: String) {
         if let lastIndex = turns.indices.last, turns[lastIndex].role == role {
           turns[lastIndex].parts.append(part)
         } else {
@@ -91,7 +91,7 @@
           flushPendingReasoningIfNeeded()
           let text = try extractText(from: instructions.segments, in: entry)
           if !text.isEmpty {
-            systemInstructionParts.append(Part { $0.data = .text(text) })
+            systemInstructionParts.append(Shared.Part { $0.data = .text(text) })
           }
 
         case .prompt(let prompt):
@@ -102,7 +102,7 @@
 
         case .response(let response):
           let text = try extractText(from: response.segments, in: entry)
-          var part = Part { $0.data = .text(text) }
+          var part = Shared.Part { $0.data = .text(text) }
           if pendingReasoningText == nil, let signature = pendingReasoningSignature {
             // A signature-only reasoning entry directly preceding a response is assumed to have
             // come from the response's own text, so round-trip it on the text part rather than as
@@ -176,13 +176,13 @@
       flushPendingReasoningIfNeeded()
 
       let contents = turns.map { turn in
-        Content {
+        Shared.Content {
           $0.parts = turn.parts
           $0.role = turn.role
         }
       }
-      let systemInstruction: Content? =
-        systemInstructionParts.isEmpty ? nil : Content { $0.parts = systemInstructionParts }
+      let systemInstruction: Shared.Content? =
+        systemInstructionParts.isEmpty ? nil : Shared.Content { $0.parts = systemInstructionParts }
       return (contents: contents, systemInstruction: systemInstruction)
     }
 
@@ -194,8 +194,8 @@
     ///   - text: The reasoning text; empty for a signature-only thought.
     ///   - signature: The opaque thought signature to round-trip, if any.
     /// - Returns: A thought `Part`.
-    private static func thoughtPart(_ text: String, signature: String?) -> Part {
-      Part {
+    private static func thoughtPart(_ text: String, signature: String?) -> Shared.Part {
+      Shared.Part {
         $0.data = .text(text)
         $0.thought = true
         $0.thoughtSignature = signature
@@ -211,19 +211,19 @@
     private static func functionCallPart(
       for call: Transcript.ToolCall,
       thoughtSignature: String?
-    ) -> Part {
-      let args: JSONObject?
+    ) -> Shared.Part {
+      let args: Core.JSONObject?
       if case .structure(let properties, _) = call.arguments.kind {
         args = properties.isEmpty ? nil : properties.mapValues { jsonValue(from: $0) }
       } else {
         args = nil
       }
-      let functionCall = FunctionCall {
+      let functionCall = Shared.FunctionCall {
         $0.id = call.id
         $0.name = call.toolName
         $0.args = args
       }
-      return Part {
+      return Shared.Part {
         $0.data = .functionCall(functionCall)
         $0.thoughtSignature = thoughtSignature
       }
@@ -237,14 +237,14 @@
     /// - Returns: A function response `Part`.
     private static func functionResponsePart(
       for toolOutput: Transcript.ToolOutput,
-      response: JSONObject
-    ) -> Part {
-      let functionResponse = FunctionResponse {
+      response: Core.JSONObject
+    ) -> Shared.Part {
+      let functionResponse = Shared.FunctionResponse {
         $0.id = toolOutput.id
         $0.name = toolOutput.toolName
         $0.response = response
       }
-      return Part { $0.data = .functionResponse(functionResponse) }
+      return Shared.Part { $0.data = .functionResponse(functionResponse) }
     }
 
     private static func makeUnsupportedError(
@@ -263,7 +263,7 @@
     ///
     /// - Parameter content: The generated content to convert.
     /// - Returns: The mapped `JSONValue`.
-    private static func jsonValue(from content: GeneratedContent) -> JSONValue {
+    private static func jsonValue(from content: GeneratedContent) -> Core.JSONValue {
       switch content.kind {
       case .null:
         return .null
@@ -293,7 +293,7 @@
     private static func extractResponse(
       from segment: Transcript.Segment,
       in entry: Transcript.Entry
-    ) throws -> [String: JSONValue] {
+    ) throws -> [String: Core.JSONValue] {
       switch segment {
       case .structure(let structuredSegment):
         let val = jsonValue(from: structuredSegment.content)
@@ -335,13 +335,13 @@
     private static func extractPromptParts(
       from segments: [Transcript.Segment],
       in entry: Transcript.Entry
-    ) throws -> [Part] {
-      var parts: [Part] = []
+    ) throws -> [Shared.Part] {
+      var parts: [Shared.Part] = []
       var pendingText: String?
 
       func flushPendingText() {
         if let text = pendingText, !text.isEmpty {
-          parts.append(Part { $0.data = .text(text) })
+          parts.append(Shared.Part { $0.data = .text(text) })
         }
         pendingText = nil
       }
@@ -361,9 +361,9 @@
             // all other labels verbatim (including surrounding whitespace) so exact-match
             // `ImageReference.resolved(in:)` lookups still succeed.
             if let label = attachmentSegment.label, !label.allSatisfy(\.isWhitespace) {
-              parts.append(Part { $0.data = .text("[\(label)]") })
+              parts.append(Shared.Part { $0.data = .text("[\(label)]") })
             }
-            parts.append(Part { $0.data = imageData })
+            parts.append(Shared.Part { $0.data = imageData })
           // `Transcript.Attachment.data` was added in Xcode 27.2 (Swift 6.4.2+).
           #if compiler(>=6.4.2)
             case .data:
@@ -392,7 +392,7 @@
       }
       flushPendingText()
 
-      return parts.isEmpty ? [Part { $0.data = .text("") }] : parts
+      return parts.isEmpty ? [Shared.Part { $0.data = .text("") }] : parts
     }
 
     /// Translates an image attachment into Gemini part data.
@@ -406,7 +406,7 @@
     private static func translateImage(
       _ imageAttachment: Transcript.ImageAttachment,
       in entry: Transcript.Entry
-    ) throws -> Part.PartData {
+    ) throws -> Shared.Part.PartData {
       do {
         return try GeminiImageTranslator.partData(for: imageAttachment)
       } catch {

@@ -17,167 +17,176 @@
 
 import Foundation
 
-/// A datatype containing media that is part of a multi-part Content message.
-///
-/// A `Part` consists of data which has an associated datatype. A `Part` must contain one of the
-/// accepted types in `Part.data`.
-///
-/// For media types that are not text, `Part` must have a fixed IANA MIME type identifying the type
-/// and subtype of the media if `inline_data` or `file_data` field is filled with raw bytes.
-package struct Part: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Audio (input or output) transcription. This is only set when this `Part` contains audio data.
-  package var audioTranscription: AudioTranscription?
-
-  /// How the model processes this part's media for understanding. Only meaningful for video parts
-  /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
-  package var mediaProcessing: MediaProcessing?
-
-  /// Per part media resolution. Media resolution for the input media.
-  package var mediaResolution: Part.MediaResolution?
-
-  /// Custom metadata associated with the Part. Agents using genai.Part as content representation
-  /// may need to keep track of the additional information. For example it can be name of a
-  /// file/source from which the Part originates or a way to multiplex multiple Part streams.
+extension Shared {
+  /// A datatype containing media that is part of a multi-part Content message.
   ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var partMetadata: JSONObject?
+  /// A `Part` consists of data which has an associated datatype. A `Part` must contain one of the
+  /// accepted types in `Part.data`.
+  ///
+  /// For media types that are not text, `Part` must have a fixed IANA MIME type identifying the
+  /// type and subtype of the media if `inline_data` or `file_data` field is filled with raw bytes.
+  public struct Part: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Audio (input or output) transcription. This is only set when this `Part` contains audio
+    /// data.
+    public var audioTranscription: Shared.AudioTranscription?
 
-  /// Turn-level metadata for speech generation (e.g. Daikon speaker/style). May be set alongside
-  /// `text` to attach speaker and style information to a text part.
-  package var speechMetadata: SpeechMetadata?
+    /// How the model processes this part's media for understanding. Only meaningful for video parts
+    /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
+    public var mediaProcessing: MediaProcessing?
 
-  /// Indicates whether the `part` represents the model's thought process or reasoning.
-  package var thought: Bool?
+    /// Per part media resolution. Media resolution for the input media.
+    public var mediaResolution: Shared.Part.MediaResolution?
 
-  /// An opaque signature for the thought so it can be reused in subsequent requests.
-  package var thoughtSignature: String?
+    /// Custom metadata associated with the Part. Agents using genai.Part as content representation
+    /// may need to keep track of the additional information. For example it can be name of a
+    /// file/source from which the Part originates or a way to multiplex multiple Part streams.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var partMetadata: Core.JSONObject?
 
-  package enum PartData: Sendable, Equatable, Hashable {
-    case codeExecutionResult(CodeExecutionResult)
-    case executableCode(ExecutableCode)
-    case fileData(FileData)
-    case functionCall(FunctionCall)
-    case functionResponse(FunctionResponse)
-    case inlineData(Blob)
-    case text(String)
-    case toolCall(ToolCall)
-    case toolResponse(ToolResponse)
-    case unrecognized([String: JSONValue])
-  }
+    /// Turn-level metadata for speech generation (e.g. Daikon speaker/style). May be set alongside
+    /// `text` to attach speaker and style information to a text part.
+    public var speechMetadata: Shared.SpeechMetadata?
 
-  package var data: PartData?
+    /// Indicates whether the `part` represents the model's thought process or reasoning.
+    public var thought: Bool?
 
-  /// Initializes a new `Part`.
-  package init() {}
+    /// An opaque signature for the thought so it can be reused in subsequent requests.
+    public var thoughtSignature: String?
 
-  enum CodingKeys: String, CodingKey {
-    case audioTranscription
-    case mediaProcessing
-    case mediaResolution
-    case partMetadata
-    case speechMetadata
-    case thought
-    case thoughtSignature
-    case codeExecutionResult
-    case executableCode
-    case fileData
-    case functionCall
-    case functionResponse
-    case inlineData
-    case text
-    case toolCall
-    case toolResponse
-  }
-
-  private struct DynamicCodingKey: CodingKey {
-    var stringValue: String
-    var intValue: Int? { nil }
-    init?(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue: Int) { nil }
-  }
-
-  package init(from decoder: any Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.audioTranscription = try container.decodeIfPresent(
-      AudioTranscription.self, forKey: .audioTranscription)
-    self.mediaProcessing = try container.decodeIfPresent(
-      MediaProcessing.self, forKey: .mediaProcessing)
-    self.mediaResolution = try container.decodeIfPresent(
-      Part.MediaResolution.self, forKey: .mediaResolution)
-    self.partMetadata = try container.decodeIfPresent(JSONObject.self, forKey: .partMetadata)
-    self.speechMetadata = try container.decodeIfPresent(
-      SpeechMetadata.self, forKey: .speechMetadata)
-    self.thought = try container.decodeIfPresent(Bool.self, forKey: .thought)
-    self.thoughtSignature = try container.decodeIfPresent(String.self, forKey: .thoughtSignature)
-
-    if let codeExecutionResult = try container.decodeIfPresent(
-      CodeExecutionResult.self, forKey: .codeExecutionResult)
-    {
-      self.data = .codeExecutionResult(codeExecutionResult)
-    } else if let executableCode = try container.decodeIfPresent(
-      ExecutableCode.self, forKey: .executableCode)
-    {
-      self.data = .executableCode(executableCode)
-    } else if let fileData = try container.decodeIfPresent(FileData.self, forKey: .fileData) {
-      self.data = .fileData(fileData)
-    } else if let functionCall = try container.decodeIfPresent(
-      FunctionCall.self, forKey: .functionCall)
-    {
-      self.data = .functionCall(functionCall)
-    } else if let functionResponse = try container.decodeIfPresent(
-      FunctionResponse.self, forKey: .functionResponse)
-    {
-      self.data = .functionResponse(functionResponse)
-    } else if let inlineData = try container.decodeIfPresent(Blob.self, forKey: .inlineData) {
-      self.data = .inlineData(inlineData)
-    } else if let text = try container.decodeIfPresent(String.self, forKey: .text) {
-      self.data = .text(text)
-    } else if let toolCall = try container.decodeIfPresent(ToolCall.self, forKey: .toolCall) {
-      self.data = .toolCall(toolCall)
-    } else if let toolResponse = try container.decodeIfPresent(
-      ToolResponse.self, forKey: .toolResponse)
-    {
-      self.data = .toolResponse(toolResponse)
-    } else {
-      let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
-      var unrecognizedFields = [String: JSONValue]()
-      for key in dynamicContainer.allKeys {
-        if CodingKeys(stringValue: key.stringValue) == nil,
-          let value = try? dynamicContainer.decode(JSONValue.self, forKey: key)
-        {
-          unrecognizedFields[key.stringValue] = value
-        }
-      }
-      self.data = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
+    public enum PartData: Sendable, Equatable, Hashable {
+      case codeExecutionResult(Shared.CodeExecutionResult)
+      case executableCode(Shared.ExecutableCode)
+      case fileData(Shared.FileData)
+      case functionCall(Shared.FunctionCall)
+      case functionResponse(Shared.FunctionResponse)
+      case inlineData(Shared.Blob)
+      case text(String)
+      case toolCall(Shared.ToolCall)
+      case toolResponse(Shared.ToolResponse)
+      case unrecognized([String: Core.JSONValue])
     }
-  }
 
-  package func encode(to encoder: any Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encodeIfPresent(audioTranscription, forKey: .audioTranscription)
-    try container.encodeIfPresent(mediaProcessing, forKey: .mediaProcessing)
-    try container.encodeIfPresent(mediaResolution, forKey: .mediaResolution)
-    try container.encodeIfPresent(partMetadata, forKey: .partMetadata)
-    try container.encodeIfPresent(speechMetadata, forKey: .speechMetadata)
-    try container.encodeIfPresent(thought, forKey: .thought)
-    try container.encodeIfPresent(thoughtSignature, forKey: .thoughtSignature)
+    public var data: PartData?
 
-    switch data {
-    case .none: break
-    case .codeExecutionResult(let val): try container.encode(val, forKey: .codeExecutionResult)
-    case .executableCode(let val): try container.encode(val, forKey: .executableCode)
-    case .fileData(let val): try container.encode(val, forKey: .fileData)
-    case .functionCall(let val): try container.encode(val, forKey: .functionCall)
-    case .functionResponse(let val): try container.encode(val, forKey: .functionResponse)
-    case .inlineData(let val): try container.encode(val, forKey: .inlineData)
-    case .text(let val): try container.encode(val, forKey: .text)
-    case .toolCall(let val): try container.encode(val, forKey: .toolCall)
-    case .toolResponse(let val): try container.encode(val, forKey: .toolResponse)
-    case .unrecognized(let unrecognizedFields):
-      var dynamicContainer = encoder.container(keyedBy: DynamicCodingKey.self)
-      for (key, value) in unrecognizedFields {
-        if let codingKey = DynamicCodingKey(stringValue: key) {
-          try dynamicContainer.encode(value, forKey: codingKey)
+    /// Initializes a new `Part`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case audioTranscription
+      case mediaProcessing
+      case mediaResolution
+      case partMetadata
+      case speechMetadata
+      case thought
+      case thoughtSignature
+      case codeExecutionResult
+      case executableCode
+      case fileData
+      case functionCall
+      case functionResponse
+      case inlineData
+      case text
+      case toolCall
+      case toolResponse
+    }
+
+    private struct DynamicCodingKey: CodingKey {
+      var stringValue: String
+      var intValue: Int? { nil }
+      init?(stringValue: String) { self.stringValue = stringValue }
+      init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      self.audioTranscription = try container.decodeIfPresent(
+        Shared.AudioTranscription.self, forKey: .audioTranscription)
+      self.mediaProcessing = try container.decodeIfPresent(
+        MediaProcessing.self, forKey: .mediaProcessing)
+      self.mediaResolution = try container.decodeIfPresent(
+        Shared.Part.MediaResolution.self, forKey: .mediaResolution)
+      self.partMetadata = try container.decodeIfPresent(Core.JSONObject.self, forKey: .partMetadata)
+      self.speechMetadata = try container.decodeIfPresent(
+        Shared.SpeechMetadata.self, forKey: .speechMetadata)
+      self.thought = try container.decodeIfPresent(Bool.self, forKey: .thought)
+      self.thoughtSignature = try container.decodeIfPresent(String.self, forKey: .thoughtSignature)
+
+      if let codeExecutionResult = try container.decodeIfPresent(
+        Shared.CodeExecutionResult.self, forKey: .codeExecutionResult)
+      {
+        self.data = .codeExecutionResult(codeExecutionResult)
+      } else if let executableCode = try container.decodeIfPresent(
+        Shared.ExecutableCode.self, forKey: .executableCode)
+      {
+        self.data = .executableCode(executableCode)
+      } else if let fileData = try container.decodeIfPresent(
+        Shared.FileData.self, forKey: .fileData)
+      {
+        self.data = .fileData(fileData)
+      } else if let functionCall = try container.decodeIfPresent(
+        Shared.FunctionCall.self, forKey: .functionCall)
+      {
+        self.data = .functionCall(functionCall)
+      } else if let functionResponse = try container.decodeIfPresent(
+        Shared.FunctionResponse.self, forKey: .functionResponse)
+      {
+        self.data = .functionResponse(functionResponse)
+      } else if let inlineData = try container.decodeIfPresent(
+        Shared.Blob.self, forKey: .inlineData)
+      {
+        self.data = .inlineData(inlineData)
+      } else if let text = try container.decodeIfPresent(String.self, forKey: .text) {
+        self.data = .text(text)
+      } else if let toolCall = try container.decodeIfPresent(
+        Shared.ToolCall.self, forKey: .toolCall)
+      {
+        self.data = .toolCall(toolCall)
+      } else if let toolResponse = try container.decodeIfPresent(
+        Shared.ToolResponse.self, forKey: .toolResponse)
+      {
+        self.data = .toolResponse(toolResponse)
+      } else {
+        let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
+        var unrecognizedFields = [String: Core.JSONValue]()
+        for key in dynamicContainer.allKeys {
+          if CodingKeys(stringValue: key.stringValue) == nil,
+            let value = try? dynamicContainer.decode(Core.JSONValue.self, forKey: key)
+          {
+            unrecognizedFields[key.stringValue] = value
+          }
+        }
+        self.data = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
+      }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encodeIfPresent(audioTranscription, forKey: .audioTranscription)
+      try container.encodeIfPresent(mediaProcessing, forKey: .mediaProcessing)
+      try container.encodeIfPresent(mediaResolution, forKey: .mediaResolution)
+      try container.encodeIfPresent(partMetadata, forKey: .partMetadata)
+      try container.encodeIfPresent(speechMetadata, forKey: .speechMetadata)
+      try container.encodeIfPresent(thought, forKey: .thought)
+      try container.encodeIfPresent(thoughtSignature, forKey: .thoughtSignature)
+
+      switch data {
+      case .none: break
+      case .codeExecutionResult(let val): try container.encode(val, forKey: .codeExecutionResult)
+      case .executableCode(let val): try container.encode(val, forKey: .executableCode)
+      case .fileData(let val): try container.encode(val, forKey: .fileData)
+      case .functionCall(let val): try container.encode(val, forKey: .functionCall)
+      case .functionResponse(let val): try container.encode(val, forKey: .functionResponse)
+      case .inlineData(let val): try container.encode(val, forKey: .inlineData)
+      case .text(let val): try container.encode(val, forKey: .text)
+      case .toolCall(let val): try container.encode(val, forKey: .toolCall)
+      case .toolResponse(let val): try container.encode(val, forKey: .toolResponse)
+      case .unrecognized(let unrecognizedFields):
+        var dynamicContainer = encoder.container(keyedBy: DynamicCodingKey.self)
+        for (key, value) in unrecognizedFields {
+          if let codingKey = DynamicCodingKey(stringValue: key) {
+            try dynamicContainer.encode(value, forKey: codingKey)
+          }
         }
       }
     }

@@ -17,41 +17,43 @@
 
 import Foundation
 
-/// A predicted server-side `ToolCall` returned from the model. This message contains information
-/// about a tool that the model wants to invoke. The client is NOT expected to execute this
-/// `ToolCall`. Instead, the client should pass this `ToolCall` back to the API in a subsequent turn
-/// within a `Content` message, along with the corresponding `ToolResponse`.
-///
-/// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
-package struct ToolCall: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The tool call arguments. Example: {"arg1" : "value1", "arg2" : "value2" , ...}
+extension Shared {
+  /// A predicted server-side `ToolCall` returned from the model. This message contains information
+  /// about a tool that the model wants to invoke. The client is NOT expected to execute this
+  /// `ToolCall`. Instead, the client should pass this `ToolCall` back to the API in a subsequent
+  /// turn within a `Content` message, along with the corresponding `ToolResponse`.
   ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var args: JSONObject?
+  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
+  public struct ToolCall: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The tool call arguments. Example: {"arg1" : "value1", "arg2" : "value2" , ...}
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var args: Core.JSONObject?
 
-  /// Unique identifier of the tool call. The server returns the tool response with the matching
-  /// `id`.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var id: String?
+    /// Unique identifier of the tool call. The server returns the tool response with the matching
+    /// `id`.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var id: String?
 
-  /// The name of the tool that was called.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var toolName: String?
+    /// The name of the tool that was called.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var toolName: String?
 
-  /// Required. The type of tool that was called.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var toolType: ToolType?
+    /// Required. The type of tool that was called.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var toolType: Shared.ToolType?
 
-  /// Initializes a new `ToolCall`.
-  package init() {}
+    /// Initializes a new `ToolCall`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case args
-    case id
-    case toolName
-    case toolType
+    enum CodingKeys: String, CodingKey {
+      case args
+      case id
+      case toolName
+      case toolType
+    }
   }
 }

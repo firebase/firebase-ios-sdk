@@ -163,13 +163,14 @@ generatorConfig:
       tag: ai-enterprise
   # Output layout under Sources/_GeminiGenerateContentWire: types reachable from
   # only one surface's roots go to that surface's directory; types reachable
-  # from several go to the shared directory. Directory names also prefix the
-  # file names (e.g. `Shared/Shared+Content.swift`, dropping a redundant
-  # leading directory prefix such as `GenerateContent+Request.swift`).
-  # Hand-written sources live in `Core/` and `Manual/`, which the generator
-  # never touches.
+  # from several go to the shared directory. Each directory is also a Swift
+  # namespace (e.g. `Shared.Content` in `Shared/Shared+Content.swift`), with a
+  # redundant leading directory name dropped from type names (e.g.
+  # `GenerateContent.Request`). Hand-written sources live in `Core/` and
+  # `Manual/`, which the generator never touches.
   output:
     sharedDirectory: Shared
+    namespaces: true
     surfaces:
       - name: GenerateContent
         roots:
@@ -194,12 +195,19 @@ generatorConfig:
   # `Sources/_GeminiGenerateContentWire/{Core,Manual}`, which the generator
   # never writes to or prunes.
   preservedFiles: []
+  # Generated types are SPI so that they can be shared with other modules (e.g.
+  # FirebaseAILogic) without becoming public API.
+  spiGroup: GeminiWireTypes
+  # `JSONValue` and `JSONObject` are nested in the hand-written `Core`
+  # namespace because FirebaseAILogic declares public types with the same names.
+  jsonValueType: Core.JSONValue
+  jsonObjectType: Core.JSONObject
   typeOverrides: {}
   propertyTypeOverrides:
-    GenerationConfig.responseJsonSchema: JSONObject
-    FunctionDeclaration.parametersJsonSchema: JSONObject
-    FunctionDeclaration.responseJsonSchema: JSONObject
-    TextResponseFormat.schema: JSONObject
+    GenerationConfig.responseJsonSchema: Core.JSONObject
+    FunctionDeclaration.parametersJsonSchema: Core.JSONObject
+    FunctionDeclaration.responseJsonSchema: Core.JSONObject
+    TextResponseFormat.schema: Core.JSONObject
     # Opaque signature round-tripped as the base64 string from the wire.
     Part.thoughtSignature: String
     HistoryPart.thoughtSignature: String
@@ -239,10 +247,11 @@ generatorConfig:
       - mcpServers
       - parallelAiSearch
   manualOverrideSchemas:
-    - ResponseFormatConfig
+    - Shared.ResponseFormatConfig
   renameMappings:
     CitationSource: Citation
-    ResponseFormat: ResponseFormatConfig
+    ResponseFormat: Shared.ResponseFormatConfig
+    ResponseFormatConfig: Shared.ResponseFormatConfig
     GenerateContentResponsePromptFeedback: PromptFeedback
     GenerateContentResponseUsageMetadata: UsageMetadata
     # OpenAPI 3.0 inputs also export BidiGenerateContent's own `UsageMetadata`

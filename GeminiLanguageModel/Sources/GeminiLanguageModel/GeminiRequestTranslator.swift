@@ -19,30 +19,30 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   /// Translates Foundation Models requests into Gemini API data models.
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
   @available(tvOS, unavailable)
   enum GeminiRequestTranslator {
-    /// Translates a `LanguageModelExecutorGenerationRequest` into a `GenerateContentRequest`.
+    /// Translates a `LanguageModelExecutorGenerationRequest` into a `GenerateContent.Request`.
     ///
     /// - Parameters:
     ///   - request: The generation request from the Foundation Models session.
     ///   - isAtToolCallingTurnLimit: Whether the session has reached the maximum number of
     ///     tool-calling turns for the current prompt. If `true`, the request tells Gemini not to
     ///     call functions.
-    /// - Returns: A `GenerateContentRequest` configured for the Gemini API.
+    /// - Returns: A `GenerateContent.Request` configured for the Gemini API.
     /// - Throws: An error if transcript or schema translation fails, or if the request specifies an
     ///   unrecognized tool calling mode.
     static func translate(
       _ request: LanguageModelExecutorGenerationRequest,
       isAtToolCallingTurnLimit: Bool
-    ) throws -> GenerateContentRequest {
+    ) throws -> GenerateContent.Request {
       let (contents, systemInstruction) = try GeminiTranscriptTranslator.translate(
         request.transcript
       )
-      let tools: [_GeminiGenerateContentWire.Tool]?
+      let tools: [Shared.Tool]?
       if request.enabledToolDefinitions.isEmpty {
         // Declaring the tools in this case is best effort: function calling is disabled, so skip
         // any tool whose schema can't be translated instead of failing the request. If no tool
@@ -54,7 +54,7 @@
       let hasFunctionDeclarations =
         tools?.contains { $0.functionDeclarations?.isEmpty == false } ?? false
 
-      return try GenerateContentRequest {
+      return try GenerateContent.Request {
         $0.systemInstruction = systemInstruction
         $0.contents = contents
         $0.tools = tools
@@ -157,10 +157,12 @@
     ///   `nil`.
     /// - Throws: An error if encoding the schema fails or if an unsupported generation guide is
     ///   detected.
-    static func translateGenerationConfig(schema: GenerationSchema?) throws -> GenerationConfig? {
+    static func translateGenerationConfig(schema: GenerationSchema?) throws -> Shared
+      .GenerationConfig?
+    {
       guard let schema else { return nil }
 
-      return try GenerationConfig {
+      return try Shared.GenerationConfig {
         $0.responseMIMEType = "application/json"
         $0.responseJSONSchema = try schema.toGeminiJSONSchema()
       }
@@ -173,11 +175,11 @@
     /// - Throws: An error if schema translation fails.
     static func translateTools(
       _ enabledToolDefinitions: [Transcript.ToolDefinition]
-    ) throws -> [_GeminiGenerateContentWire.Tool]? {
+    ) throws -> [Shared.Tool]? {
       guard !enabledToolDefinitions.isEmpty else { return nil }
 
       let declarations = try enabledToolDefinitions.map(translateFunctionDeclaration)
-      return [_GeminiGenerateContentWire.Tool { $0.functionDeclarations = declarations }]
+      return [Shared.Tool { $0.functionDeclarations = declarations }]
     }
 
     /// Translates tool definitions into a list of Gemini `Tool` objects, skipping any tool whose
@@ -191,12 +193,12 @@
     ///   `nil` if none of the tool definitions can be translated.
     static func translateToolsBestEffort(
       _ toolDefinitions: [Transcript.ToolDefinition]
-    ) -> [_GeminiGenerateContentWire.Tool]? {
+    ) -> [Shared.Tool]? {
       // A tool's schema can fail to translate, for example with an unsupported generation guide.
       let declarations = toolDefinitions.compactMap { try? translateFunctionDeclaration($0) }
       guard !declarations.isEmpty else { return nil }
 
-      return [_GeminiGenerateContentWire.Tool { $0.functionDeclarations = declarations }]
+      return [Shared.Tool { $0.functionDeclarations = declarations }]
     }
 
     /// Translates a tool definition into a Gemini `FunctionDeclaration`.
@@ -206,8 +208,8 @@
     /// - Throws: An error if schema translation fails.
     static func translateFunctionDeclaration(
       _ toolDefinition: Transcript.ToolDefinition
-    ) throws -> FunctionDeclaration {
-      try FunctionDeclaration {
+    ) throws -> Shared.FunctionDeclaration {
+      try Shared.FunctionDeclaration {
         $0.name = toolDefinition.name
         $0.description = toolDefinition.description
         $0.parametersJSONSchema = try toolDefinition.parameters.toGeminiJSONSchema()
@@ -232,17 +234,17 @@
       toolCallingMode: GenerationOptions.ToolCallingMode?,
       hasFunctionDeclarations: Bool,
       isFunctionCallingDisabled: Bool
-    ) throws -> ToolConfig? {
+    ) throws -> Shared.ToolConfig? {
       // Computed independently of the `ToolConfig` check below to allow future options (such
       // as `includeServerSideToolInvocations`) when built-in tools are present without function
       // declarations.
-      let functionCallingConfig: FunctionCallingConfig?
+      let functionCallingConfig: Shared.FunctionCallingConfig?
       if hasFunctionDeclarations {
-        let callingMode: FunctionCallingConfig.Mode
+        let callingMode: Shared.FunctionCallingConfig.Mode
         if isFunctionCallingDisabled {
           // Disabled function calling (such as at the turn limit) overrides the requested mode,
           // including `required`, which would otherwise keep calling tools indefinitely.
-          callingMode = FunctionCallingConfig.Mode.none
+          callingMode = Shared.FunctionCallingConfig.Mode.none
         } else if let mode = toolCallingMode {
           switch mode.kind {
           case .allowed:
@@ -250,7 +252,7 @@
           case .required:
             callingMode = .any
           case .disallowed:
-            callingMode = FunctionCallingConfig.Mode.none
+            callingMode = Shared.FunctionCallingConfig.Mode.none
           @unknown default:
             // A mode added in a later OS release; its semantics are unknown, so approximating it
             // with the allowed mode could silently diverge from what the caller requested.
@@ -267,7 +269,7 @@
           // default to `AUTO`, so `nil` maps to the allowed mode.
           callingMode = .validated
         }
-        functionCallingConfig = FunctionCallingConfig { $0.mode = callingMode }
+        functionCallingConfig = Shared.FunctionCallingConfig { $0.mode = callingMode }
       } else {
         functionCallingConfig = nil
       }
@@ -276,7 +278,7 @@
         return nil
       }
 
-      return ToolConfig { $0.functionCallingConfig = functionCallingConfig }
+      return Shared.ToolConfig { $0.functionCallingConfig = functionCallingConfig }
     }
   }
 #endif  // compiler(>=6.4) && (FoundationModelsFake || canImport(FoundationModels))

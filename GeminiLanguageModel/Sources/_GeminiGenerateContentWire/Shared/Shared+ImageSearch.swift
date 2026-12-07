@@ -17,8 +17,10 @@
 
 import Foundation
 
-/// Image search for grounding and related configurations.
-package struct ImageSearch: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Initializes a new `ImageSearch`.
-  package init() {}
+extension Shared {
+  /// Image search for grounding and related configurations.
+  public struct ImageSearch: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Initializes a new `ImageSearch`.
+    public init() {}
+  }
 }

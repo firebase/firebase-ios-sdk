@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension FunctionCallingConfig {
+extension Shared.FunctionCallingConfig {
   /// Function calling mode.
-  package enum Mode: Codable, Sendable, Equatable, Hashable {
+  public enum Mode: Codable, Sendable, Equatable, Hashable {
     /// Default model behavior, model decides to predict either a function call or a natural
     /// language response.
     case auto
@@ -48,8 +48,8 @@ extension FunctionCallingConfig {
 
 // MARK: - RawRepresentable Conformance
 
-extension FunctionCallingConfig.Mode: RawRepresentable {
-  package var rawValue: String {
+extension Shared.FunctionCallingConfig.Mode: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .auto: "AUTO"
     case .`any`: "ANY"
@@ -59,7 +59,7 @@ extension FunctionCallingConfig.Mode: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "AUTO": self = .auto
     case "ANY": self = .`any`

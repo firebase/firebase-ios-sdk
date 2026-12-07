@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import Synchronization
 
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
@@ -34,7 +34,7 @@
     /// - Returns: A `JSONObject` representing the Gemini-compatible JSON Schema.
     /// - Throws: `LanguageModelError.unsupportedGenerationGuide` if an unsupported regex pattern
     ///   guide is present, or an error if encoding or decoding fails.
-    func toGeminiJSONSchema() throws -> JSONObject {
+    func toGeminiJSONSchema() throws -> Core.JSONObject {
       let hasPatternGuide = Mutex(false)
       let encoder = JSONEncoder()
       encoder.keyEncodingStrategy = .custom { keys in
@@ -63,7 +63,7 @@
         )
       }
 
-      let jsonSchema = try JSONDecoder().decode(JSONObject.self, from: generationSchemaData)
+      let jsonSchema = try JSONDecoder().decode(Core.JSONObject.self, from: generationSchemaData)
 
       return jsonSchema
     }
@@ -73,7 +73,7 @@
     /// - Returns: A `JSONValue.object` representing the Gemini-compatible JSON Schema.
     /// - Throws: `LanguageModelError.unsupportedGenerationGuide` if an unsupported regex pattern
     ///   guide is present, or an error if encoding or decoding fails.
-    func toGeminiJSONValue() throws -> JSONValue {
+    func toGeminiJSONValue() throws -> Core.JSONValue {
       .object(try toGeminiJSONSchema())
     }
 

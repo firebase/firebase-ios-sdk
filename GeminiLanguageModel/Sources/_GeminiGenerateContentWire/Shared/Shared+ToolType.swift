@@ -17,39 +17,41 @@
 
 import Foundation
 
-/// Tool types for function calling and tools.
-///
-/// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
-package enum ToolType: Codable, Sendable, Equatable, Hashable {
-  /// Google search tool, maps to Tool.google_search.search_types.web_search.
-  case googleSearchWeb
-
-  /// Image search tool, maps to Tool.google_search.search_types.image_search.
-  case googleSearchImage
-
-  /// URL context tool, maps to Tool.url_context.
-  case urlContext
-
-  /// Google maps tool, maps to Tool.google_maps.
-  case googleMaps
-
-  /// File search tool, maps to Tool.file_search.
-  case fileSearch
-
-  /// Media processing tool types (e.g. video, audio, etc.), maps to invisible tools used for
-  /// multimodal understanding like GOOGLE_UNDERSTANDING_VIDEO.
-  case mediaProcessing
-
-  /// Unrecognized case.
+extension Shared {
+  /// Tool types for function calling and tools.
   ///
-  /// - Parameter value: The raw string value of the unrecognized enum case.
-  case unrecognized(_ value: String)
+  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
+  public enum ToolType: Codable, Sendable, Equatable, Hashable {
+    /// Google search tool, maps to Tool.google_search.search_types.web_search.
+    case googleSearchWeb
+
+    /// Image search tool, maps to Tool.google_search.search_types.image_search.
+    case googleSearchImage
+
+    /// URL context tool, maps to Tool.url_context.
+    case urlContext
+
+    /// Google maps tool, maps to Tool.google_maps.
+    case googleMaps
+
+    /// File search tool, maps to Tool.file_search.
+    case fileSearch
+
+    /// Media processing tool types (e.g. video, audio, etc.), maps to invisible tools used for
+    /// multimodal understanding like GOOGLE_UNDERSTANDING_VIDEO.
+    case mediaProcessing
+
+    /// Unrecognized case.
+    ///
+    /// - Parameter value: The raw string value of the unrecognized enum case.
+    case unrecognized(_ value: String)
+  }
 }
 
 // MARK: - RawRepresentable Conformance
 
-extension ToolType: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ToolType: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .googleSearchWeb: "GOOGLE_SEARCH_WEB"
     case .googleSearchImage: "GOOGLE_SEARCH_IMAGE"
@@ -61,7 +63,7 @@ extension ToolType: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "GOOGLE_SEARCH_WEB": self = .googleSearchWeb
     case "GOOGLE_SEARCH_IMAGE": self = .googleSearchImage

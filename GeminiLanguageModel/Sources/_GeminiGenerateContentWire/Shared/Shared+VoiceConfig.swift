@@ -17,30 +17,32 @@
 
 import Foundation
 
-/// Configuration for a voice.
-package struct VoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The configuration for a prebuilt voice.
-  package var prebuiltVoiceConfig: PrebuiltVoiceConfig?
+extension Shared {
+  /// Configuration for a voice.
+  public struct VoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The configuration for a prebuilt voice.
+    public var prebuiltVoiceConfig: Shared.PrebuiltVoiceConfig?
 
-  /// The configuration for a replicated voice. This enables users to replicate a voice from an
-  /// audio sample.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var replicatedVoiceConfig: ReplicatedVoiceConfig?
+    /// The configuration for a replicated voice. This enables users to replicate a voice from an
+    /// audio sample.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var replicatedVoiceConfig: Shared.ReplicatedVoiceConfig?
 
-  /// The speaker identifier for synthesis. Supported formats:
-  ///
-  /// *   Speaker name for prebuilt voices (for example, `Orus` or `Kore`).
-  /// *   Voice ID for stored voices (for example, `voice_xxx`).
-  /// *   Voice replication key (for example, `voicekey_xxx`).
-  package var voice: String?
+    /// The speaker identifier for synthesis. Supported formats:
+    ///
+    /// *   Speaker name for prebuilt voices (for example, `Orus` or `Kore`).
+    /// *   Voice ID for stored voices (for example, `voice_xxx`).
+    /// *   Voice replication key (for example, `voicekey_xxx`).
+    public var voice: String?
 
-  /// Initializes a new `VoiceConfig`.
-  package init() {}
+    /// Initializes a new `VoiceConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case prebuiltVoiceConfig
-    case replicatedVoiceConfig
-    case voice
+    enum CodingKeys: String, CodingKey {
+      case prebuiltVoiceConfig
+      case replicatedVoiceConfig
+      case voice
+    }
   }
 }

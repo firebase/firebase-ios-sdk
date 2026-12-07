@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension PromptFeedback {
+extension GenerateContent.PromptFeedback {
   /// The reason why the prompt was blocked.
-  package enum BlockReason: Codable, Sendable, Equatable, Hashable {
+  public enum BlockReason: Codable, Sendable, Equatable, Hashable {
     /// Prompt was blocked due to safety reasons. Inspect `safety_ratings` to understand which
     /// safety category blocked it.
     case safety
@@ -55,8 +55,8 @@ extension PromptFeedback {
 
 // MARK: - RawRepresentable Conformance
 
-extension PromptFeedback.BlockReason: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.PromptFeedback.BlockReason: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .safety: "SAFETY"
     case .other: "OTHER"
@@ -69,7 +69,7 @@ extension PromptFeedback.BlockReason: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "SAFETY": self = .safety
     case "OTHER": self = .other

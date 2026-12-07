@@ -17,23 +17,25 @@
 
 import Foundation
 
-/// A collection of citations that apply to a piece of generated content.
-package struct CitationMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Citations to sources for a specific response.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var citationSources: [Citation]?
+extension GenerateContent {
+  /// A collection of citations that apply to a piece of generated content.
+  public struct CitationMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Citations to sources for a specific response.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var citationSources: [GenerateContent.Citation]?
 
-  /// A list of citations for the content.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var citations: [Citation]?
+    /// A list of citations for the content.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var citations: [GenerateContent.Citation]?
 
-  /// Initializes a new `CitationMetadata`.
-  package init() {}
+    /// Initializes a new `CitationMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case citationSources
-    case citations
+    enum CodingKeys: String, CodingKey {
+      case citationSources
+      case citations
+    }
   }
 }

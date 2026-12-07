@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension AudioResponseFormat {
+extension Shared.AudioResponseFormat {
   /// Delivery mode for the generated content.
-  package enum Delivery: Codable, Sendable, Equatable, Hashable {
+  public enum Delivery: Codable, Sendable, Equatable, Hashable {
     /// Audio data is returned inline in the response.
     case inline
 
@@ -35,8 +35,8 @@ extension AudioResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension AudioResponseFormat.Delivery: RawRepresentable {
-  package var rawValue: String {
+extension Shared.AudioResponseFormat.Delivery: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .inline: "INLINE"
     case .uri: "URI"
@@ -44,7 +44,7 @@ extension AudioResponseFormat.Delivery: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "INLINE": self = .inline
     case "URI": self = .uri

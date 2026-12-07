@@ -17,23 +17,25 @@
 
 import Foundation
 
-/// A review snippet that is used to generate the answer.
-package struct ReviewSnippet: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// A link to show the review on Google Maps.
-  package var googleMapsURI: String?
+extension Shared {
+  /// A review snippet that is used to generate the answer.
+  public struct ReviewSnippet: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// A link to show the review on Google Maps.
+    public var googleMapsURI: String?
 
-  /// The ID of the review that is being referenced.
-  package var reviewID: String?
+    /// The ID of the review that is being referenced.
+    public var reviewID: String?
 
-  /// The title of the review.
-  package var title: String?
+    /// The title of the review.
+    public var title: String?
 
-  /// Initializes a new `ReviewSnippet`.
-  package init() {}
+    /// Initializes a new `ReviewSnippet`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case googleMapsURI = "googleMapsUri"
-    case reviewID = "reviewId"
-    case title
+    enum CodingKeys: String, CodingKey {
+      case googleMapsURI = "googleMapsUri"
+      case reviewID = "reviewId"
+      case title
+    }
   }
 }

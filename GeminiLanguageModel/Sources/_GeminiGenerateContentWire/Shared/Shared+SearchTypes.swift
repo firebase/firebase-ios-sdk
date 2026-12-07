@@ -17,19 +17,21 @@
 
 import Foundation
 
-/// Different types of search that can be enabled on the GoogleSearch tool.
-package struct SearchTypes: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Setting this field enables image search. Image bytes are returned.
-  package var imageSearch: ImageSearch?
+extension Shared {
+  /// Different types of search that can be enabled on the GoogleSearch tool.
+  public struct SearchTypes: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Setting this field enables image search. Image bytes are returned.
+    public var imageSearch: Shared.ImageSearch?
 
-  /// Setting this field enables web search. Only text results are returned.
-  package var webSearch: WebSearch?
+    /// Setting this field enables web search. Only text results are returned.
+    public var webSearch: Shared.WebSearch?
 
-  /// Initializes a new `SearchTypes`.
-  package init() {}
+    /// Initializes a new `SearchTypes`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case imageSearch
-    case webSearch
+    enum CodingKeys: String, CodingKey {
+      case imageSearch
+      case webSearch
+    }
   }
 }

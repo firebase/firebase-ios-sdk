@@ -17,16 +17,18 @@
 
 import Foundation
 
-/// The sources that were used to generate the place answer. This includes review snippets and
-/// photos that were used to generate the answer, as well as URIs to flag content.
-package struct PlaceAnswerSources: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Snippets of reviews that were used to generate the answer.
-  package var reviewSnippets: [ReviewSnippet]?
+extension Shared {
+  /// The sources that were used to generate the place answer. This includes review snippets and
+  /// photos that were used to generate the answer, as well as URIs to flag content.
+  public struct PlaceAnswerSources: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Snippets of reviews that were used to generate the answer.
+    public var reviewSnippets: [Shared.ReviewSnippet]?
 
-  /// Initializes a new `PlaceAnswerSources`.
-  package init() {}
+    /// Initializes a new `PlaceAnswerSources`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case reviewSnippets
+    enum CodingKeys: String, CodingKey {
+      case reviewSnippets
+    }
   }
 }

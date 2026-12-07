@@ -17,20 +17,22 @@
 
 import Foundation
 
-/// Configuration for text-specific output formatting.
-package struct TextResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The IANA standard MIME type of the response.
-  package var mimeType: MIMEType?
+extension Shared {
+  /// Configuration for text-specific output formatting.
+  public struct TextResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The IANA standard MIME type of the response.
+    public var mimeType: MIMEType?
 
-  /// The JSON schema that the output should conform to. Only applicable when mime_type is
-  /// APPLICATION_JSON.
-  package var schema: JSONObject?
+    /// The JSON schema that the output should conform to. Only applicable when mime_type is
+    /// APPLICATION_JSON.
+    public var schema: Core.JSONObject?
 
-  /// Initializes a new `TextResponseFormat`.
-  package init() {}
+    /// Initializes a new `TextResponseFormat`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case mimeType
-    case schema
+    enum CodingKeys: String, CodingKey {
+      case mimeType
+      case schema
+    }
   }
 }

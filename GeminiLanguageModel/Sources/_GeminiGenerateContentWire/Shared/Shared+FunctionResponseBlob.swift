@@ -17,31 +17,33 @@
 
 import Foundation
 
-/// Raw media bytes for function response.
-///
-/// Text should not be sent as raw bytes, use the 'text' field.
-package struct FunctionResponseBlob: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. Raw bytes.
-  package var data: Data?
-
-  /// Display name of the blob.
+extension Shared {
+  /// Raw media bytes for function response.
   ///
-  /// Used to provide a label or filename to distinguish blobs.
-  ///
-  /// This field is only returned in PromptMessage for prompt management. It is currently used in
-  /// the Gemini GenerateContent calls only when server side tools (code_execution, google_search,
-  /// and url_context) are enabled.
-  package var displayName: String?
+  /// Text should not be sent as raw bytes, use the 'text' field.
+  public struct FunctionResponseBlob: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. Raw bytes.
+    public var data: Data?
 
-  /// Required. The IANA standard MIME type of the source data.
-  package var mimeType: String?
+    /// Display name of the blob.
+    ///
+    /// Used to provide a label or filename to distinguish blobs.
+    ///
+    /// This field is only returned in PromptMessage for prompt management. It is currently used in
+    /// the Gemini GenerateContent calls only when server side tools (code_execution, google_search,
+    /// and url_context) are enabled.
+    public var displayName: String?
 
-  /// Initializes a new `FunctionResponseBlob`.
-  package init() {}
+    /// Required. The IANA standard MIME type of the source data.
+    public var mimeType: String?
 
-  enum CodingKeys: String, CodingKey {
-    case data
-    case displayName
-    case mimeType
+    /// Initializes a new `FunctionResponseBlob`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case data
+      case displayName
+      case mimeType
+    }
   }
 }

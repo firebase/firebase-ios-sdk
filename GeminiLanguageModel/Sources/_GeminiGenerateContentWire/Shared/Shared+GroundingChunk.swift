@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// A piece of evidence that supports a claim made by the model.
-///
-/// This is used to show a citation for a claim made by the model. When grounding is enabled, the
-/// model returns a `GroundingChunk` that contains a reference to the source of the information.
-package struct GroundingChunk: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// A grounding chunk from an image search result. See the `Image` message for details.
-  package var image: ImageChunk?
+extension Shared {
+  /// A piece of evidence that supports a claim made by the model.
+  ///
+  /// This is used to show a citation for a claim made by the model. When grounding is enabled, the
+  /// model returns a `GroundingChunk` that contains a reference to the source of the information.
+  public struct GroundingChunk: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// A grounding chunk from an image search result. See the `Image` message for details.
+    public var image: Shared.ImageChunk?
 
-  /// A grounding chunk from Google Maps. See the `Maps` message for details.
-  package var maps: MapsChunk?
+    /// A grounding chunk from Google Maps. See the `Maps` message for details.
+    public var maps: Shared.MapsChunk?
 
-  /// A grounding chunk from a web page, typically from Google Search. See the `Web` message for
-  /// details.
-  package var web: WebChunk?
+    /// A grounding chunk from a web page, typically from Google Search. See the `Web` message for
+    /// details.
+    public var web: Shared.WebChunk?
 
-  /// Initializes a new `GroundingChunk`.
-  package init() {}
+    /// Initializes a new `GroundingChunk`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case image
-    case maps
-    case web
+    enum CodingKeys: String, CodingKey {
+      case image
+      case maps
+      case web
+    }
   }
 }

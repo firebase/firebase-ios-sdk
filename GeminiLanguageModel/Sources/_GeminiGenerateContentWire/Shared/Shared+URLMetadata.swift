@@ -17,19 +17,21 @@
 
 import Foundation
 
-/// The metadata for a single URL retrieval.
-package struct URLMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The URL retrieved by the tool.
-  package var retrievedURL: String?
+extension Shared {
+  /// The metadata for a single URL retrieval.
+  public struct URLMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The URL retrieved by the tool.
+    public var retrievedURL: String?
 
-  /// The status of the URL retrieval.
-  package var urlRetrievalStatus: URLRetrievalStatus?
+    /// The status of the URL retrieval.
+    public var urlRetrievalStatus: URLRetrievalStatus?
 
-  /// Initializes a new `URLMetadata`.
-  package init() {}
+    /// Initializes a new `URLMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case retrievedURL = "retrievedUrl"
-    case urlRetrievalStatus
+    enum CodingKeys: String, CodingKey {
+      case retrievedURL = "retrievedUrl"
+      case urlRetrievalStatus
+    }
   }
 }

@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// Configuration for audio-specific output formatting.
-package struct AudioResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Bit rate in bits per second (bps). Only applicable for compressed formats (MP3, Opus).
-  package var bitRate: Int?
+extension Shared {
+  /// Configuration for audio-specific output formatting.
+  public struct AudioResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Bit rate in bits per second (bps). Only applicable for compressed formats (MP3, Opus).
+    public var bitRate: Int?
 
-  /// Delivery mode for the generated content.
-  package var delivery: Delivery?
+    /// Delivery mode for the generated content.
+    public var delivery: Delivery?
 
-  /// The MIME type of the audio output.
-  package var mimeType: MIMEType?
+    /// The MIME type of the audio output.
+    public var mimeType: MIMEType?
 
-  /// Sample rate for the generated audio in Hertz.
-  package var sampleRate: Int?
+    /// Sample rate for the generated audio in Hertz.
+    public var sampleRate: Int?
 
-  /// Initializes a new `AudioResponseFormat`.
-  package init() {}
+    /// Initializes a new `AudioResponseFormat`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case bitRate
-    case delivery
-    case mimeType
-    case sampleRate
+    enum CodingKeys: String, CodingKey {
+      case bitRate
+      case delivery
+      case mimeType
+      case sampleRate
+    }
   }
 }

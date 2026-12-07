@@ -17,13 +17,13 @@
 
 import Foundation
 
-extension AudioTranscriptionConfig {
+extension Shared.AudioTranscriptionConfig {
   /// Configures transcription mode. Supported values: `VERBATIM`, `SMART`. If unspecified, defaults
   /// to `VERBATIM` transcription. In `SMART` mode, the model performs disfluency removal
   /// (eliminating filler words, repetitions, and false starts), light grammatical cleanup,
   /// automatic formatting (paragraphs, bullet points, numbered lists), and minor user edits (inline
   /// self-corrections). Timestamps and diarization are incompatible with mode `SMART`.
-  package enum Mode: Codable, Sendable, Equatable, Hashable {
+  public enum Mode: Codable, Sendable, Equatable, Hashable {
     /// Verbatim transcription mode.
     case verbatim
 
@@ -39,8 +39,8 @@ extension AudioTranscriptionConfig {
 
 // MARK: - RawRepresentable Conformance
 
-extension AudioTranscriptionConfig.Mode: RawRepresentable {
-  package var rawValue: String {
+extension Shared.AudioTranscriptionConfig.Mode: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .verbatim: "VERBATIM"
     case .smart: "SMART"
@@ -48,7 +48,7 @@ extension AudioTranscriptionConfig.Mode: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "VERBATIM": self = .verbatim
     case "SMART": self = .smart

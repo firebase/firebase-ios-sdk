@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension TextResponseFormat {
+extension Shared.TextResponseFormat {
   /// The IANA standard MIME type of the response.
-  package enum MIMEType: Codable, Sendable, Equatable, Hashable {
+  public enum MIMEType: Codable, Sendable, Equatable, Hashable {
     /// JSON output format.
     case applicationJSON
 
@@ -35,8 +35,8 @@ extension TextResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension TextResponseFormat.MIMEType: RawRepresentable {
-  package var rawValue: String {
+extension Shared.TextResponseFormat.MIMEType: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .applicationJSON: "APPLICATION_JSON"
     case .textPlain: "TEXT_PLAIN"
@@ -44,7 +44,7 @@ extension TextResponseFormat.MIMEType: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "APPLICATION_JSON": self = .applicationJSON
     case "TEXT_PLAIN": self = .textPlain

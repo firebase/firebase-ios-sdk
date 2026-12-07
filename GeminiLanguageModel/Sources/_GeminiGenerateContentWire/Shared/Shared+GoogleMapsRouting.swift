@@ -17,11 +17,13 @@
 
 import Foundation
 
-/// Grounding with Google Maps Routing APIs (ComputeRoutes and SearchAlongRoute). Also enabled by
-/// default for Gemini 4 and later models when no grounding type is specified.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct GoogleMapsRouting: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Initializes a new `GoogleMapsRouting`.
-  package init() {}
+extension Shared {
+  /// Grounding with Google Maps Routing APIs (ComputeRoutes and SearchAlongRoute). Also enabled by
+  /// default for Gemini 4 and later models when no grounding type is specified.
+  ///
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct GoogleMapsRouting: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Initializes a new `GoogleMapsRouting`.
+    public init() {}
+  }
 }

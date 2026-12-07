@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package import _GeminiGenerateContentWire
+@_spi(GeminiWireTypes) package import _GeminiGenerateContentWire
 
 #if canImport(Darwin)
   package import Foundation
@@ -66,7 +66,7 @@ package struct GeminiAPIClient: Sendable {
   /// - Returns: A backpressured `GenerateContentStream` async sequence.
   /// - Throws: `GeminiAPIError.apiError` on API failures, or standard network errors.
   package func generateContentStream(
-    for request: GenerateContentRequest
+    for request: GenerateContent.Request
   ) async throws -> GenerateContentStream {
     let urlRequest = try await makeURLRequest(
       action: "streamGenerateContent",
@@ -90,8 +90,8 @@ package struct GeminiAPIClient: Sendable {
   /// - Returns: The calculated `CountTokensResponse`.
   /// - Throws: `GeminiAPIError.apiError` on API failures, or standard network errors.
   package func countTokens(
-    for request: CountTokensRequest
-  ) async throws -> CountTokensResponse {
+    for request: GenerateContent.CountTokensRequest
+  ) async throws -> GenerateContent.CountTokensResponse {
     let urlRequest = try await makeURLRequest(
       action: "countTokens",
       body: request
@@ -104,7 +104,7 @@ package struct GeminiAPIClient: Sendable {
       throw parseError(from: bodyData, statusCode: response.statusCode, response: response)
     }
 
-    return try JSONDecoder().decode(CountTokensResponse.self, from: bodyData)
+    return try JSONDecoder().decode(GenerateContent.CountTokensResponse.self, from: bodyData)
   }
 
   /// Assembles the complete request URL for the configured model resource and endpoint.
@@ -171,14 +171,14 @@ package struct GeminiAPIClient: Sendable {
 
 // MARK: - Generate Content Stream
 
-/// An asynchronous sequence of `GenerateContentResponse` chunks streamed from Gemini.
+/// An asynchronous sequence of `GenerateContent.Response` chunks streamed from Gemini.
 ///
 /// Iterates on-demand over Server-Sent Events with backpressure and zero unstructured `Task`
 /// allocation. Cancellation propagates directly to the underlying network stream.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
 package struct GenerateContentStream: AsyncSequence, Sendable {
   /// The type of element produced by this asynchronous sequence.
-  package typealias Element = GenerateContentResponse
+  package typealias Element = GenerateContent.Response
 
   private let lines: HTTPAsyncLineSequence
   private let response: HTTPURLResponse
@@ -204,7 +204,7 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
     )
   }
 
-  /// An asynchronous iterator over Server-Sent Events decoded into `GenerateContentResponse`
+  /// An asynchronous iterator over Server-Sent Events decoded into `GenerateContent.Response`
   /// chunks.
   package struct AsyncIterator: AsyncIteratorProtocol {
     private var linesIterator: HTTPAsyncLineSequence.AsyncIterator
@@ -225,11 +225,11 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
       self.task = task
     }
 
-    /// Asynchronously advances to and returns the next `GenerateContentResponse` chunk.
+    /// Asynchronously advances to and returns the next `GenerateContent.Response` chunk.
     ///
-    /// - Returns: The next decoded `GenerateContentResponse`, or `nil` if the stream has finished.
+    /// - Returns: The next decoded `GenerateContent.Response`, or `nil` if the stream has finished.
     /// - Throws: An error if reading or decoding fails, or if a mid-stream API error occurs.
-    package mutating func next() async throws -> GenerateContentResponse? {
+    package mutating func next() async throws -> GenerateContent.Response? {
       guard !isFinished else { return nil }
 
       while let line = try await linesIterator.next() {
@@ -291,7 +291,7 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
       return nil
     }
 
-    private func decodeEventData(_ jsonString: String) throws -> GenerateContentResponse {
+    private func decodeEventData(_ jsonString: String) throws -> GenerateContent.Response {
       let data = Data(jsonString.utf8)
       // Fast-path: only attempt error decoding if the payload contains an "error" key.
       // GoogleCloudAPIError requires top-level code and message, avoiding false positives.
@@ -302,17 +302,17 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
         let resolvedError = headerRetryAfter.map { apiError.withRetryDelay($0) } ?? apiError
         throw GeminiAPIError.apiError(resolvedError)
       }
-      return try decoder.decode(GenerateContentResponse.self, from: data)
+      return try decoder.decode(GenerateContent.Response.self, from: data)
     }
 
     /// Decodes an SSE event payload, ending the stream if the decoded chunk is terminal.
     ///
     /// - Parameter dataString: The accumulated `data:` payload of a single SSE event.
-    /// - Returns: The decoded `GenerateContentResponse`.
+    /// - Returns: The decoded `GenerateContent.Response`.
     /// - Throws: An error if decoding fails or the payload contains an API error.
     private mutating func decodeChunk(
       _ dataString: String
-    ) throws -> GenerateContentResponse {
+    ) throws -> GenerateContent.Response {
       let chunk = try decodeEventData(dataString)
       if isTerminalResponse(chunk) {
         isFinished = true
@@ -321,7 +321,7 @@ package struct GenerateContentStream: AsyncSequence, Sendable {
       return chunk
     }
 
-    private func isTerminalResponse(_ chunk: GenerateContentResponse) -> Bool {
+    private func isTerminalResponse(_ chunk: GenerateContent.Response) -> Bool {
       if chunk.promptFeedback?.blockReason != nil {
         return true
       }

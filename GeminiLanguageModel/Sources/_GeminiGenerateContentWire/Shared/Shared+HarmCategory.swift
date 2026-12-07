@@ -17,101 +17,103 @@
 
 import Foundation
 
-/// Harm categories for safety settings and ratings.
-package enum HarmCategory: Codable, Sendable, Equatable, Hashable {
-  /// **PaLM** - Negative or harmful comments targeting identity and/or protected attribute.
-  /// DEPRECATED: PaLM-only category, not supported by Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case derogatory
+extension Shared {
+  /// Harm categories for safety settings and ratings.
+  public enum HarmCategory: Codable, Sendable, Equatable, Hashable {
+    /// **PaLM** - Negative or harmful comments targeting identity and/or protected attribute.
+    /// DEPRECATED: PaLM-only category, not supported by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case derogatory
 
-  /// **PaLM** - Content that is rude, disrespectful, or profane. DEPRECATED: PaLM-only category,
-  /// not supported by Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case toxicity
+    /// **PaLM** - Content that is rude, disrespectful, or profane. DEPRECATED: PaLM-only category,
+    /// not supported by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case toxicity
 
-  /// **PaLM** - Describes scenarios depicting violence against an individual or group, or general
-  /// descriptions of gore. DEPRECATED: PaLM-only category, not supported by Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case violence
+    /// **PaLM** - Describes scenarios depicting violence against an individual or group, or general
+    /// descriptions of gore. DEPRECATED: PaLM-only category, not supported by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case violence
 
-  /// **PaLM** - Contains references to sexual acts or other lewd content. DEPRECATED: PaLM-only
-  /// category, not supported by Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case sexual
+    /// **PaLM** - Contains references to sexual acts or other lewd content. DEPRECATED: PaLM-only
+    /// category, not supported by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case sexual
 
-  /// **PaLM** - Promotes unchecked medical advice. DEPRECATED: PaLM-only category, not supported by
-  /// Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case medical
+    /// **PaLM** - Promotes unchecked medical advice. DEPRECATED: PaLM-only category, not supported
+    /// by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case medical
 
-  /// **PaLM** - Dangerous content that promotes, facilitates, or encourages harmful acts.
-  /// DEPRECATED: PaLM-only category, not supported by Gemini models.
-  ///
-  /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
-  @available(*, deprecated)
-  case dangerous
+    /// **PaLM** - Dangerous content that promotes, facilitates, or encourages harmful acts.
+    /// DEPRECATED: PaLM-only category, not supported by Gemini models.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
+    @available(*, deprecated)
+    case dangerous
 
-  /// **Gemini** - Harassment content.
-  case harassment
+    /// **Gemini** - Harassment content.
+    case harassment
 
-  /// **Gemini** - Hate speech and content.
-  case hateSpeech
+    /// **Gemini** - Hate speech and content.
+    case hateSpeech
 
-  /// **Gemini** - Sexually explicit content.
-  case sexuallyExplicit
+    /// **Gemini** - Sexually explicit content.
+    case sexuallyExplicit
 
-  /// **Gemini** - Dangerous content.
-  case dangerousContent
+    /// **Gemini** - Dangerous content.
+    case dangerousContent
 
-  /// **Gemini** - Content that may be used to harm civic integrity. DEPRECATED: use
-  /// enable_enhanced_civic_answers instead.
-  @available(*, deprecated)
-  case civicIntegrity
+    /// **Gemini** - Content that may be used to harm civic integrity. DEPRECATED: use
+    /// enable_enhanced_civic_answers instead.
+    @available(*, deprecated)
+    case civicIntegrity
 
-  /// **Gemini** - Prompts attempting to bypass or subvert the model's safety guidelines (jailbreak
-  /// attempts).
-  case jailbreak
+    /// **Gemini** - Prompts attempting to bypass or subvert the model's safety guidelines
+    /// (jailbreak attempts).
+    case jailbreak
 
-  /// Images that contain hate speech.
-  ///
-  /// > Important: This case is not supported in the Gemini Developer API.
-  case imageHate
+    /// Images that contain hate speech.
+    ///
+    /// > Important: This case is not supported in the Gemini Developer API.
+    case imageHate
 
-  /// Images that contain dangerous content.
-  ///
-  /// > Important: This case is not supported in the Gemini Developer API.
-  case imageDangerousContent
+    /// Images that contain dangerous content.
+    ///
+    /// > Important: This case is not supported in the Gemini Developer API.
+    case imageDangerousContent
 
-  /// Images that contain harassment.
-  ///
-  /// > Important: This case is not supported in the Gemini Developer API.
-  case imageHarassment
+    /// Images that contain harassment.
+    ///
+    /// > Important: This case is not supported in the Gemini Developer API.
+    case imageHarassment
 
-  /// Images that contain sexually explicit content.
-  ///
-  /// > Important: This case is not supported in the Gemini Developer API.
-  case imageSexuallyExplicit
+    /// Images that contain sexually explicit content.
+    ///
+    /// > Important: This case is not supported in the Gemini Developer API.
+    case imageSexuallyExplicit
 
-  /// Unrecognized case.
-  ///
-  /// - Parameter value: The raw string value of the unrecognized enum case.
-  case unrecognized(_ value: String)
+    /// Unrecognized case.
+    ///
+    /// - Parameter value: The raw string value of the unrecognized enum case.
+    case unrecognized(_ value: String)
+  }
 }
 
 // MARK: - RawRepresentable Conformance
 
-extension HarmCategory: RawRepresentable {
-  package var rawValue: String {
+extension Shared.HarmCategory: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .derogatory: "HARM_CATEGORY_DEROGATORY"
     case .toxicity: "HARM_CATEGORY_TOXICITY"
@@ -136,7 +138,7 @@ extension HarmCategory: RawRepresentable {
   #if hasAttribute(diagnose)
     @diagnose(DeprecatedDeclaration, as: ignored)
   #endif
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "HARM_CATEGORY_DEROGATORY": self = .derogatory
     case "HARM_CATEGORY_TOXICITY": self = .toxicity

@@ -17,27 +17,29 @@
 
 import Foundation
 
-/// The structured data content of a message.
-///
-/// A Content message contains a `role` field, which indicates the producer of the content, and a
-/// `parts` field, which contains the multi-part data of the message.
-package struct Content: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. A list of Part objects that make up a single message. Parts of a message can have
-  /// different MIME types.
+extension Shared {
+  /// The structured data content of a message.
   ///
-  /// A Content message must have at least one Part.
-  package var parts: [Part]?
+  /// A Content message contains a `role` field, which indicates the producer of the content, and a
+  /// `parts` field, which contains the multi-part data of the message.
+  public struct Content: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. A list of Part objects that make up a single message. Parts of a message can have
+    /// different MIME types.
+    ///
+    /// A Content message must have at least one Part.
+    public var parts: [Shared.Part]?
 
-  /// The producer of the content. Must be either 'user' or 'model'.
-  ///
-  /// If not set, the service will default to 'user'.
-  package var role: String?
+    /// The producer of the content. Must be either 'user' or 'model'.
+    ///
+    /// If not set, the service will default to 'user'.
+    public var role: String?
 
-  /// Initializes a new `Content`.
-  package init() {}
+    /// Initializes a new `Content`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case parts
-    case role
+    enum CodingKeys: String, CodingKey {
+      case parts
+      case role
+    }
   }
 }

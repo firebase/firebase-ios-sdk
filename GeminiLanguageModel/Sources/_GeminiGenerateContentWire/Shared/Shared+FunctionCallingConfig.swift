@@ -17,29 +17,31 @@
 
 import Foundation
 
-/// Function calling config.
-package struct FunctionCallingConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Function names to call. Only set when the Mode is ANY. Function names should match
-  /// FunctionDeclaration.name. With mode set to ANY, model will predict a function call from the
-  /// set of function names provided.
-  package var allowedFunctionNames: [String]?
+extension Shared {
+  /// Function calling config.
+  public struct FunctionCallingConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Function names to call. Only set when the Mode is ANY. Function names should match
+    /// FunctionDeclaration.name. With mode set to ANY, model will predict a function call from the
+    /// set of function names provided.
+    public var allowedFunctionNames: [String]?
 
-  /// Function calling mode.
-  package var mode: Mode?
+    /// Function calling mode.
+    public var mode: Mode?
 
-  /// When set to true, arguments of a single function call will be streamed out in multiple
-  /// parts/contents/responses. Partial parameter results will be returned in the
-  /// `FunctionCall.partial_args` field.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var streamFunctionCallArguments: Bool?
+    /// When set to true, arguments of a single function call will be streamed out in multiple
+    /// parts/contents/responses. Partial parameter results will be returned in the
+    /// `FunctionCall.partial_args` field.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var streamFunctionCallArguments: Bool?
 
-  /// Initializes a new `FunctionCallingConfig`.
-  package init() {}
+    /// Initializes a new `FunctionCallingConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case allowedFunctionNames
-    case mode
-    case streamFunctionCallArguments
+    enum CodingKeys: String, CodingKey {
+      case allowedFunctionNames
+      case mode
+      case streamFunctionCallArguments
+    }
   }
 }

@@ -17,11 +17,11 @@
 
 import Foundation
 
-extension VideoResponseFormat {
+extension Shared.VideoResponseFormat {
   /// The aspect ratio for the video output.
   ///
   /// > Important: This property is not supported in the Gemini Developer API.
-  package enum AspectRatio: Codable, Sendable, Equatable, Hashable {
+  public enum AspectRatio: Codable, Sendable, Equatable, Hashable {
     /// 16:9 aspect ratio.
     case sixteenByNine
 
@@ -37,8 +37,8 @@ extension VideoResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension VideoResponseFormat.AspectRatio: RawRepresentable {
-  package var rawValue: String {
+extension Shared.VideoResponseFormat.AspectRatio: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .sixteenByNine: "ASPECT_RATIO_SIXTEEN_BY_NINE"
     case .nineBySixteen: "ASPECT_RATIO_NINE_BY_SIXTEEN"
@@ -46,7 +46,7 @@ extension VideoResponseFormat.AspectRatio: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "ASPECT_RATIO_SIXTEEN_BY_NINE": self = .sixteenByNine
     case "ASPECT_RATIO_NINE_BY_SIXTEEN": self = .nineBySixteen

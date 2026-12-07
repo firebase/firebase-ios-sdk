@@ -17,50 +17,53 @@
 
 import Foundation
 
-/// The result output from a FunctionCall that contains a string representing the
-/// FunctionDeclaration.name and a structured JSON object containing any output from the function is
-/// used as context to the model. This should contain the result of a `FunctionCall` made based on
-/// model prediction.
-package struct FunctionResponse: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The id of the function call this response is for. Populated by the client to match the
-  /// corresponding function call `id`.
-  package var id: String?
+extension Shared {
+  /// The result output from a FunctionCall that contains a string representing the
+  /// FunctionDeclaration.name and a structured JSON object containing any output from the function
+  /// is used as context to the model. This should contain the result of a `FunctionCall` made based
+  /// on model prediction.
+  public struct FunctionResponse: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The id of the function call this response is for. Populated by the client to match the
+    /// corresponding function call `id`.
+    public var id: String?
 
-  /// Required. The name of the function to call. Matches FunctionDeclaration.name and
-  /// FunctionCall.name.
-  package var name: String?
+    /// Required. The name of the function to call. Matches FunctionDeclaration.name and
+    /// FunctionCall.name.
+    public var name: String?
 
-  /// Ordered `Parts` that constitute a function response. Parts may have different IANA MIME types.
-  package var parts: [FunctionResponsePart]?
+    /// Ordered `Parts` that constitute a function response. Parts may have different IANA MIME
+    /// types.
+    public var parts: [Shared.FunctionResponsePart]?
 
-  /// Required. The function response in JSON object format. Use "output" key to specify function
-  /// output and "error" key to specify error details (if any). If "output" and "error" keys are not
-  /// specified, then whole "response" is treated as function output.
-  package var response: JSONObject?
+    /// Required. The function response in JSON object format. Use "output" key to specify function
+    /// output and "error" key to specify error details (if any). If "output" and "error" keys are
+    /// not specified, then whole "response" is treated as function output.
+    public var response: Core.JSONObject?
 
-  /// Specifies how the response should be scheduled in the conversation. Only applicable to
-  /// NON_BLOCKING function calls, is ignored otherwise. Defaults to WHEN_IDLE.
-  package var scheduling: Scheduling?
+    /// Specifies how the response should be scheduled in the conversation. Only applicable to
+    /// NON_BLOCKING function calls, is ignored otherwise. Defaults to WHEN_IDLE.
+    public var scheduling: Scheduling?
 
-  /// Signals that function call continues, and more responses will be returned, turning the
-  /// function call into a generator. Is only applicable to NON_BLOCKING function calls, is ignored
-  /// otherwise. If set to false, future responses will not be considered. It is allowed to return
-  /// empty `response` with `will_continue=False` to signal that the function call is finished. This
-  /// may still trigger the model generation. To avoid triggering the generation and finish the
-  /// function call, additionally set `scheduling` to `SILENT`.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var willContinue: Bool?
+    /// Signals that function call continues, and more responses will be returned, turning the
+    /// function call into a generator. Is only applicable to NON_BLOCKING function calls, is
+    /// ignored otherwise. If set to false, future responses will not be considered. It is allowed
+    /// to return empty `response` with `will_continue=False` to signal that the function call is
+    /// finished. This may still trigger the model generation. To avoid triggering the generation
+    /// and finish the function call, additionally set `scheduling` to `SILENT`.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var willContinue: Bool?
 
-  /// Initializes a new `FunctionResponse`.
-  package init() {}
+    /// Initializes a new `FunctionResponse`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case id
-    case name
-    case parts
-    case response
-    case scheduling
-    case willContinue
+    enum CodingKeys: String, CodingKey {
+      case id
+      case name
+      case parts
+      case response
+      case scheduling
+      case willContinue
+    }
   }
 }

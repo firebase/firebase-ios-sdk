@@ -17,44 +17,46 @@
 
 import Foundation
 
-/// Configuration for video-specific output formatting.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct VideoResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The aspect ratio for the video output.
+extension Shared {
+  /// Configuration for video-specific output formatting.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var aspectRatio: AspectRatio?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct VideoResponseFormat: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The aspect ratio for the video output.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var aspectRatio: AspectRatio?
 
-  /// Delivery mode for the generated content.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var delivery: Delivery?
+    /// Delivery mode for the generated content.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var delivery: Delivery?
 
-  /// The duration for the video output.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var duration: String?
+    /// The duration for the video output.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var duration: String?
 
-  /// The Google Cloud Storage URI to store the video output. Required for Vertex if delivery is
-  /// URI.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var gcsURI: String?
+    /// The Google Cloud Storage URI to store the video output. Required for Vertex if delivery is
+    /// URI.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var gcsURI: String?
 
-  /// The video output resolution. Supported values: "360p", "720p", "1080p", "4k".
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var resolution: String?
+    /// The video output resolution. Supported values: "360p", "720p", "1080p", "4k".
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var resolution: String?
 
-  /// Initializes a new `VideoResponseFormat`.
-  package init() {}
+    /// Initializes a new `VideoResponseFormat`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case aspectRatio
-    case delivery
-    case duration
-    case gcsURI = "gcsUri"
-    case resolution
+    enum CodingKeys: String, CodingKey {
+      case aspectRatio
+      case delivery
+      case duration
+      case gcsURI = "gcsUri"
+      case resolution
+    }
   }
 }

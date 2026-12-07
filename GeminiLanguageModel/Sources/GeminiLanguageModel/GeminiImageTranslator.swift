@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   #if canImport(ImageIO)
     import CoreGraphics
@@ -117,7 +117,7 @@
       ///   image can't be read, decoded, or encoded.
       static func partData(
         for attachment: Transcript.ImageAttachment
-      ) throws(TranslationError) -> Part.PartData {
+      ) throws(TranslationError) -> Shared.Part.PartData {
         // Reading `orientation` is safe for every attachment source. Reading `cgImage` isn't: it
         // traps for URL-backed attachments whose image couldn't be loaded (e.g., `gs://` URLs), so
         // URL-backed attachments are loaded from their file bytes instead.
@@ -152,7 +152,7 @@
       private static func blob(
         forFileAt url: URL,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         let data: Data
         do {
           data = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -182,7 +182,7 @@
       private static func blob(
         forImageData data: Data,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
           CGImageSourceGetCount(source) > 0
         else {
@@ -199,7 +199,7 @@
           let type = UTType(typeIdentifier as String),
           let mimeType = passThroughMIMETypes[type]
         {
-          return Blob {
+          return Shared.Blob {
             $0.mimeType = mimeType
             $0.data = data
           }
@@ -222,7 +222,7 @@
       private static func jpegBlob(
         for image: CGImage,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         let orientedImage = try orientedOpaqueImage(from: image, orientation: orientation)
         let data = NSMutableData()
         guard
@@ -242,7 +242,7 @@
         guard CGImageDestinationFinalize(destination) else {
           throw .encodingFailed
         }
-        return Blob {
+        return Shared.Blob {
           $0.mimeType = jpegMIMEType
           $0.data = data as Data
         }
@@ -456,7 +456,7 @@
       ///   re-encoding.
       static func partData(
         for attachment: Transcript.ImageAttachment
-      ) throws(TranslationError) -> Part.PartData {
+      ) throws(TranslationError) -> Shared.Part.PartData {
         guard let url = attachment.url else {
           throw .undecodableImage
         }
@@ -490,7 +490,7 @@
           throw .undecodableImage
         }
         return .inlineData(
-          Blob {
+          Shared.Blob {
             $0.mimeType = mimeType
             $0.data = data
           }

@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension AudioResponseFormat {
+extension Shared.AudioResponseFormat {
   /// The MIME type of the audio output.
-  package enum MIMEType: Codable, Sendable, Equatable, Hashable {
+  public enum MIMEType: Codable, Sendable, Equatable, Hashable {
     /// MP3 audio format.
     case mp3
 
@@ -47,8 +47,8 @@ extension AudioResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension AudioResponseFormat.MIMEType: RawRepresentable {
-  package var rawValue: String {
+extension Shared.AudioResponseFormat.MIMEType: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .mp3: "AUDIO_MP3"
     case .oggOpus: "AUDIO_OGG_OPUS"
@@ -60,7 +60,7 @@ extension AudioResponseFormat.MIMEType: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "AUDIO_MP3": self = .mp3
     case "AUDIO_OGG_OPUS": self = .oggOpus

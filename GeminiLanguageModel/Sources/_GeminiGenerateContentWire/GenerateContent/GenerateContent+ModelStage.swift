@@ -17,44 +17,46 @@
 
 import Foundation
 
-/// Model lifecycle stages.
-///
-/// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
-package enum ModelStage: Codable, Sendable, Equatable, Hashable {
-  /// The underlying model is subject to lots of tunings.
-  @available(*, deprecated)
-  case unstableExperimental
-
-  /// Models in this stage are for experimental purposes only.
-  case experimental
-
-  /// Models in this stage are more mature than experimental models.
-  case preview
-
-  /// Models in this stage are considered stable and ready for production use.
-  case stable
-
-  /// If the model is on this stage, it means that this model is on the path to deprecation in near
-  /// future. Only existing customers can use this model.
-  case legacy
-
-  /// Models in this stage are deprecated. These models cannot be used.
-  @available(*, deprecated)
-  case deprecated
-
-  /// Models in this stage are retired. These models cannot be used.
-  case retired
-
-  /// Unrecognized case.
+extension GenerateContent {
+  /// Model lifecycle stages.
   ///
-  /// - Parameter value: The raw string value of the unrecognized enum case.
-  case unrecognized(_ value: String)
+  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
+  public enum ModelStage: Codable, Sendable, Equatable, Hashable {
+    /// The underlying model is subject to lots of tunings.
+    @available(*, deprecated)
+    case unstableExperimental
+
+    /// Models in this stage are for experimental purposes only.
+    case experimental
+
+    /// Models in this stage are more mature than experimental models.
+    case preview
+
+    /// Models in this stage are considered stable and ready for production use.
+    case stable
+
+    /// If the model is on this stage, it means that this model is on the path to deprecation in
+    /// near future. Only existing customers can use this model.
+    case legacy
+
+    /// Models in this stage are deprecated. These models cannot be used.
+    @available(*, deprecated)
+    case deprecated
+
+    /// Models in this stage are retired. These models cannot be used.
+    case retired
+
+    /// Unrecognized case.
+    ///
+    /// - Parameter value: The raw string value of the unrecognized enum case.
+    case unrecognized(_ value: String)
+  }
 }
 
 // MARK: - RawRepresentable Conformance
 
-extension ModelStage: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.ModelStage: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .unstableExperimental: "UNSTABLE_EXPERIMENTAL"
     case .experimental: "EXPERIMENTAL"
@@ -70,7 +72,7 @@ extension ModelStage: RawRepresentable {
   #if hasAttribute(diagnose)
     @diagnose(DeprecatedDeclaration, as: ignored)
   #endif
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "UNSTABLE_EXPERIMENTAL": self = .unstableExperimental
     case "EXPERIMENTAL": self = .experimental

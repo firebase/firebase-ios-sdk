@@ -17,65 +17,68 @@
 
 import Foundation
 
-/// Information about the sources that support the content of a response.
-///
-/// When grounding is enabled, the model returns citations for claims in the response. This object
-/// contains the retrieved sources.
-package struct GroundingMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Deprecated: The Google Maps contextual widget behavior in Grounding with Google Maps is being
-  /// deprecated; this field is planned for removal and will no longer be populated once removed.
+extension Shared {
+  /// Information about the sources that support the content of a response.
   ///
-  /// A token that can be used to render a Google Maps widget with the contextual data. This field
-  /// is populated only when the grounding source is Google Maps.
-  package var googleMapsWidgetContextToken: String?
+  /// When grounding is enabled, the model returns citations for claims in the response. This object
+  /// contains the retrieved sources.
+  public struct GroundingMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Deprecated: The Google Maps contextual widget behavior in Grounding with Google Maps is
+    /// being deprecated; this field is planned for removal and will no longer be populated once
+    /// removed.
+    ///
+    /// A token that can be used to render a Google Maps widget with the contextual data. This field
+    /// is populated only when the grounding source is Google Maps.
+    public var googleMapsWidgetContextToken: String?
 
-  /// A list of supporting references retrieved from the grounding source. This field is populated
-  /// when the grounding source is Google Search, Vertex AI Search, or Google Maps.
-  package var groundingChunks: [GroundingChunk]?
+    /// A list of supporting references retrieved from the grounding source. This field is populated
+    /// when the grounding source is Google Search, Vertex AI Search, or Google Maps.
+    public var groundingChunks: [Shared.GroundingChunk]?
 
-  /// A list of grounding supports that connect the generated content to the grounding chunks. This
-  /// field is populated when the grounding source is Google Search or Vertex AI Search.
-  package var groundingSupports: [GroundingSupport]?
+    /// A list of grounding supports that connect the generated content to the grounding chunks.
+    /// This field is populated when the grounding source is Google Search or Vertex AI Search.
+    public var groundingSupports: [Shared.GroundingSupport]?
 
-  /// The image search queries that were used to generate the content. This field is populated only
-  /// when the grounding source is Google Search with the Image Search search_type enabled.
-  package var imageSearchQueries: [String]?
+    /// The image search queries that were used to generate the content. This field is populated
+    /// only when the grounding source is Google Search with the Image Search search_type enabled.
+    public var imageSearchQueries: [String]?
 
-  /// Metadata related to the retrieval grounding source.
-  package var retrievalMetadata: RetrievalMetadata?
+    /// Metadata related to the retrieval grounding source.
+    public var retrievalMetadata: Shared.RetrievalMetadata?
 
-  /// The queries that were executed by the retrieval tools. This field is populated only when the
-  /// grounding source is a retrieval tool, such as Vertex AI Search.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var retrievalQueries: [String]?
+    /// The queries that were executed by the retrieval tools. This field is populated only when the
+    /// grounding source is a retrieval tool, such as Vertex AI Search.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var retrievalQueries: [String]?
 
-  /// A web search entry point that can be used to display search results. This field is populated
-  /// only when the grounding source is Google Search.
-  package var searchEntryPoint: SearchEntryPoint?
+    /// A web search entry point that can be used to display search results. This field is populated
+    /// only when the grounding source is Google Search.
+    public var searchEntryPoint: Shared.SearchEntryPoint?
 
-  /// A list of URIs that can be used to flag a place or review for inappropriate content. This
-  /// field is populated only when the grounding source is Google Maps.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var sourceFlaggingURIs: [GroundingMetadataSourceFlaggingURI]?
+    /// A list of URIs that can be used to flag a place or review for inappropriate content. This
+    /// field is populated only when the grounding source is Google Maps.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var sourceFlaggingURIs: [Shared.GroundingMetadataSourceFlaggingURI]?
 
-  /// The web search queries that were used to generate the content. This field is populated only
-  /// when the grounding source is Google Search.
-  package var webSearchQueries: [String]?
+    /// The web search queries that were used to generate the content. This field is populated only
+    /// when the grounding source is Google Search.
+    public var webSearchQueries: [String]?
 
-  /// Initializes a new `GroundingMetadata`.
-  package init() {}
+    /// Initializes a new `GroundingMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case googleMapsWidgetContextToken
-    case groundingChunks
-    case groundingSupports
-    case imageSearchQueries
-    case retrievalMetadata
-    case retrievalQueries
-    case searchEntryPoint
-    case sourceFlaggingURIs = "sourceFlaggingUris"
-    case webSearchQueries
+    enum CodingKeys: String, CodingKey {
+      case googleMapsWidgetContextToken
+      case groundingChunks
+      case groundingSupports
+      case imageSearchQueries
+      case retrievalMetadata
+      case retrievalQueries
+      case searchEntryPoint
+      case sourceFlaggingURIs = "sourceFlaggingUris"
+      case webSearchQueries
+    }
   }
 }

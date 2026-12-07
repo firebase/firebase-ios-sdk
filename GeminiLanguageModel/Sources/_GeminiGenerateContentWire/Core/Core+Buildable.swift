@@ -15,7 +15,7 @@
 import Foundation
 
 /// A type that can be initialized and populated fluently using a closure-based builder pattern.
-package protocol Buildable {
+@_spi(GeminiWireTypes) public protocol Buildable {
   /// Initializes a new instance with default values.
   init()
 }
@@ -24,7 +24,7 @@ extension Buildable {
   /// Initializes a new instance configured by `populator`.
   ///
   /// ```swift
-  /// let request = GenerateContentRequest {
+  /// let request = GenerateContent.Request {
   ///   $0.contents = [...]
   /// }
   /// ```
@@ -32,7 +32,7 @@ extension Buildable {
   /// - Parameter populator: A closure that populates fields on the newly created instance.
   /// - Throws: Any error thrown by `populator`.
   @inlinable
-  package init(_ populator: (inout Self) throws -> Void) rethrows {
+  public init(_ populator: (inout Self) throws -> Void) rethrows {
     self.init()
     try populator(&self)
   }
@@ -40,7 +40,7 @@ extension Buildable {
   /// Initializes a new instance asynchronously configured by `populator`.
   ///
   /// ```swift
-  /// let request = await GenerateContentRequest {
+  /// let request = await GenerateContent.Request {
   ///   $0.contents = [await fetchUserContent()]
   /// }
   /// ```
@@ -49,7 +49,7 @@ extension Buildable {
   ///   instance.
   /// - Throws: Any error thrown by `populator`.
   @inlinable
-  package init(_ populator: (inout Self) async throws -> Void) async rethrows {
+  public init(_ populator: (inout Self) async throws -> Void) async rethrows {
     self.init()
     try await populator(&self)
   }
@@ -66,7 +66,7 @@ extension Buildable {
   /// - Returns: The populated copy.
   /// - Throws: Any error thrown by `populator`.
   @inlinable
-  package func with(_ populator: (inout Self) throws -> Void) rethrows -> Self {
+  public func with(_ populator: (inout Self) throws -> Void) rethrows -> Self {
     var copy = self
     try populator(&copy)
     return copy
@@ -75,7 +75,7 @@ extension Buildable {
   /// Creates a new instance, executes `populator` to populate its fields, and returns the instance.
   ///
   /// ```swift
-  /// let request = GenerateContentRequest.with {
+  /// let request = GenerateContent.Request.with {
   ///   $0.contents = [...]
   /// }
   /// ```
@@ -84,7 +84,7 @@ extension Buildable {
   /// - Returns: The populated instance.
   /// - Throws: Any error thrown by `populator`.
   @inlinable
-  package static func with(_ populator: (inout Self) throws -> Void) rethrows -> Self {
+  public static func with(_ populator: (inout Self) throws -> Void) rethrows -> Self {
     var instance = Self()
     try populator(&instance)
     return instance
