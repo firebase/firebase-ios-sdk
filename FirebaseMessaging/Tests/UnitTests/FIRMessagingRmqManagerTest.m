@@ -298,8 +298,8 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
   NSString *databasePath = [self createBrokenDatabaseWithName:databaseName];
   XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
-  __block NSInteger assertionCount = 0;
 #ifndef FIR_MESSAGING_ASSERTIONS_BLOCKED
+  __block NSInteger assertionCount = 0;
   [self.testAssertionHandler
       setMethodFailureHandlerForClass:[FIRMessagingRmqManager class]
                               handler:^(id object, NSString *fileName, NSInteger lineNumber) {
