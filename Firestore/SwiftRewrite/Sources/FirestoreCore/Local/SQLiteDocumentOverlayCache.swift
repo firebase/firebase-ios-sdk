@@ -27,29 +27,23 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
   func getOverlay(for key: DocumentKey) throws -> Overlay? {
     guard sqlite.rawDB != nil, try hasOverlays() else { return nil }
     let sql = """
-      SELECT largest_batch_id, overlay_mutation
-      FROM document_overlays
-      WHERE uid = ?1 AND collection_path = ?2 AND document_id = ?3;
-      """
+    SELECT largest_batch_id, overlay_mutation
+    FROM document_overlays
+    WHERE uid = ?1 AND collection_path = ?2 AND document_id = ?3;
+    """
     let colEnc = EncodedPath.encode(key.collectionPath)
     let docID = key.documentID
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try uid.withCString { uidC in
-        try colEnc.withCString { colC in
-          try docID.withCString { docC in
-            sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-            sqlite3_bind_text(stmt, 2, colC, -1, SQLitePersistence.staticDestructor)
-            sqlite3_bind_text(stmt, 3, docC, -1, SQLitePersistence.staticDestructor)
-            if sqlite3_step(stmt) == SQLITE_ROW {
-              let batchID = sqlite3_column_int(stmt, 0)
-              if let mut = try decodeOverlayMutation(stmt: stmt, col: 1) {
-                return Overlay(largestBatchID: batchID, mutation: mut)
-              }
-            }
-            return nil
-          }
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      SQLitePersistence.bindUTF8(stmt, index: 2, colEnc)
+      SQLitePersistence.bindUTF8(stmt, index: 3, docID)
+      if try sqlite.stepRow(stmt) {
+        let batchID = sqlite3_column_int(stmt, 0)
+        if let mut = try decodeOverlayMutation(stmt: stmt, col: 1) {
+          return Overlay(largestBatchID: batchID, mutation: mut)
         }
       }
+      return nil
     }
   }
 
@@ -70,7 +64,7 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
         try fetchOverlayChunk(
           collectionPath: collectionPath,
           encodedCollection: colEnc,
-          docIDs: docIDs[start..<end],
+          docIDs: docIDs[start ..< end],
           into: &out
         )
         start = end
@@ -79,78 +73,59 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
     return out
   }
 
-  private func fetchOverlayChunk(
-    collectionPath: ResourcePath,
-    encodedCollection: String,
-    docIDs: ArraySlice<String>,
-    into out: inout [DocumentKey: Overlay]
-  ) throws {
-    let placeholders = (0..<docIDs.count).map { "?\($0 + 3)" }.joined(separator: ", ")
+  private func fetchOverlayChunk(collectionPath: ResourcePath,
+                                 encodedCollection: String,
+                                 docIDs: ArraySlice<String>,
+                                 into out: inout [DocumentKey: Overlay]) throws {
+    let placeholders = (0 ..< docIDs.count).map { "?\($0 + 3)" }.joined(separator: ", ")
     let sql = """
-      SELECT document_id, largest_batch_id, overlay_mutation
-      FROM document_overlays
-      WHERE uid = ?1 AND collection_path = ?2 AND document_id IN (\(placeholders));
-      """
+    SELECT document_id, largest_batch_id, overlay_mutation
+    FROM document_overlays
+    WHERE uid = ?1 AND collection_path = ?2 AND document_id IN (\(placeholders));
+    """
     let shouldCache = docIDs.count <= 16 || docIDs.count == SQLitePersistence.maxBatchChunkSize
     try sqlite.withPreparedStatement(sql, cache: shouldCache) { stmt in
-      try uid.withCString { uidC in
-        try encodedCollection.withCString { colC in
-          sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-          sqlite3_bind_text(stmt, 2, colC, -1, SQLitePersistence.staticDestructor)
-          for (idx, docID) in docIDs.enumerated() {
-            sqlite3_bind_text(stmt, Int32(idx + 3), docID, -1, SQLitePersistence.transientDestructor)
-          }
-          while sqlite3_step(stmt) == SQLITE_ROW {
-            let docID = String(cString: sqlite3_column_text(stmt, 0))
-            let batchID = sqlite3_column_int(stmt, 1)
-            if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
-              let key = DocumentKey(path: ResourcePath(collectionPath.segments + [docID]))
-              out[key] = Overlay(largestBatchID: batchID, mutation: mut)
-            }
-          }
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      SQLitePersistence.bindUTF8(stmt, index: 2, encodedCollection)
+      for (idx, docID) in docIDs.enumerated() {
+        SQLitePersistence.bindUTF8(stmt, index: Int32(idx + 3), docID)
+      }
+      try sqlite.stepRows(stmt) {
+        guard let docID = SQLitePersistence.columnUTF8(stmt, index: 0) else { return }
+        let batchID = sqlite3_column_int(stmt, 1)
+        if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
+          let key = DocumentKey(path: ResourcePath(collectionPath.segments + [docID]))
+          out[key] = Overlay(largestBatchID: batchID, mutation: mut)
         }
       }
     }
   }
 
   func saveOverlays(largestBatchID: Int32, overlays: [DocumentKey: Mutation]) throws {
-    guard let db = sqlite.rawDB, !overlays.isEmpty else { return }
+    guard sqlite.rawDB != nil, !overlays.isEmpty else { return }
     let sql = """
-      INSERT INTO document_overlays
-        (uid, collection_path, document_id, collection_group, largest_batch_id, overlay_mutation)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-      ON CONFLICT(uid, collection_path, document_id) DO UPDATE SET
-        collection_group = excluded.collection_group,
-        largest_batch_id = excluded.largest_batch_id,
-        overlay_mutation = excluded.overlay_mutation;
-      """
+    INSERT INTO document_overlays
+      (uid, collection_path, document_id, collection_group, largest_batch_id, overlay_mutation)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    ON CONFLICT(uid, collection_path, document_id) DO UPDATE SET
+      collection_group = excluded.collection_group,
+      largest_batch_id = excluded.largest_batch_id,
+      overlay_mutation = excluded.overlay_mutation;
+    """
     try sqlite.withPreparedStatement(sql) { stmt in
-      try uid.withCString { uidC in
-        sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-        sqlite3_bind_int(stmt, 5, largestBatchID)
-        for (key, mutation) in overlays {
-          let bytes = LocalBlobCompression.compressIfBeneficial(try serializer.encodeMutationBytes(mutation))
-          let colEnc = EncodedPath.encode(key.collectionPath)
-          let docID = key.documentID
-          let grp = key.collectionGroup
-          try colEnc.withCString { colC in
-            try docID.withCString { docC in
-              try grp.withCString { grpC in
-                try bytes.withUnsafeBytes { raw in
-                  sqlite3_bind_text(stmt, 2, colC, -1, SQLitePersistence.staticDestructor)
-                  sqlite3_bind_text(stmt, 3, docC, -1, SQLitePersistence.staticDestructor)
-                  sqlite3_bind_text(stmt, 4, grpC, -1, SQLitePersistence.staticDestructor)
-                  _ = sqlite3_bind_blob(stmt, 6, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
-                  let step = sqlite3_step(stmt)
-                  sqlite3_reset(stmt)
-                  guard step == SQLITE_DONE else {
-                    throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
-                  }
-                }
-              }
-            }
-          }
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      sqlite3_bind_int(stmt, 5, largestBatchID)
+      for (key, mutation) in overlays {
+        let encoded = try serializer.encodeMutationBytes(mutation)
+        let bytes = LocalBlobCompression.compressIfBeneficial(encoded)
+        let colEnc = EncodedPath.encode(key.collectionPath)
+        SQLitePersistence.bindUTF8(stmt, index: 2, colEnc)
+        SQLitePersistence.bindUTF8(stmt, index: 3, key.documentID)
+        SQLitePersistence.bindUTF8(stmt, index: 4, key.collectionGroup)
+        try SQLitePersistence.withStaticBlob(stmt, index: 6, bytes) {
+          try sqlite.stepDone(stmt)
         }
+        sqlite3_reset(stmt)
       }
     }
     sqlite.recordOverlaysSaved(uid: uid, count: overlays.count)
@@ -160,84 +135,96 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
     guard let db = sqlite.rawDB, try hasOverlays() else { return }
     let sql = "DELETE FROM document_overlays WHERE uid = ?1 AND largest_batch_id = ?2;"
     let deleted: Int = try sqlite.withPreparedStatement(sql) { stmt in
-      try uid.withCString { uidC in
-        sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-        sqlite3_bind_int(stmt, 2, batchID)
-        let step = sqlite3_step(stmt)
-        guard step == SQLITE_DONE else {
-          throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
-        }
-        return Int(sqlite3_changes(db))
-      }
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      sqlite3_bind_int(stmt, 2, batchID)
+      try sqlite.stepDone(stmt)
+      return Int(sqlite3_changes(db))
     }
     try sqlite.recordOverlaysRemoved(uid: uid, deletedRows: deleted)
   }
 
-  func getOverlays(inCollection path: ResourcePath, sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
+  func removeOverlays(for keys: Set<DocumentKey>) throws {
+    guard let db = sqlite.rawDB, !keys.isEmpty, try hasOverlays() else { return }
+    let sql = """
+    DELETE FROM document_overlays
+    WHERE uid = ?1 AND collection_path = ?2 AND document_id = ?3;
+    """
+    var totalDeleted = 0
+    try sqlite.withPreparedStatement(sql) { stmt in
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      for key in keys {
+        let colEnc = EncodedPath.encode(key.collectionPath)
+        SQLitePersistence.bindUTF8(stmt, index: 2, colEnc)
+        SQLitePersistence.bindUTF8(stmt, index: 3, key.documentID)
+        try sqlite.stepDone(stmt)
+        totalDeleted += Int(sqlite3_changes(db))
+        sqlite3_reset(stmt)
+      }
+    }
+    try sqlite.recordOverlaysRemoved(uid: uid, deletedRows: totalDeleted)
+  }
+
+  func getOverlays(inCollection path: ResourcePath,
+                   sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
     guard sqlite.rawDB != nil, try hasOverlays() else { return [:] }
     let sql = """
-      SELECT document_id, largest_batch_id, overlay_mutation
-      FROM document_overlays
-      WHERE uid = ?1 AND collection_path = ?2 AND largest_batch_id > ?3;
-      """
+    SELECT document_id, largest_batch_id, overlay_mutation
+    FROM document_overlays
+    WHERE uid = ?1 AND collection_path = ?2 AND largest_batch_id > ?3;
+    """
     let colEnc = EncodedPath.encode(path)
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try uid.withCString { uidC in
-        try colEnc.withCString { colC in
-          sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-          sqlite3_bind_text(stmt, 2, colC, -1, SQLitePersistence.staticDestructor)
-          sqlite3_bind_int(stmt, 3, sinceBatchID)
-          var out: [DocumentKey: Overlay] = [:]
-          while sqlite3_step(stmt) == SQLITE_ROW {
-            let docID = String(cString: sqlite3_column_text(stmt, 0))
-            let batchID = sqlite3_column_int(stmt, 1)
-            if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
-              let key = DocumentKey(path: ResourcePath(path.segments + [docID]))
-              out[key] = Overlay(largestBatchID: batchID, mutation: mut)
-            }
-          }
-          return out
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      SQLitePersistence.bindUTF8(stmt, index: 2, colEnc)
+      sqlite3_bind_int(stmt, 3, sinceBatchID)
+      var out: [DocumentKey: Overlay] = [:]
+      try sqlite.stepRows(stmt) {
+        guard let docID = SQLitePersistence.columnUTF8(stmt, index: 0) else { return }
+        let batchID = sqlite3_column_int(stmt, 1)
+        if let mut = try decodeOverlayMutation(stmt: stmt, col: 2) {
+          let key = DocumentKey(path: ResourcePath(path.segments + [docID]))
+          out[key] = Overlay(largestBatchID: batchID, mutation: mut)
         }
       }
+      return out
     }
   }
 
-  func getOverlays(inCollectionGroup group: String, sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
+  func getOverlays(inCollectionGroup group: String,
+                   sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
     guard sqlite.rawDB != nil, try hasOverlays() else { return [:] }
     let sql = """
-      SELECT collection_path, document_id, largest_batch_id, overlay_mutation
-      FROM document_overlays
-      WHERE uid = ?1 AND collection_group = ?2 AND largest_batch_id > ?3;
-      """
+    SELECT collection_path, document_id, largest_batch_id, overlay_mutation
+    FROM document_overlays
+    WHERE uid = ?1 AND collection_group = ?2 AND largest_batch_id > ?3;
+    """
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try uid.withCString { uidC in
-        try group.withCString { grpC in
-          sqlite3_bind_text(stmt, 1, uidC, -1, SQLitePersistence.staticDestructor)
-          sqlite3_bind_text(stmt, 2, grpC, -1, SQLitePersistence.staticDestructor)
-          sqlite3_bind_int(stmt, 3, sinceBatchID)
-          var out: [DocumentKey: Overlay] = [:]
-          while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let colRaw = sqlite3_column_text(stmt, 0) else { continue }
-            let colPath = try EncodedPath.decodeUTF8(
-              UnsafeBufferPointer(start: colRaw, count: Int(sqlite3_column_bytes(stmt, 0))))
-            let docID = String(cString: sqlite3_column_text(stmt, 1))
-            let batchID = sqlite3_column_int(stmt, 2)
-            if let mut = try decodeOverlayMutation(stmt: stmt, col: 3) {
-              let key = DocumentKey(path: ResourcePath(colPath.segments + [docID]))
-              out[key] = Overlay(largestBatchID: batchID, mutation: mut)
-            }
-          }
-          return out
+      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      SQLitePersistence.bindUTF8(stmt, index: 2, group)
+      sqlite3_bind_int(stmt, 3, sinceBatchID)
+      var out: [DocumentKey: Overlay] = [:]
+      try sqlite.stepRows(stmt) {
+        guard let colRaw = sqlite3_column_text(stmt, 0) else { return }
+        // SAFETY: SQLite keeps `colRaw` valid for `sqlite3_column_bytes(stmt, 0)` bytes until next step.
+        let colPath = try EncodedPath.decodeUTF8(
+          UnsafeBufferPointer(start: colRaw, count: Int(sqlite3_column_bytes(stmt, 0)))
+        )
+        guard let docID = SQLitePersistence.columnUTF8(stmt, index: 1) else { return }
+        let batchID = sqlite3_column_int(stmt, 2)
+        if let mut = try decodeOverlayMutation(stmt: stmt, col: 3) {
+          let key = DocumentKey(path: ResourcePath(colPath.segments + [docID]))
+          out[key] = Overlay(largestBatchID: batchID, mutation: mut)
         }
       }
+      return out
     }
   }
 
   private func decodeOverlayMutation(stmt: OpaquePointer, col: Int32) throws -> Mutation? {
-    guard let ptr = sqlite3_column_blob(stmt, col) else { return nil }
-    let len = Int(sqlite3_column_bytes(stmt, col))
-    guard len > 0 else { return nil }
-    let rawData = try LocalBlobCompression.decompressDataIfNeeded(Data(bytes: ptr, count: len))
+    guard let blob = SQLitePersistence.columnBlob(stmt, index: col), !blob.isEmpty else {
+      return nil
+    }
+    let rawData = try LocalBlobCompression.decompressDataIfNeeded(blob)
     return try serializer.decodeMutationBytes(rawData)
   }
 }

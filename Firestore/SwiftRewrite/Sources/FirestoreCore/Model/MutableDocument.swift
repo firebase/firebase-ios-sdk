@@ -27,14 +27,12 @@ public struct MutableDocument: Sendable, Equatable {
   public var data: ObjectValue
   public var syncState: DocumentSyncState
 
-  public init(
-    key: DocumentKey,
-    state: State,
-    version: SnapshotVersion = .zero,
-    readTime: SnapshotVersion = .zero,
-    data: ObjectValue = ObjectValue(),
-    syncState: DocumentSyncState = .synced
-  ) {
+  public init(key: DocumentKey,
+              state: State,
+              version: SnapshotVersion = .zero,
+              readTime: SnapshotVersion = .zero,
+              data: ObjectValue = ObjectValue(),
+              syncState: DocumentSyncState = .synced) {
     self.key = key
     self.state = state
     self.version = version
@@ -43,7 +41,29 @@ public struct MutableDocument: Sendable, Equatable {
     self.syncState = syncState
   }
 
+  public var isValidDocument: Bool { state != .invalid }
   public var isFoundDocument: Bool { state == .found }
+  public var isNoDocument: Bool { state == .noDocument }
+  public var isUnknownDocument: Bool { state == .unknownDocument }
   public var hasLocalMutations: Bool { syncState == .hasLocalMutations }
   public var hasCommittedMutations: Bool { syncState == .hasCommittedMutations }
+  public var hasPendingWrites: Bool { hasLocalMutations || hasCommittedMutations }
+
+  /// Marks this document as carrying unacknowledged local mutations and resets its version
+  /// to `.zero`, matching C++ `MutableDocument::SetHasLocalMutations`
+  /// (`mutable_document.cc:93-97`).
+  public mutating func setHasLocalMutations() {
+    version = .zero
+    syncState = .hasLocalMutations
+  }
+
+  /// Compares document identity, state, version, data, and sync state while excluding `readTime`,
+  /// matching C++ `MutableDocument::operator==` and Android `MutableDocument.equals`.
+  public static func == (lhs: MutableDocument, rhs: MutableDocument) -> Bool {
+    lhs.key == rhs.key
+      && lhs.state == rhs.state
+      && lhs.version == rhs.version
+      && lhs.data == rhs.data
+      && lhs.syncState == rhs.syncState
+  }
 }

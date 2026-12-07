@@ -56,19 +56,22 @@ public struct Bound: Sendable, Equatable {
     self.inclusive = inclusive
   }
 
+  /// Comma-separated canonical cursor position string matching Android `Bound.java:74`
+  /// (intentionally separates components with `,` to avoid multi-field concatenation ambiguity).
   public var positionString: String {
     position.map(\.canonicalDescription).joined(separator: ",")
   }
 
-  private func compareToDocument(_ orderBys: [OrderBy], _ doc: MutableDocument) -> FirestoreCompare.Result {
-    for i in 0..<min(position.count, orderBys.count) {
+  private func compareToDocument(_ orderBys: [OrderBy], _ doc: MutableDocument) -> FirestoreCompare
+    .Result {
+    for i in 0 ..< min(position.count, orderBys.count) {
       let ob = orderBys[i]
       let boundVal = position[i]
       let cmp: FirestoreCompare.Result
       if ob.field.isKeyFieldPath {
-        if case .reference(let ref) = boundVal {
+        if case let .reference(ref) = boundVal {
           cmp = ResourcePath.compare(ref.key.path, doc.key.path)
-        } else if case .string(let s) = boundVal {
+        } else if case let .string(s) = boundVal {
           cmp = ResourcePath.compare(ResourcePath(canonical: s), doc.key.path)
         } else {
           cmp = .same
@@ -116,16 +119,14 @@ public struct Query: Sendable, Equatable {
   public let endAt: Bound?
   private let cachedNormalizedOrderBys: [OrderBy]
 
-  public init(
-    path: ResourcePath = ResourcePath([]),
-    collectionGroup: String? = nil,
-    filters: [Filter] = [],
-    orderBy: [OrderBy] = [],
-    limit: Int? = nil,
-    limitType: LimitType = .first,
-    startAt: Bound? = nil,
-    endAt: Bound? = nil
-  ) {
+  public init(path: ResourcePath = ResourcePath([]),
+              collectionGroup: String? = nil,
+              filters: [Filter] = [],
+              orderBy: [OrderBy] = [],
+              limit: Int? = nil,
+              limitType: LimitType = .first,
+              startAt: Bound? = nil,
+              endAt: Bound? = nil) {
     self.path = path
     self.collectionGroup = collectionGroup
     self.filters = filters
@@ -134,11 +135,19 @@ public struct Query: Sendable, Equatable {
     self.limitType = limitType
     self.startAt = startAt
     self.endAt = endAt
-    self.cachedNormalizedOrderBys = Self.computeNormalizedOrderBys(orderBy: orderBy, filters: filters)
+    cachedNormalizedOrderBys = Self.computeNormalizedOrderBys(orderBy: orderBy, filters: filters)
   }
 
   public var isDocumentQuery: Bool {
-    collectionGroup == nil && path.segments.count % 2 == 0 && !path.segments.isEmpty
+    collectionGroup == nil && DocumentKey.isDocumentKey(path) && filters.isEmpty
+  }
+
+  /// Mirrors `Query::operator==` (`query.cc:340-343`), comparing normalized target identity and
+  /// limit type (ignoring `limitType` when no limit is configured).
+  public static func == (lhs: Query, rhs: Query) -> Bool {
+    let lhsLimitType: LimitType = lhs.limit == nil ? .first : lhs.limitType
+    let rhsLimitType: LimitType = rhs.limit == nil ? .first : rhs.limitType
+    return lhsLimitType == rhsLimitType && lhs.toTarget() == rhs.toTarget()
   }
 
   /// Mirrors `Query::CalculateNormalizedOrderBys` (`query.cc:96-132`), cached once at `init`.
@@ -146,7 +155,8 @@ public struct Query: Sendable, Equatable {
     cachedNormalizedOrderBys
   }
 
-  private static func computeNormalizedOrderBys(orderBy: [OrderBy], filters: [Filter]) -> [OrderBy] {
+  private static func computeNormalizedOrderBys(orderBy: [OrderBy],
+                                                filters: [Filter]) -> [OrderBy] {
     var result = orderBy
     var seen = Set(orderBy.map(\.field))
     let lastDir = orderBy.last?.direction ?? .ascending
@@ -171,9 +181,12 @@ public struct Query: Sendable, Equatable {
 
   /// Mirrors `Query::ToTarget` (`query.cc:307-334`).
   public func toTarget() -> Target {
-    let orders = normalizedOrderBys()
+    toTarget(orderBys: normalizedOrderBys())
+  }
+
+  private func toTarget(orderBys: [OrderBy]) -> Target {
     if limit != nil && limitType == .last {
-      let flippedOrders = orders.map {
+      let flippedOrders = orderBys.map {
         OrderBy(field: $0.field, direction: $0.direction == .descending ? .ascending : .descending)
       }
       let newStartAt = endAt.map { Bound(position: $0.position, inclusive: $0.inclusive) }
@@ -192,7 +205,7 @@ public struct Query: Sendable, Equatable {
       path: path,
       collectionGroup: collectionGroup,
       filters: filters,
-      orderBy: orders,
+      orderBy: orderBys,
       limit: limit,
       startAt: startAt,
       endAt: endAt
@@ -213,13 +226,13 @@ public struct Query: Sendable, Equatable {
       guard FirestoreCompare.utf8Equal(key.collectionGroup, cg) else { return false }
       if path.segments.isEmpty { return true }
       guard key.path.segments.count > path.segments.count else { return false }
-      for i in 0..<path.segments.count {
+      for i in 0 ..< path.segments.count {
         if !FirestoreCompare.utf8Equal(key.path.segments[i], path.segments[i]) {
           return false
         }
       }
       return true
-    } else if isDocumentQuery {
+    } else if DocumentKey.isDocumentKey(path) {
       return key.path == path
     } else {
       return key.collectionPath == path

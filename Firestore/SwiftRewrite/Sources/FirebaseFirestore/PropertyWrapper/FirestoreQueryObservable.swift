@@ -1,152 +1,125 @@
 #if canImport(SwiftUI) && canImport(FirebaseCore)
-import SwiftUI
+  import Foundation
+  import SwiftUI
 
-@available(macOS 11.0, *)
-class FirestoreQueryObservable<T>: ObservableObject {
-  @Published var items: T
+  /// Thread-safe holder for the active `ListenerRegistration` so `nonisolated deinit` can safely
+  /// detach the listener under Swift 6 `@MainActor` isolation.
+  // SAFETY: All reads and mutations of `registration` are serialized by `lock`.
+  private final class LockedListenerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var registration: (any ListenerRegistration)?
 
-  private let firestore = Firestore.firestore()
-  private var listener: (any ListenerRegistration)?
+    func replace(with newRegistration: (any ListenerRegistration)?) {
+      let previous: (any ListenerRegistration)? = {
+        lock.lock()
+        defer { lock.unlock() }
+        let old = registration
+        registration = newRegistration
+        return old
+      }()
+      previous?.remove()
+    }
+  }
 
-  private var setupListener: (() -> Void)!
+  @available(macOS 11.0, *)
+  @MainActor
+  class FirestoreQueryObservable<T>: ObservableObject {
+    @Published var items: T
 
-  var shouldUpdateListener = true
-  var configuration: FirestoreQuery<T>.Configuration {
-    didSet {
-      // prevent never-ending update cycle when updating the error field
-      guard shouldUpdateListener else { return }
+    private let firestore = Firestore.firestore()
+    private let listenerBox = LockedListenerBox()
+    private var listenerGeneration: UInt64 = 0
+    private var snapshotHandler: ((QuerySnapshot?, Error?) -> Void)?
 
-      removeListener()
+    var shouldUpdateListener = true
+    var configuration: FirestoreQuery<T>.Configuration {
+      didSet {
+        // Prevent never-ending update cycles when projecting decoding or query errors.
+        guard shouldUpdateListener else { return }
+
+        removeListener()
+        setupListener()
+      }
+    }
+
+    init<U: Decodable>(configuration: FirestoreQuery<T>.Configuration) where T == [U] {
+      items = []
+      self.configuration = configuration
+      snapshotHandler = makeSnapshotHandler(
+        elementType: U.self,
+        makeSuccess: { $0 },
+        makeFailure: { _ in [] }
+      )
       setupListener()
     }
-  }
 
-  init<U: Decodable>(configuration: FirestoreQuery<T>.Configuration) where T == [U] {
-    items = []
-    self.configuration = configuration
-    setupListener = createListener { [weak self] querySnapshot, error in
-      guard let self = self else { return }
-      if let error {
-        self.animated {
-          self.items = []
-          self.projectError(error)
-        }
-        return
-      } else {
-        self.animated {
-          self.projectError(nil)
-        }
-      }
+    init<U: Decodable>(configuration: FirestoreQuery<T>.Configuration)
+      where T == Result<[U], Error> {
+      items = .success([])
+      self.configuration = configuration
+      snapshotHandler = makeSnapshotHandler(
+        elementType: U.self,
+        makeSuccess: { .success($0) },
+        makeFailure: { .failure($0) }
+      )
+      setupListener()
+    }
 
-      guard let documents = querySnapshot?.documents else {
-        self.animated {
-          self.items = []
-        }
-        return
-      }
+    deinit {
+      listenerBox.replace(with: nil)
+    }
 
-      let decodedDocuments: [U] = documents.compactMap { queryDocumentSnapshot in
-        let result = Result { try queryDocumentSnapshot.data(as: U.self) }
-        switch result {
-        case let .success(decodedDocument):
-          return decodedDocument
-        case let .failure(error):
+    private func makeSnapshotHandler<U: Decodable>(elementType: U.Type,
+                                                   makeSuccess: @escaping ([U]) -> T,
+                                                   makeFailure: @escaping (Error) -> T)
+      -> (QuerySnapshot?,
+          Error?)
+      -> Void {
+      return { [weak self] querySnapshot, error in
+        guard let self else { return }
+        if let error {
           self.animated {
+            self.items = makeFailure(error)
             self.projectError(error)
           }
-          return nil
+          return
         }
-      }
 
-      if self.configuration.error != nil {
-        if self.configuration.decodingFailureStrategy == .raise {
+        guard let documents = querySnapshot?.documents else {
           self.animated {
-            self.items = []
+            self.projectError(nil)
+            self.items = makeSuccess([])
           }
-        } else {
-          self.animated {
-            self.items = decodedDocuments
+          return
+        }
+
+        var lastDecodingError: Error?
+        let decodedDocuments: [U] = documents.compactMap { queryDocumentSnapshot in
+          do {
+            return try queryDocumentSnapshot.data(as: elementType)
+          } catch {
+            lastDecodingError = error
+            return nil
           }
         }
-      } else {
+
         self.animated {
-          self.items = decodedDocuments
+          self.projectError(lastDecodingError)
+          if let lastDecodingError, self.configuration.decodingFailureStrategy == .raise {
+            self.items = makeFailure(lastDecodingError)
+          } else {
+            self.items = makeSuccess(decodedDocuments)
+          }
         }
       }
     }
 
-    setupListener()
-  }
+    private func setupListener() {
+      listenerGeneration &+= 1
+      let generation = listenerGeneration
+      var query: Query = firestore.collection(configuration.path)
 
-  init<U: Decodable>(configuration: FirestoreQuery<T>.Configuration) where T == Result<[U], Error> {
-    items = .success([])
-    self.configuration = configuration
-    setupListener = createListener { [weak self] querySnapshot, error in
-      guard let self = self else { return }
-      if let error {
-        self.animated {
-          self.items = .failure(error)
-          self.projectError(error)
-        }
-        return
-      } else {
-        self.animated {
-          self.projectError(nil)
-        }
-      }
-
-      guard let documents = querySnapshot?.documents else {
-        self.animated {
-          self.items = .success([])
-        }
-        return
-      }
-
-      let decodedDocuments: [U] = documents.compactMap { queryDocumentSnapshot in
-        let result = Result { try queryDocumentSnapshot.data(as: U.self) }
-        switch result {
-        case let .success(decodedDocument):
-          return decodedDocument
-        case let .failure(error):
-          self.animated {
-            self.projectError(error)
-          }
-          return nil
-        }
-      }
-
-      if let error = self.configuration.error {
-        if self.configuration.decodingFailureStrategy == .raise {
-          self.animated {
-            self.items = .failure(error)
-          }
-        } else {
-          self.animated {
-            self.items = .success(decodedDocuments)
-          }
-        }
-      } else {
-        self.animated {
-          self.items = .success(decodedDocuments)
-        }
-      }
-    }
-
-    setupListener()
-  }
-
-  deinit {
-    removeListener()
-  }
-
-  private func createListener(with handler: @escaping (QuerySnapshot?, Error?) -> Void)
-    -> () -> Void
-  {
-    return { [weak self] in
-      guard let self else { return }
-      var query: Query = self.firestore.collection(self.configuration.path)
-
-      for predicate in self.configuration.predicates {
+      for predicate in configuration.predicates {
         switch predicate {
         case let .isEqualTo(field, value):
           query = query.whereField(field, isEqualTo: value)
@@ -175,29 +148,34 @@ class FirestoreQueryObservable<T>: ObservableObject {
         }
       }
 
-      self.listener = query.addSnapshotListener(handler)
+      let registration = query.addSnapshotListener { [weak self] querySnapshot, error in
+        Task { @MainActor [weak self] in
+          guard let self, self.listenerGeneration == generation else { return }
+          self.snapshotHandler?(querySnapshot, error)
+        }
+      }
+      listenerBox.replace(with: registration)
     }
-  }
 
-  private func projectError(_ error: Error?) {
-    shouldUpdateListener = false
-    configuration.error = error
-    shouldUpdateListener = true
-  }
+    private func projectError(_ error: Error?) {
+      shouldUpdateListener = false
+      configuration.error = error
+      shouldUpdateListener = true
+    }
 
-  private func removeListener() {
-    listener?.remove()
-    listener = nil
-  }
+    private func removeListener() {
+      listenerGeneration &+= 1
+      listenerBox.replace(with: nil)
+    }
 
-  private func animated(_ body: () -> Void) {
-    if let animation = configuration.animation {
-      withAnimation(animation) {
+    private func animated(_ body: () -> Void) {
+      if let animation = configuration.animation {
+        withAnimation(animation) {
+          body()
+        }
+      } else {
         body()
       }
-    } else {
-      body()
     }
   }
-}
 #endif

@@ -26,14 +26,12 @@ extension ObjectValue {
     return mask
   }
 
-  private static func collectFieldMask(
-    map: [RawUTF8Key: FirestoreValue],
-    prefix: [String],
-    into mask: inout Set<FieldPath>
-  ) {
+  private static func collectFieldMask(map: [RawUTF8Key: FirestoreValue],
+                                       prefix: [String],
+                                       into mask: inout Set<FieldPath>) {
     for (k, v) in map {
       let next = prefix + [k.rawValue]
-      if case .map(let child) = v, !child.isEmpty {
+      if case let .map(child) = v, !child.isEmpty, v.decimal128String == nil {
         collectFieldMask(map: child, prefix: next, into: &mask)
       } else {
         mask.insert(FieldPath(next))
@@ -41,11 +39,10 @@ extension ObjectValue {
     }
   }
 
-  private static func setting(
-    _ value: FirestoreValue,
-    at segments: ArraySlice<String>,
-    in map: [RawUTF8Key: FirestoreValue]
-  ) -> [RawUTF8Key: FirestoreValue] {
+  private static func setting(_ value: FirestoreValue,
+                              at segments: ArraySlice<String>,
+                              in map: [RawUTF8Key: FirestoreValue])
+    -> [RawUTF8Key: FirestoreValue] {
     var copy = map
     let head = RawUTF8Key(segments[segments.startIndex])
     if segments.count == 1 {
@@ -53,24 +50,24 @@ extension ObjectValue {
       return copy
     }
     var child: [RawUTF8Key: FirestoreValue] = [:]
-    if case .map(let existing) = copy[head] {
+    if let existingVal = copy[head], existingVal.decimal128String == nil,
+       case let .map(existing) = existingVal {
       child = existing
     }
     copy[head] = .map(setting(value, at: segments.dropFirst(), in: child))
     return copy
   }
 
-  private static func deleting(
-    at segments: ArraySlice<String>,
-    in map: [RawUTF8Key: FirestoreValue]
-  ) -> [RawUTF8Key: FirestoreValue] {
+  private static func deleting(at segments: ArraySlice<String>,
+                               in map: [RawUTF8Key: FirestoreValue])
+    -> [RawUTF8Key: FirestoreValue] {
     var copy = map
     let head = RawUTF8Key(segments[segments.startIndex])
     if segments.count == 1 {
       copy.removeValue(forKey: head)
       return copy
     }
-    if case .map(let existing) = copy[head] {
+    if case let .map(existing) = copy[head] {
       copy[head] = .map(deleting(at: segments.dropFirst(), in: existing))
     }
     return copy
@@ -79,14 +76,14 @@ extension ObjectValue {
 
 // MARK: - Precondition Evaluation (mirrors model/precondition.cc)
 
-extension Precondition {
-  public func isValid(for doc: MutableDocument) -> Bool {
+public extension Precondition {
+  func isValid(for doc: MutableDocument) -> Bool {
     switch self {
     case .none:
       return true
-    case .exists(let expected):
+    case let .exists(expected):
       return expected == doc.isFoundDocument
-    case .updateTime(let expectedVer):
+    case let .updateTime(expectedVer):
       return doc.isFoundDocument && doc.version == expectedVer
     }
   }
@@ -94,57 +91,51 @@ extension Precondition {
 
 // MARK: - FieldTransform Application (mirrors model/transform_operation.cc)
 
-extension FieldTransform {
-  public func applyToLocalView(
-    previousValue: FirestoreValue?,
-    localWriteTime: Timestamp
-  ) -> FirestoreValue {
+public extension FieldTransform {
+  func applyToLocalView(previousValue: FirestoreValue?,
+                        localWriteTime: Timestamp) -> FirestoreValue {
     switch operation {
     case .serverTimestamp:
-      // Mirrors server_timestamp_util.cc:48-50: unwrap nested server timestamps so
-      // `previousValue` always holds the least-recent non-sentinel value.
-      let unwrappedPrev: FirestoreValue?
-      if case .serverTimestamp(_, let innerPrev) = previousValue {
+      // Mirrors `server_timestamp_util.cc:48-50` and `GetPreviousValue`: recursively unwrap
+      // nested server timestamps so `previousValue` holds the underlying non-sentinel value.
+      var unwrappedPrev = previousValue
+      while case let .serverTimestamp(_, innerPrev) = unwrappedPrev {
         unwrappedPrev = innerPrev
-      } else {
-        unwrappedPrev = previousValue
       }
       return .serverTimestamp(localWriteTime: localWriteTime, previousValue: unwrappedPrev)
-    case .increment(let operand):
+    case let .increment(operand):
       return Self.applyIncrement(previous: previousValue, operand: operand)
-    case .minimum(let operand):
+    case let .minimum(operand):
       return Self.applyMinimum(previous: previousValue, operand: operand)
-    case .maximum(let operand):
+    case let .maximum(operand):
       return Self.applyMaximum(previous: previousValue, operand: operand)
-    case .arrayUnion(let elements):
+    case let .arrayUnion(elements):
       var result: [FirestoreValue]
-      if case .array(let existing) = previousValue {
+      if case let .array(existing) = previousValue {
         result = existing
       } else {
         result = []
       }
       for elem in elements {
-        if !result.contains(where: { FirestoreValue.compare($0, elem) == .same }) {
+        if !result.contains(where: { $0 == elem }) {
           result.append(elem)
         }
       }
       return .array(result)
-    case .arrayRemove(let elements):
-      guard case .array(let existing) = previousValue else {
+    case let .arrayRemove(elements):
+      guard case let .array(existing) = previousValue else {
         return .array([])
       }
       return .array(
         existing.filter { item in
-          !elements.contains(where: { FirestoreValue.compare($0, item) == .same })
+          !elements.contains(where: { $0 == item })
         }
       )
     }
   }
 
-  public func applyToRemoteDocument(
-    previousValue: FirestoreValue?,
-    transformResult: FirestoreValue?
-  ) -> FirestoreValue {
+  func applyToRemoteDocument(previousValue: FirestoreValue?,
+                             transformResult: FirestoreValue?) -> FirestoreValue {
     switch operation {
     case .arrayUnion, .arrayRemove:
       // Mirrors transform_operation.cc:139-142: the server sends null as the transform
@@ -152,21 +143,22 @@ extension FieldTransform {
       return applyToLocalView(previousValue: previousValue, localWriteTime: .zero)
     case .serverTimestamp:
       return transformResult ?? .null
-    case .increment(let operand):
+    case let .increment(operand):
       return transformResult ?? Self.applyIncrement(previous: previousValue, operand: operand)
-    case .minimum(let operand):
+    case let .minimum(operand):
       return transformResult ?? Self.applyMinimum(previous: previousValue, operand: operand)
-    case .maximum(let operand):
+    case let .maximum(operand):
       return transformResult ?? Self.applyMaximum(previous: previousValue, operand: operand)
     }
   }
 }
 
-extension FirestoreValue {
-  /// Returns the decimal string if this value is a Firestore Decimal128 map (`{"__decimal128__": "<str>"}`).
-  public var decimal128String: String? {
-    guard case .map(let m) = self, m.count == 1,
-      case .string(let s) = m[RawUTF8Key("__decimal128__")]
+public extension FirestoreValue {
+  /// Returns the decimal string if this value is a Firestore Decimal128 map (`{"__decimal128__":
+  /// "<str>"}`).
+  var decimal128String: String? {
+    guard case let .map(m) = self, m.count == 1,
+          case let .string(s) = m[RawUTF8Key("__decimal128__")]
     else {
       return nil
     }
@@ -174,21 +166,18 @@ extension FirestoreValue {
   }
 
   /// Constructs a Firestore Decimal128 wire-compatible map value.
-  public static func decimal128(_ value: String) -> FirestoreValue {
+  static func decimal128(_ value: String) -> FirestoreValue {
     .map([RawUTF8Key("__decimal128__"): .string(value)])
   }
 
   /// Numeric double approximation for local Decimal128 / int / double arithmetic.
   fileprivate var numericDoubleValue: Double? {
     switch self {
-    case .integer(let i): return Double(i)
-    case .double(let d): return d
+    case let .integer(i): return Double(i)
+    case let .double(d): return d
     default:
-      if let s = decimal128String {
-        if s == "NaN" { return .nan }
-        if s == "Infinity" { return .infinity }
-        if s == "-Infinity" { return -.infinity }
-        return Double(s)
+      if let s = decimal128String, let parsed = Decimal128Number.parse(s) {
+        return parsed.approxDouble
       }
       return nil
     }
@@ -197,10 +186,8 @@ extension FirestoreValue {
 
 extension FieldTransform {
   /// Mirrors `NumericIncrementTransform::ApplyToLocalView` (`transform_operation.cc:560-605`).
-  private static func applyIncrement(
-    previous: FirestoreValue?,
-    operand: FirestoreValue
-  ) -> FirestoreValue {
+  private static func applyIncrement(previous: FirestoreValue?,
+                                     operand: FirestoreValue) -> FirestoreValue {
     let base: FirestoreValue
     if let previous, previous.numericDoubleValue != nil {
       base = previous
@@ -209,7 +196,8 @@ extension FieldTransform {
     }
 
     // Mirrors transform_operation.cc:568-582: If either base or operand is Decimal128,
-    // compute an IEEE 754 64-bit double approximation locally until server ack restores full precision.
+    // compute an IEEE 754 64-bit double approximation locally until server ack restores full
+    // precision.
     if base.decimal128String != nil || operand.decimal128String != nil {
       let sum = (base.numericDoubleValue ?? 0.0) + (operand.numericDoubleValue ?? 0.0)
       let sumStr: String
@@ -226,17 +214,17 @@ extension FieldTransform {
     }
 
     switch (base, operand) {
-    case (.integer(let a), .integer(let b)):
+    case let (.integer(a), .integer(b)):
       let (sum, overflow) = a.addingReportingOverflow(b)
       if overflow {
         return .integer(b >= 0 ? Int64.max : Int64.min)
       }
       return .integer(sum)
-    case (.integer(let a), .double(let b)):
+    case let (.integer(a), .double(b)):
       return .double(Double(a) + b)
-    case (.double(let a), .integer(let b)):
+    case let (.double(a), .integer(b)):
       return .double(a + Double(b))
-    case (.double(let a), .double(let b)):
+    case let (.double(a), .double(b)):
       return .double(a + b)
     default:
       return operand
@@ -245,18 +233,19 @@ extension FieldTransform {
 
   private static func isNaNValue(_ value: FirestoreValue) -> Bool {
     switch value {
-    case .double(let d):
+    case let .double(d):
       return d.isNaN
     default:
-      return value.decimal128String == "NaN"
+      if let s = value.decimal128String, let parsed = Decimal128Number.parse(s) {
+        return parsed.isNaN
+      }
+      return false
     }
   }
 
   /// Mirrors `NumericMinimumTransform::ApplyToLocalView` (`transform_operation.cc:640-657`).
-  private static func applyMinimum(
-    previous: FirestoreValue?,
-    operand: FirestoreValue
-  ) -> FirestoreValue {
+  private static func applyMinimum(previous: FirestoreValue?,
+                                   operand: FirestoreValue) -> FirestoreValue {
     guard let previous, previous.numericDoubleValue != nil else {
       return operand
     }
@@ -269,10 +258,8 @@ extension FieldTransform {
   }
 
   /// Mirrors `NumericMaximumTransform::ApplyToLocalView` (`transform_operation.cc:660-677`).
-  private static func applyMaximum(
-    previous: FirestoreValue?,
-    operand: FirestoreValue
-  ) -> FirestoreValue {
+  private static func applyMaximum(previous: FirestoreValue?,
+                                   operand: FirestoreValue) -> FirestoreValue {
     guard let previous, previous.numericDoubleValue != nil else {
       return operand
     }
@@ -287,10 +274,10 @@ extension FieldTransform {
 
 // MARK: - Mutation Application & Overlay Calculation (mirrors model/mutation.cc)
 
-extension Mutation {
-  public var fieldTransforms: [FieldTransform] {
+public extension Mutation {
+  var fieldTransforms: [FieldTransform] {
     switch self {
-    case .set(_, _, _, let t), .patch(_, _, _, _, let t):
+    case let .set(_, _, _, t), let .patch(_, _, _, _, t):
       return t
     case .delete, .verify:
       return []
@@ -300,40 +287,46 @@ extension Mutation {
   /// Applies this mutation to a local view document, returning the updated set of mutated
   /// field paths (`nil` means the entire document was replaced or deleted).
   @discardableResult
-  public func applyToLocalView(
-    _ doc: inout MutableDocument,
-    previousMask: Set<FieldPath>?,
-    localWriteTime: Timestamp
-  ) -> Set<FieldPath>? {
+  func applyToLocalView(_ doc: inout MutableDocument,
+                        previousMask: Set<FieldPath>?,
+                        localWriteTime: Timestamp) -> Set<FieldPath>? {
     guard precondition.isValid(for: doc) else {
       return previousMask
     }
     switch self {
-    case .set(_, let data, _, let transforms):
+    case let .set(_, data, _, transforms):
       var nextData = data
       for ft in transforms {
         let prev = doc.isFoundDocument ? doc.data.value(for: ft.fieldPath) : nil
-        nextData.set(ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime), at: ft.fieldPath)
+        nextData.set(
+          ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime),
+          at: ft.fieldPath
+        )
       }
       doc.state = .found
       doc.data = nextData
-      doc.syncState = .hasLocalMutations
+      doc.setHasLocalMutations()
       return nil
 
-    case .patch(_, let patchData, let mask, _, let transforms):
+    case let .patch(_, patchData, mask, _, transforms):
       // Mirrors patch_mutation.cc:110-114: compute transform results against the base document
-      // BEFORE applying the patch mask so nested maps overwritten by patchData preserve previousValue.
+      // BEFORE applying the patch mask so nested maps overwritten by patchData preserve
+      // previousValue.
       let baseData = doc.isFoundDocument ? doc.data : ObjectValue()
       let transformResults: [(FieldPath, FirestoreValue)] = transforms.map { ft in
         let prev = baseData.value(for: ft.fieldPath)
-        return (ft.fieldPath, ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime))
+        return (
+          ft.fieldPath,
+          ft.applyToLocalView(previousValue: prev, localWriteTime: localWriteTime)
+        )
       }
       if !doc.isFoundDocument {
-        // Patch on a non-existent doc with Precondition.none creates a new found doc if it has transforms/mask.
+        // Patch on a non-existent doc with Precondition.none creates a new found doc if it has
+        // transforms/mask.
         doc.state = .found
         doc.data = ObjectValue()
       }
-      for fp in mask {
+      for fp in mask.sorted() {
         if let val = patchData.value(for: fp) {
           doc.data.set(val, at: fp)
         } else {
@@ -343,10 +336,12 @@ extension Mutation {
       for (fp, val) in transformResults {
         doc.data.set(val, at: fp)
       }
-      doc.syncState = .hasLocalMutations
+      doc.setHasLocalMutations()
       if let previousMask {
         var merged = previousMask.union(mask)
-        for ft in transforms { merged.insert(ft.fieldPath) }
+        for ft in transforms {
+          merged.insert(ft.fieldPath)
+        }
         return merged
       }
       return nil
@@ -354,7 +349,7 @@ extension Mutation {
     case .delete:
       doc.state = .noDocument
       doc.data = ObjectValue()
-      doc.syncState = .hasLocalMutations
+      doc.setHasLocalMutations()
       return nil
 
     case .verify:
@@ -363,21 +358,24 @@ extension Mutation {
   }
 
   /// Applies this mutation after server acknowledgment (`AcknowledgeBatch`).
-  public func applyToRemoteDocument(_ doc: inout MutableDocument, result: MutationResult) {
+  func applyToRemoteDocument(_ doc: inout MutableDocument, result: MutationResult) {
     switch self {
-    case .set(_, let data, _, let transforms):
+    case let .set(_, data, _, transforms):
       var nextData = data
       for (idx, ft) in transforms.enumerated() {
         let prev = doc.isFoundDocument ? doc.data.value(for: ft.fieldPath) : nil
         let tr = idx < result.transformResults.count ? result.transformResults[idx] : nil
-        nextData.set(ft.applyToRemoteDocument(previousValue: prev, transformResult: tr), at: ft.fieldPath)
+        nextData.set(
+          ft.applyToRemoteDocument(previousValue: prev, transformResult: tr),
+          at: ft.fieldPath
+        )
       }
       doc.state = .found
       doc.version = result.version
       doc.data = nextData
       doc.syncState = .hasCommittedMutations
 
-    case .patch(_, let patchData, let mask, _, let transforms):
+    case let .patch(_, patchData, mask, _, transforms):
       if !precondition.isValid(for: doc) {
         doc.state = .unknownDocument
         doc.version = result.version
@@ -397,7 +395,7 @@ extension Mutation {
         doc.state = .found
         doc.data = ObjectValue()
       }
-      for fp in mask {
+      for fp in mask.sorted() {
         if let val = patchData.value(for: fp) {
           doc.data.set(val, at: fp)
         } else {
@@ -421,24 +419,35 @@ extension Mutation {
     }
   }
 
-  /// Calculates the single collapsed overlay mutation for a locally mutated document.
-  public static func calculateOverlay(
-    document: MutableDocument,
-    mutatedMask: Set<FieldPath>?
-  ) -> Mutation? {
+  /// Calculates the single collapsed overlay mutation for a locally mutated document,
+  /// mirroring `Mutation::CalculateOverlayMutation` (`mutation.cc:168-215`).
+  static func calculateOverlay(document: MutableDocument,
+                               mutatedMask: Set<FieldPath>?) -> Mutation? {
     guard document.hasLocalMutations else { return nil }
     if let mutatedMask {
-      guard !mutatedMask.isEmpty else { return nil }
       var patchObj = ObjectValue()
-      for fp in mutatedMask {
-        if let val = document.data.value(for: fp) {
-          patchObj.set(val, at: fp)
+      var maskPaths: Set<FieldPath> = []
+      for fp in mutatedMask.sorted() {
+        guard !maskPaths.contains(fp) else { continue }
+        var path = fp
+        var val = document.data.value(for: path)
+        // Promote nested field deletion to its immediate parent so empty parent maps created
+        // implicitly by earlier mutations survive overlay replay.
+        if val == nil, path.segments.count > 1 {
+          path = FieldPath(Array(path.segments.dropLast()))
+          val = document.data.value(for: path)
         }
+        if let val {
+          patchObj.set(val, at: path)
+        } else {
+          patchObj.delete(at: path)
+        }
+        maskPaths.insert(path)
       }
       return .patch(
         key: document.key,
         data: patchObj,
-        mask: mutatedMask,
+        mask: maskPaths,
         precondition: .none,
         transforms: []
       )
@@ -457,12 +466,10 @@ public struct MutationBatch: Sendable, Equatable {
   public let baseMutations: [Mutation]
   public let mutations: [Mutation]
 
-  public init(
-    batchID: Int32,
-    localWriteTime: Timestamp,
-    baseMutations: [Mutation] = [],
-    mutations: [Mutation]
-  ) {
+  public init(batchID: Int32,
+              localWriteTime: Timestamp,
+              baseMutations: [Mutation] = [],
+              mutations: [Mutation]) {
     self.batchID = batchID
     self.localWriteTime = localWriteTime
     self.baseMutations = baseMutations
@@ -474,10 +481,8 @@ public struct MutationBatch: Sendable, Equatable {
   }
 
   @discardableResult
-  public func applyToLocalDocument(
-    _ doc: inout MutableDocument,
-    previousMask: Set<FieldPath>?
-  ) -> Set<FieldPath>? {
+  public func applyToLocalDocument(_ doc: inout MutableDocument,
+                                   previousMask: Set<FieldPath>?) -> Set<FieldPath>? {
     var mask = previousMask
     for m in baseMutations where m.key == doc.key {
       mask = m.applyToLocalView(&doc, previousMask: mask, localWriteTime: localWriteTime)

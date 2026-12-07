@@ -37,13 +37,14 @@ public enum ProtobufWireType: UInt8, Sendable, Equatable {
 ///   is passed (required for `oneof` arms such as `Value.boolean_value = false`,
 ///   `Value.integer_value = 0`, `Value.null_value = 0`, `Precondition.exists = false`).
 /// - Embedded submessages (`writeMessage`) always emit their length-delimited tag (even when
-///   empty, e.g., empty `DocumentMask {}`, `MapValue {}`, `ArrayValue {}`, `Int32Value { value: 0 }`).
+///   empty, e.g., empty `DocumentMask {}`, `MapValue {}`, `ArrayValue {}`, `Int32Value { value: 0
+/// }`).
 public struct ProtobufWriter: Sendable {
   public private(set) var bytes: [UInt8]
 
   public init(capacity: Int = 64) {
-    self.bytes = []
-    self.bytes.reserveCapacity(capacity)
+    bytes = []
+    bytes.reserveCapacity(capacity)
   }
 
   public var data: Data {
@@ -63,7 +64,7 @@ public struct ProtobufWriter: Sendable {
 
   public mutating func writeTag(fieldNumber: Int, wireType: ProtobufWireType) {
     precondition(fieldNumber > 0 && fieldNumber <= 0x1FFF_FFFF, "Invalid protobuf field number")
-    writeVarint(UInt64((fieldNumber << 3) | Int(wireType.rawValue)))
+    writeVarint((UInt64(fieldNumber) << 3) | UInt64(wireType.rawValue))
   }
 
   public mutating func writeFixed64(_ value: UInt64) {
@@ -131,12 +132,19 @@ public struct ProtobufWriter: Sendable {
 
   /// Writes a length-delimited submessage built by `body` (always emits tag, even if empty)
   /// directly into the parent buffer using an optimistic 1-byte length reservation.
-  public mutating func writeMessage(fieldNumber: Int, _ body: (inout ProtobufWriter) throws -> Void) rethrows {
+  public mutating func writeMessage(fieldNumber: Int,
+                                    _ body: (inout ProtobufWriter) throws -> Void) rethrows {
+    let savedCount = bytes.count
     writeTag(fieldNumber: fieldNumber, wireType: .lengthDelimited)
     let lenPos = bytes.count
     bytes.append(0)
     let startPos = bytes.count
-    try body(&self)
+    do {
+      try body(&self)
+    } catch {
+      bytes.removeSubrange(savedCount ..< bytes.count)
+      throw error
+    }
     let msgLen = bytes.count - startPos
     if msgLen < 0x80 {
       bytes[lenPos] = UInt8(msgLen)
@@ -162,9 +170,12 @@ public struct ProtobufWriter: Sendable {
       let extra = varintLen - 1
       bytes.append(contentsOf: repeatElement(UInt8(0), count: extra))
       bytes.withUnsafeMutableBufferPointer { buf in
-        guard let base = buf.baseAddress else { return }
+        guard let base = buf.baseAddress, let src = ptr.baseAddress else { return }
+        // SAFETY: `bytes` was grown by `extra` bytes above, so `[payloadStart + extra, payloadStart + extra + payloadLength)`
+        // and `[lenPos, lenPos + varintLen)` lie within `buf`, and `varintBuf` holds `varintLen <=
+        // 10` valid bytes.
         memmove(base + payloadStart + extra, base + payloadStart, payloadLength)
-        memcpy(base + lenPos, ptr.baseAddress!, varintLen)
+        memcpy(base + lenPos, src, varintLen)
       }
     }
   }
@@ -189,10 +200,12 @@ public struct ProtobufWriter: Sendable {
 
 /// Strict RFC 3629 UTF-8 validator with an 8-byte ASCII SWAR fast path, bypassing Foundation
 /// `NSString` bridging when decoding protobuf strings.
-internal enum FastUTF8 {
+enum FastUTF8 {
+  // SAFETY: Callers guarantee `[base, base + count)` points to initialized memory valid for the call duration.
   @inline(__always)
   static func isValid(_ base: UnsafePointer<UInt8>, count: Int) -> Bool {
     var i = 0
+    // SAFETY: `raw` aliases `base` for unaligned 8-byte reads guarded by `i &+ 8 <= count`.
     let raw = UnsafeRawPointer(base)
     while i &+ 8 <= count {
       let word = raw.loadUnaligned(fromByteOffset: i, as: UInt64.self)
@@ -223,7 +236,8 @@ internal enum FastUTF8 {
         let b1 = base[i &+ 1]
         let b2 = base[i &+ 2]
         let b3 = base[i &+ 3]
-        guard (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80 else { return false }
+        guard (b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80
+        else { return false }
         if b0 == 0xF0 && b1 < 0x90 { return false }
         if b0 == 0xF4 && b1 >= 0x90 { return false }
         i &+= 4
@@ -234,12 +248,14 @@ internal enum FastUTF8 {
     return true
   }
 
+  // SAFETY: Callers guarantee `[base, base + count)` points to valid initialized memory.
   @inline(__always)
   static func decodeValidString(_ base: UnsafePointer<UInt8>, count: Int) throws -> String {
     if count == 0 { return "" }
     guard isValid(base, count: count) else {
       throw ProtobufWireError.invalidUTF8
     }
+    // SAFETY: `count > 0` and `[base, base + count)` has been validated as UTF-8 within caller-owned memory.
     return String(decoding: UnsafeBufferPointer(start: base, count: count), as: UTF8.self)
   }
 }
@@ -259,20 +275,25 @@ public struct ProtobufReader: Sendable {
   private var cursor: Int
   private let end: Int
   private let remainingDepth: Int
+  private var lastFieldNumber: Int = 0
 
   public init(_ data: Data, maxDepth: Int = ProtobufReader.defaultMaxDepth) {
     let arr = Array(data)
-    self.buffer = arr
-    self.cursor = 0
-    self.end = arr.count
-    self.remainingDepth = maxDepth
+    buffer = arr
+    cursor = 0
+    end = arr.count
+    remainingDepth = max(0, maxDepth)
   }
 
-  public init(_ bytes: [UInt8], start: Int = 0, end: Int? = nil, maxDepth: Int = ProtobufReader.defaultMaxDepth) {
-    self.buffer = bytes
-    self.cursor = start
-    self.end = end ?? bytes.count
-    self.remainingDepth = maxDepth
+  public init(_ bytes: [UInt8], start: Int = 0, end: Int? = nil,
+              maxDepth: Int = ProtobufReader.defaultMaxDepth) {
+    let clampedStart = min(max(0, start), bytes.count)
+    let rawEnd = end ?? bytes.count
+    let clampedEnd = min(max(clampedStart, rawEnd), bytes.count)
+    buffer = bytes
+    cursor = clampedStart
+    self.end = clampedEnd
+    remainingDepth = max(0, maxDepth)
   }
 
   public var hasMore: Bool {
@@ -298,7 +319,9 @@ public struct ProtobufReader: Sendable {
     guard let wt = ProtobufWireType(rawValue: wtRaw) else {
       throw ProtobufWireError.invalidWireType(wtRaw)
     }
-    return (Int(fieldNum64), wt)
+    let fieldNumber = Int(fieldNum64)
+    lastFieldNumber = fieldNumber
+    return (fieldNumber, wt)
   }
 
   public mutating func readVarint() throws -> UInt64 {
@@ -308,10 +331,10 @@ public struct ProtobufReader: Sendable {
       cursor &+= 1
       return UInt64(first)
     }
-    var result: UInt64 = UInt64(first & 0x7F)
+    var result = UInt64(first & 0x7F)
     cursor &+= 1
     var shift: UInt64 = 7
-    for byteIndex in 1..<10 {
+    for byteIndex in 1 ..< 10 {
       guard cursor < end else { throw ProtobufWireError.truncated }
       let b = buffer[cursor]
       cursor &+= 1
@@ -333,17 +356,17 @@ public struct ProtobufReader: Sendable {
   }
 
   public mutating func readInt64() throws -> Int64 {
-    Int64(bitPattern: try readVarint())
+    try Int64(bitPattern: readVarint())
   }
 
   public mutating func readBool() throws -> Bool {
-    (try readVarint()) != 0
+    try (readVarint()) != 0
   }
 
   public mutating func readFixed64() throws -> UInt64 {
     guard end - cursor >= 8 else { throw ProtobufWireError.truncated }
     var val: UInt64 = 0
-    for i in 0..<8 {
+    for i in 0 ..< 8 {
       val |= UInt64(buffer[cursor + i]) << UInt64(i * 8)
     }
     cursor += 8
@@ -353,7 +376,7 @@ public struct ProtobufReader: Sendable {
   public mutating func readFixed32() throws -> UInt32 {
     guard end - cursor >= 4 else { throw ProtobufWireError.truncated }
     var val: UInt32 = 0
-    for i in 0..<4 {
+    for i in 0 ..< 4 {
       val |= UInt32(buffer[cursor + i]) << UInt32(i * 8)
     }
     cursor += 4
@@ -361,7 +384,7 @@ public struct ProtobufReader: Sendable {
   }
 
   public mutating func readDouble() throws -> Double {
-    Double(bitPattern: try readFixed64())
+    try Double(bitPattern: readFixed64())
   }
 
   public mutating func readLengthDelimitedRange() throws -> Range<Int> {
@@ -375,7 +398,7 @@ public struct ProtobufReader: Sendable {
     }
     let start = cursor
     cursor += len
-    return start..<(start + len)
+    return start ..< (start + len)
   }
 
   public mutating func readBytes() throws -> Data {
@@ -392,33 +415,42 @@ public struct ProtobufReader: Sendable {
     let range = try readLengthDelimitedRange()
     if range.isEmpty { return "" }
     return try buffer.withUnsafeBufferPointer { buf in
-      try FastUTF8.decodeValidString(buf.baseAddress! + range.lowerBound, count: range.count)
+      guard let base = buf.baseAddress else { throw ProtobufWireError.truncated }
+      return try FastUTF8.decodeValidString(base + range.lowerBound, count: range.count)
     }
   }
 
   /// Reads a UTF-8 string into a `RawUTF8Key`, preserving exact NFD/NFC byte sequences.
   public mutating func readRawUTF8Key() throws -> RawUTF8Key {
-    RawUTF8Key(try readString())
+    try RawUTF8Key(readString())
   }
 
-  /// Creates a bounded sub-reader for an embedded length-delimited submessage, enforcing `maxDepth`.
+  /// Creates a bounded sub-reader for an embedded length-delimited submessage, enforcing
+  /// `maxDepth`.
   public mutating func readSubmessage() throws -> ProtobufReader {
     guard remainingDepth > 0 else {
       throw ProtobufWireError.recursionLimitExceeded
     }
     let range = try readLengthDelimitedRange()
-    return ProtobufReader(buffer, start: range.lowerBound, end: range.upperBound, maxDepth: remainingDepth - 1)
+    return ProtobufReader(
+      buffer,
+      start: range.lowerBound,
+      end: range.upperBound,
+      maxDepth: remainingDepth - 1
+    )
   }
 
-  /// Reads a repeated `int32` field supporting BOTH packed (`lengthDelimited`) and unpacked (`varint`) encodings.
-  public mutating func readRepeatedInt32(wireType: ProtobufWireType, into target: inout [Int32]) throws {
+  /// Reads a repeated `int32` field supporting BOTH packed (`lengthDelimited`) and unpacked
+  /// (`varint`) encodings.
+  public mutating func readRepeatedInt32(wireType: ProtobufWireType,
+                                         into target: inout [Int32]) throws {
     switch wireType {
     case .varint:
-      target.append(try readInt32())
+      try target.append(readInt32())
     case .lengthDelimited:
       var sub = try readSubmessage()
       while sub.hasMore {
-        target.append(try sub.readInt32())
+        try target.append(sub.readInt32())
       }
     default:
       throw ProtobufWireError.invalidWireType(wireType.rawValue)
@@ -426,7 +458,7 @@ public struct ProtobufReader: Sendable {
   }
 
   /// Skips an unknown field cleanly according to its wire type.
-  public mutating func skip(wireType: ProtobufWireType) throws {
+  public mutating func skip(wireType: ProtobufWireType, fieldNumber: Int? = nil) throws {
     switch wireType {
     case .varint:
       _ = try readVarint()
@@ -438,14 +470,18 @@ public struct ProtobufReader: Sendable {
       _ = try readFixed32()
     case .startGroup:
       guard remainingDepth > 0 else { throw ProtobufWireError.recursionLimitExceeded }
-      // Skip legacy protobuf group until matching endGroup
+      let expectedGroupField = fieldNumber ?? lastFieldNumber
+      // Skip legacy protobuf group until matching endGroup with the same field number.
       var sub = ProtobufReader(buffer, start: cursor, end: end, maxDepth: remainingDepth - 1)
-      while let (_, wt) = try sub.nextTag() {
+      while let (subFieldNumber, wt) = try sub.nextTag() {
         if wt == .endGroup {
+          guard expectedGroupField == 0 || subFieldNumber == expectedGroupField else {
+            throw ProtobufWireError.invalidTag
+          }
           cursor = sub.cursor
           return
         }
-        try sub.skip(wireType: wt)
+        try sub.skip(wireType: wt, fieldNumber: subFieldNumber)
       }
       throw ProtobufWireError.truncated
     case .endGroup:

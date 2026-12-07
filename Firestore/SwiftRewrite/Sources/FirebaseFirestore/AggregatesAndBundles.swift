@@ -3,8 +3,9 @@ import Foundation
 
 // MARK: - AggregateField / AggregateQuery / AggregateQuerySnapshot
 
+// SAFETY: All stored properties are immutable `let` constants; `NSObject` inheritance prevents
+// compiler-synthesized `Sendable`.
 /// Represents an aggregation that can be performed by Firestore (`count`, `sum`, or `average`).
-// SAFETY: All stored properties are immutable `let` constants; `NSObject` inheritance prevents compiler-synthesized `Sendable`.
 @objc(FIRAggregateField)
 public final class AggregateField: NSObject, @unchecked Sendable {
   enum Kind: Hashable, Sendable {
@@ -20,28 +21,43 @@ public final class AggregateField: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  /// Creates an `AggregateField` that counts the number of documents in the query result set.
   @objc(aggregateFieldForCount)
   public class func count() -> AggregateField {
     AggregateField(.count)
   }
 
+  /// Creates an `AggregateField` that calculates the sum of the given dot-separated field path.
   @objc(aggregateFieldForSumOfField:)
   public class func sum(_ field: String) -> AggregateField {
-    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FirestoreCore.FieldPath(dotted: field)
+    let fp: FirestoreCore.FieldPath
+    do {
+      fp = try UserDataConverter.parseDottedFieldPath(field)
+    } catch {
+      throwInvalidArgument(error.localizedDescription)
+    }
     return AggregateField(.sum(fp))
   }
 
+  /// Creates an `AggregateField` that calculates the sum of the given `FieldPath`.
   @objc(aggregateFieldForSumOfFieldPath:)
   public class func sum(_ fieldPath: FieldPath) -> AggregateField {
     AggregateField(.sum(fieldPath.corePath))
   }
 
+  /// Creates an `AggregateField` that calculates the average of the given dot-separated field path.
   @objc(aggregateFieldForAverageOfField:)
   public class func average(_ field: String) -> AggregateField {
-    let fp = (try? UserDataConverter.parseDottedFieldPath(field)) ?? FirestoreCore.FieldPath(dotted: field)
+    let fp: FirestoreCore.FieldPath
+    do {
+      fp = try UserDataConverter.parseDottedFieldPath(field)
+    } catch {
+      throwInvalidArgument(error.localizedDescription)
+    }
     return AggregateField(.average(fp))
   }
 
+  /// Creates an `AggregateField` that calculates the average of the given `FieldPath`.
   @objc(aggregateFieldForAverageOfFieldPath:)
   public class func average(_ fieldPath: FieldPath) -> AggregateField {
     AggregateField(.average(fieldPath.corePath))
@@ -51,9 +67,9 @@ public final class AggregateField: NSObject, @unchecked Sendable {
     switch kind {
     case .count:
       return "count()"
-    case .sum(let fp):
+    case let .sum(fp):
       return "sum(\(fp.serverFormatString))"
-    case .average(let fp):
+    case let .average(fp):
       return "avg(\(fp.serverFormatString))"
     }
   }
@@ -62,27 +78,31 @@ public final class AggregateField: NSObject, @unchecked Sendable {
     switch kind {
     case .count:
       return .count(alias: alias)
-    case .sum(let fp):
+    case let .sum(fp):
       return .sum(field: fp, alias: alias)
-    case .average(let fp):
+    case let .average(fp):
       return .average(field: fp, alias: alias)
     }
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is an `AggregateField` specifying the same aggregation.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? AggregateField else { return false }
     return kind == other.kind
   }
 
-  public override var hash: Int {
+  /// A hash value representing this aggregation kind and field path.
+  override public var hash: Int {
     kind.hashValue
   }
 }
 
+// SAFETY: Immutable `query` and `aggregateFields`; network execution delegates to the
+// actor-isolated `FirestoreEngine`.
 /// A query that calculates aggregations over an underlying Firestore `Query`.
-// SAFETY: Immutable `query` and `aggregates` fields; network execution delegates to the actor-isolated `FirestoreEngine`.
 @objc(FIRAggregateQuery)
 public final class AggregateQuery: NSObject, @unchecked Sendable {
+  /// The underlying `Query` whose aggregations are calculated by this object.
   @objc public let query: Query
   let aggregateFields: [AggregateField]
 
@@ -92,11 +112,21 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  /// Executes this aggregate query asynchronously against `source`.
   public func getAggregation(source: AggregateSource) async throws -> AggregateQuerySnapshot {
     try await aggregation(source: source)
   }
 
-  public func aggregation(source: AggregateSource = .server) async throws -> AggregateQuerySnapshot {
+  /// Executes this aggregate query asynchronously against `source` (defaulting to `.server`).
+  public func aggregation(source: AggregateSource = .server) async throws
+    -> AggregateQuerySnapshot {
+    await query.firestore.drainPendingOperations()
+    return try await runAggregationDirect(source: source)
+  }
+
+  private func runAggregationDirect(source: AggregateSource) async throws
+    -> AggregateQuerySnapshot {
+    _ = source
     let engine = try query.firestore.ensureEngine()
     var coreFields: [FirestoreCore.AggregateField] = []
     var aliasByKind: [AggregateField.Kind: String] = [:]
@@ -120,17 +150,17 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Executes this aggregate query and passes the result or error to `completion`.
   @objc(aggregationWithSource:completion:)
-  public func aggregation(
-    source: AggregateSource,
-    completion: @escaping (AggregateQuerySnapshot?, Error?) -> Void
-  ) {
+  public func getAggregation(source: AggregateSource,
+                             completion: @escaping (AggregateQuerySnapshot?, Error?) -> Void) {
+    query.firestore.verifyNotTerminated()
     let selfRef = self
     let fs = query.firestore
     let completionBox = UncheckedSendableBox(value: completion)
-    // Serialize initiation on `operationQueue` (so disableNetwork -> aggregation -> enableNetwork
-    // observes the offline state in FIFO order), then run the network RPC off-queue so a stalled
-    // server never blocks subsequent local reads/writes.
+    // Serialize initiation on `operationQueue` so disableNetwork -> getAggregation -> enableNetwork
+    // observes the offline state in FIFO order, then run the network RPC off-queue so a stalled
+    // server never blocks subsequent local reads or writes.
     fs.enqueueOperation {
       do {
         let engine = try fs.ensureEngine()
@@ -145,13 +175,13 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
         }
         Task {
           do {
-            let snap = try await selfRef.aggregation(source: source)
+            let snap = try await selfRef.runAggregationDirect(source: source)
             fs.dispatchUserCallback {
               completionBox.value(snap, nil)
             }
           } catch {
             if fs.isTerminated { return }
-            let mapped = error
+            let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
               completionBox.value(nil, mapped)
             }
@@ -166,12 +196,14 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
     }
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is an `AggregateQuery` with equal underlying query and fields.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? AggregateQuery else { return false }
     return query.isEqual(other.query) && aggregateFields == other.aggregateFields
   }
 
-  public override var hash: Int {
+  /// A hash value derived from the underlying query and requested aggregate fields.
+  override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(query.hash)
     for field in aggregateFields {
@@ -185,45 +217,38 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
 // SAFETY: Immutable `query` and `results` map populated at initialization.
 @objc(FIRAggregateQuerySnapshot)
 public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
+  /// The `AggregateQuery` that produced this snapshot.
   @objc public let query: AggregateQuery
   private let coreSnapshot: FirestoreCore.AggregateQuerySnapshot
   private let aliasByKind: [AggregateField.Kind: String]
 
-  init(
-    query: AggregateQuery,
-    coreSnapshot: FirestoreCore.AggregateQuerySnapshot,
-    aliasByKind: [AggregateField.Kind: String]
-  ) {
+  init(query: AggregateQuery,
+       coreSnapshot: FirestoreCore.AggregateQuerySnapshot,
+       aliasByKind: [AggregateField.Kind: String]) {
     self.query = query
     self.coreSnapshot = coreSnapshot
     self.aliasByKind = aliasByKind
     super.init()
   }
 
+  /// The number of documents in the result set of the underlying query.
   @objc public var count: NSNumber {
     guard let alias = aliasByKind[.count] else {
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "'count()' was not requested in the aggregation query.",
-        userInfo: nil
-      ).raise()
-      return NSNumber(value: 0)
+      throwInvalidArgument("'count()' was not requested in the aggregation query.")
     }
-    if case .integer(let n) = coreSnapshot.results[alias] {
+    if case let .integer(n) = coreSnapshot.results[alias] {
       return NSNumber(value: n)
     }
     return NSNumber(value: 0)
   }
 
+  /// Returns the aggregated value for `aggregateField`.
   @objc(valueForAggregateField:)
   public func get(_ aggregateField: AggregateField) -> Any {
     guard let alias = aliasByKind[aggregateField.kind] else {
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "'\(aggregateField.displayLabel)' was not requested in the aggregation query.",
-        userInfo: nil
-      ).raise()
-      return NSNull()
+      throwInvalidArgument(
+        "'\(aggregateField.displayLabel)' was not requested in the aggregation query."
+      )
     }
     guard let raw = coreSnapshot.results[alias] else {
       return NSNull()
@@ -231,16 +256,19 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
     return UserDataConverter.toSwiftValue(raw, firestore: query.query.firestore)
   }
 
+  /// Returns the aggregated value for `aggregateField`.
   public func value(forField aggregateField: AggregateField) -> Any {
     get(aggregateField)
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is an `AggregateQuerySnapshot` with equal query and results.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? AggregateQuerySnapshot else { return false }
     return query.isEqual(other.query) && coreSnapshot == other.coreSnapshot
   }
 
-  public override var hash: Int {
+  /// A hash value derived from the query and aggregated values.
+  override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(query.hash)
     for key in coreSnapshot.results.keys.sorted() {
@@ -253,32 +281,39 @@ public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
 
 // MARK: - LoadBundleTaskProgress & LoadBundleTask
 
-public typealias LoadBundleObserverHandle = Int
-
 /// Represents the progress of a `LoadBundleTask`.
 // SAFETY: All stored properties are immutable `let` value types.
 @objc(FIRLoadBundleTaskProgress)
 public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
+  /// Number of documents loaded so far.
   @objc public let documentsLoaded: Int
+  /// Total number of documents in the bundle, or 0 if the bundle failed to parse.
   @objc public let totalDocuments: Int
+  /// Number of bytes loaded so far.
   @objc public let bytesLoaded: Int
+  /// Total number of bytes in the bundle, or 0 if the bundle failed to parse.
   @objc public let totalBytes: Int
+  /// Current execution state of the bundle load task.
   @objc public let state: LoadBundleTaskState
 
   init(_ core: FirestoreCore.LoadBundleTaskProgress) {
-    self.documentsLoaded = Int(core.documentsLoaded)
-    self.totalDocuments = Int(core.totalDocuments)
-    self.bytesLoaded = Int(core.bytesLoaded)
-    self.totalBytes = Int(core.totalBytes)
+    documentsLoaded = Int(core.documentsLoaded)
+    totalDocuments = Int(core.totalDocuments)
+    bytesLoaded = Int(core.bytesLoaded)
+    totalBytes = Int(core.totalBytes)
     switch core.state {
-    case .error: self.state = .error
-    case .inProgress: self.state = .inProgress
-    case .success: self.state = .success
+    case .error: state = .error
+    case .inProgress: state = .inProgress
+    case .success: state = .success
     }
     super.init()
   }
 
-  init(documentsLoaded: Int, totalDocuments: Int, bytesLoaded: Int, totalBytes: Int, state: LoadBundleTaskState) {
+  init(documentsLoaded: Int,
+       totalDocuments: Int,
+       bytesLoaded: Int,
+       totalBytes: Int,
+       state: LoadBundleTaskState) {
     self.documentsLoaded = documentsLoaded
     self.totalDocuments = totalDocuments
     self.bytesLoaded = bytesLoaded
@@ -287,7 +322,8 @@ public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `LoadBundleTaskProgress` with identical counts and state.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? LoadBundleTaskProgress else { return false }
     return documentsLoaded == other.documentsLoaded
       && totalDocuments == other.totalDocuments
@@ -296,7 +332,8 @@ public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
       && state == other.state
   }
 
-  public override var hash: Int {
+  /// A hash value combining all progress counters and state.
+  override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(documentsLoaded)
     hasher.combine(totalDocuments)
@@ -311,103 +348,182 @@ public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
 // SAFETY: All mutable observer and progress state is synchronized by an internal `NSLock`.
 @objc(FIRLoadBundleTask)
 public final class LoadBundleTask: NSObject, @unchecked Sendable {
-  // SAFETY: `observers`, `nextHandle`, and `finalProgress` are synchronized by `lock`.
-  private weak var firestore: Firestore?
+  // SAFETY: `cancelled` is mutated and read exclusively under the owning `LoadBundleTask.lock`.
+  private final class ObserverRecord: @unchecked Sendable {
+    let handle: LoadBundleObserverHandle
+    let box: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>
+    var cancelled = false
+
+    init(handle: LoadBundleObserverHandle,
+         box: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>) {
+      self.handle = handle
+      self.box = box
+    }
+  }
+
+  // SAFETY: `cancelled` is mutated and read exclusively under the owning `LoadBundleTask.lock`.
+  private final class CompletionRecord: @unchecked Sendable {
+    let box: UncheckedSendableBox<(LoadBundleTaskProgress?, Error?) -> Void>
+    var cancelled = false
+
+    init(box: UncheckedSendableBox<(LoadBundleTaskProgress?, Error?) -> Void>) {
+      self.box = box
+    }
+  }
+
+  private let callbackQueue: DispatchQueue
   private let lock = NSLock()
   private var nextHandle: LoadBundleObserverHandle = 1
-  private var observers: [LoadBundleObserverHandle: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = [:]
+  private var observers: [ObserverRecord] = []
+  private var completionRecord: CompletionRecord?
+  private var lastProgress: LoadBundleTaskProgress?
   private var finalProgress: LoadBundleTaskProgress?
 
-  init(firestore: Firestore) {
-    self.firestore = firestore
+  init(firestore: Firestore,
+       completion: ((LoadBundleTaskProgress?, Error?) -> Void)? = nil) {
+    callbackQueue = firestore.userCallbackQueue
+    if let completion {
+      completionRecord = CompletionRecord(box: UncheckedSendableBox(value: completion))
+    }
     super.init()
   }
 
+  /// Registers an observer to receive progress updates, completion, or error events.
   @discardableResult
-  @objc(addObserver:)
-  public func addObserver(_ observer: @escaping (LoadBundleTaskProgress) -> Void) -> LoadBundleObserverHandle {
+  public func addObserver(_ observer: @escaping (LoadBundleTaskProgress) -> Void)
+    -> LoadBundleObserverHandle {
     let box = UncheckedSendableBox(value: observer)
-    let (handle, finished): (LoadBundleObserverHandle, LoadBundleTaskProgress?) = {
+    let (handle, record, finished): (
+      LoadBundleObserverHandle, ObserverRecord, LoadBundleTaskProgress?
+    ) = {
       lock.lock()
       defer { lock.unlock() }
       let h = nextHandle
       nextHandle += 1
+      let rec = ObserverRecord(handle: h, box: box)
       if let finalProgress {
-        return (h, finalProgress)
+        return (h, rec, finalProgress)
       }
-      observers[h] = box
-      return (h, nil)
+      observers.append(rec)
+      return (h, rec, nil)
     }()
     if let finished {
-      dispatchObserver(box, progress: finished)
+      callbackQueue.async {
+        guard self.isObserverActive(record) else { return }
+        record.box.value(finished)
+      }
     }
     return handle
   }
 
+  @available(swift, obsoleted: 1.0)
+  @discardableResult
+  @objc(addObserver:)
+  public func _objcAddObserver(_ observer: ((LoadBundleTaskProgress) -> Void)?)
+    -> LoadBundleObserverHandle {
+    guard let observer else {
+      throwInvalidArgument("LoadBundleTask observer cannot be nil.")
+    }
+    return addObserver(observer)
+  }
+
+  /// Removes a previously registered observer by its `handle`.
   @objc(removeObserverWithHandle:)
   public func removeObserverWith(handle: LoadBundleObserverHandle) {
     lock.lock()
-    observers.removeValue(forKey: handle)
+    for idx in observers.indices where observers[idx].handle == handle {
+      observers[idx].cancelled = true
+      observers.remove(at: idx)
+      break
+    }
     lock.unlock()
   }
 
+  /// Removes all registered observers, including any completion handler supplied to `loadBundle`.
   @objc(removeAllObservers)
   public func removeAllObservers() {
     lock.lock()
+    for rec in observers {
+      rec.cancelled = true
+    }
     observers.removeAll()
+    completionRecord?.cancelled = true
+    completionRecord = nil
     lock.unlock()
   }
 
   func updateProgress(_ progress: LoadBundleTaskProgress) {
-    let toNotify: [UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = {
+    let snapshot: [ObserverRecord] = {
       lock.lock()
       defer { lock.unlock() }
       guard finalProgress == nil else { return [] }
-      return Array(observers.values)
+      lastProgress = progress
+      return observers
     }()
-    for box in toNotify {
-      dispatchObserver(box, progress: progress)
+    guard !snapshot.isEmpty else { return }
+    callbackQueue.async {
+      for rec in snapshot where self.isObserverActive(rec) {
+        rec.box.value(progress)
+      }
     }
   }
 
   func complete(progress: LoadBundleTaskProgress) {
-    let toNotify: [UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>] = {
-      lock.lock()
-      defer { lock.unlock() }
-      finalProgress = progress
-      let list = Array(observers.values)
-      observers.removeAll()
-      return list
-    }()
-    for box in toNotify {
-      dispatchObserver(box, progress: progress)
-    }
+    finish(progress: progress, error: nil)
   }
 
   @discardableResult
-  func fail() -> LoadBundleTaskProgress {
+  func fail(error: Error) -> LoadBundleTaskProgress {
+    let partial: LoadBundleTaskProgress? = {
+      lock.lock()
+      defer { lock.unlock() }
+      return lastProgress
+    }()
     let progress = LoadBundleTaskProgress(
-      documentsLoaded: 0,
-      totalDocuments: 0,
-      bytesLoaded: 0,
-      totalBytes: 0,
+      documentsLoaded: partial?.documentsLoaded ?? 0,
+      totalDocuments: partial?.totalDocuments ?? 0,
+      bytesLoaded: partial?.bytesLoaded ?? 0,
+      totalBytes: partial?.totalBytes ?? 0,
       state: .error
     )
-    complete(progress: progress)
+    finish(progress: progress, error: error)
     return progress
   }
 
-  private func dispatchObserver(
-    _ box: UncheckedSendableBox<(LoadBundleTaskProgress) -> Void>,
-    progress: LoadBundleTaskProgress
-  ) {
-    let invoke: @Sendable () -> Void = {
-      box.value(progress)
+  private func finish(progress: LoadBundleTaskProgress, error: Error?) {
+    let (snapshot, completion): ([ObserverRecord], CompletionRecord?) = {
+      lock.lock()
+      defer { lock.unlock() }
+      guard finalProgress == nil else { return ([], nil) }
+      finalProgress = progress
+      lastProgress = progress
+      let list = observers
+      observers.removeAll()
+      let comp = completionRecord
+      completionRecord = nil
+      return (list, comp)
+    }()
+    guard !snapshot.isEmpty || completion != nil else { return }
+    let errorBox = error.map(UncheckedSendableBox<Error>.init)
+    callbackQueue.async {
+      for rec in snapshot where self.isObserverActive(rec) {
+        rec.box.value(progress)
+      }
+      if let completion, self.isCompletionActive(completion) {
+        completion.box.value(progress, errorBox?.value)
+      }
     }
-    if let fs = firestore {
-      fs.dispatchUserCallback(invoke)
-    } else {
-      DispatchQueue.main.async(execute: invoke)
-    }
+  }
+
+  private func isObserverActive(_ record: ObserverRecord) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return !record.cancelled
+  }
+
+  private func isCompletionActive(_ record: CompletionRecord) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return !record.cancelled
   }
 }

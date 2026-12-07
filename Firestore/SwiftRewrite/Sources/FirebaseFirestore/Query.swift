@@ -2,33 +2,36 @@ internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
 
-
 // MARK: - Query
 
 /// A `Query` refers to a query which you can read or listen to.
 // SAFETY: All query parameters (`firestore`, `coreQuery`) are immutable `let` constants.
 @objc(FIRQuery)
 open class Query: NSObject, @unchecked Sendable {
+  /// The `Firestore` instance that created this query.
   @objc public let firestore: Firestore
   let coreQuery: FirestoreCore.Query
-  private let validationError: NSError?
 
-  init(firestore: Firestore, coreQuery: FirestoreCore.Query, validationError: NSError? = nil) {
+  init(firestore: Firestore, coreQuery: FirestoreCore.Query) {
     self.firestore = firestore
     self.coreQuery = coreQuery
-    self.validationError = validationError
     super.init()
   }
 
-  private func derived(
-    filters: [FirestoreCore.Filter]? = nil,
-    orderBy: [OrderBy]? = nil,
-    limit: Int?? = nil,
-    limitType: FirestoreCore.Query.LimitType? = nil,
-    startAt: Bound?? = nil,
-    endAt: Bound?? = nil,
-    error: NSError? = nil
-  ) -> Query {
+  /// Initializes a minimal `Query` stub for testing fakes in `FirebaseFirestoreTestingSupport`.
+  @_spi(FirebaseFirestoreTestingSupport)
+  public init(_testingStub: ()) {
+    firestore = Firestore(projectID: "testing-stub")
+    coreQuery = FirestoreCore.Query(path: ResourcePath(["testing-stub"]))
+    super.init()
+  }
+
+  private func derived(filters: [FirestoreCore.Filter]? = nil,
+                       orderBy: [OrderBy]? = nil,
+                       limit: Int?? = nil,
+                       limitType: FirestoreCore.Query.LimitType? = nil,
+                       startAt: Bound?? = nil,
+                       endAt: Bound?? = nil) -> Query {
     let q = FirestoreCore.Query(
       path: coreQuery.path,
       collectionGroup: coreQuery.collectionGroup,
@@ -39,26 +42,25 @@ open class Query: NSObject, @unchecked Sendable {
       startAt: startAt ?? coreQuery.startAt,
       endAt: endAt ?? coreQuery.endAt
     )
-    return Query(firestore: firestore, coreQuery: q, validationError: validationError ?? error)
+    return Query(firestore: firestore, coreQuery: q)
   }
 
   // MARK: Filtering
 
-  private static func collectFilterOperators(_ filter: FirestoreCore.Filter, into ops: inout [FilterOperator]) {
+  private static func collectFilterOperators(_ filter: FirestoreCore.Filter,
+                                             into ops: inout [FilterOperator]) {
     switch filter {
-    case .field(_, let op, _):
+    case let .field(_, op, _):
       ops.append(op)
-    case .and(let sub), .or(let sub):
+    case let .and(sub), let .or(sub):
       for f in sub {
         collectFilterOperators(f, into: &ops)
       }
     }
   }
 
-  private static func validateAddedFilter(
-    _ newFilter: FirestoreCore.Filter,
-    against existingFilters: [FirestoreCore.Filter]
-  ) {
+  private static func validateAddedFilter(_ newFilter: FirestoreCore.Filter,
+                                          against existingFilters: [FirestoreCore.Filter]) {
     var existingOps: [FilterOperator] = []
     for f in existingFilters {
       collectFilterOperators(f, into: &existingOps)
@@ -76,20 +78,26 @@ open class Query: NSObject, @unchecked Sendable {
           throwInvalidArgument("Invalid Query. You cannot use more than one 'notIn' filter.")
         }
         if seen.contains(.notEqual) {
-          throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'notEqual' filters.")
+          throwInvalidArgument(
+            "Invalid Query. You cannot use 'notIn' filters with 'notEqual' filters."
+          )
         }
         if seen.contains(.in) {
           throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'in' filters.")
         }
         if seen.contains(.arrayContainsAny) {
-          throwInvalidArgument("Invalid Query. You cannot use 'notIn' filters with 'arrayContainsAny' filters.")
+          throwInvalidArgument(
+            "Invalid Query. You cannot use 'notIn' filters with 'arrayContainsAny' filters."
+          )
         }
       case .notEqual:
         if seen.contains(.notEqual) {
           throwInvalidArgument("Invalid Query. You cannot use more than one 'notEqual' filter.")
         }
         if seen.contains(.notIn) {
-          throwInvalidArgument("Invalid Query. You cannot use 'notEqual' filters with 'notIn' filters.")
+          throwInvalidArgument(
+            "Invalid Query. You cannot use 'notEqual' filters with 'notIn' filters."
+          )
         }
       case .in:
         if seen.contains(.notIn) {
@@ -97,7 +105,9 @@ open class Query: NSObject, @unchecked Sendable {
         }
       case .arrayContainsAny:
         if seen.contains(.notIn) {
-          throwInvalidArgument("Invalid Query. You cannot use 'arrayContainsAny' filters with 'notIn' filters.")
+          throwInvalidArgument(
+            "Invalid Query. You cannot use 'arrayContainsAny' filters with 'notIn' filters."
+          )
         }
       default:
         break
@@ -106,11 +116,12 @@ open class Query: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Creates and returns a new `Query` with the additional `filter`.
   @objc(queryWhereFilter:)
   public func whereFilter(_ filter: Filter) -> Query {
-    let coreFilter: FirestoreCore.Filter
+    let maybeCoreFilter: FirestoreCore.Filter?
     do {
-      coreFilter = try filter.toCoreFilter(
+      maybeCoreFilter = try filter.toOptionalCoreFilter(
         databaseID: firestore.databaseID,
         collectionPath: coreQuery.path,
         isCollectionGroup: coreQuery.collectionGroup != nil
@@ -118,15 +129,24 @@ open class Query: NSObject, @unchecked Sendable {
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
+    guard let coreFilter = maybeCoreFilter else {
+      return self
+    }
     Self.validateAddedFilter(coreFilter, against: coreQuery.filters)
     return derived(filters: coreQuery.filters + [coreFilter])
   }
 
+  /// Creates and returns a new `Query` filtered using an `NSPredicate`.
   @objc(queryFilteredUsingPredicate:)
   public func filter(using predicate: NSPredicate) -> Query {
     if let compound = predicate as? NSCompoundPredicate {
       switch compound.compoundPredicateType {
       case .and:
+        guard !compound.subpredicates.isEmpty else {
+          throwInvalidArgument(
+            "Invalid predicate: AND compound predicate must contain at least one subpredicate."
+          )
+        }
         var current = self
         for sub in compound.subpredicates {
           guard let subPred = sub as? NSPredicate else { continue }
@@ -134,21 +154,18 @@ open class Query: NSObject, @unchecked Sendable {
         }
         return current
       default:
-        NSException(
-          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-          reason: "Invalid predicate type. Only AND compound predicates are supported.",
-          userInfo: nil
-        ).raise()
-        return self
+        throwInvalidArgument("Invalid predicate type. Only AND compound predicates are supported.")
       }
     }
     guard let cmp = predicate as? NSComparisonPredicate else {
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "Invalid predicate type. Only comparison and AND compound predicates are supported.",
-        userInfo: nil
-      ).raise()
-      return self
+      throwInvalidArgument(
+        "Invalid predicate type. Only comparison and AND compound predicates are supported."
+      )
+    }
+    guard cmp.comparisonPredicateModifier == .direct else {
+      throwInvalidArgument(
+        "Invalid predicate: comparison predicates must use the direct modifier."
+      )
     }
     let lhs = cmp.leftExpression
     let rhs = cmp.rightExpression
@@ -169,12 +186,9 @@ open class Query: NSObject, @unchecked Sendable {
       default: break
       }
     } else {
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "Invalid predicate: one side must be a key path and the other a constant value.",
-        userInfo: nil
-      ).raise()
-      return self
+      throwInvalidArgument(
+        "Invalid predicate: one side must be a key path and the other a constant value."
+      )
     }
     switch op {
     case .equalTo: return whereField(fieldName, isEqualTo: value)
@@ -185,121 +199,131 @@ open class Query: NSObject, @unchecked Sendable {
     case .greaterThanOrEqualTo: return whereField(fieldName, isGreaterThanOrEqualTo: value)
     case .in:
       guard let arr = value as? [Any] else {
-        NSException(
-          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-          reason: "IN predicate requires an array value.",
-          userInfo: nil
-        ).raise()
-        return self
+        throwInvalidArgument("IN predicate requires an array value.")
       }
       return whereField(fieldName, in: arr)
     case .contains:
       return whereField(fieldName, arrayContains: value)
     default:
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "Unsupported predicate operator type.",
-        userInfo: nil
-      ).raise()
-      return self
+      throwInvalidArgument("Unsupported predicate operator type.")
     }
   }
 
+  /// Creates and returns a new `Query` that filters documents where `field` equals `value`.
   @objc(queryWhereField:isEqualTo:)
   public func whereField(_ field: String, isEqualTo value: Any) -> Query {
     whereFilter(.whereField(field, isEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` that filters documents where `field` does not equal `value`.
   @objc(queryWhereField:isNotEqualTo:)
   public func whereField(_ field: String, isNotEqualTo value: Any) -> Query {
     whereFilter(.whereField(field, isNotEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` that filters documents where `field` is less than `value`.
   @objc(queryWhereField:isLessThan:)
   public func whereField(_ field: String, isLessThan value: Any) -> Query {
     whereFilter(.whereField(field, isLessThan: value))
   }
 
+  /// Creates and returns a new `Query` where `field` is less than or equal to `value`.
   @objc(queryWhereField:isLessThanOrEqualTo:)
   public func whereField(_ field: String, isLessThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(field, isLessThanOrEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` where `field` is greater than `value`.
   @objc(queryWhereField:isGreaterThan:)
   public func whereField(_ field: String, isGreaterThan value: Any) -> Query {
     whereFilter(.whereField(field, isGreaterThan: value))
   }
 
+  /// Creates and returns a new `Query` where `field` is greater than or equal to `value`.
   @objc(queryWhereField:isGreaterThanOrEqualTo:)
   public func whereField(_ field: String, isGreaterThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(field, isGreaterThanOrEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` where array `field` contains `value`.
   @objc(queryWhereField:arrayContains:)
   public func whereField(_ field: String, arrayContains value: Any) -> Query {
     whereFilter(.whereField(field, arrayContains: value))
   }
 
+  /// Creates and returns a new `Query` where array `field` contains any element in `values`.
   @objc(queryWhereField:arrayContainsAny:)
   public func whereField(_ field: String, arrayContainsAny values: [Any]) -> Query {
     whereFilter(.whereField(field, arrayContainsAny: values))
   }
 
+  /// Creates and returns a new `Query` where `field` equals any element in `values`.
   @objc(queryWhereField:in:)
   public func whereField(_ field: String, in values: [Any]) -> Query {
     whereFilter(.whereField(field, in: values))
   }
 
+  /// Creates and returns a new `Query` where `field` does not equal any element in `values`.
   @objc(queryWhereField:notIn:)
   public func whereField(_ field: String, notIn values: [Any]) -> Query {
     whereFilter(.whereField(field, notIn: values))
   }
 
+  /// Creates and returns a new `Query` that filters documents where `path` equals `value`.
   @objc(queryWhereFieldPath:isEqualTo:)
   public func whereField(_ path: FieldPath, isEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` that filters documents where `path` does not equal `value`.
   @objc(queryWhereFieldPath:isNotEqualTo:)
   public func whereField(_ path: FieldPath, isNotEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isNotEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` where `path` is less than `value`.
   @objc(queryWhereFieldPath:isLessThan:)
   public func whereField(_ path: FieldPath, isLessThan value: Any) -> Query {
     whereFilter(.whereField(path, isLessThan: value))
   }
 
+  /// Creates and returns a new `Query` where `path` is less than or equal to `value`.
   @objc(queryWhereFieldPath:isLessThanOrEqualTo:)
   public func whereField(_ path: FieldPath, isLessThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isLessThanOrEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` where `path` is greater than `value`.
   @objc(queryWhereFieldPath:isGreaterThan:)
   public func whereField(_ path: FieldPath, isGreaterThan value: Any) -> Query {
     whereFilter(.whereField(path, isGreaterThan: value))
   }
 
+  /// Creates and returns a new `Query` where `path` is greater than or equal to `value`.
   @objc(queryWhereFieldPath:isGreaterThanOrEqualTo:)
   public func whereField(_ path: FieldPath, isGreaterThanOrEqualTo value: Any) -> Query {
     whereFilter(.whereField(path, isGreaterThanOrEqualTo: value))
   }
 
+  /// Creates and returns a new `Query` where array `path` contains `value`.
   @objc(queryWhereFieldPath:arrayContains:)
   public func whereField(_ path: FieldPath, arrayContains value: Any) -> Query {
     whereFilter(.whereField(path, arrayContains: value))
   }
 
+  /// Creates and returns a new `Query` where array `path` contains any element in `values`.
   @objc(queryWhereFieldPath:arrayContainsAny:)
   public func whereField(_ path: FieldPath, arrayContainsAny values: [Any]) -> Query {
     whereFilter(.whereField(path, arrayContainsAny: values))
   }
 
+  /// Creates and returns a new `Query` where `path` equals any element in `values`.
   @objc(queryWhereFieldPath:in:)
   public func whereField(_ path: FieldPath, in values: [Any]) -> Query {
     whereFilter(.whereField(path, in: values))
   }
 
+  /// Creates and returns a new `Query` where `path` does not equal any element in `values`.
   @objc(queryWhereFieldPath:notIn:)
   public func whereField(_ path: FieldPath, notIn values: [Any]) -> Query {
     whereFilter(.whereField(path, notIn: values))
@@ -307,11 +331,13 @@ open class Query: NSObject, @unchecked Sendable {
 
   // MARK: Ordering & Limits
 
+  @available(swift, obsoleted: 1.0)
   @objc(queryOrderedByField:)
   public func _objcOrder(by field: String) -> Query {
     order(by: field, descending: false)
   }
 
+  /// Creates and returns a new `Query` that sorts results by the given dot-separated `field`.
   @objc(queryOrderedByField:descending:)
   public func order(by field: String, descending: Bool = false) -> Query {
     let fp: FirestoreCore.FieldPath
@@ -323,11 +349,13 @@ open class Query: NSObject, @unchecked Sendable {
     return order(by: FieldPath(core: fp), descending: descending)
   }
 
+  @available(swift, obsoleted: 1.0)
   @objc(queryOrderedByFieldPath:)
   public func _objcOrder(by path: FieldPath) -> Query {
     order(by: path, descending: false)
   }
 
+  /// Creates and returns a new `Query` that sorts results by the given `FieldPath`.
   @objc(queryOrderedByFieldPath:descending:)
   public func order(by path: FieldPath, descending: Bool = false) -> Query {
     if coreQuery.startAt != nil {
@@ -344,20 +372,28 @@ open class Query: NSObject, @unchecked Sendable {
     return derived(orderBy: coreQuery.orderBy + [ob])
   }
 
+  /// Creates and returns a new `Query` returning at most the first `limit` matching documents.
   @objc(queryLimitedTo:)
   public func limit(to limit: Int) -> Query {
     if limit <= 0 {
-      throwInvalidArgument("Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+      throwInvalidArgument(
+        "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive."
+      )
     }
-    return derived(limit: .some(limit), limitType: .first)
+    let saturated = min(limit, Int(Int32.max))
+    return derived(limit: .some(saturated), limitType: .first)
   }
 
+  /// Creates and returns a new `Query` returning at most the last `limit` matching documents.
   @objc(queryLimitedToLast:)
   public func limit(toLast limit: Int) -> Query {
     if limit <= 0 {
-      throwInvalidArgument("Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive.")
+      throwInvalidArgument(
+        "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive."
+      )
     }
-    return derived(limit: .some(limit), limitType: .last)
+    let saturated = min(limit, Int(Int32.max))
+    return derived(limit: .some(saturated), limitType: .last)
   }
 
   // MARK: Cursors
@@ -373,16 +409,20 @@ open class Query: NSObject, @unchecked Sendable {
     values.reserveCapacity(orders.count)
     for ob in orders {
       if ob.field.isKeyFieldPath {
-        values.append(.reference(DocumentReferenceValue(databaseID: firestore.databaseID, key: doc.key)))
+        values.append(
+          .reference(DocumentReferenceValue(databaseID: firestore.databaseID, key: doc.key))
+        )
       } else {
         guard let v = doc.data.value(for: ob.field) else {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' (used as the order by) does not exist."
+            description:
+            "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' (used as the order by) does not exist."
           )
         }
         if case .serverTimestamp = v {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' is an uncommitted server timestamp. (Since the value of this field is unknown, you cannot start/end a query with it.)"
+            description:
+            "Invalid query. You are trying to start or end a query using a document for which the field '\(ob.field.serverFormatString)' is an uncommitted server timestamp. (Since the value of this field is unknown, you cannot start/end a query with it.)"
           )
         }
         values.append(v)
@@ -393,10 +433,10 @@ open class Query: NSObject, @unchecked Sendable {
 
   private func boundFromFieldValues(_ fieldValues: [Any], inclusive: Bool) throws -> Bound {
     let orders = coreQuery.normalizedOrderBys()
-    let maxComponents = coreQuery.orderBy.isEmpty ? orders.count : coreQuery.orderBy.count
-    guard fieldValues.count <= maxComponents else {
+    guard fieldValues.count <= coreQuery.orderBy.count else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Invalid query. You are trying to start or end a query using more values than were specified in the order by."
+        description:
+        "Invalid query. You are trying to start or end a query using more values than were specified in the order by."
       )
     }
     var values: [FirestoreValue] = []
@@ -409,8 +449,8 @@ open class Query: NSObject, @unchecked Sendable {
             description: "Invalid query. Expected a string for the document ID."
           )
         }
-        values.append(
-          try UserDataConverter.parseSingleDocumentKeyValue(
+        try values.append(
+          UserDataConverter.parseSingleDocumentKeyValue(
             raw,
             databaseID: firestore.databaseID,
             collectionPath: coreQuery.path,
@@ -419,79 +459,87 @@ open class Query: NSObject, @unchecked Sendable {
           )
         )
       } else {
-        values.append(try UserDataConverter.parseQueryValue(raw, databaseID: firestore.databaseID))
+        try values.append(UserDataConverter.parseQueryValue(raw, databaseID: firestore.databaseID))
       }
     }
     return Bound(position: values, inclusive: inclusive)
   }
 
+  /// Creates and returns a new `Query` starting at the provided `DocumentSnapshot` (inclusive).
   @objc(queryStartingAtDocument:)
   public func start(atDocument document: DocumentSnapshot) -> Query {
     do {
-      return derived(startAt: .some(try boundFromSnapshot(document, inclusive: true)))
+      return try derived(startAt: .some(boundFromSnapshot(document, inclusive: true)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` starting after the provided `DocumentSnapshot` (exclusive).
   @objc(queryStartingAfterDocument:)
   public func start(afterDocument document: DocumentSnapshot) -> Query {
     do {
-      return derived(startAt: .some(try boundFromSnapshot(document, inclusive: false)))
+      return try derived(startAt: .some(boundFromSnapshot(document, inclusive: false)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` ending at the provided `DocumentSnapshot` (inclusive).
   @objc(queryEndingAtDocument:)
   public func end(atDocument document: DocumentSnapshot) -> Query {
     do {
-      return derived(endAt: .some(try boundFromSnapshot(document, inclusive: true)))
+      return try derived(endAt: .some(boundFromSnapshot(document, inclusive: true)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` ending before the provided `DocumentSnapshot` (exclusive).
   @objc(queryEndingBeforeDocument:)
   public func end(beforeDocument document: DocumentSnapshot) -> Query {
     do {
-      return derived(endAt: .some(try boundFromSnapshot(document, inclusive: false)))
+      return try derived(endAt: .some(boundFromSnapshot(document, inclusive: false)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` starting at the provided field values (inclusive).
   @objc(queryStartingAtValues:)
   public func start(at fieldValues: [Any]) -> Query {
     do {
-      return derived(startAt: .some(try boundFromFieldValues(fieldValues, inclusive: true)))
+      return try derived(startAt: .some(boundFromFieldValues(fieldValues, inclusive: true)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` starting after the provided field values (exclusive).
   @objc(queryStartingAfterValues:)
   public func start(after fieldValues: [Any]) -> Query {
     do {
-      return derived(startAt: .some(try boundFromFieldValues(fieldValues, inclusive: false)))
+      return try derived(startAt: .some(boundFromFieldValues(fieldValues, inclusive: false)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` ending at the provided field values (inclusive).
   @objc(queryEndingAtValues:)
   public func end(at fieldValues: [Any]) -> Query {
     do {
-      return derived(endAt: .some(try boundFromFieldValues(fieldValues, inclusive: true)))
+      return try derived(endAt: .some(boundFromFieldValues(fieldValues, inclusive: true)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
   }
 
+  /// Creates and returns a new `Query` ending before the provided field values (exclusive).
   @objc(queryEndingBeforeValues:)
   public func end(before fieldValues: [Any]) -> Query {
     do {
-      return derived(endAt: .some(try boundFromFieldValues(fieldValues, inclusive: false)))
+      return try derived(endAt: .some(boundFromFieldValues(fieldValues, inclusive: false)))
     } catch {
       throwInvalidArgument(error.localizedDescription)
     }
@@ -499,79 +547,45 @@ open class Query: NSObject, @unchecked Sendable {
 
   // MARK: Aggregates
 
+  /// Returns an `AggregateQuery` that counts the documents in the result set of this query.
   @objc public var count: AggregateQuery {
     AggregateQuery(query: self, aggregateFields: [.count()])
   }
 
+  /// Returns an `AggregateQuery` that performs the specified aggregations over this query.
   @objc(aggregate:)
   public func aggregate(_ aggregateFields: [AggregateField]) -> AggregateQuery {
     AggregateQuery(query: self, aggregateFields: aggregateFields)
   }
 
-  // MARK: Execution & Listeners
-
-  @discardableResult
-  public func getDocuments(source: FirestoreSource = .default) async throws -> QuerySnapshot {
-    if let validationError { throw validationError }
-    await firestore.drainPendingOperations()
-    return try await getDocumentsDirect(source: source)
-  }
-
-  private func getDocumentsDirect(source: FirestoreSource) async throws -> QuerySnapshot {
-    if let validationError { throw validationError }
-    let engine = try firestore.ensureEngine()
-    do {
-      let viewSnap = try await engine.getDocuments(query: coreQuery, source: source.coreSource)
-      return QuerySnapshot(firestore: firestore, query: self, snapshot: viewSnap)
-    } catch {
-      throw FirestoreErrorMapper.map(error)
-    }
-  }
-
-  @objc(getDocumentsWithCompletion:)
-  public func _objcGetDocuments(completion: @escaping (QuerySnapshot?, Error?) -> Void) {
-    getDocuments(source: .default, completion: completion)
-  }
-
-  private func validateLimitToLastOrThrow() {
-    if coreQuery.limitType == .last && coreQuery.orderBy.isEmpty {
-      NSException(
-        name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-        reason: "limit(toLast:) queries require specifying at least one OrderBy() clause.",
-        userInfo: nil
-      ).raise()
-    }
-  }
-
+  /// Reads the documents matching this query and passes the result to `completion`.
   @objc(getDocumentsWithSource:completion:)
-  public func getDocuments(
-    source: FirestoreSource = .default,
-    completion: @escaping (QuerySnapshot?, Error?) -> Void
-  ) {
+  open func getDocuments(source: FirestoreSource = .default,
+                         completion: @escaping (QuerySnapshot?, Error?) -> Void) {
     validateLimitToLastOrThrow()
+    firestore.verifyNotTerminated()
     let selfRef = self
     let fs = firestore
     let completionBox = UncheckedSendableBox(value: completion)
     fs.enqueueOperation {
       if fs.isTerminated { return }
-      if let validationError = selfRef.validationError {
-        let mapped = FirestoreErrorMapper.map(validationError)
-        fs.dispatchUserCallback {
-          completionBox.value(nil, mapped)
-        }
-        return
-      }
       do {
         let engine = try fs.ensureEngine()
-        await engine.startGetDocuments(query: selfRef.coreQuery, source: source.coreSource) { result in
+        await engine.startGetDocuments(query: selfRef.coreQuery, source: source.coreSource) {
+          result in
           if fs.isTerminated { return }
           switch result {
-          case .success(let viewSnap):
-            let snap = QuerySnapshot(firestore: fs, query: selfRef, snapshot: viewSnap)
+          case let .success(viewSnap):
+            let snap = QuerySnapshot(
+              firestore: fs,
+              query: selfRef,
+              snapshot: viewSnap,
+              excludesMetadataChanges: false
+            )
             fs.dispatchUserCallback {
               completionBox.value(snap, nil)
             }
-          case .failure(let error):
+          case let .failure(error):
             let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
               completionBox.value(nil, mapped)
@@ -588,125 +602,20 @@ open class Query: NSObject, @unchecked Sendable {
     }
   }
 
-  @discardableResult
-  @objc(addSnapshotListener:)
-  public dynamic func addSnapshotListener(
-    _ listener: @escaping (QuerySnapshot?, Error?) -> Void
-  ) -> any ListenerRegistration {
-    addSnapshotListener(includeMetadataChanges: false, listener: listener)
-  }
+  // MARK: Equality
 
-  @discardableResult
-  @objc(addSnapshotListenerWithIncludeMetadataChanges:listener:)
-  public dynamic func addSnapshotListener(
-    includeMetadataChanges: Bool,
-    listener: @escaping (QuerySnapshot?, Error?) -> Void
-  ) -> any ListenerRegistration {
-    addSnapshotListener(
-      options: SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: .default),
-      listener: listener
-    )
-  }
-
-  @discardableResult
-  @objc(addSnapshotListenerWithOptions:listener:)
-  public dynamic func addSnapshotListener(
-    options: SnapshotListenOptions,
-    listener: @escaping (QuerySnapshot?, Error?) -> Void
-  ) -> any ListenerRegistration {
-    validateLimitToLastOrThrow()
-    if let validationError {
-      let listenerBox = UncheckedSendableBox(value: listener)
-      let err = validationError
-      firestore.dispatchUserCallback {
-        listenerBox.value(nil, err)
-      }
-      return TokenListenerRegistration {}
-    }
-    let fs = firestore
-    let q = self
-    let core = coreQuery
-    let box = ListenerTokenBox()
-    let listenerBox = UncheckedSendableBox(value: listener)
-    let includeMetadataChanges = options.includeMetadataChanges
-    let listenSource = options.source.coreSource
-    fs.enqueueOperation {
-      if box.isRemoved { return }
-      do {
-        let engine = try fs.ensureEngine()
-        let token = try await engine.listen(
-          to: core,
-          includeMetadataChanges: includeMetadataChanges,
-          source: listenSource
-        ) { result in
-          switch result {
-          case .failure(let status):
-            let mapped = FirestoreErrorMapper.map(status)
-            fs.dispatchUserCallback {
-              box.invokeIfActive {
-                listenerBox.value(nil, mapped)
-              }
-            }
-          case .success(let viewSnap):
-            let snap = QuerySnapshot(firestore: fs, query: q, snapshot: viewSnap)
-            fs.dispatchUserCallback {
-              box.invokeIfActive {
-                listenerBox.value(snap, nil)
-              }
-            }
-          }
-        }
-        if box.setTokenOrAlreadyRemoved(token) {
-          try? await engine.unlisten(token: token)
-        }
-      } catch {
-        let mapped = FirestoreErrorMapper.map(error)
-        fs.dispatchUserCallback {
-          box.invokeIfActive {
-            listenerBox.value(nil, mapped)
-          }
-        }
-      }
-    }
-    return TokenListenerRegistration {
-      let maybeToken = box.markRemoved()
-      if let token = maybeToken {
-        fs.enqueueOperation {
-          if let engine = try? fs.ensureEngine() {
-            try? await engine.unlisten(token: token)
-          }
-        }
-      }
-    }
-  }
-
-  public var snapshots: AsyncThrowingStream<QuerySnapshot, any Error> {
-    snapshots(includeMetadataChanges: false)
-  }
-
-  public func snapshots(includeMetadataChanges: Bool) -> AsyncThrowingStream<QuerySnapshot, any Error> {
-    AsyncThrowingStream { continuation in
-      let reg = self.addSnapshotListener(includeMetadataChanges: includeMetadataChanges) { snap, err in
-        if let err {
-          continuation.finish(throwing: err)
-        } else if let snap {
-          continuation.yield(snap)
-        }
-      }
-      let regBox = UncheckedSendableBox<any ListenerRegistration>(value: reg)
-      continuation.onTermination = { _ in
-        regBox.value.remove()
-      }
-    }
-  }
-
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is an instance of the exact same `Query` class with equal parameters.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? Query else { return false }
+    guard type(of: self) == type(of: other) else { return false }
     return firestore === other.firestore && coreQuery == other.coreQuery
   }
 
-  public override var hash: Int {
-    coreQuery.canonicalID.hashValue
+  /// A hash value derived from the canonical representation of this query.
+  override public var hash: Int {
+    var hasher = Hasher()
+    hasher.combine(ObjectIdentifier(type(of: self)))
+    hasher.combine(coreQuery.canonicalID)
+    return hasher.finalize()
   }
 }
-

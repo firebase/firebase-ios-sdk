@@ -44,6 +44,7 @@ struct RemoteEvent: Sendable {
   let snapshotVersion: SnapshotVersion
   let targetChanges: [Int32: TargetChange]
   let targetMismatches: Set<Int32>
+  let targetMismatchPurposes: [Int32: QueryPurpose]
   let documentUpdates: [DocumentKey: MutableDocument]
   let resolvedLimboDocuments: Set<DocumentKey>
 }
@@ -52,27 +53,27 @@ extension FirestoreSerializer {
   /// Decodes a `google.firestore.v1.ListenResponse` binary payload into a `WatchChange`.
   func decodeListenResponseBytes(_ data: Data) throws -> WatchChange? {
     var r = ProtobufReader(data)
-    var decoded: WatchChange? = nil
+    var decoded: WatchChange?
 
     while let (fn, wt) = try r.nextTag() {
       switch fn {
-      case 2:  // target_change
+      case 2: // target_change
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         decoded = try readWatchTargetChange(from: &sub)
-      case 3:  // document_change
+      case 3: // document_change
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         decoded = try readWatchDocumentChange(from: &sub)
-      case 4:  // document_delete
+      case 4: // document_delete
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         decoded = try readWatchDocumentDelete(from: &sub)
-      case 5:  // filter (ExistenceFilter)
+      case 5: // filter (ExistenceFilter)
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         decoded = try readWatchExistenceFilter(from: &sub)
-      case 6:  // document_remove
+      case 6: // document_remove
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
         decoded = try readWatchDocumentRemove(from: &sub)
@@ -86,7 +87,7 @@ extension FirestoreSerializer {
   private func readWatchTargetChange(from tc: inout ProtobufReader) throws -> WatchChange? {
     var typeRaw: Int32 = 0
     var targetIDs: [Int32] = []
-    var cause: GRPCStatus? = nil
+    var cause: GRPCStatus?
     var resumeToken = Data()
     var readTime: SnapshotVersion = .zero
     while let (tfn, twt) = try tc.nextTag() {
@@ -141,7 +142,7 @@ extension FirestoreSerializer {
   }
 
   private func readWatchDocumentChange(from dc: inout ProtobufReader) throws -> WatchChange? {
-    var doc: MutableDocument? = nil
+    var doc: MutableDocument?
     var targetIDs: [Int32] = []
     var removedTargetIDs: [Int32] = []
     while let (dfn, dwt) = try dc.nextTag() {
@@ -248,8 +249,7 @@ extension FirestoreSerializer {
       }
     }
     if let parsed = try? BloomFilter(bitmap: bitmap, padding: padding, hashCount: hashCount),
-      parsed.bitCount > 0
-    {
+       parsed.bitCount > 0 {
       return parsed
     }
     return nil
@@ -278,7 +278,17 @@ extension FirestoreSerializer {
     )
   }
 
-  func encodeListenAddTargetBytes(targetData: TargetData) throws -> Data {
+  func encodeListenAddTargetBytes(targetData: TargetData,
+                                  purpose: QueryPurpose? = nil) throws -> Data {
+    let resolvedPurpose: QueryPurpose
+    if let purpose {
+      clearPendingListenPurpose(for: targetData.targetID)
+      resolvedPurpose = purpose
+    } else if let pending = consumePendingListenPurpose(for: targetData.targetID) {
+      resolvedPurpose = pending
+    } else {
+      resolvedPurpose = .listen
+    }
     var w = ProtobufWriter()
     w.writeString(fieldNumber: 1, value: databaseName)
     try w.writeMessage(fieldNumber: 2) { tw in
@@ -291,7 +301,26 @@ extension FirestoreSerializer {
         to: &tw
       )
     }
+    if let labelValue = listenLabelValue(for: resolvedPurpose) {
+      w.writeMessage(fieldNumber: 4) { entry in
+        entry.writeString(fieldNumber: 1, value: "goog-listen-tags")
+        entry.writeString(fieldNumber: 2, value: labelValue)
+      }
+    }
     return w.data
+  }
+
+  private func listenLabelValue(for purpose: QueryPurpose) -> String? {
+    switch purpose {
+    case .listen:
+      return nil
+    case .existenceFilterMismatch:
+      return "existence-filter-mismatch"
+    case .existenceFilterMismatchBloom:
+      return "existence-filter-mismatch-bloom"
+    case .limboResolution:
+      return "limbo-document"
+    }
   }
 
   func encodeListenRemoveTargetBytes(targetID: Int32) -> Data {

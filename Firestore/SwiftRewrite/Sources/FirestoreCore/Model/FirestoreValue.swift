@@ -4,7 +4,9 @@
 //   Web:     packages/firestore/src/model/values.ts, object_value.ts
 // Swift divergence: native unboxed `enum FirestoreValue` (with `indirect` only on
 // `.serverTimestamp`) rather than raw protobuf structs, preserving exact C++
-// `DoubleBitwiseEquals`, raw UTF-8 key equality (`RawUTF8Key`), and Firestore canonical total ordering.
+// `DoubleBitwiseEquals`, raw UTF-8 key equality (`RawUTF8Key`), and Firestore canonical total
+// ordering. `FirestoreValue.==` also compares `previousValue` on `.serverTimestamp` so snapshot
+// listeners configured with `.previous` observe local sentinel changes.
 
 import Foundation
 
@@ -12,7 +14,8 @@ import Foundation
 /// Implements exact C++ `DoubleBitwiseEquals` + raw UTF-8 `Equatable` (distinguishing NFD vs NFC
 /// strings/map keys, treating `NaN == NaN`, and treating `-0.0 != +0.0`), while `compare`
 /// implements Firestore's canonical total ordering (`NaN` smallest, `-0.0 == +0.0`,
-/// `serverTimestamp` between `timestamp` and `string`, and plain UTF-8 segment compare on `.reference`).
+/// `serverTimestamp` between `timestamp` and `string`, and plain UTF-8 segment compare on
+/// `.reference`).
 public enum FirestoreValue: Sendable, Equatable {
   case null
   case boolean(Bool)
@@ -52,7 +55,7 @@ public enum FirestoreValue: Sendable, Equatable {
     case .geoPoint: return 8
     case .array: return 9
     case .vector: return 10
-    case .map: return 11
+    case .map: return decimal128String != nil ? 2 : 11
     }
   }
 
@@ -61,48 +64,56 @@ public enum FirestoreValue: Sendable, Equatable {
     case .null:
       if case .null = rhs { return true }
       return false
-    case .boolean(let a):
-      if case .boolean(let b) = rhs { return a == b }
+    case let .boolean(a):
+      if case let .boolean(b) = rhs { return a == b }
       return false
-    case .integer(let a):
-      if case .integer(let b) = rhs { return a == b }
+    case let .integer(a):
+      if case let .integer(b) = rhs { return a == b }
       return false
-    case .double(let a):
-      if case .double(let b) = rhs { return FirestoreCompare.doubleBitwiseEqual(a, b) }
+    case let .double(a):
+      if case let .double(b) = rhs { return FirestoreCompare.doubleBitwiseEqual(a, b) }
       return false
-    case .timestamp(let a):
-      if case .timestamp(let b) = rhs { return a == b }
+    case let .timestamp(a):
+      if case let .timestamp(b) = rhs { return a == b }
       return false
-    case .serverTimestamp(let aTime, let aPrev):
-      if case .serverTimestamp(let bTime, let bPrev) = rhs {
+    case let .serverTimestamp(aTime, aPrev):
+      if case let .serverTimestamp(bTime, bPrev) = rhs {
         return aTime == bTime && aPrev == bPrev
       }
       return false
-    case .string(let a):
-      if case .string(let b) = rhs { return FirestoreCompare.utf8Equal(a, b) }
+    case let .string(a):
+      if case let .string(b) = rhs { return FirestoreCompare.utf8Equal(a, b) }
       return false
-    case .bytes(let a):
-      if case .bytes(let b) = rhs { return a == b }
+    case let .bytes(a):
+      if case let .bytes(b) = rhs { return a == b }
       return false
-    case .reference(let a):
-      if case .reference(let b) = rhs { return a == b }
+    case let .reference(a):
+      if case let .reference(b) = rhs { return a == b }
       return false
-    case .geoPoint(let a):
-      if case .geoPoint(let b) = rhs { return a == b }
+    case let .geoPoint(a):
+      if case let .geoPoint(b) = rhs { return a == b }
       return false
-    case .array(let a):
-      if case .array(let b) = rhs { return a == b }
+    case let .array(a):
+      if case let .array(b) = rhs { return a == b }
       return false
-    case .vector(let a):
-      if case .vector(let b) = rhs { return a == b }
+    case let .vector(a):
+      if case let .vector(b) = rhs { return a == b }
       return false
-    case .map(let a):
-      if case .map(let b) = rhs { return a == b }
+    case let .map(a):
+      if case let .map(b) = rhs {
+        if let aDecStr = lhs.decimal128String, let bDecStr = rhs.decimal128String,
+           let aNum = Decimal128Number.parse(aDecStr),
+           let bNum = Decimal128Number.parse(bDecStr) {
+          return Decimal128Number.compare(aNum, bNum) == .same
+        }
+        return a == b
+      }
       return false
     }
   }
 
-  public static func compare(_ lhs: FirestoreValue, _ rhs: FirestoreValue) -> FirestoreCompare.Result {
+  public static func compare(_ lhs: FirestoreValue, _ rhs: FirestoreValue) -> FirestoreCompare
+    .Result {
     let lo = lhs.typeOrder
     let ro = rhs.typeOrder
     if lo != ro {
@@ -111,43 +122,68 @@ public enum FirestoreValue: Sendable, Equatable {
     switch lhs {
     case .null:
       return .same
-    case .boolean(let a):
-      if case .boolean(let b) = rhs { return a == b ? .same : (a ? .descending : .ascending) }
-    case .integer(let a):
+    case let .boolean(a):
+      if case let .boolean(b) = rhs { return a == b ? .same : (a ? .descending : .ascending) }
+    case let .integer(a):
       return compareInteger(a, rhs)
-    case .double(let a):
+    case let .double(a):
       return compareDouble(a, rhs)
-    case .timestamp(let a):
-      if case .timestamp(let b) = rhs { return compareTimestamps(a, b) }
-    case .serverTimestamp(let aTime, _):
-      if case .serverTimestamp(let bTime, _) = rhs { return compareTimestamps(aTime, bTime) }
-    case .string(let a):
-      if case .string(let b) = rhs { return FirestoreCompare.utf8(a, b) }
-    case .bytes(let a):
-      if case .bytes(let b) = rhs { return compareBytes(a, b) }
-    case .reference(let a):
-      if case .reference(let b) = rhs { return compareReferences(a, b) }
-    case .geoPoint(let a):
-      if case .geoPoint(let b) = rhs {
+    case let .timestamp(a):
+      if case let .timestamp(b) = rhs { return compareTimestamps(a, b) }
+    case let .serverTimestamp(aTime, _):
+      if case let .serverTimestamp(bTime, _) = rhs { return compareTimestamps(aTime, bTime) }
+    case let .string(a):
+      if case let .string(b) = rhs { return FirestoreCompare.utf8(a, b) }
+    case let .bytes(a):
+      if case let .bytes(b) = rhs { return compareBytes(a, b) }
+    case let .reference(a):
+      if case let .reference(b) = rhs { return compareReferences(a, b) }
+    case let .geoPoint(a):
+      if case let .geoPoint(b) = rhs {
         let lat = FirestoreCompare.double(a.latitude, b.latitude)
         return lat != .same ? lat : FirestoreCompare.double(a.longitude, b.longitude)
       }
-    case .array(let a):
-      if case .array(let b) = rhs { return compareArrays(a, b) }
-    case .vector(let a):
-      if case .vector(let b) = rhs { return compareVectors(a, b) }
-    case .map(let a):
-      if case .map(let b) = rhs { return compareMaps(a, b) }
+    case let .array(a):
+      if case let .array(b) = rhs { return compareArrays(a, b) }
+    case let .vector(a):
+      if case let .vector(b) = rhs { return compareVectors(a, b) }
+    case let .map(a):
+      if let aDecStr = lhs.decimal128String, let aNum = Decimal128Number.parse(aDecStr) {
+        return compareDecimal128(aNum, rhs)
+      }
+      if case let .map(b) = rhs { return compareMaps(a, b) }
     }
     return .same
   }
 
+  private static func compareDecimal128(_ a: Decimal128Number,
+                                        _ rhs: FirestoreValue) -> FirestoreCompare.Result {
+    switch rhs {
+    case let .integer(b):
+      return Decimal128Number.compare(a, .from(int64: b))
+    case let .double(b):
+      return Decimal128Number.compare(a, .from(double: b))
+    case .map:
+      if let bDecStr = rhs.decimal128String, let bNum = Decimal128Number.parse(bDecStr) {
+        return Decimal128Number.compare(a, bNum)
+      }
+      return .same
+    default:
+      return .same
+    }
+  }
+
   private static func compareInteger(_ a: Int64, _ rhs: FirestoreValue) -> FirestoreCompare.Result {
     switch rhs {
-    case .integer(let b):
+    case let .integer(b):
       return a < b ? .ascending : (a > b ? .descending : .same)
-    case .double(let b):
+    case let .double(b):
       return FirestoreCompare.mixedNumber(int64: a, double: b)
+    case .map:
+      if let bDecStr = rhs.decimal128String, let bNum = Decimal128Number.parse(bDecStr) {
+        return Decimal128Number.compare(.from(int64: a), bNum)
+      }
+      return .same
     default:
       return .same
     }
@@ -155,10 +191,15 @@ public enum FirestoreValue: Sendable, Equatable {
 
   private static func compareDouble(_ a: Double, _ rhs: FirestoreValue) -> FirestoreCompare.Result {
     switch rhs {
-    case .double(let b):
+    case let .double(b):
       return FirestoreCompare.double(a, b)
-    case .integer(let b):
+    case let .integer(b):
       return FirestoreCompare.mixedNumber(double: a, int64: b)
+    case .map:
+      if let bDecStr = rhs.decimal128String, let bNum = Decimal128Number.parse(bDecStr) {
+        return Decimal128Number.compare(.from(double: a), bNum)
+      }
+      return .same
     default:
       return .same
     }
@@ -172,7 +213,7 @@ public enum FirestoreValue: Sendable, Equatable {
 
   private static func compareBytes(_ a: Data, _ b: Data) -> FirestoreCompare.Result {
     let count = min(a.count, b.count)
-    for i in 0..<count {
+    for i in 0 ..< count {
       let x = a[a.index(a.startIndex, offsetBy: i)]
       let y = b[b.index(b.startIndex, offsetBy: i)]
       if x != y { return x < y ? .ascending : .descending }
@@ -182,10 +223,8 @@ public enum FirestoreValue: Sendable, Equatable {
 
   /// Matches C++ `CompareReferences` (`value_util.cc:384-399`): compares every segment as plain
   /// UTF-8 string (NOT numeric `__id<int64>__` ordering).
-  private static func compareReferences(
-    _ a: DocumentReferenceValue,
-    _ b: DocumentReferenceValue
-  ) -> FirestoreCompare.Result {
+  private static func compareReferences(_ a: DocumentReferenceValue,
+                                        _ b: DocumentReferenceValue) -> FirestoreCompare.Result {
     let p = FirestoreCompare.utf8(a.databaseID.projectID, b.databaseID.projectID)
     if p != .same { return p }
     let d = FirestoreCompare.utf8(a.databaseID.databaseID, b.databaseID.databaseID)
@@ -193,47 +232,243 @@ public enum FirestoreValue: Sendable, Equatable {
     let ls = a.key.path.segments
     let rs = b.key.path.segments
     let count = min(ls.count, rs.count)
-    for i in 0..<count {
+    for i in 0 ..< count {
       let scmp = FirestoreCompare.utf8(ls[i], rs[i])
       if scmp != .same { return scmp }
     }
     return ls.count < rs.count ? .ascending : (ls.count > rs.count ? .descending : .same)
   }
 
-  private static func compareArrays(_ a: [FirestoreValue], _ b: [FirestoreValue]) -> FirestoreCompare.Result {
+  private static func compareArrays(_ a: [FirestoreValue],
+                                    _ b: [FirestoreValue]) -> FirestoreCompare.Result {
     let count = min(a.count, b.count)
-    for i in 0..<count {
+    for i in 0 ..< count {
       let cmp = compare(a[i], b[i])
       if cmp != .same { return cmp }
     }
     return a.count < b.count ? .ascending : (a.count > b.count ? .descending : .same)
   }
 
-  private static func compareVectors(_ a: VectorValue, _ b: VectorValue) -> FirestoreCompare.Result {
+  private static func compareVectors(_ a: VectorValue, _ b: VectorValue) -> FirestoreCompare
+    .Result {
     if a.values.count != b.values.count {
       return a.values.count < b.values.count ? .ascending : .descending
     }
-    for i in 0..<a.values.count {
+    for i in 0 ..< a.values.count {
       let cmp = FirestoreCompare.double(a.values[i], b.values[i])
       if cmp != .same { return cmp }
     }
     return .same
   }
 
-  private static func compareMaps(
-    _ a: [RawUTF8Key: FirestoreValue],
-    _ b: [RawUTF8Key: FirestoreValue]
-  ) -> FirestoreCompare.Result {
-    let aKeys = a.keys.sorted()
-    let bKeys = b.keys.sorted()
-    let count = min(aKeys.count, bKeys.count)
-    for i in 0..<count {
-      let kcmp = FirestoreCompare.utf8(aKeys[i].rawValue, bKeys[i].rawValue)
+  private static func compareMaps(_ a: [RawUTF8Key: FirestoreValue],
+                                  _ b: [RawUTF8Key: FirestoreValue]) -> FirestoreCompare.Result {
+    let aEntries = a.sorted { $0.key < $1.key }
+    let bEntries = b.sorted { $0.key < $1.key }
+    let count = min(aEntries.count, bEntries.count)
+    for i in 0 ..< count {
+      let kcmp = FirestoreCompare.utf8(aEntries[i].key.rawValue, bEntries[i].key.rawValue)
       if kcmp != .same { return kcmp }
-      let vcmp = compare(a[aKeys[i]]!, b[bKeys[i]]!)
+      let vcmp = compare(aEntries[i].value, bEntries[i].value)
       if vcmp != .same { return vcmp }
     }
-    return aKeys.count < bKeys.count ? .ascending : (aKeys.count > bKeys.count ? .descending : .same)
+    return aEntries.count < bEntries.count
+      ? .ascending : (aEntries.count > bEntries.count ? .descending : .same)
+  }
+}
+
+/// Exact normalized decimal representation used to order and equate Firestore Decimal128
+/// strings (`{"__decimal128__": "<str>"}`) against integers, doubles, and other Decimal128 values.
+enum Decimal128Number: Sendable {
+  case nan
+  case infinity(negative: Bool)
+  /// Normalized finite decimal `(-1)^isNegative * (0.<digits>) * 10^scale`.
+  /// Zero is canonically represented as `finite(isNegative: false, digits: [], scale: 0)`.
+  case finite(isNegative: Bool, digits: [UInt8], scale: Int)
+
+  var isNaN: Bool {
+    if case .nan = self { return true }
+    return false
+  }
+
+  var approxDouble: Double {
+    switch self {
+    case .nan:
+      return .nan
+    case let .infinity(neg):
+      return neg ? -.infinity : .infinity
+    case let .finite(isNeg, digits, scale):
+      if digits.isEmpty { return 0.0 }
+      let sign = isNeg ? "-" : ""
+      let mantissa = digits.map { String($0) }.joined()
+      let exp = scale - digits.count
+      return Double("\(sign)\(mantissa)e\(exp)") ?? (isNeg ? -.infinity : .infinity)
+    }
+  }
+
+  static func from(int64 value: Int64) -> Decimal128Number {
+    parse(String(value)) ?? .finite(isNegative: false, digits: [], scale: 0)
+  }
+
+  static func from(double value: Double) -> Decimal128Number {
+    if value.isNaN { return .nan }
+    if value.isInfinite { return .infinity(negative: value < 0) }
+    if value == 0.0 { return .finite(isNegative: false, digits: [], scale: 0) }
+    return parse(String(value)) ?? .nan
+  }
+
+  static func parse(_ raw: String) -> Decimal128Number? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    var slice = trimmed[...]
+    var isNegative = false
+    if let first = slice.first {
+      if first == "-" {
+        isNegative = true
+        slice = slice.dropFirst()
+      } else if first == "+" {
+        slice = slice.dropFirst()
+      }
+    }
+    guard !slice.isEmpty else { return nil }
+    let lower = slice.lowercased()
+    if lower == "nan" || lower == "snan" || lower == "qnan" {
+      return .nan
+    }
+    if lower == "inf" || lower == "infinity" {
+      return .infinity(negative: isNegative)
+    }
+
+    var digits: [UInt8] = []
+    var decimalOffset = 0
+    var seenDot = false
+    var seenDigit = false
+    var idx = slice.startIndex
+
+    while idx < slice.endIndex {
+      let ch = slice[idx]
+      if ch >= "0" && ch <= "9", let ascii = ch.asciiValue {
+        seenDigit = true
+        let d = ascii - 0x30
+        if digits.isEmpty && d == 0 {
+          if seenDot { decimalOffset &-= 1 }
+        } else {
+          digits.append(d)
+          if !seenDot { decimalOffset &+= 1 }
+        }
+        idx = slice.index(after: idx)
+      } else if ch == "." && !seenDot {
+        seenDot = true
+        idx = slice.index(after: idx)
+      } else if ch == "e" || ch == "E" {
+        idx = slice.index(after: idx)
+        break
+      } else {
+        return nil
+      }
+    }
+    guard seenDigit else { return nil }
+
+    var exp = 0
+    if idx < slice.endIndex {
+      guard let parsedExp = parseExponent(slice[idx...]) else { return nil }
+      exp = parsedExp
+    } else if slice.last == "e" || slice.last == "E" {
+      return nil
+    }
+
+    while digits.last == 0 {
+      digits.removeLast()
+    }
+    if digits.isEmpty {
+      return .finite(isNegative: false, digits: [], scale: 0)
+    }
+    let scale = saturatingAdd(decimalOffset, exp)
+    return .finite(isNegative: isNegative, digits: digits, scale: scale)
+  }
+
+  private static func parseExponent(_ sub: Substring) -> Int? {
+    var rest = sub
+    var negExp = false
+    if let first = rest.first {
+      if first == "-" {
+        negExp = true
+        rest = rest.dropFirst()
+      } else if first == "+" {
+        rest = rest.dropFirst()
+      }
+    }
+    guard !rest.isEmpty else { return nil }
+    let cap = Int.max / 4
+    var mag = 0
+    for ch in rest {
+      guard ch >= "0" && ch <= "9", let ascii = ch.asciiValue else { return nil }
+      let d = Int(ascii - 0x30)
+      if mag > (cap - d) / 10 {
+        mag = cap
+      } else {
+        mag = mag * 10 + d
+      }
+    }
+    return negExp ? -mag : mag
+  }
+
+  private static func saturatingAdd(_ a: Int, _ b: Int) -> Int {
+    let (res, overflow) = a.addingReportingOverflow(b)
+    if overflow {
+      return b >= 0 ? Int.max : Int.min
+    }
+    return res
+  }
+
+  static func compare(_ lhs: Decimal128Number, _ rhs: Decimal128Number) -> FirestoreCompare.Result {
+    switch (lhs, rhs) {
+    case (.nan, .nan):
+      return .same
+    case (.nan, _):
+      return .ascending
+    case (_, .nan):
+      return .descending
+    case let (.infinity(lNeg), .infinity(rNeg)):
+      if lNeg == rNeg { return .same }
+      return lNeg ? .ascending : .descending
+    case let (.infinity(lNeg), .finite):
+      return lNeg ? .ascending : .descending
+    case let (.finite, .infinity(rNeg)):
+      return rNeg ? .descending : .ascending
+    case let (.finite(lNeg, lDigits, lScale), .finite(rNeg, rDigits, rScale)):
+      if lDigits.isEmpty && rDigits.isEmpty { return .same }
+      if lDigits.isEmpty { return rNeg ? .descending : .ascending }
+      if rDigits.isEmpty { return lNeg ? .ascending : .descending }
+      if lNeg != rNeg { return lNeg ? .ascending : .descending }
+
+      let magCmp: FirestoreCompare.Result
+      if lScale != rScale {
+        magCmp = lScale < rScale ? .ascending : .descending
+      } else {
+        magCmp = compareDigitSlices(lDigits, rDigits)
+      }
+      if !lNeg { return magCmp }
+      switch magCmp {
+      case .ascending: return .descending
+      case .same: return .same
+      case .descending: return .ascending
+      }
+    }
+  }
+
+  private static func compareDigitSlices(_ lhs: [UInt8], _ rhs: [UInt8]) -> FirestoreCompare
+    .Result {
+    let count = min(lhs.count, rhs.count)
+    for i in 0 ..< count {
+      if lhs[i] != rhs[i] {
+        return lhs[i] < rhs[i] ? .ascending : .descending
+      }
+    }
+    if lhs.count != rhs.count {
+      return lhs.count < rhs.count ? .ascending : .descending
+    }
+    return .same
   }
 }
 
@@ -250,7 +485,7 @@ public struct ObjectValue: Sendable, Equatable {
     for (k, v) in stringKeyed {
       out[RawUTF8Key(k)] = v
     }
-    self.fields = out
+    fields = out
   }
 
   public func value(for fieldPath: FieldPath) -> FirestoreValue? {
@@ -267,7 +502,7 @@ public struct ObjectValue: Sendable, Equatable {
     }
     var i = 1
     while i < count {
-      guard case .map(let dict) = current, let next = dict[RawUTF8Key(segs[i])] else {
+      guard case let .map(dict) = current, let next = dict[RawUTF8Key(segs[i])] else {
         return nil
       }
       current = next

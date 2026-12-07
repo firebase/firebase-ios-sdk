@@ -18,18 +18,18 @@ public struct ViewSnapshot: Sendable, Equatable {
   public let hasCachedResults: Bool
   public let mutatedKeys: Set<DocumentKey>
   public let synthesizeInitialAddedChanges: Bool
+  public let excludesMetadataChanges: Bool
 
-  public init(
-    query: Query,
-    documents: [MutableDocument],
-    documentChanges: [DocumentChange] = [],
-    isFromCache: Bool,
-    hasPendingWrites: Bool,
-    syncStateChanged: Bool,
-    hasCachedResults: Bool = false,
-    mutatedKeys: Set<DocumentKey> = [],
-    synthesizeInitialAddedChanges: Bool = false
-  ) {
+  public init(query: Query,
+              documents: [MutableDocument],
+              documentChanges: [DocumentChange] = [],
+              isFromCache: Bool,
+              hasPendingWrites: Bool,
+              syncStateChanged: Bool,
+              hasCachedResults: Bool = false,
+              mutatedKeys: Set<DocumentKey> = [],
+              synthesizeInitialAddedChanges: Bool = false,
+              excludesMetadataChanges: Bool = false) {
     self.query = query
     self.documents = documents
     self.documentChanges = documentChanges
@@ -39,6 +39,7 @@ public struct ViewSnapshot: Sendable, Equatable {
     self.hasCachedResults = hasCachedResults
     self.mutatedKeys = mutatedKeys
     self.synthesizeInitialAddedChanges = synthesizeInitialAddedChanges
+    self.excludesMetadataChanges = excludesMetadataChanges
   }
 }
 
@@ -46,18 +47,36 @@ public struct ViewSnapshot: Sendable, Equatable {
 struct QueryRegistration {
   let token: Int32
   let query: Query
-  let targetID: Int32?  // nil when source == .cache
+  let targetID: Int32? // nil when source == .cache
   let includeMetadataChanges: Bool
   let source: ListenSource
+  let waitForSyncWhenOnline: Bool
   var raisedInitialEvent: Bool = false
-  var lastSnapshot: ViewSnapshot? = nil
+  var lastSnapshot: ViewSnapshot?
   let onSnapshot: @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void
+
+  init(token: Int32,
+       query: Query,
+       targetID: Int32?,
+       includeMetadataChanges: Bool,
+       source: ListenSource,
+       waitForSyncWhenOnline: Bool = false,
+       onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void) {
+    self.token = token
+    self.query = query
+    self.targetID = targetID
+    self.includeMetadataChanges = includeMetadataChanges
+    self.source = source
+    self.waitForSyncWhenOnline = waitForSyncWhenOnline
+    self.onSnapshot = onSnapshot
+  }
 
   var listensToRemoteStore: Bool { source != .cache }
 
   func shouldRaiseInitialEvent(snapshot: ViewSnapshot, onlineState: OnlineState) -> Bool {
     if !snapshot.isFromCache { return true }
     if !listensToRemoteStore { return true }
+    if waitForSyncWhenOnline && onlineState != .offline { return false }
     return !snapshot.documents.isEmpty || snapshot.hasCachedResults || onlineState == .offline
   }
 
@@ -82,7 +101,9 @@ struct QueryRegistration {
         hasPendingWrites: snapshot.hasPendingWrites,
         syncStateChanged: snapshot.syncStateChanged,
         hasCachedResults: snapshot.hasCachedResults,
-        mutatedKeys: snapshot.mutatedKeys
+        mutatedKeys: snapshot.mutatedKeys,
+        synthesizeInitialAddedChanges: snapshot.synthesizeInitialAddedChanges,
+        excludesMetadataChanges: true
       )
     }
     var raised = false
@@ -122,14 +143,16 @@ struct QueryRegistration {
       hasPendingWrites: snap.hasPendingWrites,
       syncStateChanged: true,
       hasCachedResults: snap.hasCachedResults,
-      mutatedKeys: snap.mutatedKeys
+      mutatedKeys: snap.mutatedKeys,
+      synthesizeInitialAddedChanges: snap.synthesizeInitialAddedChanges,
+      excludesMetadataChanges: !includeMetadataChanges
     )
   }
 }
 
 struct ActiveQueryView {
   let queryCanonicalID: String
-  var targetID: Int32?  // nil if only cache-source listeners are attached
+  var targetID: Int32? // nil if only cache-source listeners are attached
   let view: View
   var registrations: [Int32: QueryRegistration]
 }

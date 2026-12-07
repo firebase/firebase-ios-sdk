@@ -7,20 +7,21 @@ import Foundation
 // SAFETY: All mutable write accumulation and commit flags are protected by an internal `NSLock`.
 @objc(FIRWriteBatch)
 public final class WriteBatch: NSObject, @unchecked Sendable {
-  private let firestore: Firestore
+  let firestore: Firestore
   private let lock = NSLock()
   private var mutations: [Mutation] = []
   private var committed = false
-  private var deferredError: NSError?
 
   init(firestore: Firestore) {
     self.firestore = firestore
     super.init()
   }
 
-  private func validateDocument(_ document: DocumentReference) {
+  func validateDocument(_ document: DocumentReference) {
     if document.firestore !== firestore {
-      throwInvalidArgument("Provided document reference is from a different Cloud Firestore instance.")
+      throwInvalidArgument(
+        "Provided document reference is from a different Cloud Firestore instance."
+      )
     }
   }
 
@@ -38,21 +39,33 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
       throwInvalidArgument(error.localizedDescription)
     }
     lock.lock()
-    defer { lock.unlock() }
+    if committed {
+      lock.unlock()
+      throwIllegalState("A write batch can no longer be used after commit has been called.")
+    }
     mutations.append(mutation)
+    lock.unlock()
   }
 
+  /// Writes to the document referred to by `document`, overwriting any existing data.
   @discardableResult
-  public func setData(_ data: [String: Any], forDocument document: DocumentReference) -> WriteBatch {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference) -> WriteBatch {
     validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let parsed = try UserDataConverter.parseSetData(data, databaseID: dbID)
-      return .set(key: document.key, data: parsed.data, precondition: .none, transforms: parsed.transforms)
+      return .set(
+        key: document.key,
+        data: parsed.data,
+        precondition: .none,
+        transforms: parsed.transforms
+      )
     }
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:)
   public func _objcSetData(_ rawData: Any?, forDocument document: DocumentReference) -> WriteBatch {
@@ -62,12 +75,11 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return setData(data, forDocument: document)
   }
 
+  /// Writes to the document referred to by `document`, optionally merging into existing data.
   @discardableResult
-  public func setData(
-    _ data: [String: Any],
-    forDocument document: DocumentReference,
-    merge: Bool
-  ) -> WriteBatch {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference,
+                      merge: Bool) -> WriteBatch {
     if !merge {
       return setData(data, forDocument: document)
     }
@@ -86,29 +98,31 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:merge:)
-  public func _objcSetData(
-    _ rawData: Any?,
-    forDocument document: DocumentReference,
-    merge: Bool
-  ) -> WriteBatch {
+  public func _objcSetData(_ rawData: Any?,
+                           forDocument document: DocumentReference,
+                           merge: Bool) -> WriteBatch {
     guard let data = rawData as? [String: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, merge: merge)
   }
 
+  /// Writes to `document` and replaces only the fields specified in `mergeFields`.
   @discardableResult
-  public func setData(
-    _ data: [String: Any],
-    forDocument document: DocumentReference,
-    mergeFields: [Any]
-  ) -> WriteBatch {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference,
+                      mergeFields: [Any]) -> WriteBatch {
     validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
-      let parsed = try UserDataConverter.parseMergeData(data, mergeFields: mergeFields, databaseID: dbID)
+      let parsed = try UserDataConverter.parseMergeData(
+        data,
+        mergeFields: mergeFields,
+        databaseID: dbID
+      )
       return .patch(
         key: document.key,
         data: parsed.data,
@@ -120,39 +134,49 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:mergeFields:)
-  public func _objcSetData(
-    _ rawData: Any?,
-    forDocument document: DocumentReference,
-    mergeFields: [Any]
-  ) -> WriteBatch {
+  public func _objcSetData(_ rawData: Any?,
+                           forDocument document: DocumentReference,
+                           mergeFields: [Any]) -> WriteBatch {
     guard let data = rawData as? [String: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, mergeFields: mergeFields)
   }
 
+  /// Updates fields in the document referred to by `document`.
   @discardableResult
-  public func updateData(_ fields: [AnyHashable: Any], forDocument document: DocumentReference) -> WriteBatch {
+  public func updateData(_ fields: [AnyHashable: Any],
+                         forDocument document: DocumentReference) -> WriteBatch {
     validateDocument(document)
     let dbID = firestore.databaseID
     appendMutation {
       let (obj, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: dbID)
-      return .patch(key: document.key, data: obj, mask: mask, precondition: .exists(true), transforms: transforms)
+      return .patch(
+        key: document.key,
+        data: obj,
+        mask: mask,
+        precondition: .exists(true),
+        transforms: transforms
+      )
     }
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(updateData:forDocument:)
-  public func _objcUpdateData(_ rawFields: Any?, forDocument document: DocumentReference) -> WriteBatch {
+  public func _objcUpdateData(_ rawFields: Any?,
+                              forDocument document: DocumentReference) -> WriteBatch {
     guard let fields = rawFields as? [AnyHashable: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return updateData(fields, forDocument: document)
   }
 
+  /// Deletes the document referred to by `document`.
   @discardableResult
   @objc(deleteDocument:)
   public func deleteDocument(_ document: DocumentReference) -> WriteBatch {
@@ -167,20 +191,26 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     appendMutation { mutation }
   }
 
+  /// Commits all writes in this write batch as a single atomic unit.
   public func commit() async throws {
-    let (batchMutations, err, wasCommitted): ([Mutation], NSError?, Bool) = {
+    let (batchMutations, wasCommitted): ([Mutation], Bool) = {
       lock.lock()
       defer { lock.unlock() }
-      if committed { return ([], nil, true) }
+      if committed { return ([], true) }
       committed = true
-      return (mutations, deferredError, false)
+      return (mutations, false)
     }()
     if wasCommitted {
       throwIllegalState("A write batch can no longer be used after commit has been called.")
     }
-    if let err { throw err }
-    if batchMutations.isEmpty { return }
+    await firestore.drainPendingOperations()
+    if firestore.isTerminated {
+      throw FirestoreErrorCode.failedPrecondition.makeNSError(
+        description: "The client has already been terminated."
+      )
+    }
     let engine = try firestore.ensureEngine()
+    if batchMutations.isEmpty { return }
     do {
       try await engine.writeAndWait(batchMutations)
     } catch {
@@ -188,43 +218,38 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Commits all writes in this write batch without a completion handler.
   @objc public func commit() {
     commit(completion: nil)
   }
 
+  /// Commits all writes in this write batch and invokes `completion` once committed.
   @objc(commitWithCompletion:)
   public func commit(completion: ((Error?) -> Void)?) {
-    let (batchMutations, err, wasCommitted): ([Mutation], NSError?, Bool) = {
+    firestore.verifyNotTerminated()
+    let (batchMutations, wasCommitted): ([Mutation], Bool) = {
       lock.lock()
       defer { lock.unlock() }
-      if committed { return ([], nil, true) }
+      if committed { return ([], true) }
       committed = true
-      return (mutations, deferredError, false)
+      return (mutations, false)
     }()
     if wasCommitted {
       throwIllegalState("A write batch can no longer be used after commit has been called.")
     }
     let completionBox = completion.map(UncheckedSendableBox.init)
     let fs = firestore
-    if let err {
-      if let completionBox {
-        fs.dispatchUserCallback {
-          completionBox.value(err)
-        }
-      }
-      return
-    }
     fs.enqueueOperation {
-      if batchMutations.isEmpty {
-        if let completionBox {
-          fs.dispatchUserCallback {
-            completionBox.value(nil)
-          }
-        }
-        return
-      }
       do {
         let engine = try fs.ensureEngine()
+        if batchMutations.isEmpty {
+          if let completionBox {
+            fs.dispatchUserCallback {
+              completionBox.value(nil)
+            }
+          }
+          return
+        }
         _ = try await engine.write(batchMutations) { status in
           guard let completionBox else { return }
           let mapped: Error? =
@@ -251,53 +276,62 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
 // MARK: - TransactionOptions & Transaction
 
 /// Options to customize transaction execution, such as maximum retry attempts.
-// SAFETY: `maxAttempts` is configured before passing options to `runTransaction`, matching ObjC `NSCopying` semantics.
+// SAFETY: Mutable `_maxAttempts` storage is synchronized exclusively under `lock` (`NSLock`).
 @objc(FIRTransactionOptions)
 public final class TransactionOptions: NSObject, NSCopying, @unchecked Sendable {
+  private let lock = NSLock()
   private var _maxAttempts: Int = 5
 
+  /// The maximum number of attempts to commit before failing a transaction.
   @objc public var maxAttempts: Int {
-    get { _maxAttempts }
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return _maxAttempts
+    }
     set {
       if newValue <= 0 || newValue > Int(Int32.max) {
-        NSException(
-          name: NSExceptionName(rawValue: "FIRInvalidArgumentException"),
-          reason: "Max attempts must be between 1 and \(Int32.max).",
-          userInfo: nil
-        ).raise()
-        return
+        throwInvalidArgument("Max attempts must be between 1 and \(Int32.max).")
       }
+      lock.lock()
       _maxAttempts = newValue
+      lock.unlock()
     }
   }
 
-  @objc public override init() {
+  /// Creates default `TransactionOptions` with `maxAttempts` set to 5.
+  @objc override public init() {
     super.init()
   }
 
+  /// Creates `TransactionOptions` configured with `maxAttempts`.
   public init(maxAttempts: Int) {
     super.init()
     self.maxAttempts = maxAttempts
   }
 
+  /// Creates a copy of this `TransactionOptions` instance.
   public func copy(with zone: NSZone? = nil) -> Any {
     let copy = TransactionOptions()
-    copy._maxAttempts = _maxAttempts
+    copy.maxAttempts = maxAttempts
     return copy
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `TransactionOptions` instance with equal `maxAttempts`.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? TransactionOptions else { return false }
-    return _maxAttempts == other._maxAttempts
+    return maxAttempts == other.maxAttempts
   }
 
-  public override var hash: Int {
-    _maxAttempts.hashValue
+  /// A hash value based on `maxAttempts`.
+  override public var hash: Int {
+    maxAttempts.hashValue
   }
 }
 
+// SAFETY: All reads and writes delegate through the actor-isolated `TransactionContext` and
+// synchronized `NSLock`.
 /// Provides methods to read and write data within an atomic Firestore transaction.
-// SAFETY: All reads and writes delegate through the actor-isolated `TransactionContext` and synchronized `NSLock`.
 @objc(FIRTransaction)
 public final class Transaction: NSObject, @unchecked Sendable {
   let firestore: Firestore
@@ -311,7 +345,6 @@ public final class Transaction: NSObject, @unchecked Sendable {
 
   private let lock = NSLock()
   private var pendingOps: [PendingOp] = []
-  private var deferredError: NSError?
 
   init(firestore: Firestore, context: TransactionContext) {
     self.firestore = firestore
@@ -319,12 +352,15 @@ public final class Transaction: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  private func validateDocument(_ document: DocumentReference) {
+  func validateDocument(_ document: DocumentReference) {
     if document.firestore !== firestore {
-      throwInvalidArgument("Provided document reference is from a different Cloud Firestore instance.")
+      throwInvalidArgument(
+        "Provided document reference is from a different Cloud Firestore instance."
+      )
     }
   }
 
+  /// Reads the document referenced by `document` asynchronously within this transaction.
   public func getDocument(_ document: DocumentReference) async throws -> DocumentSnapshot {
     validateDocument(document)
     if firestore.isTerminated {
@@ -348,15 +384,17 @@ public final class Transaction: NSObject, @unchecked Sendable {
     }
   }
 
-  /// Synchronous transaction read intended for Objective-C `(Transaction, NSErrorPointer)` blocks
-  /// executing on Firestore's dedicated non-cooperative transaction worker queue.
-  /// Swift `async` transaction closures should call `try await transaction.getDocument(_:)`.
+  /// Synchronous transaction read intended for Objective-C and synchronous Swift
+  /// `(Transaction, NSErrorPointer)` blocks executing on Firestore's dedicated non-cooperative
+  /// transaction worker queue. Swift `async` transaction closures must call
+  /// `try await transaction.getDocument(_:)`.
+  @available(*, noasync, message: "Use `try await getDocument(_:)` from async contexts.")
   @objc(getDocument:error:)
   public func getDocument(_ document: DocumentReference) throws -> DocumentSnapshot {
     validateDocument(document)
-    // SAFETY: `value` is written once and read after synchronization under an internal `NSLock`.
+    // SAFETY: `result` is written once before signaling `sem` and read only after `sem.wait()`,
+    // synchronized by `lock`.
     final class LockedResultBox: @unchecked Sendable {
-      // SAFETY: All accesses to `result` are serialized by `lock`.
       private let lock = NSLock()
       private var result: Result<DocumentSnapshot, Error>?
 
@@ -377,7 +415,7 @@ public final class Transaction: NSObject, @unchecked Sendable {
     let selfRef = self
     Task.detached(priority: .userInitiated) {
       do {
-        holder.store(.success(try await selfRef.getDocument(document)))
+        try holder.store(.success(await selfRef.getDocument(document)))
       } catch {
         holder.store(.failure(error))
       }
@@ -385,16 +423,20 @@ public final class Transaction: NSObject, @unchecked Sendable {
     }
     sem.wait()
     guard let outcome = holder.load() else {
-      throw FirestoreErrorCode.internal.makeNSError(description: "Transaction getDocument did not produce a result.")
+      throw FirestoreErrorCode.internal.makeNSError(
+        description: "Transaction getDocument did not produce a result."
+      )
     }
     switch outcome {
-    case .success(let snap): return snap
-    case .failure(let err): throw err
+    case let .success(snap): return snap
+    case let .failure(err): throw err
     }
   }
 
+  /// Writes to `document` within this transaction, overwriting any existing data.
   @discardableResult
-  public func setData(_ data: [String: Any], forDocument document: DocumentReference) -> Transaction {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference) -> Transaction {
     validateDocument(document)
     recordOp {
       let parsed = try UserDataConverter.parseSetData(data, databaseID: firestore.databaseID)
@@ -403,21 +445,22 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:)
-  public func _objcSetData(_ rawData: Any?, forDocument document: DocumentReference) -> Transaction {
+  public func _objcSetData(_ rawData: Any?,
+                           forDocument document: DocumentReference) -> Transaction {
     guard let data = rawData as? [String: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document)
   }
 
+  /// Writes to `document` within this transaction, optionally merging into existing data.
   @discardableResult
-  public func setData(
-    _ data: [String: Any],
-    forDocument document: DocumentReference,
-    merge: Bool
-  ) -> Transaction {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference,
+                      merge: Bool) -> Transaction {
     if !merge {
       return setData(data, forDocument: document)
     }
@@ -429,65 +472,74 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:merge:)
-  public func _objcSetData(
-    _ rawData: Any?,
-    forDocument document: DocumentReference,
-    merge: Bool
-  ) -> Transaction {
+  public func _objcSetData(_ rawData: Any?,
+                           forDocument document: DocumentReference,
+                           merge: Bool) -> Transaction {
     guard let data = rawData as? [String: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, merge: merge)
   }
 
+  /// Writes to `document` within this transaction, replacing only the fields in `mergeFields`.
   @discardableResult
-  public func setData(
-    _ data: [String: Any],
-    forDocument document: DocumentReference,
-    mergeFields: [Any]
-  ) -> Transaction {
+  public func setData(_ data: [String: Any],
+                      forDocument document: DocumentReference,
+                      mergeFields: [Any]) -> Transaction {
     validateDocument(document)
     recordOp {
-      let parsed = try UserDataConverter.parseMergeData(data, mergeFields: mergeFields, databaseID: firestore.databaseID)
+      let parsed = try UserDataConverter.parseMergeData(
+        data,
+        mergeFields: mergeFields,
+        databaseID: firestore.databaseID
+      )
       return .set(document.key, parsed.data, parsed.fieldMask ?? [], parsed.transforms)
     }
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:mergeFields:)
-  public func _objcSetData(
-    _ rawData: Any?,
-    forDocument document: DocumentReference,
-    mergeFields: [Any]
-  ) -> Transaction {
+  public func _objcSetData(_ rawData: Any?,
+                           forDocument document: DocumentReference,
+                           mergeFields: [Any]) -> Transaction {
     guard let data = rawData as? [String: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, mergeFields: mergeFields)
   }
 
+  /// Updates fields in `document` within this transaction.
   @discardableResult
-  public func updateData(_ fields: [AnyHashable: Any], forDocument document: DocumentReference) -> Transaction {
+  public func updateData(_ fields: [AnyHashable: Any],
+                         forDocument document: DocumentReference) -> Transaction {
     validateDocument(document)
     recordOp {
-      let (obj, mask, transforms) = try UserDataConverter.parseUpdateData(fields, databaseID: firestore.databaseID)
+      let (obj, mask, transforms) = try UserDataConverter.parseUpdateData(
+        fields,
+        databaseID: firestore.databaseID
+      )
       return .update(document.key, obj, mask, transforms)
     }
     return self
   }
 
+  @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(updateData:forDocument:)
-  public func _objcUpdateData(_ rawFields: Any?, forDocument document: DocumentReference) -> Transaction {
+  public func _objcUpdateData(_ rawFields: Any?,
+                              forDocument document: DocumentReference) -> Transaction {
     guard let fields = rawFields as? [AnyHashable: Any] else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return updateData(fields, forDocument: document)
   }
 
+  /// Deletes `document` within this transaction.
   @discardableResult
   @objc(deleteDocument:)
   public func deleteDocument(_ document: DocumentReference) -> Transaction {
@@ -496,7 +548,10 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
-  func recordSet(key: DocumentKey, data: ObjectValue, mergeMask: Set<FirestoreCore.FieldPath>?, transforms: [FieldTransform]) {
+  func recordSet(key: DocumentKey,
+                 data: ObjectValue,
+                 mergeMask: Set<FirestoreCore.FieldPath>?,
+                 transforms: [FieldTransform]) {
     recordOp { .set(key, data, mergeMask, transforms) }
   }
 
@@ -513,22 +568,21 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   func flushPendingOps() async throws {
-    let (ops, err): ([PendingOp], NSError?) = {
+    let ops: [PendingOp] = {
       lock.lock()
       defer { lock.unlock() }
       let taken = pendingOps
       pendingOps.removeAll()
-      return (taken, deferredError)
+      return taken
     }()
-    if let err { throw err }
     for op in ops {
       do {
         switch op {
-        case .set(let key, let data, let mask, let transforms):
+        case let .set(key, data, mask, transforms):
           try await context.set(key, data: data, mergeMask: mask, transforms: transforms)
-        case .update(let key, let data, let mask, let transforms):
+        case let .update(key, data, mask, transforms):
           try await context.update(key, data: data, mask: mask, transforms: transforms)
-        case .delete(let key):
+        case let .delete(key):
           try await context.delete(key)
         }
       } catch {

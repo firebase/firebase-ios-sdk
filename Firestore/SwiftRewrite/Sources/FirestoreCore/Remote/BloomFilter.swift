@@ -15,7 +15,8 @@ public enum BloomFilterError: Error, Sendable, Equatable {
   case bitmapTooLarge(Int)
 }
 
-/// Pure-Swift MD5 Bloom filter matching `firebase-ios-sdk/Firestore/core/src/remote/bloom_filter.cc`.
+/// Pure-Swift MD5 Bloom filter matching
+/// `firebase-ios-sdk/Firestore/core/src/remote/bloom_filter.cc`.
 public struct BloomFilter: Sendable, Equatable {
   public let bitmap: Data
   public let padding: Int32
@@ -41,10 +42,11 @@ public struct BloomFilter: Sendable, Equatable {
     self.bitmap = bitmap
     self.padding = padding
     self.hashCount = hashCount
-    self.bitCount = Int32(bitmap.count) * 8 - padding
+    bitCount = Int32(bitmap.count) * 8 - padding
   }
 
-  /// Matches `HasSameBits` in `bloom_filter.cc:34-59`: ignores unused padding bits in the last byte.
+  /// Matches `HasSameBits` in `bloom_filter.cc:34-59`: ignores unused padding bits in the last
+  /// byte.
   public static func == (lhs: BloomFilter, rhs: BloomFilter) -> Bool {
     guard lhs.hashCount == rhs.hashCount, lhs.bitCount == rhs.bitCount else {
       return false
@@ -56,15 +58,17 @@ public struct BloomFilter: Sendable, Equatable {
       return false
     }
     let count = lhs.bitmap.count
-    let lBytes = Array(lhs.bitmap)
-    let rBytes = Array(rhs.bitmap)
-    for i in 0..<(count - 1) {
-      if lBytes[i] != rBytes[i] { return false }
-    }
     let pad = UInt8(truncatingIfNeeded: (count * 8) - Int(lhs.bitCount))
-    let lLast = lBytes[count - 1] &<< pad
-    let rLast = rBytes[count - 1] &<< pad
-    return lLast == rLast
+    return lhs.bitmap.withUnsafeBytes { lRaw in
+      rhs.bitmap.withUnsafeBytes { rRaw in
+        for i in 0 ..< (count - 1) {
+          if lRaw[i] != rRaw[i] { return false }
+        }
+        let lLast = lRaw[count - 1] &<< pad
+        let rLast = rRaw[count - 1] &<< pad
+        return lLast == rLast
+      }
+    }
   }
 
   public func mightContain(_ value: String) -> Bool {
@@ -78,7 +82,7 @@ public struct BloomFilter: Sendable, Equatable {
 
     return bitmap.withUnsafeBytes { raw in
       let bytes = raw.bindMemory(to: UInt8.self)
-      for i in 0..<hashCount {
+      for i in 0 ..< hashCount {
         let combined = h1 &+ (UInt64(i) &* h2)
         let bitIndex = Int(combined % bitCount64)
         let byte = bytes[bitIndex >> 3]
@@ -94,7 +98,7 @@ public struct BloomFilter: Sendable, Equatable {
   @inline(__always)
   private static func readLittleEndianUInt64(_ bytes: [UInt8], offset: Int) -> UInt64 {
     var value: UInt64 = 0
-    for i in 0..<8 {
+    for i in 0 ..< 8 {
       value |= UInt64(bytes[offset + i]) << (UInt64(i) * 8)
     }
     return value

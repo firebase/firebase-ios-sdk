@@ -17,82 +17,117 @@ public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
   }
 
   public init(dotted: String) {
-    if dotted == "__name__" {
-      self.segments = ["__name__"]
+    if FirestoreCompare.utf8Equal(dotted, "__name__") {
+      segments = ["__name__"]
     } else {
-      self.segments = dotted.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+      segments = dotted.unicodeScalars
+        .split(separator: ".", omittingEmptySubsequences: false)
+        .map { String($0) }
     }
   }
 
-  /// Parses Firestore server-format field paths including backtick-quoted segments and `\` escapes
-  /// (matching `firebase-ios-sdk/Firestore/core/src/model/field_path.cc:123-200`).
-  public static func parseServerFormat(_ path: String) throws -> FieldPath {
+  /// Validating parser for user-provided dot-separated field paths matching
+  /// `FieldPath::FromDotSeparatedStringView` (`field_path.cc:97-117`).
+  public static func parseDotted(_ path: String) throws -> FieldPath {
     guard !path.isEmpty else {
       throw PathError.invalidFieldPath("Invalid field path: empty")
     }
+    let forbidden: Set<UnicodeScalar> = ["~", "*", "/", "[", "]"]
+    for scalar in path.unicodeScalars where forbidden.contains(scalar) {
+      throw PathError.invalidFieldPath(
+        "Invalid field path (\(path)). Paths must not contain '~', '*', '/', '[', or ']'."
+      )
+    }
+    let parts = path.unicodeScalars
+      .split(separator: ".", omittingEmptySubsequences: false)
+      .map { String($0) }
+    if parts.contains(where: \.isEmpty) {
+      throw PathError.invalidFieldPath(
+        "Invalid field path (\(path)). Paths must not contain empty segments."
+      )
+    }
+    return FieldPath(parts)
+  }
+
+  /// Parses Firestore server-format field paths including backtick-quoted segments and `\` escapes
+  /// on Unicode scalar boundaries (matching `field_path.cc:123-200`).
+  public static func parseServerFormat(_ path: String) throws -> FieldPath {
+    let scalars = path.unicodeScalars
+    guard !scalars.isEmpty else {
+      throw PathError.invalidFieldPath("Invalid field path: empty")
+    }
+    let backslash: UnicodeScalar = "\\"
+    let dot: UnicodeScalar = "."
+    let backtick: UnicodeScalar = "`"
     var segments: [String] = []
-    var current = ""
+    var current = String.UnicodeScalarView()
     var inBackticks = false
-    var i = path.startIndex
-    while i < path.endIndex {
-      let ch = path[i]
-      if ch == "\\" {
-        let next = path.index(after: i)
-        guard next < path.endIndex else {
+    var i = scalars.startIndex
+    while i < scalars.endIndex {
+      let sc = scalars[i]
+      if sc == backslash {
+        let next = scalars.index(after: i)
+        guard next < scalars.endIndex else {
           throw PathError.invalidFieldPath("Trailing escape in field path: \(path)")
         }
-        current.append(path[next])
-        i = path.index(after: next)
+        current.append(scalars[next])
+        i = scalars.index(after: next)
         continue
       }
-      if ch == "." && !inBackticks {
+      if sc == dot && !inBackticks {
         guard !current.isEmpty else {
           throw PathError.invalidFieldPath("Empty segment in field path: \(path)")
         }
-        segments.append(current)
-        current = ""
-        i = path.index(after: i)
+        segments.append(String(current))
+        current = String.UnicodeScalarView()
+        i = scalars.index(after: i)
         continue
       }
-      if ch == "`" {
+      if sc == backtick {
         inBackticks.toggle()
-        i = path.index(after: i)
+        i = scalars.index(after: i)
         continue
       }
-      current.append(ch)
-      i = path.index(after: i)
+      current.append(sc)
+      i = scalars.index(after: i)
     }
     if inBackticks || current.isEmpty {
       throw PathError.invalidFieldPath("Unterminated backtick or empty trailing segment: \(path)")
     }
-    segments.append(current)
+    segments.append(String(current))
     return FieldPath(segments)
   }
 
-  /// Formats this field path in Firestore server format with backtick escaping where required.
+  /// Formats this field path in Firestore server format with backtick escaping on Unicode scalar
+  /// boundaries where required.
   public var serverFormatString: String {
-    segments.map { seg in
+    let backslash: UnicodeScalar = "\\"
+    let backtick: UnicodeScalar = "`"
+    return segments.map { seg in
       if Self.isValidSimpleIdentifier(seg) {
         return seg
       }
-      var escaped = "`"
-      for ch in seg {
-        if ch == "\\" || ch == "`" {
-          escaped.append("\\")
+      var escaped = String.UnicodeScalarView()
+      escaped.append(backtick)
+      for sc in seg.unicodeScalars {
+        if sc == backslash || sc == backtick {
+          escaped.append(backslash)
         }
-        escaped.append(ch)
+        escaped.append(sc)
       }
-      escaped.append("`")
-      return escaped
+      escaped.append(backtick)
+      return String(escaped)
     }.joined(separator: ".")
   }
 
   private static func isValidSimpleIdentifier(_ s: String) -> Bool {
     guard let first = s.utf8.first else { return false }
-    let isStart = (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A) || first == 0x5F
+    let isStart = (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A) || first ==
+      0x5F
     guard isStart else { return false }
     for b in s.utf8 {
-      let ok = (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x5F
+      let ok = (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) ||
+        b == 0x5F
       if !ok { return false }
     }
     return true
@@ -104,7 +139,7 @@ public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
 
   public static func == (lhs: FieldPath, rhs: FieldPath) -> Bool {
     guard lhs.segments.count == rhs.segments.count else { return false }
-    for i in 0..<lhs.segments.count {
+    for i in 0 ..< lhs.segments.count {
       if !FirestoreCompare.utf8Equal(lhs.segments[i], rhs.segments[i]) {
         return false
       }
@@ -121,7 +156,7 @@ public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
 
   public static func < (lhs: FieldPath, rhs: FieldPath) -> Bool {
     let count = min(lhs.segments.count, rhs.segments.count)
-    for i in 0..<count {
+    for i in 0 ..< count {
       let cmp = FirestoreCompare.utf8(lhs.segments[i], rhs.segments[i])
       if cmp != .same { return cmp == .ascending }
     }

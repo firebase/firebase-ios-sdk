@@ -18,7 +18,9 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
   }
 
   func removeAll(_ keys: [DocumentKey]) throws {
-    for k in keys { docs.removeValue(forKey: k) }
+    for k in keys {
+      docs.removeValue(forKey: k)
+    }
   }
 
   func get(_ key: DocumentKey) throws -> MutableDocument {
@@ -33,17 +35,24 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
-  func getDocumentsInCollection(_ path: ResourcePath, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
     var out: [DocumentKey: MutableDocument] = [:]
-    for (k, d) in docs where k.collectionPath == path && d.readTime > sinceReadTime {
+    for (k, d) in docs
+      where k.collectionPath == path && (sinceReadTime == .zero || d.readTime > sinceReadTime) {
       out[k] = d
     }
     return out
   }
 
-  func getDocumentsInCollectionGroup(_ collectionGroup: String, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
     var out: [DocumentKey: MutableDocument] = [:]
-    for (k, d) in docs where FirestoreCompare.utf8Equal(k.collectionGroup, collectionGroup) && d.readTime > sinceReadTime {
+    for (k, d) in docs
+      where FirestoreCompare.utf8Equal(k.collectionGroup, collectionGroup)
+      && (sinceReadTime == .zero || d.readTime > sinceReadTime) {
       out[k] = d
     }
     return out
@@ -51,6 +60,43 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
 
   func allKeys() throws -> [DocumentKey] {
     Array(docs.keys)
+  }
+
+  func estimatedByteSize() -> Int64 {
+    var total: Int64 = 0
+    for (k, doc) in docs {
+      total += 128 + Int64(k.canonicalString.utf8.count)
+      if doc.isFoundDocument {
+        total += Self.estimateObjectBytes(doc.data.fields)
+      }
+    }
+    return total
+  }
+
+  private static func estimateObjectBytes(_ fields: [RawUTF8Key: FirestoreValue]) -> Int64 {
+    var sum: Int64 = 32
+    for (k, v) in fields {
+      sum += 32 + Int64(k.rawValue.utf8.count) + estimateValueBytes(v)
+    }
+    return sum
+  }
+
+  private static func estimateValueBytes(_ value: FirestoreValue) -> Int64 {
+    switch value {
+    case .null, .boolean: return 8
+    case .integer, .double: return 16
+    case .timestamp, .geoPoint: return 24
+    case let .serverTimestamp(_, prev):
+      return 32 + (prev.map(estimateValueBytes) ?? 0)
+    case let .string(s): return 24 + Int64(s.utf8.count)
+    case let .bytes(d): return 24 + Int64(d.count)
+    case let .reference(r): return 32 + Int64(r.key.canonicalString.utf8.count)
+    case let .vector(v): return 24 + Int64(v.values.count * 8)
+    case let .array(arr):
+      return arr.reduce(24) { $0 + estimateValueBytes($1) }
+    case let .map(m):
+      return estimateObjectBytes(m)
+    }
   }
 }
 
@@ -93,7 +139,19 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
     }
   }
 
-  func getOverlays(inCollection path: ResourcePath, sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
+  func removeOverlays(for keys: Set<DocumentKey>) throws {
+    for k in keys {
+      if let removed = overlays.removeValue(forKey: k) {
+        byBatch[removed.largestBatchID]?.remove(k)
+        if byBatch[removed.largestBatchID]?.isEmpty == true {
+          byBatch.removeValue(forKey: removed.largestBatchID)
+        }
+      }
+    }
+  }
+
+  func getOverlays(inCollection path: ResourcePath,
+                   sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
     var out: [DocumentKey: Overlay] = [:]
     for (k, ov) in overlays where k.collectionPath == path && ov.largestBatchID > sinceBatchID {
       out[k] = ov
@@ -101,9 +159,12 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
     return out
   }
 
-  func getOverlays(inCollectionGroup group: String, sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
+  func getOverlays(inCollectionGroup group: String,
+                   sinceBatchID: Int32) throws -> [DocumentKey: Overlay] {
     var out: [DocumentKey: Overlay] = [:]
-    for (k, ov) in overlays where FirestoreCompare.utf8Equal(k.collectionGroup, group) && ov.largestBatchID > sinceBatchID {
+    for (k, ov) in overlays
+      where FirestoreCompare.utf8Equal(k.collectionGroup, group) && ov
+      .largestBatchID > sinceBatchID {
       out[k] = ov
     }
     return out
@@ -111,22 +172,39 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
 }
 
 final class MemoryMutationQueue: MutationQueue {
-  private var batches: [MutationBatch] = []
+  private var batches: [MutationBatch?] = []
   private var headIndex: Int = 0
   private var batchByID: [Int32: MutationBatch] = [:]
   private var batchIDsByKey: [DocumentKey: [Int32]] = [:]
-  private var nextBatchID: Int32 = 1
+  private var localNextBatchID: Int32 = 1
+  private let batchIDAllocator: (() -> Int32)?
   private var lastAcked: Int32 = -1
-  private var streamToken: Data = Data()
+  private var streamToken: Data = .init()
+
+  init(batchIDAllocator: (() -> Int32)? = nil) {
+    self.batchIDAllocator = batchIDAllocator
+  }
 
   func hasPendingMutations() throws -> Bool {
     headIndex < batches.count
   }
 
-  func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch {
-    let id = nextBatchID
-    nextBatchID += 1
-    let batch = MutationBatch(batchID: id, localWriteTime: localWriteTime, baseMutations: baseMutations, mutations: mutations)
+  func addMutationBatch(localWriteTime: Timestamp,
+                        baseMutations: [Mutation],
+                        mutations: [Mutation]) throws -> MutationBatch {
+    let id: Int32
+    if let batchIDAllocator {
+      id = batchIDAllocator()
+    } else {
+      id = localNextBatchID
+      localNextBatchID += 1
+    }
+    let batch = MutationBatch(
+      batchID: id,
+      localWriteTime: localWriteTime,
+      baseMutations: baseMutations,
+      mutations: mutations
+    )
     batches.append(batch)
     batchByID[id] = batch
     for key in batch.keys {
@@ -148,18 +226,28 @@ final class MemoryMutationQueue: MutationQueue {
     guard limit > 0, headIndex < batches.count else { return [] }
     let start = firstIndexAfter(batchID)
     guard start < batches.count else { return [] }
-    let end = min(start + limit, batches.count)
-    return Array(batches[start..<end])
+    let end = min(start + min(limit, batches.count - start), batches.count)
+    var out: [MutationBatch] = []
+    out.reserveCapacity(end - start)
+    for i in start ..< end {
+      if let b = batches[i] { out.append(b) }
+    }
+    return out
   }
 
   func highestPendingBatchID() throws -> Int32? {
-    headIndex < batches.count ? batches.last?.batchID : nil
+    guard headIndex < batches.count else { return nil }
+    return batches.last?.flatMap { $0.batchID }
   }
 
   func allMutationBatches() throws -> [MutationBatch] {
-    if headIndex == 0 { return batches }
-    if headIndex >= batches.count { return [] }
-    return Array(batches[headIndex...])
+    guard headIndex < batches.count else { return [] }
+    var out: [MutationBatch] = []
+    out.reserveCapacity(batches.count - headIndex)
+    for i in headIndex ..< batches.count {
+      if let b = batches[i] { out.append(b) }
+    }
+    return out
   }
 
   func allMutationBatchesAffecting(_ keys: Set<DocumentKey>) throws -> [MutationBatch] {
@@ -200,7 +288,9 @@ final class MemoryMutationQueue: MutationQueue {
         }
       }
     }
-    if headIndex < batches.count && batches[headIndex].batchID == batch.batchID {
+    if headIndex < batches.count, let head = batches[headIndex], head.batchID == batch.batchID {
+      // Clear the removed slot immediately so acknowledged batch payloads are released right away.
+      batches[headIndex] = nil
       headIndex += 1
       if headIndex == batches.count {
         batches.removeAll(keepingCapacity: batches.capacity <= 1024)
@@ -219,7 +309,8 @@ final class MemoryMutationQueue: MutationQueue {
     var high = batches.count
     while low < high {
       let mid = low + ((high - low) >> 1)
-      if batches[mid].batchID <= batchID {
+      let midID = batches[mid]?.batchID ?? Int32.min
+      if midID <= batchID {
         low = mid + 1
       } else {
         high = mid
@@ -233,7 +324,10 @@ final class MemoryMutationQueue: MutationQueue {
     var high = batches.count
     while low < high {
       let mid = low + ((high - low) >> 1)
-      let midID = batches[mid].batchID
+      guard let midID = batches[mid]?.batchID else {
+        low = mid + 1
+        continue
+      }
       if midID < batchID {
         low = mid + 1
       } else if midID > batchID {
@@ -255,12 +349,17 @@ final class MemoryMutationQueue: MutationQueue {
   func lastStreamToken() throws -> Data { streamToken }
 
   func setLastStreamToken(_ token: Data) throws { streamToken = token }
+
+  func pendingDocumentKeys() -> Set<DocumentKey> {
+    Set(batchIDsByKey.keys)
+  }
 }
 
 final class MemoryTargetCache: TargetCache {
-  private var targetsByCanonical: [String: TargetData] = [:]
+  private var targetsByTarget: [ExactTargetKey: TargetData] = [:]
   private var targetsByID: [Int32: TargetData] = [:]
   private var keysByTarget: [Int32: Set<DocumentKey>] = [:]
+  private var targetsByKey: [DocumentKey: Set<Int32>] = [:]
   private var highestTargetID: Int32 = 0
   private var highestSeq: Int64 = 0
   private var lastSnapshotVer: SnapshotVersion = .zero
@@ -276,7 +375,7 @@ final class MemoryTargetCache: TargetCache {
   }
 
   func addTargetData(_ targetData: TargetData) throws {
-    targetsByCanonical[targetData.target.canonicalID] = targetData
+    targetsByTarget[ExactTargetKey(target: targetData.target)] = targetData
     targetsByID[targetData.targetID] = targetData
     highestTargetID = max(highestTargetID, targetData.targetID)
     highestSeq = max(highestSeq, targetData.sequenceNumber)
@@ -287,25 +386,42 @@ final class MemoryTargetCache: TargetCache {
   }
 
   func removeTargetData(_ targetData: TargetData) throws {
-    targetsByCanonical.removeValue(forKey: targetData.target.canonicalID)
+    targetsByTarget.removeValue(forKey: ExactTargetKey(target: targetData.target))
     targetsByID.removeValue(forKey: targetData.targetID)
-    keysByTarget.removeValue(forKey: targetData.targetID)
+    try removeMatchingKeys(forTargetID: targetData.targetID)
   }
 
   func targetData(for target: Target) throws -> TargetData? {
-    targetsByCanonical[target.canonicalID]
+    targetsByTarget[ExactTargetKey(target: target)]
   }
 
   func addMatchingKeys(_ keys: Set<DocumentKey>, forTargetID targetID: Int32) throws {
+    guard !keys.isEmpty else { return }
     keysByTarget[targetID, default: []].formUnion(keys)
+    for k in keys {
+      targetsByKey[k, default: []].insert(targetID)
+    }
   }
 
   func removeMatchingKeys(_ keys: Set<DocumentKey>, forTargetID targetID: Int32) throws {
+    guard !keys.isEmpty else { return }
     keysByTarget[targetID]?.subtract(keys)
+    for k in keys {
+      targetsByKey[k]?.remove(targetID)
+      if targetsByKey[k]?.isEmpty == true {
+        targetsByKey.removeValue(forKey: k)
+      }
+    }
   }
 
   func removeMatchingKeys(forTargetID targetID: Int32) throws {
-    keysByTarget.removeValue(forKey: targetID)
+    guard let removed = keysByTarget.removeValue(forKey: targetID) else { return }
+    for k in removed {
+      targetsByKey[k]?.remove(targetID)
+      if targetsByKey[k]?.isEmpty == true {
+        targetsByKey.removeValue(forKey: k)
+      }
+    }
   }
 
   func matchingKeys(forTargetID targetID: Int32) throws -> Set<DocumentKey> {
@@ -313,7 +429,7 @@ final class MemoryTargetCache: TargetCache {
   }
 
   func containsKey(_ key: DocumentKey) throws -> Bool {
-    keysByTarget.values.contains(where: { $0.contains(key) })
+    !(targetsByKey[key]?.isEmpty ?? true)
   }
 
   func lastRemoteSnapshotVersion() throws -> SnapshotVersion { lastSnapshotVer }
@@ -324,52 +440,62 @@ final class MemoryTargetCache: TargetCache {
 }
 
 final class MemoryBundleCache: BundleCache {
-  private var bundles: [String: BundleMetadata] = [:]
-  private var namedQueries: [String: NamedQuery] = [:]
+  private var bundles: [RawUTF8Key: BundleMetadata] = [:]
+  private var namedQueries: [RawUTF8Key: NamedQuery] = [:]
 
   func bundleMetadata(forBundleID bundleID: String) throws -> BundleMetadata? {
-    bundles[bundleID]
+    bundles[RawUTF8Key(bundleID)]
   }
 
   func saveBundleMetadata(_ metadata: BundleMetadata) throws {
-    bundles[metadata.bundleID] = metadata
+    bundles[RawUTF8Key(metadata.bundleID)] = metadata
   }
 
   func namedQuery(forName name: String) throws -> NamedQuery? {
-    namedQueries[name]
+    namedQueries[RawUTF8Key(name)]
   }
 
   func saveNamedQuery(_ query: NamedQuery) throws {
-    namedQueries[query.name] = query
+    namedQueries[RawUTF8Key(query.name)] = query
   }
 }
 
 final class MemoryPersistence: PersistenceBackend {
   let eagerGC: Bool
-  let remoteDocumentCache: any RemoteDocumentCache = MemoryRemoteDocumentCache()
+  private let memoryRemoteCache = MemoryRemoteDocumentCache()
+  var remoteDocumentCache: any RemoteDocumentCache { memoryRemoteCache }
   let targetCache: any TargetCache = MemoryTargetCache()
   let bundleCache: any BundleCache = MemoryBundleCache()
-  private var queues: [String: MemoryMutationQueue] = [:]
-  private var overlays: [String: MemoryDocumentOverlayCache] = [:]
+  private var queues: [RawUTF8Key: MemoryMutationQueue] = [:]
+  private var overlays: [RawUTF8Key: MemoryDocumentOverlayCache] = [:]
   private var indexes: [FieldIndex] = []
+  private var nextGlobalBatchID: Int32 = 1
 
   init(eagerGC: Bool) {
     self.eagerGC = eagerGC
   }
 
+  private func allocateGlobalBatchID() -> Int32 {
+    let id = nextGlobalBatchID
+    nextGlobalBatchID += 1
+    return id
+  }
+
   func mutationQueue(for user: User) -> any MutationQueue {
-    let uid = user.uid ?? ""
-    if let q = queues[uid] { return q }
-    let q = MemoryMutationQueue()
-    queues[uid] = q
+    let key = RawUTF8Key(user.uid ?? "")
+    if let q = queues[key] { return q }
+    let q = MemoryMutationQueue { [self] in
+      self.allocateGlobalBatchID()
+    }
+    queues[key] = q
     return q
   }
 
   func overlayCache(for user: User) -> any DocumentOverlayCache {
-    let uid = user.uid ?? ""
-    if let ov = overlays[uid] { return ov }
+    let key = RawUTF8Key(user.uid ?? "")
+    if let ov = overlays[key] { return ov }
     let ov = MemoryDocumentOverlayCache()
-    overlays[uid] = ov
+    overlays[key] = ov
     return ov
   }
 
@@ -385,30 +511,75 @@ final class MemoryPersistence: PersistenceBackend {
     indexes.append(index)
   }
 
+  func configureFieldIndexes(_ indexes: [FieldIndex]) throws {
+    self.indexes = indexes
+  }
+
+  func deleteAllFieldIndexes() throws {
+    indexes.removeAll()
+  }
+
+  func setIndexAutoCreationEnabled(_ enabled: Bool) {
+    _ = enabled
+  }
+
   func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
     indexes.filter { FirestoreCompare.utf8Equal($0.collectionGroup, collectionGroup) }
   }
 
   func updateIndexEntries(for docs: [MutableDocument], user: User) throws {}
 
+  func indexOffset(for target: Target, user: User) throws -> IndexOffset? { nil }
+
   func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]? { nil }
 
   func backfillIndexes(for user: User) throws -> Int { 0 }
 
-  func triggerLruGC(targetByteSize: Int64, activeTargets: Set<Int32>, pinnedKeys: Set<DocumentKey>) throws -> Int {
-    let all = try remoteDocumentCache.allKeys()
-    let allTargets = try targetCache.allTargetData()
-    // Estimate memory cache bytes; skip GC if below targetByteSize threshold.
-    let estimatedBytes = Int64(all.count * 256 + allTargets.count * 128)
-    if targetByteSize > 0 && estimatedBytes < targetByteSize {
+  func allPendingMutationKeys() throws -> Set<DocumentKey> {
+    var out: Set<DocumentKey> = []
+    for q in queues.values {
+      out.formUnion(q.pendingDocumentKeys())
+    }
+    return out
+  }
+
+  func triggerLruGC(params: LruParams,
+                    activeTargets: Set<Int32>,
+                    pinnedKeys: Set<DocumentKey>) throws -> Int {
+    if params.minBytesThreshold < 0 {
       return 0
     }
-    for td in allTargets where !activeTargets.contains(td.targetID) {
-      try targetCache.removeTargetData(td)
+    let all = try remoteDocumentCache.allKeys()
+    let allTargets = try targetCache.allTargetData()
+    let estimatedBytes = memoryRemoteCache.estimatedByteSize() + Int64(allTargets.count * 128)
+    if params.minBytesThreshold > 0 && estimatedBytes < params.minBytesThreshold {
+      return 0
     }
+
+    let inactiveTargets = allTargets
+      .filter { !activeTargets.contains($0.targetID) }
+      .sorted { lhs, rhs in
+        if lhs.sequenceNumber != rhs.sequenceNumber {
+          return lhs.sequenceNumber < rhs.sequenceNumber
+        }
+        return lhs.targetID < rhs.targetID
+      }
+    if !inactiveTargets.isEmpty {
+      let desiredCount = max(1, (allTargets.count * params.percentileToCollect) / 100)
+      let evictCount = min(
+        inactiveTargets.count,
+        min(params.maximumSequenceNumbersToCollect, desiredCount)
+      )
+      let upperBoundSeq = inactiveTargets[evictCount - 1].sequenceNumber
+      for td in inactiveTargets where td.sequenceNumber <= upperBoundSeq {
+        try targetCache.removeTargetData(td)
+      }
+    }
+
+    let allPinned = try pinnedKeys.union(allPendingMutationKeys())
     var toRemove: [DocumentKey] = []
     for k in all {
-      if pinnedKeys.contains(k) { continue }
+      if allPinned.contains(k) { continue }
       if try targetCache.containsKey(k) { continue }
       toRemove.append(k)
     }

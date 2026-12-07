@@ -14,7 +14,24 @@ public struct DocumentKey: Sendable, Equatable, Hashable, Comparable {
   }
 
   public init(canonical: String) {
-    self.path = ResourcePath(canonical: canonical)
+    path = ResourcePath(canonical: canonical)
+  }
+
+  /// Returns `true` when `path` has a non-empty even number of segments (`collection/doc/...`).
+  public static func isDocumentKey(_ path: ResourcePath) -> Bool {
+    !path.segments.isEmpty && path.segments.count % 2 == 0
+  }
+
+  /// Validating parser matching `DocumentKey::FromPathString`, rejecting empty paths,
+  /// `"//"` empty segments, and odd-length collection paths.
+  public static func parse(_ canonical: String) throws -> DocumentKey {
+    let path = try ResourcePath.parse(canonical)
+    guard isDocumentKey(path) else {
+      throw PathError.invalidResourcePath(
+        "Invalid document key (\(canonical)). Path must have a non-empty even number of segments."
+      )
+    }
+    return DocumentKey(path: path)
   }
 
   public var collectionPath: ResourcePath { path.parent }

@@ -3,13 +3,25 @@
 //   Android: firebase-firestore/.../remote/GrpcCallProvider.java
 //   Web:     packages/firestore/src/platform/browser/webchannel_connection.ts
 // Swift divergence: native Swift 6 `actor HTTP2Connection` directly over Apple `Network.framework`
-// (`NWConnection`, TLS 1.2+/1.3 with ALPN `h2`, strict offline `SecTrust` evaluation, and RFC 7540
-// flow control + GOAWAY draining) with zero third-party transport dependencies.
+// (`NWConnection`, TLS 1.2+/1.3 with ALPN `h2`, strict offline `SecTrust` evaluation, RFC 9113
+// flow control, per-stream write serialization, and GOAWAY draining) with zero third-party
+// transport dependencies.
 
+#if canImport(CFNetwork)
+  import CFNetwork
+#endif
+import Darwin
 import Dispatch
 import Foundation
 import Network
 import Security
+
+/// Internal sentinel thrown before writing bytes on the wire when a connection becomes unusable
+/// (e.g. due to a concurrent `GOAWAY` or stream-ID exhaustion) so `NWConnectionHTTP2Transport`
+/// can transparently retry on a fresh connection.
+struct ConnectionUnusableError: Error, Sendable {
+  let message: String
+}
 
 /// Sendable stream handle returned by `NWConnectionHTTP2Transport`.
 final class HTTP2StreamHandle: TransportBidiStream, TransportServerStream, Sendable {
@@ -36,69 +48,120 @@ final class HTTP2StreamHandle: TransportBidiStream, TransportServerStream, Senda
   }
 }
 
-/// Minimal client-only HTTP/2 connection over Apple `NWConnection` (TLS 1.3 ALPN `h2` or `h2c`).
+/// Minimal client-only HTTP/2 connection over Apple `NWConnection` (TLS 1.2+/1.3 ALPN `h2` or
+/// `h2c`).
 actor HTTP2Connection {
+  struct WriteWaiter {
+    let id: UInt64
+    let continuation: CheckedContinuation<Void, any Error>
+  }
+
+  struct WindowWaiter {
+    let id: UInt64
+    let streamID: UInt32
+    let continuation: CheckedContinuation<Void, any Error>
+  }
+
+  struct StreamSlotWaiter {
+    let id: UInt64
+    let continuation: CheckedContinuation<Void, any Error>
+  }
+
+  struct PingWaiter {
+    let sentAtNanos: UInt64
+    let continuation: CheckedContinuation<TimeInterval, any Error>
+    let timeoutTask: Task<Void, Never>
+  }
+
   struct StreamState {
     let streamID: UInt32
     let continuation: AsyncStream<TransportEvent>.Continuation
-    var frameBuffer: GRPCFrameBuffer = GRPCFrameBuffer()
+    var frameBuffer: GRPCFrameBuffer = .init()
     var sendWindow: Int
     var unackedRecvBytes: Int = 0
     var receivedInitialHeaders: Bool = false
+    var interimHeaderCount: Int = 0
     var grpcEncoding: String? = nil
     var httpStatus: Int = 200
     var finished: Bool = false
+    var localHalfClosed: Bool = false
+    var isWriting: Bool = false
+    var writeWaiters: [WriteWaiter] = []
   }
 
   struct PendingHeaderBlock {
     let streamID: UInt32
     let endStream: Bool
     var buffer: Data
+    var continuationCount: Int = 0
     var exceededCap: Bool = false
   }
 
-  private let queue: DispatchQueue
+  static let maxContinuationFrames: Int = 128
+  static let maxInterimHeaderBlocks: Int = 16
 
+  private let queue: DispatchQueue
+  let bareHost: String
   let configuration: HTTP2TransportConfiguration
   let nwConnection: NWConnection
   var hpackDecoder: HPACKDecoder
 
-  private var nextStreamID: UInt32 = 1
+  var nextStreamID: UInt32 = 1
+  var streamIDsExhausted: Bool = false
   var streams: [UInt32: StreamState] = [:]
   var pendingHeaders: PendingHeaderBlock?
+  var receivedServerSettings: Bool = false
 
-  // Flow control state (RFC 7540 defaults)
-  var peerMaxFrameSize: Int = 16_384
-  var peerInitialWindowSize: Int = 65_535
-  var connSendWindow: Int = 65_535
+  // Flow control & concurrency state (RFC 9113 defaults)
+  var peerMaxFrameSize: Int = 16384
+  var peerInitialWindowSize: Int = 65535
+  var peerMaxConcurrentStreams: Int = .max
+  var encoderHeaderTableSize: Int = 4096
+  var pendingHeaderTableSizeUpdate: Int?
+  var connSendWindow: Int = 65535
   var connUnackedRecvBytes: Int = 0
-  private var windowWaiters: [CheckedContinuation<Void, any Error>] = []
+
+  var nextWaiterID: UInt64 = 1
+  var windowWaiters: [WindowWaiter] = []
+  var streamSlotWaiters: [StreamSlotWaiter] = []
+  var connectContinuation: CheckedContinuation<Void, any Error>?
+
+  var openingStreamIDs: Set<UInt32> = []
+  var openingStreamsFinishedRemotely: Set<UInt32> = []
 
   var readBuffer: [UInt8] = []
   var readOffset: Int = 0
-  private var readLoopTask: Task<Void, Never>?
+  var readLoopTask: Task<Void, Never>?
 
-  // Keepalive PING & liveness tracking (monotonic uptime nanoseconds)
-  var lastInboundActivityNanos: UInt64 = DispatchTime.now().uptimeNanoseconds
+  // Keepalive PING & liveness tracking (sleep-inclusive monotonic nanoseconds)
+  var lastInboundActivityNanos: UInt64 = HTTP2Connection.monotonicNanos()
   private var nextPingToken: UInt64 = 1
-  var pingWaiters: [UInt64: (sentAtNanos: UInt64, cont: CheckedContinuation<TimeInterval, any Error>)] = [:]
+  var pingWaiters: [UInt64: PingWaiter] = [:]
   var keepaliveTask: Task<Void, Never>?
 
   var isClosed: Bool = false
   var goawayReceived: Bool = false
+  var peerEOFReceived: Bool = false
+  private var onClosedHandler: (@Sendable () -> Void)?
 
   var isUsable: Bool {
-    !isClosed && !goawayReceived
+    !isClosed && !goawayReceived && !streamIDsExhausted && !peerEOFReceived
   }
 
   var activeStreamCount: Int {
     streams.count
   }
 
-  init(configuration: HTTP2TransportConfiguration) throws {
+  init(configuration: HTTP2TransportConfiguration,
+       onClosed: (@Sendable () -> Void)? = nil) throws {
     self.configuration = configuration
-    self.queue = DispatchQueue(label: "com.google.firebase.firestore.h2.\(configuration.host):\(configuration.port)")
-    self.hpackDecoder = HPACKDecoder(
+    onClosedHandler = onClosed
+    let normalizedHost = Self.normalizedBareHost(configuration.host)
+    bareHost = normalizedHost
+    queue = DispatchQueue(
+      label: "com.google.firebase.firestore.h2.\(normalizedHost):\(configuration.port)"
+    )
+    hpackDecoder = HPACKDecoder(
       maxDynamicTableSize: 4096,
       maxHeaderListBytes: configuration.maxHeaderListBytes
     )
@@ -109,53 +172,93 @@ actor HTTP2Connection {
     let params: NWParameters
     if configuration.useTLS {
       let tlsOptions = Self.makeTLSOptions(
-        host: configuration.host,
+        bareHost: normalizedHost,
         customRootDER: configuration.customRootCADER,
-        verifyQueue: self.queue
+        verifyQueue: queue
       )
       params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
     } else {
       params = NWParameters(tls: nil, tcp: tcpOptions)
     }
+    Self.configureSystemProxyIfNeeded(
+      on: params,
+      bareHost: normalizedHost,
+      useTLS: configuration.useTLS
+    )
 
     guard let nwPort = NWEndpoint.Port(rawValue: configuration.port) else {
       throw TransportError.protocolViolation("Invalid port: \(configuration.port)")
     }
-    self.nwConnection = NWConnection(
-      host: NWEndpoint.Host(configuration.host),
+    nwConnection = NWConnection(
+      host: NWEndpoint.Host(normalizedHost),
       port: nwPort,
       using: params
     )
   }
 
-  private static func makeTLSOptions(
-    host: String,
-    customRootDER: Data?,
-    verifyQueue: DispatchQueue
-  ) -> NWProtocolTLS.Options {
+  func setOnClosed(_ handler: (@Sendable () -> Void)?) {
+    if isClosed {
+      handler?()
+    } else {
+      onClosedHandler = handler
+    }
+  }
+
+  static func monotonicNanos() -> UInt64 {
+    clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+  }
+
+  static func normalizedBareHost(_ rawHost: String) -> String {
+    if rawHost.hasPrefix("[") && rawHost.hasSuffix("]") && rawHost.count >= 2 {
+      return String(rawHost.dropFirst().dropLast())
+    }
+    return rawHost
+  }
+
+  static func formattedAuthority(bareHost: String, port: UInt16, useTLS: Bool) -> String {
+    let hostPart = bareHost.contains(":") ? "[\(bareHost)]" : bareHost
+    let isDefaultPort = (useTLS && port == 443) || (!useTLS && port == 80)
+    return isDefaultPort ? hostPart : "\(hostPart):\(port)"
+  }
+
+  private static func makeTLSOptions(bareHost: String,
+                                     customRootDER: Data?,
+                                     verifyQueue: DispatchQueue) -> NWProtocolTLS.Options {
     let tlsOptions = NWProtocolTLS.Options()
     let secOpts = tlsOptions.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(secOpts, .TLSv12)
     sec_protocol_options_add_tls_application_protocol(secOpts, "h2")
 
-    // TRUST BOUNDARY (`SecTrust`): Force offline certificate validation (`SecTrustSetNetworkFetchAllowed(false)`)
-    // so TLS handshakes never stall on AIA/OCSP fetches, pin SSL hostname policy to `host`, and when
-    // a custom test root CA is supplied restrict anchors exclusively to that certificate.
+    // TRUST BOUNDARY (`SecTrust`): Force offline certificate validation so TLS handshakes never
+    // stall on AIA/OCSP fetches, pin SSL hostname policy to `bareHost`, restrict anchors to
+    // `customRootDER` when supplied, and fail closed if any `SecTrustSet*` call returns an error.
     sec_protocol_options_set_verify_block(
       secOpts,
       { _, secTrust, complete in
         let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
-        SecTrustSetNetworkFetchAllowed(trust, false)
-        let policy = SecPolicyCreateSSL(true, host as CFString)
-        SecTrustSetPolicies(trust, policy)
+        let networkFetchStatus = SecTrustSetNetworkFetchAllowed(trust, false)
+        guard networkFetchStatus == errSecSuccess else {
+          complete(false)
+          return
+        }
+        let policy = SecPolicyCreateSSL(true, bareHost as CFString)
+        let policyStatus = SecTrustSetPolicies(trust, policy)
+        guard policyStatus == errSecSuccess else {
+          complete(false)
+          return
+        }
 
         if let customRootDER {
           guard let anchor = SecCertificateCreateWithData(nil, customRootDER as CFData) else {
             complete(false)
             return
           }
-          SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
-          SecTrustSetAnchorCertificatesOnly(trust, true)
+          let anchorStatus = SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
+          let anchorOnlyStatus = SecTrustSetAnchorCertificatesOnly(trust, true)
+          guard anchorStatus == errSecSuccess, anchorOnlyStatus == errSecSuccess else {
+            complete(false)
+            return
+          }
         }
 
         var cfErr: CFError?
@@ -167,72 +270,229 @@ actor HTTP2Connection {
     return tlsOptions
   }
 
-  func connect() async throws {
-    let conn = nwConnection
-    let q = queue
-    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-      nonisolated(unsafe) var settled = false
-      conn.stateUpdateHandler = { state in
-        guard !settled else { return }
-        switch state {
-        case .ready:
-          settled = true
-          conn.stateUpdateHandler = nil
-          cont.resume()
-        case .failed(let err):
-          settled = true
-          conn.stateUpdateHandler = nil
-          cont.resume(throwing: TransportError.tlsFailed("\(err)"))
-        case .waiting(let err):
-          settled = true
-          conn.stateUpdateHandler = nil
-          conn.cancel()
-          cont.resume(throwing: TransportError.tlsFailed("\(err)"))
-        case .cancelled:
-          settled = true
-          conn.stateUpdateHandler = nil
-          cont.resume(throwing: TransportError.connectionClosed("Connection cancelled"))
-        default:
-          break
-        }
+  /// Applies system or MDM HTTP CONNECT proxy configuration on iOS 17+ / macOS 14+ / tvOS 17+ /
+  /// visionOS 1+ while bypassing loopback addresses and configured proxy exception hosts.
+  private static func configureSystemProxyIfNeeded(on params: NWParameters,
+                                                   bareHost: String,
+                                                   useTLS: Bool) {
+    #if canImport(CFNetwork)
+      guard #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *) else { return }
+      let lowerHost = bareHost.lowercased()
+      if lowerHost == "127.0.0.1"
+        || lowerHost == "::1"
+        || lowerHost == "localhost"
+        || lowerHost.hasSuffix(".local") {
+        return
       }
-      conn.start(queue: q)
-    }
+      guard let rawSettings = CFNetworkCopySystemProxySettings()?
+        .takeRetainedValue() as? [String: Any]
+      else {
+        return
+      }
+      if (rawSettings["ExcludeSimpleHostnames"] as? NSNumber)?.boolValue == true,
+         !lowerHost.contains("."), !lowerHost.contains(":") {
+        return
+      }
+      if let exceptions = rawSettings["ExceptionsList"] as? [String],
+         matchesProxyException(host: lowerHost, exceptions: exceptions) {
+        return
+      }
 
-    // Verify ALPN negotiated "h2" when TLS is enabled (rejects HTTP/1.1 downgrades).
-    if configuration.useTLS {
-      var negotiated: String?
-      if let tlsMeta = conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata {
-        if let cStr = sec_protocol_metadata_get_negotiated_protocol(tlsMeta.securityProtocolMetadata) {
-          negotiated = String(cString: cStr)
+      let endpoint: NWEndpoint?
+      if useTLS, let httpsProxy = parseProxyEndpoint(
+        settings: rawSettings,
+        enableKey: "HTTPSEnable",
+        hostKey: "HTTPSProxy",
+        portKey: "HTTPSPort"
+      ) {
+        endpoint = httpsProxy
+      } else {
+        endpoint = parseProxyEndpoint(
+          settings: rawSettings,
+          enableKey: "HTTPEnable",
+          hostKey: "HTTPProxy",
+          portKey: "HTTPPort"
+        )
+      }
+      guard let endpoint else { return }
+
+      let proxyConfig = ProxyConfiguration(httpCONNECTProxy: endpoint)
+      let privacyContext = NWParameters
+        .PrivacyContext(description: "com.google.firebase.firestore.proxy")
+      privacyContext.proxyConfigurations = [proxyConfig]
+      params.setPrivacyContext(privacyContext)
+    #endif
+  }
+
+  private static func parseProxyEndpoint(settings: [String: Any],
+                                         enableKey: String,
+                                         hostKey: String,
+                                         portKey: String) -> NWEndpoint? {
+    guard (settings[enableKey] as? NSNumber)?.boolValue == true,
+          let proxyHost = settings[hostKey] as? String,
+          !proxyHost.isEmpty,
+          let portNum = (settings[portKey] as? NSNumber)?.intValue,
+          portNum > 0, portNum <= Int(UInt16.max),
+          let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum))
+    else {
+      return nil
+    }
+    return NWEndpoint.hostPort(
+      host: NWEndpoint.Host(normalizedBareHost(proxyHost)),
+      port: nwPort
+    )
+  }
+
+  private static func matchesProxyException(host: String, exceptions: [String]) -> Bool {
+    for rawPattern in exceptions {
+      let pattern = rawPattern.trimmingCharacters(in: .whitespaces).lowercased()
+      if pattern.isEmpty { continue }
+      if pattern == "<local>" && !host.contains(".") && !host.contains(":") {
+        return true
+      }
+      if pattern == host {
+        return true
+      }
+      if pattern.hasPrefix("*.") {
+        let suffix = String(pattern.dropFirst(1))
+        if host.hasSuffix(suffix) || host == String(pattern.dropFirst(2)) {
+          return true
         }
       }
-      guard negotiated == "h2" else {
-        conn.cancel()
-        isClosed = true
-        throw TransportError.alpnNegotiationFailed(negotiated: negotiated)
-      }
     }
+    return false
+  }
+
+  // MARK: - Connection Lifecycle & Keepalive
+
+  func connect() async throws {
+    try await establishNWConnection()
+    guard !isClosed else {
+      throw TransportError.connectionClosed("Connection closed during connect")
+    }
+    try verifyNegotiatedALPNIfNeeded()
 
     let initBytes = HTTP2FrameCodec.encodeClientPrefaceAndInitialSettings(
       maxHeaderListBytes: configuration.maxHeaderListBytes
     )
-    try await rawSend(initBytes)
+    do {
+      try await rawSend(initBytes)
+    } catch {
+      nwConnection.cancel()
+      markClosed()
+      throw error
+    }
 
-    self.lastInboundActivityNanos = DispatchTime.now().uptimeNanoseconds
-    self.readLoopTask = Task { [weak self] in
+    lastInboundActivityNanos = Self.monotonicNanos()
+    readLoopTask = Task { [weak self] in
       await self?.runReadLoop()
     }
     if let interval = configuration.keepaliveIntervalSeconds, interval > 0 {
       let timeout = configuration.keepaliveTimeoutSeconds
-      self.keepaliveTask = Task { [weak self] in
+      keepaliveTask = Task { [weak self] in
         await self?.runKeepaliveLoop(intervalSeconds: interval, timeoutSeconds: timeout)
       }
     }
   }
 
-  /// Sends an HTTP/2 `PING` frame and awaits the peer's matching `PING ACK`, returning RTT in seconds.
+  private func establishNWConnection() async throws {
+    let conn = nwConnection
+    let q = queue
+    let useTLS = configuration.useTLS
+    let timeoutNanos = HTTP2FrameCodec.clampedNanoseconds(
+      fromSeconds: configuration.connectTimeoutSeconds,
+      minimumSeconds: 0.1,
+      defaultSeconds: 30.0
+    )
+    let timeoutTask = Task { [weak self] in
+      do {
+        try await Task.sleep(nanoseconds: timeoutNanos)
+        await self?.failConnect(TransportError.connectionClosed("Connection timed out"))
+      } catch {
+        // Cancelled once the connection settles.
+      }
+    }
+    defer { timeoutTask.cancel() }
+
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          conn.cancel()
+          markClosed()
+          cont.resume(throwing: CancellationError())
+          return
+        }
+        if isClosed {
+          cont.resume(throwing: TransportError.connectionClosed("Connection closed"))
+          return
+        }
+        connectContinuation = cont
+        conn.stateUpdateHandler = { [weak self] state in
+          switch state {
+          case .ready:
+            conn.stateUpdateHandler = nil
+            Task { await self?.completeConnect() }
+          case let .failed(err):
+            conn.stateUpdateHandler = nil
+            let mapped: TransportError = useTLS ? .tlsFailed("\(err)") : .connectionClosed("\(err)")
+            Task { await self?.failConnect(mapped) }
+          case let .waiting(err):
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+            let mapped: TransportError = useTLS ? .tlsFailed("\(err)") : .connectionClosed("\(err)")
+            Task { await self?.failConnect(mapped) }
+          case .cancelled:
+            conn.stateUpdateHandler = nil
+            Task { await self?.failConnect(TransportError.connectionClosed("Connection cancelled"))
+            }
+          default:
+            break
+          }
+        }
+        conn.start(queue: q)
+      }
+    } onCancel: {
+      conn.cancel()
+      Task { [weak self] in
+        await self?.failConnect(CancellationError())
+      }
+    }
+  }
+
+  private func verifyNegotiatedALPNIfNeeded() throws {
+    guard configuration.useTLS else { return }
+    var negotiated: String?
+    if let tlsMeta = nwConnection.metadata(definition: NWProtocolTLS.definition)
+      as? NWProtocolTLS.Metadata,
+      let cStr = sec_protocol_metadata_get_negotiated_protocol(tlsMeta.securityProtocolMetadata) {
+      negotiated = String(cString: cStr)
+    }
+    guard negotiated == "h2" else {
+      nwConnection.cancel()
+      markClosed()
+      throw TransportError.alpnNegotiationFailed(negotiated: negotiated)
+    }
+  }
+
+  private func completeConnect() {
+    guard let cont = connectContinuation else { return }
+    connectContinuation = nil
+    cont.resume()
+  }
+
+  private func failConnect(_ error: any Error) {
+    guard let cont = connectContinuation else { return }
+    connectContinuation = nil
+    nwConnection.stateUpdateHandler = nil
+    nwConnection.cancel()
+    markClosed()
+    cont.resume(throwing: error)
+  }
+
+  /// Sends an HTTP/2 `PING` frame and awaits the peer's matching `PING ACK`, returning RTT in
+  /// seconds.
   func sendPing(timeoutSeconds: TimeInterval = 10.0) async throws -> TimeInterval {
+    try Task.checkCancellation()
     guard !isClosed else {
       throw TransportError.connectionClosed("Connection closed")
     }
@@ -240,269 +500,180 @@ actor HTTP2Connection {
     nextPingToken &+= 1
     var beToken = token.bigEndian
     let payload = withUnsafeBytes(of: &beToken) { Data($0) }
-    let sentAtNanos = DispatchTime.now().uptimeNanoseconds
+    let sentAtNanos = Self.monotonicNanos()
+    let timeoutNanos = HTTP2FrameCodec.clampedNanoseconds(
+      fromSeconds: timeoutSeconds,
+      minimumSeconds: 0.01,
+      defaultSeconds: 10.0
+    )
 
-    let timeoutNanos = UInt64(max(0.01, timeoutSeconds) * 1_000_000_000)
-    return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<TimeInterval, any Error>) in
-      pingWaiters[token] = (sentAtNanos: sentAtNanos, cont: cont)
-      let timeoutTask = Task { [weak self] in
-        try? await Task.sleep(nanoseconds: timeoutNanos)
-        await self?.expirePing(token: token)
-      }
-      Task { [weak self] in
-        guard let self else {
-          timeoutTask.cancel()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (cont: CheckedContinuation<TimeInterval, any Error>) in
+        if Task.isCancelled {
+          cont.resume(throwing: CancellationError())
           return
         }
-        do {
-          try await self.sendPingFrame(payload: payload)
-        } catch {
-          timeoutTask.cancel()
-          await self.failPing(token: token, error: error)
+        if isClosed {
+          cont.resume(throwing: TransportError.connectionClosed("Connection closed"))
+          return
         }
+        let timeoutTask = Task { [weak self] in
+          do {
+            try await Task.sleep(nanoseconds: timeoutNanos)
+            guard !Task.isCancelled else { return }
+            await self?.expirePing(token: token)
+          } catch {
+            // Cancelled once PING completes or connection closes.
+          }
+        }
+        pingWaiters[token] = PingWaiter(
+          sentAtNanos: sentAtNanos,
+          continuation: cont,
+          timeoutTask: timeoutTask
+        )
+        enqueueControlFrame(
+          HTTP2FrameCodec.encodeFrame(type: .ping, flags: 0, streamID: 0, payload: payload)
+        )
+      }
+    } onCancel: {
+      Task { [weak self] in
+        await self?.failPing(token: token, error: CancellationError())
       }
     }
   }
 
-  private func sendPingFrame(payload: Data) async throws {
-    try await rawSend(HTTP2FrameCodec.encodeFrame(type: .ping, flags: 0, streamID: 0, payload: payload))
-  }
-
   private func expirePing(token: UInt64) {
-    failPing(token: token, error: TransportError.connectionClosed("HTTP/2 keepalive PING timed out"))
+    failPing(
+      token: token,
+      error: TransportError.connectionClosed("HTTP/2 keepalive PING timed out")
+    )
   }
 
   private func failPing(token: UInt64, error: any Error) {
     if let entry = pingWaiters.removeValue(forKey: token) {
-      entry.cont.resume(throwing: error)
+      entry.timeoutTask.cancel()
+      entry.continuation.resume(throwing: error)
     }
   }
 
   private func runKeepaliveLoop(intervalSeconds: TimeInterval, timeoutSeconds: TimeInterval) async {
-    let sleepNanos = UInt64(max(0.05, intervalSeconds) * 1_000_000_000)
-    while !isClosed && !Task.isCancelled {
-      try? await Task.sleep(nanoseconds: sleepNanos)
-      guard !isClosed && !Task.isCancelled else { break }
-      guard !streams.isEmpty else { continue }
-      let nowNanos = DispatchTime.now().uptimeNanoseconds
-      let elapsedSec = nowNanos >= lastInboundActivityNanos ? Double(nowNanos - lastInboundActivityNanos) / 1e9 : 0.0
-      if elapsedSec < intervalSeconds * 0.9 {
+    let safeIntervalSec =
+      intervalSeconds.isFinite ? max(0.05, min(intervalSeconds, 86400.0)) : 86400.0
+    let fullIntervalNanos = HTTP2FrameCodec.clampedNanoseconds(
+      fromSeconds: safeIntervalSec,
+      minimumSeconds: 0.05,
+      defaultSeconds: 30.0
+    )
+    var nextSleepNanos = fullIntervalNanos
+    while !isClosed, !Task.isCancelled {
+      do {
+        try await Task.sleep(nanoseconds: nextSleepNanos)
+      } catch {
+        break
+      }
+      guard !isClosed, !Task.isCancelled else { break }
+      guard !streams.isEmpty else {
+        nextSleepNanos = fullIntervalNanos
         continue
       }
+      let nowNanos = Self.monotonicNanos()
+      let elapsedSec =
+        nowNanos >= lastInboundActivityNanos
+          ? Double(nowNanos - lastInboundActivityNanos) / 1e9
+          : 0.0
+      if elapsedSec < safeIntervalSec * 0.9 {
+        nextSleepNanos = HTTP2FrameCodec.clampedNanoseconds(
+          fromSeconds: max(0.05, safeIntervalSec - elapsedSec),
+          minimumSeconds: 0.05,
+          defaultSeconds: 30.0
+        )
+        continue
+      }
+      nextSleepNanos = fullIntervalNanos
       do {
         _ = try await sendPing(timeoutSeconds: timeoutSeconds)
       } catch {
-        handleConnectionFailure(TransportError.connectionClosed("HTTP/2 keepalive PING failed: \(error)"))
+        handleConnectionFailure(
+          TransportError.connectionClosed("HTTP/2 keepalive PING failed: \(error)")
+        )
         break
       }
     }
   }
 
-  /// Tears down this connection immediately with a specific gRPC status (for example, on network transition).
+  /// Atomically shuts down this connection only if it currently has zero active streams.
+  func shutdownIfIdle() -> Bool {
+    guard streams.isEmpty else { return false }
+    shutdown()
+    return true
+  }
+
+  /// Tears down this connection immediately with a specific gRPC status (for example, on network
+  /// transition or fatal peer header error).
   func closeWithStatus(_ status: GRPCStatus) {
     guard !isClosed else { return }
-    isClosed = true
-    keepaliveTask?.cancel()
-    keepaliveTask = nil
-    readLoopTask?.cancel()
-    readLoopTask = nil
-    nwConnection.cancel()
+    markClosed()
+    cancelBackgroundTasksAndSocket()
     failAllWaiters(TransportError.connectionClosed(status.message))
     for sid in Array(streams.keys) {
-      finishStream(streamID: sid, status: status)
-    }
-  }
-
-  func openStream(
-    path: String,
-    metadata: GRPCMetadata,
-    initialPayload: Data?,
-    endStreamAfterInitial: Bool
-  ) async throws -> HTTP2StreamHandle {
-    guard isUsable else {
-      throw TransportError.connectionClosed("Connection is closed or draining")
-    }
-    let sid = nextStreamID
-    nextStreamID &+= 2
-
-    var capturedCont: AsyncStream<TransportEvent>.Continuation!
-    let incoming = AsyncStream<TransportEvent> { cont in
-      capturedCont = cont
-    }
-    streams[sid] = StreamState(
-      streamID: sid,
-      continuation: capturedCont,
-      sendWindow: peerInitialWindowSize
-    )
-
-    let isDefaultPort =
-      (configuration.useTLS && configuration.port == 443)
-      || (!configuration.useTLS && configuration.port == 80)
-    let authority = isDefaultPort ? configuration.host : "\(configuration.host):\(configuration.port)"
-    var headers: [(String, String)] = [
-      (":method", "POST"),
-      (":scheme", configuration.useTLS ? "https" : "http"),
-      (":path", path),
-      (":authority", authority),
-      ("content-type", "application/grpc"),
-      ("te", "trailers"),
-    ]
-    for entry in metadata.entries {
-      headers.append((entry.name, entry.value))
-    }
-    let headerBlock = HPACKEncoder.encode(headers)
-    if let initialPayload {
-      let framed = try GRPCFraming.encode(initialPayload)
-      let maxHeaderChunk = max(16_384, peerMaxFrameSize)
-      let availWindow = min(connSendWindow, streams[sid]?.sendWindow ?? 0)
-      if headerBlock.count <= maxHeaderChunk && framed.count <= min(peerMaxFrameSize, availWindow) {
-        connSendWindow -= framed.count
-        streams[sid]?.sendWindow -= framed.count
-        let headerFrame = HTTP2FrameCodec.encodeFrame(
-          type: .headers,
-          flags: H2Flag.endHeaders,
-          streamID: sid,
-          payload: headerBlock
-        )
-        let dataFlags: UInt8 = endStreamAfterInitial ? H2Flag.endStream : 0
-        let dataFrame = HTTP2FrameCodec.encodeFrame(
-          type: .data,
-          flags: dataFlags,
-          streamID: sid,
-          payload: framed
-        )
-        var combined = Data(capacity: headerFrame.count + dataFrame.count)
-        combined.append(headerFrame)
-        combined.append(dataFrame)
-        try await rawSend(combined)
-      } else {
-        try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: false)
-        try await sendData(streamID: sid, data: framed, endStream: endStreamAfterInitial)
-      }
-    } else {
-      try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: endStreamAfterInitial)
-    }
-
-    return HTTP2StreamHandle(streamID: sid, connection: self, incoming: incoming)
-  }
-
-  func sendMessage(streamID: UInt32, payload: Data, endStream: Bool) async throws {
-    let framed = try GRPCFraming.encode(payload)
-    try await sendData(streamID: streamID, data: framed, endStream: endStream)
-  }
-
-  func halfClose(streamID: UInt32) async throws {
-    guard !isClosed, streams[streamID] != nil else { return }
-    let frame = HTTP2FrameCodec.encodeFrame(type: .data, flags: H2Flag.endStream, streamID: streamID, payload: Data())
-    try await rawSend(frame)
-  }
-
-  func cancelStream(streamID: UInt32) async {
-    guard let st = streams.removeValue(forKey: streamID) else { return }
-    if !st.finished {
-      st.continuation.yield(.closed(GRPCStatus(code: .cancelled, message: "Cancelled")))
-      st.continuation.finish()
-    }
-    if !isClosed {
-      try? await rawSend(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
+      finishStream(streamID: sid, status: status, fromRemote: false)
     }
   }
 
   func shutdown() {
     guard !isClosed else { return }
+    markClosed()
+    cancelBackgroundTasksAndSocket()
+    failAllWaiters(TransportError.connectionClosed("Connection shut down"))
+    for sid in Array(streams.keys) {
+      finishStream(
+        streamID: sid,
+        status: GRPCStatus(code: .cancelled, message: "Connection shut down"),
+        fromRemote: false
+      )
+    }
+  }
+
+  func markClosed() {
+    guard !isClosed else { return }
     isClosed = true
+    let handler = onClosedHandler
+    onClosedHandler = nil
+    handler?()
+  }
+
+  func cancelBackgroundTasksAndSocket() {
     keepaliveTask?.cancel()
     keepaliveTask = nil
     readLoopTask?.cancel()
     readLoopTask = nil
+    nwConnection.stateUpdateHandler = nil
     nwConnection.cancel()
-    failAllWaiters(TransportError.connectionClosed("Connection shut down"))
-    for (_, st) in streams where !st.finished {
-      st.continuation.yield(.closed(GRPCStatus(code: .cancelled, message: "Connection shut down")))
-      st.continuation.finish()
-    }
-    streams.removeAll()
   }
 
-  // MARK: - Outbound Frame & Flow-Control Pacing
-
-  private func sendHeaderBlock(streamID: UInt32, block: Data, endStream: Bool) async throws {
-    let maxChunk = max(16_384, peerMaxFrameSize)
-    var offset = 0
-    var first = true
-    while offset < block.count || first {
-      let end = min(block.count, offset + maxChunk)
-      let chunk = block[offset..<end]
-      let isLast = (end == block.count)
-      var flags: UInt8 = isLast ? H2Flag.endHeaders : 0
-      if first && endStream { flags |= H2Flag.endStream }
-      let frameType: H2FrameType = first ? .headers : .continuation
-      let frame = HTTP2FrameCodec.encodeFrame(type: frameType, flags: flags, streamID: streamID, payload: Data(chunk))
-      try await rawSend(frame)
-      first = false
-      offset = end
-    }
-  }
-
-  private func sendData(streamID: UInt32, data: Data, endStream: Bool) async throws {
-    if data.isEmpty {
-      if endStream {
-        let frame = HTTP2FrameCodec.encodeFrame(type: .data, flags: H2Flag.endStream, streamID: streamID, payload: Data())
-        try await rawSend(frame)
-      }
-      return
-    }
-    var offset = data.startIndex
-    while offset < data.endIndex {
-      guard !isClosed, let st = streams[streamID], !st.finished else {
-        throw TransportError.connectionClosed("Stream closed while sending DATA")
-      }
-      // FLOW CONTROL INVARIANT: Both connection and stream send windows must be positive before
-      // emitting a DATA frame; decrement both synchronously BEFORE `await rawSend` so reentrant
-      // writers cannot oversubscribe the peer's advertised flow-control window.
-      let availWindow = min(connSendWindow, st.sendWindow)
-      if availWindow <= 0 {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-          windowWaiters.append(cont)
+  /// Submits a small control frame (`SETTINGS ACK`, `PING`, `PING ACK`, `WINDOW_UPDATE`,
+  /// `RST_STREAM`, `GOAWAY`) directly to `NWConnection`'s FIFO send queue without suspending
+  /// `runReadLoop` on TCP send backpressure.
+  func enqueueControlFrame(_ data: Data) {
+    guard !isClosed else { return }
+    nwConnection.send(
+      content: data,
+      completion: .contentProcessed { [weak self] err in
+        if let err {
+          Task { [weak self] in
+            await self?.handleConnectionFailure(TransportError.connectionClosed("\(err)"))
+          }
         }
-        continue
       }
-      let remaining = data.distance(from: offset, to: data.endIndex)
-      let chunkSize = min(remaining, min(peerMaxFrameSize, availWindow))
-      let nextOffset = data.index(offset, offsetBy: chunkSize)
-      let isLast = (nextOffset == data.endIndex)
-      connSendWindow -= chunkSize
-      streams[streamID]?.sendWindow -= chunkSize
-      let flags: UInt8 = (isLast && endStream) ? H2Flag.endStream : 0
-      let frame = HTTP2FrameCodec.encodeFrame(
-        type: .data,
-        flags: flags,
-        streamID: streamID,
-        payload: Data(data[offset..<nextOffset])
-      )
-      try await rawSend(frame)
-      offset = nextOffset
-    }
+    )
   }
 
-  func resumeWindowWaiters() {
-    guard !windowWaiters.isEmpty else { return }
-    let waiters = windowWaiters
-    windowWaiters.removeAll()
-    for w in waiters { w.resume() }
-  }
-
-  func failAllWaiters(_ error: any Error) {
-    if !windowWaiters.isEmpty {
-      let waiters = windowWaiters
-      windowWaiters.removeAll()
-      for w in waiters { w.resume(throwing: error) }
-    }
-    if !pingWaiters.isEmpty {
-      let pings = pingWaiters
-      pingWaiters.removeAll()
-      for (_, entry) in pings { entry.cont.resume(throwing: error) }
-    }
+  func sendGoawayBestEffort(errorCode: UInt32, debug: String = "") {
+    guard !isClosed else { return }
+    enqueueControlFrame(
+      HTTP2FrameCodec.encodeGoaway(lastStreamID: 0, errorCode: errorCode, debugMessage: debug)
+    )
   }
 
   func rawSend(_ data: Data) async throws {
@@ -511,31 +682,35 @@ actor HTTP2Connection {
     }
     let conn = nwConnection
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-      conn.send(content: data, completion: .contentProcessed { err in
-        if let err {
-          cont.resume(throwing: TransportError.connectionClosed("\(err)"))
-        } else {
-          cont.resume()
+      conn.send(
+        content: data,
+        completion: .contentProcessed { err in
+          if let err {
+            cont.resume(throwing: TransportError.connectionClosed("\(err)"))
+          } else {
+            cont.resume()
+          }
         }
-      })
+      )
     }
   }
 
-  func rawReceive() async throws -> Data? {
+  func rawReceive() async throws -> (data: Data?, isComplete: Bool) {
     let conn = nwConnection
-    return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data?, any Error>) in
-      conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { content, _, isComplete, err in
+    return try await withCheckedThrowingContinuation {
+      (cont: CheckedContinuation<(data: Data?, isComplete: Bool), any Error>) in
+      conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
+        content, _, isComplete, err in
         if let err {
           cont.resume(throwing: TransportError.connectionClosed("\(err)"))
         } else if let content, !content.isEmpty {
-          cont.resume(returning: content)
+          cont.resume(returning: (content, isComplete))
         } else if isComplete {
-          cont.resume(returning: nil)
+          cont.resume(returning: (nil, true))
         } else {
-          cont.resume(returning: Data())
+          cont.resume(returning: (Data(), false))
         }
       }
     }
   }
-
 }

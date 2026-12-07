@@ -27,6 +27,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
   }
 
   private static let parallelDecodeThreshold = 64
+  private static let swiftHeapCostMultiplier = 4
 
   /// Bounded read-through LRU cache for hot point lookups (`get(_ key:)`), isolated strictly to
   /// `FirestoreClient`'s serial worker executor and invalidated on writes, removals, or rollbacks.
@@ -52,7 +53,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     private var head: Node?
     private var tail: Node?
 
-    init(maxBytes: Int = 2 * 1024 * 1024, maxSingleEntryBytes: Int = 64 * 1024) {
+    init(maxBytes: Int = 2 * 1024 * 1024, maxSingleEntryBytes: Int = 128 * 1024) {
       self.maxBytes = maxBytes
       self.maxSingleEntryBytes = maxSingleEntryBytes
     }
@@ -148,7 +149,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
-    self.cachedRollbackGen = sqlite.rollbackGeneration
+    cachedRollbackGen = sqlite.rollbackGeneration
   }
 
   private func syncHotCacheWithRollbackGeneration() {
@@ -162,8 +163,12 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     hotCache.removeAll()
   }
 
+  private static func estimatedHeapCost(uncompressedBytes: Int) -> Int {
+    uncompressedBytes * swiftHeapCostMultiplier + 512
+  }
+
   func add(_ doc: MutableDocument, readTime: SnapshotVersion) throws {
-    guard let db = sqlite.rawDB else {
+    guard sqlite.rawDB != nil else {
       throw SQLiteError.execFailed(code: SQLITE_MISUSE, message: "DB closed", sql: "add")
     }
     let encodedPath = EncodedPath.encode(doc.key.path)
@@ -172,70 +177,63 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     let payload = try localSerializer.encodeMaybeDocument(doc)
 
     let sql = """
-      INSERT INTO remote_documents
-        (path, collection_path, collection_group, document_type, read_time_seconds, read_time_nanos, contents)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-      ON CONFLICT(path) DO UPDATE SET
-        collection_path = excluded.collection_path,
-        collection_group = excluded.collection_group,
-        document_type = excluded.document_type,
-        read_time_seconds = excluded.read_time_seconds,
-        read_time_nanos = excluded.read_time_nanos,
-        contents = excluded.contents;
-      """
+    INSERT INTO remote_documents
+      (path, collection_path, collection_group, document_type,
+       read_time_seconds, read_time_nanos, contents)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    ON CONFLICT(path) DO UPDATE SET
+      collection_path = excluded.collection_path,
+      collection_group = excluded.collection_group,
+      document_type = excluded.document_type,
+      read_time_seconds = excluded.read_time_seconds,
+      read_time_nanos = excluded.read_time_nanos,
+      contents = excluded.contents;
+    """
     try sqlite.withPreparedStatement(sql) { stmt in
-      try encodedPath.withCString { pathC in
-        try encodedCollection.withCString { colC in
-          try collectionGroup.withCString { grpC in
-            try payload.withUnsafeBytes { raw in
-              sqlite3_bind_text(stmt, 1, pathC, -1, SQLitePersistence.staticDestructor)
-              sqlite3_bind_text(stmt, 2, colC, -1, SQLitePersistence.staticDestructor)
-              sqlite3_bind_text(stmt, 3, grpC, -1, SQLitePersistence.staticDestructor)
-              sqlite3_bind_int(stmt, 4, doc.state.rawValue)
-              sqlite3_bind_int64(stmt, 5, readTime.seconds)
-              sqlite3_bind_int(stmt, 6, readTime.nanoseconds)
-              _ = sqlite3_bind_blob(stmt, 7, raw.baseAddress, Int32(raw.count), SQLitePersistence.staticDestructor)
-              let step = sqlite3_step(stmt)
-              guard step == SQLITE_DONE else {
-                throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
-              }
-            }
-          }
-        }
+      SQLitePersistence.bindUTF8(stmt, index: 1, encodedPath)
+      SQLitePersistence.bindUTF8(stmt, index: 2, encodedCollection)
+      SQLitePersistence.bindUTF8(stmt, index: 3, collectionGroup)
+      sqlite3_bind_int(stmt, 4, doc.state.rawValue)
+      sqlite3_bind_int64(stmt, 5, readTime.seconds)
+      sqlite3_bind_int(stmt, 6, readTime.nanoseconds)
+      try SQLitePersistence.withStaticBlob(stmt, index: 7, payload) {
+        try sqlite.stepDone(stmt)
       }
     }
     syncHotCacheWithRollbackGeneration()
-    let uncompressedCost: Int = payload.withUnsafeBytes { raw in
-      LocalBlobCompression.uncompressedByteCount(raw.bindMemory(to: UInt8.self)) + 256
+    let uncompressedLen: Int = payload.withUnsafeBytes { raw in
+      LocalBlobCompression.uncompressedByteCount(raw.bindMemory(to: UInt8.self))
     }
     var stored = doc
     stored.readTime = readTime
-    hotCache.updateIfPresent(stored, costBytes: uncompressedCost)
+    hotCache.updateIfPresent(
+      stored,
+      costBytes: Self.estimatedHeapCost(uncompressedBytes: uncompressedLen)
+    )
   }
 
   func removeAll(_ keys: [DocumentKey]) throws {
-    guard !keys.isEmpty, let db = sqlite.rawDB else { return }
+    guard !keys.isEmpty, sqlite.rawDB != nil else { return }
     syncHotCacheWithRollbackGeneration()
-    for k in keys { hotCache.remove(k) }
     let chunkSize = SQLitePersistence.maxBatchChunkSize
     var start = 0
     while start < keys.count {
       let end = min(start + chunkSize, keys.count)
-      let slice = keys[start..<end]
-      let placeholders = (1...slice.count).map { "?\($0)" }.joined(separator: ", ")
+      let slice = keys[start ..< end]
+      let placeholders = (1 ... slice.count).map { "?\($0)" }.joined(separator: ", ")
       let sql = "DELETE FROM remote_documents WHERE path IN (\(placeholders));"
       let shouldCache = slice.count <= 16 || slice.count == chunkSize
       try sqlite.withPreparedStatement(sql, cache: shouldCache) { stmt in
         for (offset, key) in slice.enumerated() {
           let enc = EncodedPath.encode(key.path)
-          sqlite3_bind_text(stmt, Int32(offset + 1), enc, -1, SQLitePersistence.transientDestructor)
+          SQLitePersistence.bindUTF8(stmt, index: Int32(offset + 1), enc)
         }
-        let step = sqlite3_step(stmt)
-        guard step == SQLITE_DONE else {
-          throw SQLiteError.stepFailed(code: step, message: String(cString: sqlite3_errmsg(db)))
-        }
+        try sqlite.stepDone(stmt)
       }
       start = end
+    }
+    for k in keys {
+      hotCache.remove(k)
     }
   }
 
@@ -245,70 +243,52 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     if let cached = hotCache.get(key) {
       return cached
     }
-    let sql = "SELECT document_type, read_time_seconds, read_time_nanos, contents FROM remote_documents WHERE path = ?1;"
+    let sql = """
+    SELECT document_type, read_time_seconds, read_time_nanos, contents
+    FROM remote_documents WHERE path = ?1;
+    """
     let enc = EncodedPath.encode(key.path)
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try enc.withCString { cstr in
-        sqlite3_bind_text(stmt, 1, cstr, -1, SQLitePersistence.staticDestructor)
-        if sqlite3_step(stmt) == SQLITE_ROW {
-          let blobPtr = sqlite3_column_blob(stmt, 3)
-          let blobLen = Int(sqlite3_column_bytes(stmt, 3))
-          let uncompressedLen: Int
-          if let blobPtr, blobLen > 0 {
-            let buf = UnsafeBufferPointer(start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen)
-            uncompressedLen = LocalBlobCompression.uncompressedByteCount(buf)
-          } else {
-            uncompressedLen = 0
-          }
-          let doc = try decodeRow(key: key, stmt: stmt, colOffset: 0)
-          hotCache.put(doc, costBytes: uncompressedLen + 256)
-          return doc
+      SQLitePersistence.bindUTF8(stmt, index: 1, enc)
+      if try sqlite.stepRow(stmt) {
+        let blobPtr = sqlite3_column_blob(stmt, 3)
+        let blobLen = Int(sqlite3_column_bytes(stmt, 3))
+        let uncompressedLen: Int
+        if let blobPtr, blobLen > 0 {
+          // SAFETY: SQLite guarantees `blobPtr` points to `blobLen` valid bytes until statement reset.
+          let buf = UnsafeBufferPointer(
+            start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen
+          )
+          uncompressedLen = LocalBlobCompression.uncompressedByteCount(buf)
+        } else {
+          uncompressedLen = 0
         }
-        return MutableDocument(key: key, state: .invalid)
+        let doc = try decodeRow(key: key, stmt: stmt, colOffset: 0)
+        hotCache.put(doc, costBytes: Self.estimatedHeapCost(uncompressedBytes: uncompressedLen))
+        return doc
       }
+      return MutableDocument(key: key, state: .invalid)
     }
   }
 
   /// Batches lookups into chunked `WHERE path IN (?1, ..., ?N)` queries (`O(ceil(N/500))`
   /// statements, each using the primary-key B-tree index with zero full-table scans).
   func getAll(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
-    guard !keys.isEmpty else { return [:] }
-    guard sqlite.rawDB != nil else {
-      var invalid: [DocumentKey: MutableDocument] = [:]
-      for k in keys { invalid[k] = MutableDocument(key: k, state: .invalid) }
-      return invalid
-    }
-
-    var out: [DocumentKey: MutableDocument] = [:]
-    out.reserveCapacity(keys.count)
-    syncHotCacheWithRollbackGeneration()
-    var missingKeys: [DocumentKey] = []
-    missingKeys.reserveCapacity(keys.count)
-    for k in keys {
-      if let cached = hotCache.get(k) {
-        out[k] = cached
-      } else if out[k] == nil {
-        out[k] = MutableDocument(key: k, state: .invalid)
-        missingKeys.append(k)
-      }
-    }
-    guard !missingKeys.isEmpty else { return out }
-
-    let chunkSize = SQLitePersistence.maxBatchChunkSize
-    var start = 0
-    while start < missingKeys.count {
-      let end = min(start + chunkSize, missingKeys.count)
-      try fetchChunk(missingKeys[start..<end], metadataOnly: false, into: &out)
-      start = end
-    }
-    return out
+    try fetchBatch(keys, metadataOnly: false)
   }
 
   func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
+    try fetchBatch(keys, metadataOnly: true)
+  }
+
+  private func fetchBatch(_ keys: [DocumentKey],
+                          metadataOnly: Bool) throws -> [DocumentKey: MutableDocument] {
     guard !keys.isEmpty else { return [:] }
     guard sqlite.rawDB != nil else {
       var invalid: [DocumentKey: MutableDocument] = [:]
-      for k in keys { invalid[k] = MutableDocument(key: k, state: .invalid) }
+      for k in keys {
+        invalid[k] = MutableDocument(key: k, state: .invalid)
+      }
       return invalid
     }
 
@@ -331,175 +311,185 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     var start = 0
     while start < missingKeys.count {
       let end = min(start + chunkSize, missingKeys.count)
-      try fetchChunk(missingKeys[start..<end], metadataOnly: true, into: &out)
+      try fetchChunk(missingKeys[start ..< end], metadataOnly: metadataOnly, into: &out)
       start = end
     }
     return out
   }
 
-  private func fetchChunk(
-    _ chunk: ArraySlice<DocumentKey>,
-    metadataOnly: Bool,
-    into out: inout [DocumentKey: MutableDocument]
-  ) throws {
-    let placeholders = (1...chunk.count).map { "?\($0)" }.joined(separator: ", ")
+  private func fetchChunk(_ chunk: ArraySlice<DocumentKey>,
+                          metadataOnly: Bool,
+                          into out: inout [DocumentKey: MutableDocument]) throws {
+    let placeholders = (1 ... chunk.count).map { "?\($0)" }.joined(separator: ", ")
     let sql = """
-      SELECT path, document_type, read_time_seconds, read_time_nanos, contents
-      FROM remote_documents
-      WHERE path IN (\(placeholders));
-      """
+    SELECT path, document_type, read_time_seconds, read_time_nanos, contents
+    FROM remote_documents
+    WHERE path IN (\(placeholders));
+    """
     let shouldCache = chunk.count <= 16 || chunk.count == SQLitePersistence.maxBatchChunkSize
     try sqlite.withPreparedStatement(sql, cache: shouldCache) { stmt in
       for (offset, key) in chunk.enumerated() {
         let enc = EncodedPath.encode(key.path)
-        sqlite3_bind_text(stmt, Int32(offset + 1), enc, -1, SQLitePersistence.transientDestructor)
+        SQLitePersistence.bindUTF8(stmt, index: Int32(offset + 1), enc)
       }
-      while sqlite3_step(stmt) == SQLITE_ROW {
-        guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+      try sqlite.stepRows(stmt) {
+        guard let rawPtr = sqlite3_column_text(stmt, 0) else { return }
         let byteCount = Int(sqlite3_column_bytes(stmt, 0))
-        let resPath = try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))
+        // SAFETY: SQLite guarantees `rawPtr` is valid for `byteCount` bytes until the next step.
+        let resPath = try EncodedPath.decodeUTF8(UnsafeBufferPointer(
+          start: rawPtr,
+          count: byteCount
+        ))
         let key = DocumentKey(path: resPath)
         out[key] = try decodeRow(key: key, stmt: stmt, colOffset: 1, metadataOnly: metadataOnly)
       }
     }
   }
 
-  func getDocumentsInCollection(
-    _ path: ResourcePath,
-    sinceReadTime: SnapshotVersion
-  ) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
     try getDocumentsInCollection(path, sinceReadTime: sinceReadTime, wirePredicate: nil)
   }
 
-  func getDocumentsInCollection(
-    _ path: ResourcePath,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion,
+                                wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let colEnc = EncodedPath.encode(path)
     let sql: String
     if sinceReadTime == .zero {
       sql = """
-        SELECT path, document_type, read_time_seconds, read_time_nanos, contents
-        FROM remote_documents
-        WHERE collection_path = ?1 AND document_type = 1;
-        """
+      SELECT path, document_type, read_time_seconds, read_time_nanos, contents
+      FROM remote_documents
+      WHERE collection_path = ?1 AND document_type = 1;
+      """
     } else {
       sql = """
-        SELECT path, document_type, read_time_seconds, read_time_nanos, contents
-        FROM remote_documents
-        WHERE collection_path = ?1
-          AND (read_time_seconds, read_time_nanos) > (?2, ?3);
-        """
+      SELECT path, document_type, read_time_seconds, read_time_nanos, contents
+      FROM remote_documents
+      WHERE collection_path = ?1 AND document_type=1
+        AND (read_time_seconds, read_time_nanos) > (?2, ?3);
+      """
     }
     let prefixInfo = CollectionPrefixInfo(
       prefixLen: colEnc.utf8.count,
       parentSegments: path.segments
     )
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try colEnc.withCString { colC in
-        sqlite3_bind_text(stmt, 1, colC, -1, SQLitePersistence.staticDestructor)
-        if sinceReadTime != .zero {
-          sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
-          sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
-        }
-        return try collectAndDecodeScanRows(
-          stmt: stmt,
-          wirePredicate: wirePredicate,
-          knownPrefix: prefixInfo
-        )
+      SQLitePersistence.bindUTF8(stmt, index: 1, colEnc)
+      if sinceReadTime != .zero {
+        sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
+        sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
       }
+      return try collectAndDecodeScanRows(
+        stmt: stmt,
+        wirePredicate: wirePredicate,
+        knownPrefix: prefixInfo
+      )
     }
   }
 
-  func getDocumentsInCollectionGroup(
-    _ collectionGroup: String,
-    sinceReadTime: SnapshotVersion
-  ) throws -> [DocumentKey: MutableDocument] {
-    try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime, wirePredicate: nil)
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
+    try getDocumentsInCollectionGroup(
+      collectionGroup,
+      sinceReadTime: sinceReadTime,
+      wirePredicate: nil
+    )
   }
 
-  func getDocumentsInCollectionGroup(
-    _ collectionGroup: String,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion,
+                                     wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let sql: String
     if sinceReadTime == .zero {
       sql = """
-        SELECT path, document_type, read_time_seconds, read_time_nanos, contents
-        FROM remote_documents
-        WHERE collection_group = ?1;
-        """
+      SELECT path, document_type, read_time_seconds, read_time_nanos, contents
+      FROM remote_documents
+      WHERE collection_group = ?1 AND document_type = 1;
+      """
     } else {
       sql = """
-        SELECT path, document_type, read_time_seconds, read_time_nanos, contents
-        FROM remote_documents
-        WHERE collection_group = ?1
-          AND (read_time_seconds, read_time_nanos) > (?2, ?3);
-        """
+      SELECT path, document_type, read_time_seconds, read_time_nanos, contents
+      FROM remote_documents
+      WHERE collection_group = ?1 AND document_type=1
+        AND (read_time_seconds, read_time_nanos) > (?2, ?3);
+      """
     }
     return try sqlite.withPreparedStatement(sql) { stmt in
-      try collectionGroup.withCString { grpC in
-        sqlite3_bind_text(stmt, 1, grpC, -1, SQLitePersistence.staticDestructor)
-        if sinceReadTime != .zero {
-          sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
-          sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
-        }
-        return try collectAndDecodeScanRows(
-          stmt: stmt,
-          wirePredicate: wirePredicate,
-          knownPrefix: nil
-        )
+      SQLitePersistence.bindUTF8(stmt, index: 1, collectionGroup)
+      if sinceReadTime != .zero {
+        sqlite3_bind_int64(stmt, 2, sinceReadTime.seconds)
+        sqlite3_bind_int(stmt, 3, sinceReadTime.nanoseconds)
       }
+      return try collectAndDecodeScanRows(
+        stmt: stmt,
+        wirePredicate: wirePredicate,
+        knownPrefix: nil
+      )
     }
   }
 
-  private func collectAndDecodeScanRows(
-    stmt: OpaquePointer,
-    wirePredicate: WireFieldPredicate?,
-    knownPrefix: CollectionPrefixInfo?
-  ) throws -> [DocumentKey: MutableDocument] {
+  private func collectAndDecodeScanRows(stmt: OpaquePointer,
+                                        wirePredicate: WireFieldPredicate?,
+                                        knownPrefix: CollectionPrefixInfo?) throws
+    -> [DocumentKey: MutableDocument] {
     var pathSlab: [UInt8] = []
     var blobSlab: [UInt8] = []
     var entries: [RawRowMeta] = []
     var decompressScratch: [UInt8] = []
     let remoteSerializer = localSerializer.remoteSerializer
 
-    while sqlite3_step(stmt) == SQLITE_ROW {
+    try sqlite.stepRows(stmt) {
       let typeRaw = sqlite3_column_int(stmt, 1)
       let blobPtr = sqlite3_column_blob(stmt, 4)
       let blobLen = Int(sqlite3_column_bytes(stmt, 4))
+      var reusedDecompressedScratch = false
 
       if let wirePredicate {
         guard typeRaw == MutableDocument.State.found.rawValue, let blobPtr, blobLen > 0 else {
-          continue
+          return
         }
-        let rawBuf = UnsafeBufferPointer(start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen)
-        if !wirePredicate.mightMatch(
+        // SAFETY: SQLite keeps `blobPtr` valid for `blobLen` bytes until the next `sqlite3_step`.
+        let rawBuf = UnsafeBufferPointer(
+          start: blobPtr.assumingMemoryBound(to: UInt8.self), count: blobLen
+        )
+        let eval = wirePredicate.evaluateWithScratch(
           maybeDocumentBytes: rawBuf,
           serializer: remoteSerializer,
           scratch: &decompressScratch
-        ) {
-          continue
-        }
+        )
+        if !eval.matches { return }
+        reusedDecompressedScratch = eval.usedScratch
       }
 
-      guard let pathPtr = sqlite3_column_text(stmt, 0) else { continue }
+      guard let pathPtr = sqlite3_column_text(stmt, 0) else { return }
       let pathLen = Int(sqlite3_column_bytes(stmt, 0))
       let pathOffset = pathSlab.count
+      // SAFETY: SQLite keeps `pathPtr` valid for `pathLen` bytes until the next `sqlite3_step`.
       pathSlab.append(contentsOf: UnsafeBufferPointer(start: pathPtr, count: pathLen))
 
       let blobOffset = blobSlab.count
-      if let blobPtr, blobLen > 0 {
+      let storedBlobLen: Int
+      if reusedDecompressedScratch {
+        blobSlab.append(contentsOf: decompressScratch)
+        storedBlobLen = decompressScratch.count
+      } else if let blobPtr, blobLen > 0 {
+        // SAFETY: SQLite keeps `blobPtr` valid for `blobLen` bytes until the next `sqlite3_step`.
         blobSlab.append(
           contentsOf: UnsafeBufferPointer(
             start: blobPtr.assumingMemoryBound(to: UInt8.self),
             count: blobLen
           )
         )
+        storedBlobLen = blobLen
+      } else {
+        storedBlobLen = 0
       }
 
       entries.append(
@@ -507,7 +497,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           pathOffset: pathOffset,
           pathLength: pathLen,
           blobOffset: blobOffset,
-          blobLength: blobLen,
+          blobLength: storedBlobLen,
           stateRaw: typeRaw,
           readSec: sqlite3_column_int64(stmt, 2),
           readNanos: sqlite3_column_int(stmt, 3)
@@ -524,17 +514,19 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     )
   }
 
-  private func decodeCollectedRows(
-    entries: [RawRowMeta],
-    pathSlab: [UInt8],
-    blobSlab: [UInt8],
-    knownPrefix: CollectionPrefixInfo?
-  ) throws -> [DocumentKey: MutableDocument] {
-    let serializer = self.localSerializer
+  private func decodeCollectedRows(entries: [RawRowMeta],
+                                   pathSlab: [UInt8],
+                                   blobSlab: [UInt8],
+                                   knownPrefix: CollectionPrefixInfo?) throws
+    -> [DocumentKey: MutableDocument] {
+    let serializer = localSerializer
     let workerCount =
       entries.count >= Self.parallelDecodeThreshold
-      ? min(ProcessInfo.processInfo.activeProcessorCount, max(1, entries.count / Self.parallelDecodeThreshold))
-      : 1
+        ? min(
+          ProcessInfo.processInfo.activeProcessorCount,
+          max(1, entries.count / Self.parallelDecodeThreshold)
+        )
+        : 1
 
     if workerCount <= 1 {
       return try pathSlab.withUnsafeBufferPointer { pathBuf in
@@ -561,14 +553,16 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     let chunkSize = (entries.count + workerCount - 1) / workerCount
     let chunkCount = (entries.count + chunkSize - 1) / chunkSize
     typealias ChunkResult = Result<[(DocumentKey, MutableDocument)], any Error>
+    // SAFETY: `resultsPtr` is allocated for `chunkCount` elements, outlives the synchronous
+    // `DispatchQueue.concurrentPerform` join, and is deinitialized/deallocated in `defer`.
     let resultsPtr = UnsafeMutablePointer<ChunkResult?>.allocate(capacity: chunkCount)
     resultsPtr.initialize(repeating: nil, count: chunkCount)
     defer {
       resultsPtr.deinitialize(count: chunkCount)
       resultsPtr.deallocate()
     }
-    // `concurrentPerform` is synchronous and joins all workers before returning; each chunk
-    // writes strictly to its own disjoint slot `chunkIdx`.
+    // SAFETY: `concurrentPerform` joins all workers before returning and each worker writes only
+    // to its own disjoint slot `chunkIdx`, avoiding shared mutable access.
     let resultsAddr = UInt(bitPattern: resultsPtr)
 
     DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIdx in
@@ -582,9 +576,9 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           try blobSlab.withUnsafeBufferPointer { blobBuf in
             let pathBase = pathBuf.baseAddress
             let blobBase = blobBuf.baseAddress
-            for i in start..<end {
-              localPairs.append(
-                try Self.decodeOneMeta(
+            for i in start ..< end {
+              try localPairs.append(
+                Self.decodeOneMeta(
                   entries[i],
                   pathBase: pathBase,
                   blobBase: blobBase,
@@ -599,6 +593,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       } catch {
         chunkResult = .failure(error)
       }
+      // SAFETY: `resultsAddr` addresses the live `resultsPtr` buffer and `chunkIdx` is unique per worker.
       if let slotBase = UnsafeMutablePointer<ChunkResult?>(bitPattern: resultsAddr) {
         slotBase[chunkIdx] = chunkResult
       }
@@ -606,7 +601,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
     var out: [DocumentKey: MutableDocument] = [:]
     out.reserveCapacity(entries.count)
-    for c in 0..<chunkCount {
+    for c in 0 ..< chunkCount {
       guard let res = resultsPtr[c] else { continue }
       let pairs = try res.get()
       for (k, d) in pairs {
@@ -616,15 +611,18 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
-  private static func decodeOneMeta(
-    _ meta: RawRowMeta,
-    pathBase: UnsafePointer<UInt8>?,
-    blobBase: UnsafePointer<UInt8>?,
-    knownPrefix: CollectionPrefixInfo?,
-    serializer: LocalSerializer
-  ) throws -> (DocumentKey, MutableDocument) {
+  // SAFETY: `pathBase` and `blobBase` point into immutable slab arrays valid across `decodeOneMeta`.
+  private static func decodeOneMeta(_ meta: RawRowMeta,
+                                    pathBase: UnsafePointer<UInt8>?,
+                                    blobBase: UnsafePointer<UInt8>?,
+                                    knownPrefix: CollectionPrefixInfo?,
+                                    serializer: LocalSerializer) throws -> (
+    DocumentKey,
+    MutableDocument
+  ) {
     let key: DocumentKey
     if let pathBase, meta.pathLength > 0 {
+      // SAFETY: `meta.pathOffset ..< meta.pathOffset + meta.pathLength` was appended into `pathSlab`.
       let pSlice = UnsafeBufferPointer(start: pathBase + meta.pathOffset, count: meta.pathLength)
       if let knownPrefix {
         key = try EncodedPath.decodeDocumentKey(
@@ -633,7 +631,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
           parentSegments: knownPrefix.parentSegments
         )
       } else {
-        key = DocumentKey(path: try EncodedPath.decodeUTF8(pSlice))
+        key = try DocumentKey(path: EncodedPath.decodeUTF8(pSlice))
       }
     } else {
       key = DocumentKey(path: ResourcePath([]))
@@ -642,8 +640,14 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     let readTime = Timestamp(seconds: meta.readSec, nanoseconds: meta.readNanos)
     let doc: MutableDocument
     if let blobBase, meta.blobLength > 0 {
+      // SAFETY: `meta.blobOffset ..< meta.blobOffset + meta.blobLength` was appended into `blobSlab`.
       let bSlice = UnsafeBufferPointer(start: blobBase + meta.blobOffset, count: meta.blobLength)
-      doc = try serializer.decodeMaybeDocument(bytes: bSlice, key: key, state: state, readTime: readTime)
+      doc = try serializer.decodeMaybeDocument(
+        bytes: bSlice,
+        key: key,
+        state: state,
+        readTime: readTime
+      )
     } else {
       doc = MutableDocument(key: key, state: state, version: .zero, readTime: readTime)
     }
@@ -655,21 +659,21 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     let sql = "SELECT path FROM remote_documents WHERE path >= '';"
     return try sqlite.withPreparedStatement(sql) { stmt in
       var out: [DocumentKey] = []
-      while sqlite3_step(stmt) == SQLITE_ROW {
-        guard let rawPtr = sqlite3_column_text(stmt, 0) else { continue }
+      try sqlite.stepRows(stmt) {
+        guard let rawPtr = sqlite3_column_text(stmt, 0) else { return }
         let byteCount = Int(sqlite3_column_bytes(stmt, 0))
-        out.append(DocumentKey(path: try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: byteCount))))
+        // SAFETY: SQLite keeps `rawPtr` valid for `byteCount` bytes until the next `sqlite3_step`.
+        let buf = UnsafeBufferPointer(start: rawPtr, count: byteCount)
+        try out.append(DocumentKey(path: EncodedPath.decodeUTF8(buf)))
       }
       return out
     }
   }
 
-  private func decodeRow(
-    key: DocumentKey,
-    stmt: OpaquePointer,
-    colOffset: Int32,
-    metadataOnly: Bool = false
-  ) throws -> MutableDocument {
+  private func decodeRow(key: DocumentKey,
+                         stmt: OpaquePointer,
+                         colOffset: Int32,
+                         metadataOnly: Bool = false) throws -> MutableDocument {
     let typeRaw = sqlite3_column_int(stmt, colOffset)
     let readSec = sqlite3_column_int64(stmt, colOffset + 1)
     let readNanos = sqlite3_column_int(stmt, colOffset + 2)
@@ -681,6 +685,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     guard let blobPtr, blobLen > 0 else {
       return MutableDocument(key: key, state: state, version: .zero, readTime: readTime)
     }
+    // SAFETY: SQLite keeps `blobPtr` valid for `blobLen` bytes until the statement resets.
     let buf = UnsafeBufferPointer(
       start: blobPtr.assumingMemoryBound(to: UInt8.self),
       count: blobLen

@@ -2,23 +2,25 @@ internal import FirestoreCore
 internal import FirestoreTransport
 @_exported import Foundation
 
-/// Serial FIFO task chain ensuring callback-based Firestore API initiations enter `FirestoreEngine`
-/// in strict call order without holding the queue across slow network round-trips.
-
-/// Option A backwards-compatible public API facade (`@objc(FIRFirestore)`).
-/// Keeps Objective-C / React Native / FlutterFire / Swift callers source-compatible while
-/// delegating all core logic to pure-Swift `FirestoreCore` on `FirestoreEngine`.
-// SAFETY: All mutable lifecycle and settings state is guarded by `lock` (`NSLock`), and all database operations run on `operationQueue` and the actor-isolated `FirestoreEngine`.
+// SAFETY: All mutable lifecycle and settings state is guarded by `lock` (`NSLock`), engine
+// initialization is serialized by `engineInitLock`, and database operations run on `operationQueue`
+// and the actor-isolated `FirestoreEngine`.
+/// Represents a Cloud Firestore database and is the entry point for all Cloud Firestore operations
+/// (`@objc(FIRFirestore)`).
 @objc(FIRFirestore)
 public final class Firestore: NSObject, @unchecked Sendable {
+  private static let loggingLock = NSLock()
+  // SAFETY: Protected exclusively by `loggingLock` (`NSLock`).
+  private nonisolated(unsafe) static var loggingEnabled = false
+
   let databaseID: DatabaseID
-  let workerQueue: WorkerQueue
   let persistenceKey: String
-  weak var _firebaseApp: AnyObject?
+  var _firebaseApp: AnyObject?
   var _onTerminate: (@Sendable (String) -> Void)?
   var _detachExternalObservers: (@Sendable () -> Void)?
 
   let lock = NSLock()
+  private let engineInitLock = NSLock()
   let operationQueue = SerialTaskQueue()
   let transactionWorkerQueue = DispatchQueue(
     label: "com.google.firebase.firestore.transaction.worker",
@@ -27,9 +29,13 @@ public final class Firestore: NSObject, @unchecked Sendable {
   )
   var _settings: FirestoreSettings
   var _engine: FirestoreEngine?
+  var _startTask: Task<Void, Never>?
   var _currentUser: User
   var _started: Bool = false
   var _terminated: Bool = false
+  var _terminating: Bool = false
+  var _terminationTask: Task<Void, Never>?
+  var _clearingPersistence: Bool = false
   var _persistentCacheIndexManager: PersistentCacheIndexManager?
   var _transportOverride: (any FirestoreTransport)?
   var _authProvider: (any FirestoreCore.AuthTokenProvider)?
@@ -43,14 +49,15 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return _terminated
   }
 
+  func verifyNotTerminated() {
+    if isTerminated {
+      throwIllegalState("The client has already been terminated.")
+    }
+  }
+
   func enqueueOperation(_ operation: @escaping @Sendable () async -> Void) {
     markStarted()
     operationQueue.enqueue(operation)
-  }
-
-  func enqueueAfterPendingInitiations(_ operation: @escaping @Sendable () async -> Void) {
-    markStarted()
-    operationQueue.enqueueAfterPending(operation)
   }
 
   var userCallbackQueue: DispatchQueue {
@@ -73,9 +80,19 @@ public final class Firestore: NSObject, @unchecked Sendable {
     await operationQueue.drain()
   }
 
+  func existingEngineIfActive() -> FirestoreEngine? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !_terminated, !_terminating else { return nil }
+    return _engine
+  }
+
+  /// A `PersistentCacheIndexManager` for configuring persistent cache indexes used for local
+  /// query execution, or `nil` if persistent caching is disabled.
   @objc public var persistentCacheIndexManager: PersistentCacheIndexManager? {
     lock.lock()
     defer { lock.unlock() }
+    _started = true
     guard _settings.usesPersistentCache else {
       return nil
     }
@@ -87,11 +104,12 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return mgr
   }
 
+  /// Custom settings used to configure this `Firestore` instance.
   @objc public var settings: FirestoreSettings {
     get {
       lock.lock()
       defer { lock.unlock() }
-      return _settings
+      return _settings.defensiveCopy()
     }
     set {
       if newValue.hasMixedCacheSettings {
@@ -99,10 +117,16 @@ public final class Firestore: NSObject, @unchecked Sendable {
           "New cache configuration cannot be combined with deprecated cacheSizeBytes or persistenceEnabled settings."
         )
       }
+      if !newValue.isSSLEnabled && newValue.isDefaultHost {
+        throwIllegalState(
+          "You can't set the 'sslEnabled' setting to false unless you also set a non-default 'host'."
+        )
+      }
+      let copied = newValue.defensiveCopy()
       lock.lock()
       let alreadyStarted = (_engine != nil || _started)
       if !alreadyStarted {
-        _settings = newValue
+        _settings = copied
       }
       lock.unlock()
       if alreadyStarted {
@@ -113,11 +137,10 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
   }
 
-  public convenience init(
-    projectID: String,
-    databaseID: String = "(default)",
-    settings: FirestoreSettings = FirestoreSettings()
-  ) {
+  /// Creates a standalone `Firestore` instance for `projectID`, `databaseID`, and `settings`.
+  public convenience init(projectID: String,
+                          databaseID: String = "(default)",
+                          settings: FirestoreSettings = FirestoreSettings()) {
     self.init(
       projectID: projectID,
       databaseID: databaseID,
@@ -131,26 +154,23 @@ public final class Firestore: NSObject, @unchecked Sendable {
     )
   }
 
-  init(
-    projectID: String,
-    databaseID: String = "(default)",
-    persistenceKey: String = "__DEFAULT__",
-    initialUser: User = .unauthenticated,
-    settings: FirestoreSettings = FirestoreSettings(),
-    transport: (any FirestoreTransport)? = nil,
-    authProvider: (any FirestoreCore.AuthTokenProvider)? = nil,
-    appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil,
-    metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)? = nil
-  ) {
+  init(projectID: String,
+       databaseID: String = "(default)",
+       persistenceKey: String = "__DEFAULT__",
+       initialUser: User = .unauthenticated,
+       settings: FirestoreSettings = FirestoreSettings(),
+       transport: (any FirestoreTransport)? = nil,
+       authProvider: (any FirestoreCore.AuthTokenProvider)? = nil,
+       appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil,
+       metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)? = nil) {
     self.databaseID = DatabaseID(projectID: projectID, databaseID: databaseID)
-    self.workerQueue = WorkerQueue()
     self.persistenceKey = persistenceKey
-    self._currentUser = initialUser
-    self._settings = settings
-    self._transportOverride = transport
-    self._authProvider = authProvider
-    self._appCheckProvider = appCheckProvider
-    self._metadataProvider = metadataProvider
+    _currentUser = initialUser
+    _settings = settings.defensiveCopy()
+    _transportOverride = transport
+    _authProvider = authProvider
+    _appCheckProvider = appCheckProvider
+    _metadataProvider = metadataProvider
     super.init()
   }
 
@@ -165,213 +185,197 @@ public final class Firestore: NSObject, @unchecked Sendable {
       lock.lock()
       defer { lock.unlock() }
       _currentUser = user
+      guard !_terminated, !_terminating else { return nil }
       return _engine
     }()
     guard let existingEngine else { return }
-    let authProv = _authProvider
     operationQueue.enqueue {
-      await authProv?.invalidateToken()
       try? await existingEngine.handleUserChange(user)
     }
   }
 
   /// Detaches observers and engine without retaining `self` in the async termination task,
-  /// allowing `FirebaseApp.delete()` to release `Firestore` synchronously while SQLite and sockets close.
+  /// allowing `FirebaseApp.delete()` to release `Firestore` synchronously while SQLite and sockets
+  /// close.
   func detachAndTerminateForAppDeletion() {
-    let (engineToTerminate, detachObservers): (FirestoreEngine?, (@Sendable () -> Void)?) = {
-      lock.lock()
-      defer { lock.unlock() }
+    let (terminationTask, ownsTermination, detachObservers, startTask): (
+      Task<Void, Never>?, Bool, (@Sendable () -> Void)?, Task<Void, Never>?
+    ) = lock.withLock {
       _terminated = true
       let e = _engine
       _engine = nil
+      let termTask: Task<Void, Never>?
+      let owns: Bool
+      if let e {
+        _terminating = true
+        let newTask = Task {
+          await e.terminate()
+        }
+        _terminationTask = newTask
+        termTask = newTask
+        owns = true
+      } else {
+        termTask = _terminationTask
+        owns = false
+      }
+      let task = _startTask
+      _startTask = nil
       let d = _detachExternalObservers
       _detachExternalObservers = nil
       _onTerminate = nil
-      return (e, d)
-    }()
+      return (termTask, owns, d, task)
+    }
+    startTask?.cancel()
     detachObservers?()
-    if let engineToTerminate {
-      Task {
-        await engineToTerminate.terminate()
+    if let terminationTask, ownsTermination {
+      Task { [weak self] in
+        await terminationTask.value
+        guard let self else { return }
+        self.lock.withLock {
+          self._terminating = false
+          self._terminationTask = nil
+        }
       }
     }
   }
 
+  /// Enables or disables debug logging from the Firestore client.
   @objc(enableLogging:)
   public class func enableLogging(_ logging: Bool) {
-    // Logging toggle hook for Objective-C / Swift API parity.
+    loggingLock.lock()
+    loggingEnabled = logging
+    loggingLock.unlock()
   }
 
-  @objc(setIndexConfigurationFromJSON:completion:)
-  public func setIndexConfiguration(
-    _ json: String,
-    completion: ((Error?) -> Void)? = nil
-  ) {
-    let selfRef = self
-    let completionBox = completion.map(UncheckedSendableBox.init)
-    enqueueOperation {
-      do {
-        let indexes = try Self.parseIndexConfigurationJSON(json)
-        let engine = try selfRef.ensureEngine()
-        for idx in indexes {
-          try await engine.addCompositeIndex(idx)
-        }
-        if let completionBox {
-          selfRef.dispatchUserCallback {
-            completionBox.value(nil)
-          }
-        }
-      } catch {
-        let mapped = FirestoreErrorMapper.map(error)
-        if let completionBox {
-          selfRef.dispatchUserCallback {
-            completionBox.value(mapped)
-          }
-        }
-      }
-    }
+  static var isLoggingEnabled: Bool {
+    loggingLock.lock()
+    defer { loggingLock.unlock() }
+    return loggingEnabled
   }
 
-  @objc(setIndexConfigurationFromStream:completion:)
-  public func setIndexConfiguration(
-    _ stream: InputStream,
-    completion: ((Error?) -> Void)? = nil
-  ) {
-    stream.open()
-    defer { stream.close() }
-    var data = Data()
-    var buffer = [UInt8](repeating: 0, count: 4096)
-    while stream.hasBytesAvailable {
-      let read = stream.read(&buffer, maxLength: buffer.count)
-      if read > 0 {
-        data.append(buffer, count: read)
-      } else {
-        break
-      }
-    }
-    let json = String(data: data, encoding: .utf8) ?? ""
-    setIndexConfiguration(json, completion: completion)
+  private struct EngineStartupSnapshot {
+    let settings: FirestoreSettings
+    let user: User
+    let transportOverride: (any FirestoreTransport)?
+    let authProvider: (any FirestoreCore.AuthTokenProvider)?
+    let appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)?
+    let metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)?
+    let persistenceURL: URL?
   }
 
-  private static func parseIndexConfigurationJSON(_ json: String) throws -> [FieldIndex] {
-    guard let data = json.data(using: .utf8) else {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Failed to parse index configuration JSON as UTF-8."
-      )
-    }
-    let parsedAny: Any
-    do {
-      parsedAny = try JSONSerialization.jsonObject(with: data, options: [])
-    } catch {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Failed to parse index configuration JSON: \(error.localizedDescription)"
-      )
-    }
-    guard let root = parsedAny as? [String: Any],
-      let rawIndexes = root["indexes"] as? [[String: Any]]
-    else {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Invalid index configuration JSON: missing 'indexes' array."
-      )
-    }
-    var result: [FieldIndex] = []
-    for entry in rawIndexes {
-      guard let collectionGroup = entry["collectionGroup"] as? String,
-        !collectionGroup.isEmpty,
-        let rawFields = entry["fields"] as? [[String: Any]],
-        !rawFields.isEmpty
-      else {
-        throw FirestoreErrorCode.invalidArgument.makeNSError(
-          description: "Invalid index entry in index configuration JSON."
-        )
-      }
-      var segments: [FieldIndexSegment] = []
-      for field in rawFields {
-        guard let pathStr = field["fieldPath"] as? String, !pathStr.isEmpty else {
-          throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Invalid index field entry: missing 'fieldPath'."
-          )
-        }
-        let fp = try UserDataConverter.parseDottedFieldPath(pathStr)
-        if let order = field["order"] as? String {
-          switch order {
-          case "ASCENDING":
-            segments.append(FieldIndexSegment(fieldPath: fp, kind: .ascending))
-          case "DESCENDING":
-            segments.append(FieldIndexSegment(fieldPath: fp, kind: .descending))
-          default:
-            throw FirestoreErrorCode.invalidArgument.makeNSError(
-              description: "Unsupported index field order '\(order)'."
-            )
-          }
-        } else if let arrCfg = field["arrayConfig"] as? String, arrCfg == "CONTAINS" {
-          segments.append(FieldIndexSegment(fieldPath: fp, kind: .contains))
-        } else {
-          throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Index field must specify 'order' or 'arrayConfig'."
-          )
-        }
-      }
-      result.append(FieldIndex(collectionGroup: collectionGroup, segments: segments))
-    }
-    return result
-  }
-
-  @objc(useEmulatorWithHost:port:)
-  public func useEmulator(withHost host: String, port: Int) {
-    lock.lock()
-    let alreadyStarted = (_engine != nil || _started)
-    if !alreadyStarted {
-      _settings.host = "\(host):\(port)"
-      _settings.isSSLEnabled = false
-    }
-    lock.unlock()
-    if alreadyStarted {
-      throwIllegalState("Cannot call useEmulator(withHost:port:) after Firestore has already been started.")
-    }
-  }
-
-  func ensureEngine() throws -> FirestoreEngine {
+  private func captureEngineStartupSnapshot() throws -> EngineStartupSnapshot {
     lock.lock()
     defer { lock.unlock() }
-    if let existing = _engine {
-      return existing
+    if _terminated || _terminating {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
     }
+    if _clearingPersistence {
+      throw EngineError.failedPrecondition("Persistence is currently being cleared.")
+    }
+    _started = true
+    let fileURL = _settings.usesPersistentCache ? resolvePersistenceFileURLLocked() : nil
+    return EngineStartupSnapshot(
+      settings: _settings.defensiveCopy(),
+      user: _currentUser,
+      transportOverride: _transportOverride,
+      authProvider: _authProvider,
+      appCheckProvider: _appCheckProvider,
+      metadataProvider: _metadataProvider,
+      persistenceURL: fileURL
+    )
+  }
+
+  private func buildEngine(from snapshot: EngineStartupSnapshot) throws -> (
+    FirestoreEngine, any FirestoreTransport
+  ) {
     let transport: any FirestoreTransport
-    if let override = _transportOverride {
+    if let override = snapshot.transportOverride {
       transport = override
     } else {
-      let (host, port) = Self.parseHostAndPort(_settings.host, defaultPort: _settings.isSSLEnabled ? 443 : 8080)
+      let (host, port) = Self.parseHostAndPort(
+        snapshot.settings.host,
+        defaultPort: snapshot.settings.isSSLEnabled ? 443 : 8080
+      )
       transport = NWConnectionHTTP2Transport(
         configuration: HTTP2TransportConfiguration(
           host: host,
           port: port,
-          useTLS: _settings.isSSLEnabled
+          useTLS: snapshot.settings.isSSLEnabled
         )
       )
     }
+
     let persistenceMode: PersistenceMode
-    if _settings.usesPersistentCache {
-      let fileURL = resolvePersistenceFileURLLocked()
-      var parentDir = fileURL.deletingLastPathComponent()
-      try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-      var resourceValues = URLResourceValues()
-      resourceValues.isExcludedFromBackup = true
-      try? parentDir.setResourceValues(resourceValues)
-      _resolvedPersistenceFileURL = fileURL
+    if let fileURL = snapshot.persistenceURL {
+      try Self.preparePersistenceDirectories(
+        for: fileURL,
+        customRoot: snapshot.settings.persistenceDirectoryURL
+      )
       persistenceMode = .sqlite(fileURL: fileURL)
     } else {
-      persistenceMode = .memory(eagerGC: _settings.usesMemoryEagerGC)
+      persistenceMode = .memory(eagerGC: snapshot.settings.usesMemoryEagerGC)
     }
+
     let engine = try FirestoreEngine(
       databaseID: databaseID,
       persistenceMode: persistenceMode,
-      initialUser: _currentUser,
+      initialUser: snapshot.user,
       transport: transport,
-      authProvider: _authProvider,
-      appCheckProvider: _appCheckProvider,
-      metadataProvider: _metadataProvider
+      authProvider: snapshot.authProvider,
+      appCheckProvider: snapshot.appCheckProvider,
+      metadataProvider: snapshot.metadataProvider,
+      cacheSizeBytes: snapshot.settings.effectiveCacheSizeBytes
     )
+    return (engine, transport)
+  }
+
+  func ensureEngine(startOnCreate: Bool = true) throws -> FirestoreEngine {
+    lock.lock()
+    if _terminated || _terminating {
+      lock.unlock()
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+    if let existing = _engine {
+      lock.unlock()
+      return existing
+    }
+    lock.unlock()
+
+    engineInitLock.lock()
+    defer { engineInitLock.unlock() }
+
+    if let existing = existingEngineIfActive() {
+      return existing
+    }
+
+    let snapshot = try captureEngineStartupSnapshot()
+    let (engine, transport) = try buildEngine(from: snapshot)
+
+    let installed: Bool = {
+      lock.lock()
+      defer { lock.unlock() }
+      if _terminated || _terminating {
+        return false
+      }
+      if let fileURL = snapshot.persistenceURL {
+        _resolvedPersistenceFileURL = fileURL
+      }
+      _engine = engine
+      if startOnCreate {
+        _startTask = Task {
+          try? await engine.start()
+        }
+      }
+      return true
+    }()
+
+    guard installed else {
+      Task {
+        await engine.terminate()
+      }
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+
     if let nwTransport = transport as? NWConnectionHTTP2Transport {
       let weakHolder = engine
       Task {
@@ -380,58 +384,34 @@ public final class Firestore: NSObject, @unchecked Sendable {
         }
       }
     }
-    _engine = engine
     return engine
   }
 
-  static func sanitizePathComponent(_ raw: String) -> String {
-    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.()"))
-    var out = ""
-    out.reserveCapacity(raw.count)
-    for scalar in raw.unicodeScalars {
-      if allowed.contains(scalar) {
-        out.unicodeScalars.append(scalar)
-      } else {
-        out.append("_")
+  func startEngineIfNeeded(_ engine: FirestoreEngine) {
+    lock.lock()
+    if !_terminated, !_terminating, _engine === engine, _startTask == nil {
+      _startTask = Task {
+        try? await engine.start()
       }
     }
-    return out.isEmpty ? "_default_" : out
+    lock.unlock()
   }
 
-  /// Path 3A beta persistence isolation:
-  /// `Library/Application Support/firestore/<sanitizedAppName>/<projectID>/<databaseID>/sqlite_beta/main.sqlite3`
-  /// Leaves any shipping `13.3.0` LevelDB `main/` directory untouched for safe downgrade.
-  func resolvePersistenceFileURLLocked() -> URL {
-    if let customDir = _settings.persistenceDirectoryURL {
-      let safeName =
-        "\(Self.sanitizePathComponent(persistenceKey))_\(Self.sanitizePathComponent(databaseID.projectID))_\(Self.sanitizePathComponent(databaseID.databaseID))"
-      return customDir.appendingPathComponent("\(safeName).sqlite3")
-    }
-    let appSupport =
-      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        .appendingPathComponent("Library/Application Support", isDirectory: true)
-    return appSupport
-      .appendingPathComponent("firestore", isDirectory: true)
-      .appendingPathComponent(Self.sanitizePathComponent(persistenceKey), isDirectory: true)
-      .appendingPathComponent(Self.sanitizePathComponent(databaseID.projectID), isDirectory: true)
-      .appendingPathComponent(Self.sanitizePathComponent(databaseID.databaseID), isDirectory: true)
-      .appendingPathComponent("sqlite_beta", isDirectory: true)
-      .appendingPathComponent("main.sqlite3")
-  }
-
-  static func parseHostAndPort(_ rawHost: String, defaultPort: UInt16) -> (String, UInt16) {
-    if let colon = rawHost.lastIndex(of: ":"),
-      let port = UInt16(rawHost[rawHost.index(after: colon)...])
-    {
-      return (String(rawHost[..<colon]), port)
-    }
-    return (rawHost, defaultPort)
+  func awaitStartupIfNeeded() async {
+    let task: Task<Void, Never>? = {
+      lock.lock()
+      defer { lock.unlock() }
+      return _startTask
+    }()
+    await task?.value
   }
 
   // MARK: References & Queries
 
+  /// Gets a `CollectionReference` referring to the collection at the specified slash-separated
+  /// path.
   public func collection(_ collectionPath: String) -> CollectionReference {
+    markStarted()
     let rp = parseValidatedResourcePath(collectionPath, kind: "Collection")
     if rp.segments.count % 2 != 1 {
       throwInvalidArgument(
@@ -441,6 +421,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return CollectionReference(firestore: self, path: rp)
   }
 
+  @available(swift, obsoleted: 1.0)
   @objc(collectionWithPath:)
   public func _objcCollection(_ collectionPath: String?) -> CollectionReference {
     guard let collectionPath else {
@@ -449,7 +430,9 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return collection(collectionPath)
   }
 
+  /// Gets a `DocumentReference` referring to the document at the specified slash-separated path.
   public func document(_ documentPath: String) -> DocumentReference {
+    markStarted()
     let rp = parseValidatedResourcePath(documentPath, kind: "Document")
     if rp.segments.count % 2 != 0 {
       throwInvalidArgument(
@@ -459,6 +442,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return DocumentReference(firestore: self, key: DocumentKey(path: rp))
   }
 
+  @available(swift, obsoleted: 1.0)
   @objc(documentWithPath:)
   public func _objcDocument(_ documentPath: String?) -> DocumentReference {
     guard let documentPath else {
@@ -467,16 +451,25 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return document(documentPath)
   }
 
+  /// Creates and returns a new `Query` that includes all documents in collections with
+  /// `collectionID`.
   public func collectionGroup(_ collectionID: String) -> Query {
+    markStarted()
     if collectionID.isEmpty {
       throwInvalidArgument("Collection ID cannot be empty.")
     }
     if collectionID.contains("/") {
-      throwInvalidArgument("Invalid collection ID (\(collectionID)). Collection IDs must not contain '/'.")
+      throwInvalidArgument(
+        "Invalid collection ID (\(collectionID)). Collection IDs must not contain '/'."
+      )
     }
-    return Query(firestore: self, coreQuery: FirestoreCore.Query(path: ResourcePath([]), collectionGroup: collectionID))
+    return Query(
+      firestore: self,
+      coreQuery: FirestoreCore.Query(path: ResourcePath([]), collectionGroup: collectionID)
+    )
   }
 
+  @available(swift, obsoleted: 1.0)
   @objc(collectionGroupWithID:)
   public func _objcCollectionGroup(_ collectionID: String?) -> Query {
     guard let collectionID else {
@@ -484,5 +477,4 @@ public final class Firestore: NSObject, @unchecked Sendable {
     }
     return collectionGroup(collectionID)
   }
-
 }

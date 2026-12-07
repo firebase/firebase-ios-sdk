@@ -8,23 +8,29 @@ import Foundation
 
 /// Target metadata persisted in `targets` table (mirrors `local/target_data.h`).
 public struct TargetData: Sendable, Equatable {
+  /// The normalized query target associated with this entry.
   public let target: Target
+  /// The locally allocated even target identifier.
   public let targetID: Int32
+  /// The monotonic LRU listen sequence number for this target.
   public let sequenceNumber: Int64
+  /// The latest Watch snapshot version observed for this target.
   public var snapshotVersion: SnapshotVersion
+  /// The latest synced snapshot version where this target had zero limbo documents.
   public var lastLimboFreeSnapshotVersion: SnapshotVersion
+  /// The opaque Watch stream resume token for incremental target resumption.
   public var resumeToken: Data
+  /// Optional expected document count sent when resuming via `read_time`.
   public var expectedCount: Int32?
 
-  public init(
-    target: Target,
-    targetID: Int32,
-    sequenceNumber: Int64 = 0,
-    snapshotVersion: SnapshotVersion = .zero,
-    lastLimboFreeSnapshotVersion: SnapshotVersion = .zero,
-    resumeToken: Data = Data(),
-    expectedCount: Int32? = nil
-  ) {
+  /// Creates a `TargetData` record for local target persistence and Watch tracking.
+  public init(target: Target,
+              targetID: Int32,
+              sequenceNumber: Int64 = 0,
+              snapshotVersion: SnapshotVersion = .zero,
+              lastLimboFreeSnapshotVersion: SnapshotVersion = .zero,
+              resumeToken: Data = Data(),
+              expectedCount: Int32? = nil) {
     self.target = target
     self.targetID = targetID
     self.sequenceNumber = sequenceNumber
@@ -32,6 +38,48 @@ public struct TargetData: Sendable, Equatable {
     self.lastLimboFreeSnapshotVersion = lastLimboFreeSnapshotVersion
     self.resumeToken = resumeToken
     self.expectedCount = expectedCount
+  }
+}
+
+/// Wrapper enforcing exact `Target` equality including raw UTF-8 `collectionGroup` bytes
+/// so NFD and NFC strings and type-colliding `canonicalID` values remain distinct map keys.
+struct ExactTargetKey: Hashable {
+  let target: Target
+
+  static func == (lhs: ExactTargetKey, rhs: ExactTargetKey) -> Bool {
+    guard lhs.target == rhs.target else { return false }
+    switch (lhs.target.collectionGroup, rhs.target.collectionGroup) {
+    case (nil, nil):
+      return true
+    case let (a?, b?):
+      return FirestoreCompare.utf8Equal(a, b)
+    default:
+      return false
+    }
+  }
+
+  func hash(into hasher: inout Hasher) {
+    target.hash(into: &hasher)
+  }
+}
+
+/// Tracks the highest `(readTime, documentKey, largestBatchID)` processed by a composite index
+/// for a given user (`index_state`), matching Android `FieldIndex.IndexOffset`.
+struct IndexOffset: Sendable, Equatable, Comparable {
+  let readTime: SnapshotVersion
+  let documentKey: DocumentKey
+  let largestBatchID: Int32
+
+  static let none = IndexOffset(
+    readTime: .zero,
+    documentKey: DocumentKey(path: ResourcePath([])),
+    largestBatchID: -1
+  )
+
+  static func < (lhs: IndexOffset, rhs: IndexOffset) -> Bool {
+    if lhs.readTime != rhs.readTime { return lhs.readTime < rhs.readTime }
+    if lhs.documentKey != rhs.documentKey { return lhs.documentKey < rhs.documentKey }
+    return lhs.largestBatchID < rhs.largestBatchID
   }
 }
 
@@ -43,18 +91,20 @@ protocol RemoteDocumentCache: AnyObject {
   func get(_ key: DocumentKey) throws -> MutableDocument
   func getAll(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument]
   func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollection(_ path: ResourcePath, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollection(
-    _ path: ResourcePath,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollectionGroup(_ collectionGroup: String, sinceReadTime: SnapshotVersion) throws -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollectionGroup(
-    _ collectionGroup: String,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion,
+                                wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion,
+                                     wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument]
   func allKeys() throws -> [DocumentKey]
 }
 
@@ -62,19 +112,18 @@ extension RemoteDocumentCache {
   func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
     try getAll(keys)
   }
-  func getDocumentsInCollection(
-    _ path: ResourcePath,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument] {
+
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceReadTime: SnapshotVersion,
+                                wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument] {
     try getDocumentsInCollection(path, sinceReadTime: sinceReadTime)
   }
 
-  func getDocumentsInCollectionGroup(
-    _ collectionGroup: String,
-    sinceReadTime: SnapshotVersion,
-    wirePredicate: WireFieldPredicate?
-  ) throws -> [DocumentKey: MutableDocument] {
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceReadTime: SnapshotVersion,
+                                     wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument] {
     try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime)
   }
 }
@@ -85,13 +134,18 @@ protocol DocumentOverlayCache: AnyObject {
   func getOverlays(for keys: [DocumentKey]) throws -> [DocumentKey: Overlay]
   func saveOverlays(largestBatchID: Int32, overlays: [DocumentKey: Mutation]) throws
   func removeOverlays(forBatchID batchID: Int32) throws
-  func getOverlays(inCollection path: ResourcePath, sinceBatchID: Int32) throws -> [DocumentKey: Overlay]
-  func getOverlays(inCollectionGroup group: String, sinceBatchID: Int32) throws -> [DocumentKey: Overlay]
+  func removeOverlays(for keys: Set<DocumentKey>) throws
+  func getOverlays(inCollection path: ResourcePath, sinceBatchID: Int32) throws
+    -> [DocumentKey: Overlay]
+  func getOverlays(inCollectionGroup group: String, sinceBatchID: Int32) throws
+    -> [DocumentKey: Overlay]
 }
 
 protocol MutationQueue: AnyObject {
   func hasPendingMutations() throws -> Bool
-  func addMutationBatch(localWriteTime: Timestamp, baseMutations: [Mutation], mutations: [Mutation]) throws -> MutationBatch
+  func addMutationBatch(localWriteTime: Timestamp,
+                        baseMutations: [Mutation],
+                        mutations: [Mutation]) throws -> MutationBatch
   func lookupMutationBatch(_ batchID: Int32) throws -> MutationBatch?
   func nextMutationBatch(after batchID: Int32) throws -> MutationBatch?
   func nextMutationBatches(after batchID: Int32, limit: Int) throws -> [MutationBatch]
@@ -138,10 +192,17 @@ protocol PersistenceBackend: AnyObject {
   func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
   func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
   func addFieldIndex(_ index: FieldIndex) throws
+  func configureFieldIndexes(_ indexes: [FieldIndex]) throws
+  func deleteAllFieldIndexes() throws
+  func setIndexAutoCreationEnabled(_ enabled: Bool)
   func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex]
   func updateIndexEntries(for docs: [MutableDocument], user: User) throws
+  func indexOffset(for target: Target, user: User) throws -> IndexOffset?
   func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]?
   func backfillIndexes(for user: User) throws -> Int
-  func triggerLruGC(targetByteSize: Int64, activeTargets: Set<Int32>, pinnedKeys: Set<DocumentKey>) throws -> Int
+  func allPendingMutationKeys() throws -> Set<DocumentKey>
+  func triggerLruGC(params: LruParams,
+                    activeTargets: Set<Int32>,
+                    pinnedKeys: Set<DocumentKey>) throws -> Int
   func close()
 }

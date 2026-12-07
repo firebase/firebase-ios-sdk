@@ -8,15 +8,29 @@
 import FirestoreTransport
 import Foundation
 
-extension FirestoreClient {
+public extension FirestoreClient {
   // MARK: - Listen / Unlisten
 
-  public func listen(
-    to query: Query,
-    includeMetadataChanges: Bool = false,
-    source: ListenSource = .default,
-    onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void = { _ in }
-  ) async throws -> Int32 {
+  func listen(to query: Query,
+              includeMetadataChanges: Bool = false,
+              source: ListenSource = .default,
+              onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void = { _ in
+              }) async throws -> Int32 {
+    try await listenInternal(
+      to: query,
+      includeMetadataChanges: includeMetadataChanges,
+      source: source,
+      waitForSyncWhenOnline: false,
+      onSnapshot: onSnapshot
+    )
+  }
+
+  internal func listenInternal(to query: Query,
+                               includeMetadataChanges: Bool,
+                               source: ListenSource,
+                               waitForSyncWhenOnline: Bool,
+                               onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>)
+                                 -> Void) async throws -> Int32 {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
     let queryCID = query.canonicalID
     let target = query.toTarget()
@@ -35,6 +49,7 @@ extension FirestoreClient {
         token: token,
         includeMetadataChanges: includeMetadataChanges,
         source: source,
+        waitForSyncWhenOnline: waitForSyncWhenOnline,
         listensToServer: listensToServer,
         onSnapshot: onSnapshot
       )
@@ -48,65 +63,106 @@ extension FirestoreClient {
       token: token,
       includeMetadataChanges: includeMetadataChanges,
       source: source,
+      waitForSyncWhenOnline: waitForSyncWhenOnline,
       listensToServer: listensToServer,
       onSnapshot: onSnapshot
     )
   }
 
-  private func attachToExistingView(
-    _ existingView: inout ActiveQueryView,
-    query: Query,
-    queryCID: String,
-    target: Target,
-    targetCID: String,
-    token: Int32,
-    includeMetadataChanges: Bool,
-    source: ListenSource,
-    listensToServer: Bool,
-    onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void
-  ) async throws -> Int32 {
+  private func attachToExistingView(_ existingView: inout ActiveQueryView,
+                                    query: Query,
+                                    queryCID: String,
+                                    target: Target,
+                                    targetCID: String,
+                                    token: Int32,
+                                    includeMetadataChanges: Bool,
+                                    source: ListenSource,
+                                    waitForSyncWhenOnline: Bool,
+                                    listensToServer: Bool,
+                                    onSnapshot: @escaping @Sendable (Result<
+                                      ViewSnapshot,
+                                      GRPCStatus
+                                    >) -> Void) async throws -> Int32 {
     var isNewWatchTarget = false
+    var upgradedRemoteKeys: Set<DocumentKey> = []
+    var addedLimboKeys: [DocumentKey] = []
+
     if listensToServer && existingView.targetID == nil {
       let (tid, created) = try allocateOrReuseTarget(target: target, targetCID: targetCID)
       existingView.targetID = tid
       queryCanonicalsByTargetID[tid, default: []].insert(queryCID)
       isNewWatchTarget = created
+      upgradedRemoteKeys = try localStore.backend.targetCache.matchingKeys(forTargetID: tid)
+      existingView.view.hydrateSyncedDocuments(upgradedRemoteKeys)
+
+      let sharedTargetIsCurrent: Bool = {
+        guard !created, let qCids = queryCanonicalsByTargetID[tid] else { return false }
+        return qCids.contains { $0 != queryCID && queryViewsByCanonical[$0]?.view.current == true }
+      }()
+      if sharedTargetIsCurrent {
+        let resumeToken = activeTargetDataByID[tid]?.resumeToken ?? Data()
+        let empty = existingView.view.computeDocumentChanges([:])
+        let applyRes = existingView.view.applyChanges(
+          empty,
+          targetChange: TargetChange(resumeToken: resumeToken, current: true)
+        )
+        addedLimboKeys = applyRes.limboChanges.filter(\.isAdded).map(\.key)
+      }
     }
+
     var reg = QueryRegistration(
       token: token,
       query: query,
       targetID: existingView.targetID,
       includeMetadataChanges: includeMetadataChanges,
       source: source,
+      waitForSyncWhenOnline: waitForSyncWhenOnline,
       onSnapshot: onSnapshot
     )
-    let currentSnap = existingView.view.currentSnapshot(
-      hasCachedResults: existingView.targetID.flatMap { !(activeTargetDataByID[$0]?.resumeToken.isEmpty ?? true) } ?? false
-    )
+    let hasCachedResults =
+      existingView.targetID.flatMap { !(activeTargetDataByID[$0]?.resumeToken.isEmpty ?? true) }
+        ?? false
+    let currentSnap = existingView.view.currentSnapshot(hasCachedResults: hasCachedResults)
     let raised = reg.onViewSnapshot(currentSnap, onlineState: onlineStateTracker.state)
     existingView.registrations[token] = reg
     queryViewsByCanonical[queryCID] = existingView
     queryCanonicalByListenerToken[token] = queryCID
+
+    if let tid = existingView.targetID, !addedLimboKeys.isEmpty {
+      for key in addedLimboKeys {
+        recordAddLimboRef(key: key, targetID: tid)
+      }
+    }
+
     if raised {
       notifySnapshotsInSync()
     }
-    if isNewWatchTarget && networkEnabled, let tid = existingView.targetID, let td = activeTargetDataByID[tid] {
-      try await ensureWatchStreamAndSendTarget(td)
+
+    if isNewWatchTarget && networkEnabled, let tid = existingView.targetID,
+       var td = activeTargetDataByID[tid] {
+      if !td.resumeToken.isEmpty || td.snapshotVersion != .zero {
+        td.expectedCount = Int32(upgradedRemoteKeys.count)
+        activeTargetDataByID[tid] = td
+      }
+      try await startWatchTargetOrRollback(targetData: td, token: token)
+    }
+    if !addedLimboKeys.isEmpty {
+      await pumpEnqueuedLimboDocs()
     }
     return token
   }
 
-  private func createNewQueryView(
-    query: Query,
-    queryCID: String,
-    target: Target,
-    targetCID: String,
-    token: Int32,
-    includeMetadataChanges: Bool,
-    source: ListenSource,
-    listensToServer: Bool,
-    onSnapshot: @escaping @Sendable (Result<ViewSnapshot, GRPCStatus>) -> Void
-  ) async throws -> Int32 {
+  private func createNewQueryView(query: Query,
+                                  queryCID: String,
+                                  target: Target,
+                                  targetCID: String,
+                                  token: Int32,
+                                  includeMetadataChanges: Bool,
+                                  source: ListenSource,
+                                  waitForSyncWhenOnline: Bool,
+                                  listensToServer: Bool,
+                                  onSnapshot: @escaping @Sendable (Result<ViewSnapshot,
+                                    GRPCStatus>) -> Void) async throws -> Int32 {
     var targetID: Int32? = nil
     var isNewWatchTarget = false
     var resumedResumeToken = Data()
@@ -121,7 +177,12 @@ extension FirestoreClient {
     }
 
     let view = View(query: query, remoteDocuments: remoteKeys)
-    let initialDocs = try localStore.executeQuery(query)
+    let activeTD = targetID.flatMap { activeTargetDataByID[$0] }
+    let initialDocs = try localStore.executeQuery(
+      query,
+      usePreviousResults: true,
+      activeTargetData: activeTD
+    )
     let initialDocMap = Dictionary(uniqueKeysWithValues: initialDocs.map { ($0.key, $0) })
     let docChanges = view.computeDocumentChanges(initialDocMap)
     let sharedTargetIsCurrent: Bool = {
@@ -142,9 +203,11 @@ extension FirestoreClient {
       targetID: targetID,
       includeMetadataChanges: includeMetadataChanges,
       source: source,
+      waitForSyncWhenOnline: waitForSyncWhenOnline,
       onSnapshot: onSnapshot
     )
-    let snapToDeliver = applyRes.snapshot ?? view.currentSnapshot(hasCachedResults: !resumedResumeToken.isEmpty)
+    let snapToDeliver =
+      applyRes.snapshot ?? view.currentSnapshot(hasCachedResults: !resumedResumeToken.isEmpty)
     let raised = reg.onViewSnapshot(snapToDeliver, onlineState: onlineStateTracker.state)
 
     queryViewsByCanonical[queryCID] = ActiveQueryView(
@@ -158,36 +221,72 @@ extension FirestoreClient {
     }
     queryCanonicalByListenerToken[token] = queryCID
 
+    var addedLimbo = false
+    if let tid = targetID, !applyRes.limboChanges.isEmpty {
+      for (key, isAdded) in applyRes.limboChanges where isAdded {
+        recordAddLimboRef(key: key, targetID: tid)
+        addedLimbo = true
+      }
+    }
+
     if raised {
       notifySnapshotsInSync()
     }
 
     if isNewWatchTarget && networkEnabled, let tid = targetID, var td = activeTargetDataByID[tid] {
-      if !td.resumeToken.isEmpty {
+      if !td.resumeToken.isEmpty || td.snapshotVersion != .zero {
         td.expectedCount = Int32(remoteKeys.count)
         activeTargetDataByID[tid] = td
       }
-      if transport.supportsAutoReconnect {
-        Task { [weak self] in
-          await self?.startWatchTargetInBackground(targetID: tid)
-        }
-      } else {
-        try await ensureWatchStreamAndSendTarget(td)
-      }
+      try await startWatchTargetOrRollback(targetData: td, token: token)
+    }
+    if addedLimbo {
+      await pumpEnqueuedLimboDocs()
     }
     return token
   }
 
+  private func startWatchTargetOrRollback(targetData td: TargetData, token: Int32) async throws {
+    if transport.supportsAutoReconnect {
+      let tid = td.targetID
+      Task { [weak self] in
+        await self?.startWatchTargetInBackground(targetID: tid)
+      }
+    } else {
+      do {
+        try await ensureWatchStreamAndSendTarget(td)
+      } catch {
+        try? await unlisten(token: token)
+        throw error
+      }
+    }
+  }
+
   private func allocateOrReuseTarget(target: Target, targetCID: String) throws -> (Int32, Bool) {
-    if let existingTID = targetIDByTargetCanonical[targetCID], activeTargetDataByID[existingTID] != nil {
+    if let existingTID = targetIDByTargetCanonical[targetCID],
+       let existingTD = activeTargetDataByID[existingTID],
+       existingTD.target == target {
       return (existingTID, false)
     }
+    if let activeMatch = activeTargetDataByID.values.first(where: { $0.target == target }) {
+      return (activeMatch.targetID, false)
+    }
     let td: TargetData
+    let seq = try localStore.backend.targetCache.nextSequenceNumber()
     if let persisted = try localStore.backend.targetCache.targetData(for: target) {
-      td = persisted
+      let refreshed = TargetData(
+        target: persisted.target,
+        targetID: persisted.targetID,
+        sequenceNumber: seq,
+        snapshotVersion: persisted.snapshotVersion,
+        lastLimboFreeSnapshotVersion: persisted.lastLimboFreeSnapshotVersion,
+        resumeToken: persisted.resumeToken,
+        expectedCount: persisted.expectedCount
+      )
+      try localStore.backend.targetCache.updateTargetData(refreshed)
+      td = refreshed
     } else {
       let newTID = try localStore.backend.targetCache.allocateTargetID()
-      let seq = try localStore.backend.targetCache.nextSequenceNumber()
       let created = TargetData(target: target, targetID: newTID, sequenceNumber: seq)
       try localStore.backend.targetCache.addTargetData(created)
       td = created
@@ -197,9 +296,9 @@ extension FirestoreClient {
     return (td.targetID, true)
   }
 
-  public func unlisten(token: Int32) async throws {
+  func unlisten(token: Int32) async throws {
     guard let queryCID = queryCanonicalByListenerToken.removeValue(forKey: token),
-      var qv = queryViewsByCanonical[queryCID]
+          var qv = queryViewsByCanonical[queryCID]
     else {
       return
     }
@@ -207,9 +306,15 @@ extension FirestoreClient {
     if !qv.registrations.isEmpty {
       let stillNeedsServer = qv.registrations.values.contains { $0.listensToRemoteStore }
       if !stillNeedsServer, let tid = qv.targetID {
+        let oldLimboDocs = qv.view.limboDocuments
+        qv.view.detachFromRemoteStore()
         qv.targetID = nil
         queryViewsByCanonical[queryCID] = qv
-        try await releaseTargetIfUnused(targetID: tid, queryCID: queryCID, viewLimboDocs: qv.view.limboDocuments)
+        try await releaseTargetIfUnused(
+          targetID: tid,
+          queryCID: queryCID,
+          viewLimboDocs: oldLimboDocs
+        )
       } else {
         queryViewsByCanonical[queryCID] = qv
       }
@@ -219,55 +324,106 @@ extension FirestoreClient {
     queryViewsByCanonical.removeValue(forKey: queryCID)
     let removedViewKeys = Set(qv.view.documents.map(\.key))
     if let targetID = qv.targetID {
-      try await releaseTargetIfUnused(targetID: targetID, queryCID: queryCID, viewLimboDocs: qv.view.limboDocuments)
+      try await releaseTargetIfUnused(
+        targetID: targetID,
+        queryCID: queryCID,
+        viewLimboDocs: qv.view.limboDocuments
+      )
     }
-    if case .memory(let eagerGC) = localStore.persistenceMode, eagerGC, !removedViewKeys.isEmpty {
-      let remainingViewKeys = Set(queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) })
+    if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC, !removedViewKeys.isEmpty {
+      let remainingViewKeys = Set(queryViewsByCanonical.values
+        .flatMap { $0.view.documents.map(\.key) })
       try localStore.collectEagerOrphans(candidates: removedViewKeys.subtracting(remainingViewKeys))
     }
   }
 
-  private func releaseTargetIfUnused(
-    targetID: Int32,
-    queryCID: String,
-    viewLimboDocs: Set<DocumentKey>
-  ) async throws {
-    for key in viewLimboDocs {
-      await removeLimboRef(key: key, targetID: targetID)
-    }
+  private func releaseTargetIfUnused(targetID: Int32,
+                                     queryCID: String,
+                                     viewLimboDocs: Set<DocumentKey>) async throws {
+    // Detach this query from the shared target before inspecting limbo refs so surviving mirror
+    // queries sharing `targetID` keep their limbo resolutions alive (`sync_engine.cc:210`).
     queryCanonicalsByTargetID[targetID]?.remove(queryCID)
-    if queryCanonicalsByTargetID[targetID]?.isEmpty ?? true {
+    let remainingQueryCIDs = queryCanonicalsByTargetID[targetID] ?? []
+
+    var removedLimboTargetIDs: [Int32] = []
+    for key in viewLimboDocs {
+      let stillHeldBySibling = remainingQueryCIDs.contains {
+        queryViewsByCanonical[$0]?.view.limboDocuments.contains(key) == true
+      }
+      if !stillHeldBySibling, let limboTID = recordRemoveLimboRef(key: key, targetID: targetID) {
+        removedLimboTargetIDs.append(limboTID)
+      }
+    }
+
+    var targetRemovePayload: Data?
+    if remainingQueryCIDs.isEmpty {
       queryCanonicalsByTargetID.removeValue(forKey: targetID)
       if let td = activeTargetDataByID.removeValue(forKey: targetID) {
-        try? localStore.backend.targetCache.updateTargetData(td)
-        targetIDByTargetCanonical.removeValue(forKey: td.target.canonicalID)
+        if targetIDByTargetCanonical[td.target.canonicalID] == targetID {
+          targetIDByTargetCanonical.removeValue(forKey: td.target.canonicalID)
+        }
         sentWatchTargets.removeValue(forKey: targetID)
         sentWatchTargetReadTimes.removeValue(forKey: targetID)
-        if let ws = watchStream {
-          watchAggregator.recordPendingTargetRequest(targetID)
-          let data = serializer.encodeListenRemoveTargetBytes(targetID: targetID)
-          try? await ws.send(data)
-        }
-        if case .memory(let eagerGC) = localStore.persistenceMode, eagerGC {
-          let orphaned = (try? localStore.backend.targetCache.matchingKeys(forTargetID: targetID)) ?? []
+
+        // Perform all local target-cache and eager-GC updates synchronously BEFORE awaiting
+        // `ws.send`, so a re-listen interleaved during `await` never loses its fresh `TargetData`.
+        if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC {
+          let orphaned = (try? localStore.backend.targetCache
+            .matchingKeys(forTargetID: targetID)) ??
+            []
           try localStore.backend.targetCache.removeTargetData(td)
           let viewKeys = Set(
             queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) }
           )
           try localStore.collectEagerOrphans(candidates: orphaned.subtracting(viewKeys))
+        } else {
+          let nextSeq = (try? localStore.backend.targetCache.nextSequenceNumber()) ?? td
+            .sequenceNumber
+          let updatedTD = TargetData(
+            target: td.target,
+            targetID: td.targetID,
+            sequenceNumber: nextSeq,
+            snapshotVersion: td.snapshotVersion,
+            lastLimboFreeSnapshotVersion: td.lastLimboFreeSnapshotVersion,
+            resumeToken: td.resumeToken,
+            expectedCount: td.expectedCount
+          )
+          try? localStore.backend.targetCache.updateTargetData(updatedTD)
+        }
+
+        if watchStream != nil {
+          watchAggregator.recordPendingTargetRequest(targetID)
+          targetRemovePayload = serializer.encodeListenRemoveTargetBytes(targetID: targetID)
         }
       }
-      if networkEnabled && activeTargetDataByID.isEmpty && limboResolutionsByTarget.isEmpty {
+      if networkEnabled, activeTargetDataByID.isEmpty, limboResolutionsByTarget.isEmpty {
         if let nextState = onlineStateTracker.updateState(.unknown) {
           broadcastOnlineState(nextState)
         }
+        scheduleWatchIdleTimerIfNeeded()
       }
+    }
+
+    if let ws = watchStream {
+      for limboTID in removedLimboTargetIDs {
+        watchAggregator.recordPendingTargetRequest(limboTID)
+        try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: limboTID))
+      }
+      if let payload = targetRemovePayload {
+        try? await ws.send(payload)
+      }
+    }
+    if !removedLimboTargetIDs.isEmpty {
+      await pumpEnqueuedLimboDocs()
     }
   }
 
   // MARK: - SnapshotsInSync
 
-  public func addSnapshotsInSyncListener(_ handler: @escaping @Sendable () -> Void) throws -> Int32 {
+  func addSnapshotsInSyncListener(_ handler: @escaping @Sendable () -> Void) throws -> Int32 {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
     let token = nextListenerToken
     nextListenerToken += 1
     snapshotsInSyncListeners[token] = handler
@@ -275,21 +431,22 @@ extension FirestoreClient {
     return token
   }
 
-  public func removeSnapshotsInSyncListener(token: Int32) throws {
+  func removeSnapshotsInSyncListener(token: Int32) throws {
     snapshotsInSyncListeners.removeValue(forKey: token)
   }
 
-  func notifySnapshotsInSync() {
-    for cb in snapshotsInSyncListeners.values { cb() }
+  internal func notifySnapshotsInSync() {
+    for cb in snapshotsInSyncListeners.values {
+      cb()
+    }
   }
 
   // MARK: - Bundles
 
   @discardableResult
-  public func loadBundle(
-    _ data: Data,
-    onProgress: (@Sendable (LoadBundleTaskProgress) -> Void)? = nil
-  ) async throws -> LoadBundleTaskProgress {
+  func loadBundle(_ data: Data,
+                  onProgress: (@Sendable (LoadBundleTaskProgress) -> Void)? = nil) async throws
+    -> LoadBundleTaskProgress {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
     let reader = BundleReader(databaseID: databaseID)
     let result = try reader.parseIncremental(
@@ -313,15 +470,25 @@ extension FirestoreClient {
       throw BundleError.invalidFormat("Bundle missing required metadata element")
     }
 
-    let updatedDocs = try localStore.applyBundledDocuments(
-      parsed.documents,
-      bundleID: parsed.metadata.bundleID
-    )
-    for nq in parsed.namedQueries {
-      let keys = parsed.matchingKeysByQueryName[nq.name] ?? []
-      try localStore.saveNamedQuery(nq, matchingKeys: keys)
+    let (updatedDocs, savedTargets): ([DocumentKey: MutableDocument], [TargetData]) =
+      try localStore.backend.runTransaction("loadBundle") {
+        let docs = try localStore.applyBundledDocuments(
+          parsed.documents,
+          bundleID: parsed.metadata.bundleID
+        )
+        var targets: [TargetData] = []
+        targets.reserveCapacity(parsed.namedQueries.count)
+        for nq in parsed.namedQueries {
+          let keys = parsed.matchingKeysByQueryName[nq.name] ?? []
+          let savedTD = try localStore.saveNamedQueryReturningTargetData(nq, matchingKeys: keys)
+          targets.append(savedTD)
+        }
+        try localStore.saveBundle(parsed.metadata)
+        return (docs, targets)
+      }
+    for td in savedTargets where activeTargetDataByID[td.targetID] != nil {
+      activeTargetDataByID[td.targetID] = td
     }
-    try localStore.saveBundle(parsed.metadata)
     await emitLocalDocChanges(updatedDocs)
 
     return LoadBundleTaskProgress(
@@ -333,246 +500,10 @@ extension FirestoreClient {
     )
   }
 
-  public func namedQuery(named name: String) throws -> Query? {
-    try localStore.namedQuery(named: name)?.bundledQuery.toQuery()
-  }
-
-  // MARK: - Watch Snapshot Application & Limbo Tracking
-
-  func commitWatchSnapshot(version: SnapshotVersion) async {
-    let remoteEvent = watchAggregator.createRemoteEvent(
-      snapshotVersion: version,
-      targetDataProvider: { self.targetDataForAggregator($0) },
-      isLimboTarget: { self.limboResolutionsByTarget[$0] != nil },
-      hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
-    )
-
-    updateLimboResolutionReceipts(for: remoteEvent)
-    let resolvedDocs: [DocumentKey: MutableDocument] = (try? localStore.backend.runTransaction("commitWatchSnapshot") {
-      let docs = applyRemoteEventDocuments(remoteEvent, version: version)
-      updateTargetCacheForRemoteEvent(remoteEvent, version: version)
-      return docs
-    }) ?? [:]
-    let emittedAny = await recomputeViewsForRemoteEvent(remoteEvent, resolvedDocs: resolvedDocs, version: version)
-    await resendMismatchedTargets(remoteEvent.targetMismatches)
-    await pumpEnqueuedLimboDocs()
-    if emittedAny {
-      notifySnapshotsInSync()
+  func namedQuery(named name: String) throws -> Query? {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-  }
-
-  private func updateLimboResolutionReceipts(for remoteEvent: RemoteEvent) {
-    // Limbo targets are removed only when `View.updateLimboDocuments()` emits removal.
-    for (tid, tc) in remoteEvent.targetChanges {
-      guard var limbo = limboResolutionsByTarget[tid] else { continue }
-      if !tc.addedDocuments.isEmpty {
-        limbo.documentReceived = true
-        limboResolutionsByTarget[tid] = limbo
-      } else if !tc.removedDocuments.isEmpty {
-        limbo.documentReceived = false
-        limboResolutionsByTarget[tid] = limbo
-      }
-    }
-  }
-
-  private func applyRemoteEventDocuments(
-    _ remoteEvent: RemoteEvent,
-    version: SnapshotVersion
-  ) -> [DocumentKey: MutableDocument] {
-    if !remoteEvent.documentUpdates.isEmpty {
-      return (try? localStore.applyRemoteDocuments(
-        Array(remoteEvent.documentUpdates.values),
-        snapshotVersion: version
-      )) ?? [:]
-    }
-    if version != .zero {
-      let lastVer = (try? localStore.backend.targetCache.lastRemoteSnapshotVersion()) ?? .zero
-      if version > lastVer {
-        try? localStore.backend.targetCache.setLastRemoteSnapshotVersion(version)
-      }
-    }
-    return [:]
-  }
-
-  private func updateTargetCacheForRemoteEvent(_ remoteEvent: RemoteEvent, version: SnapshotVersion) {
-    for (tid, tc) in remoteEvent.targetChanges {
-      guard let oldTD = activeTargetDataByID[tid] else { continue }
-      var td = oldTD
-      try? localStore.backend.targetCache.removeMatchingKeys(tc.removedDocuments, forTargetID: tid)
-      try? localStore.backend.targetCache.addMatchingKeys(tc.addedDocuments, forTargetID: tid)
-      let isMismatch = remoteEvent.targetMismatches.contains(tid)
-      if isMismatch {
-        td.resumeToken = Data()
-        td.snapshotVersion = .zero
-        td.lastLimboFreeSnapshotVersion = .zero
-      } else if !tc.resumeToken.isEmpty {
-        td.resumeToken = tc.resumeToken
-        if version > td.snapshotVersion { td.snapshotVersion = version }
-      }
-      activeTargetDataByID[tid] = td
-      // Mirrors `local_store.cc:403-439` (`ShouldPersistTargetData`): omit persisting
-      // global resume-token-only updates for 5 minutes (300s) when no doc changes occurred.
-      let timeDelta = td.snapshotVersion.seconds - oldTD.snapshotVersion.seconds
-      let docChangeCount = tc.addedDocuments.count + tc.modifiedDocuments.count + tc.removedDocuments.count
-      let shouldPersist = isMismatch || oldTD.resumeToken.isEmpty || timeDelta >= 300 || docChangeCount > 0
-      if shouldPersist {
-        try? localStore.backend.targetCache.updateTargetData(td)
-      }
-    }
-  }
-
-  private func recomputeViewsForRemoteEvent(
-    _ remoteEvent: RemoteEvent,
-    resolvedDocs: [DocumentKey: MutableDocument],
-    version: SnapshotVersion
-  ) async -> Bool {
-    var emittedAny = false
-    for qcid in queryViewsByCanonical.keys.sorted() {
-      guard var qv = queryViewsByCanonical[qcid] else { continue }
-      let tid = qv.targetID
-      let tc = tid.flatMap { remoteEvent.targetChanges[$0] }
-      let isPendingReset = tid.map { remoteEvent.targetMismatches.contains($0) } ?? false
-
-      var docChanges = qv.view.computeDocumentChanges(resolvedDocs)
-      if docChanges.needsRefill,
-        let refilled = try? localStore.executeQuery(qv.view.query, usePreviousResults: false)
-      {
-        let refillMap = Dictionary(uniqueKeysWithValues: refilled.map { ($0.key, $0) })
-        docChanges = qv.view.computeDocumentChanges(refillMap, previousChanges: docChanges)
-      }
-      let res = qv.view.applyChanges(docChanges, targetChange: tc, targetIsPendingReset: isPendingReset)
-
-      if let tid {
-        for (key, isAdded) in res.limboChanges {
-          if isAdded {
-            await addLimboRef(key: key, targetID: tid)
-          } else {
-            await removeLimboRef(key: key, targetID: tid)
-          }
-        }
-        // Mirrors `local_store.cc:463-482` (`NotifyLocalViewChanges`): advance
-        // `lastLimboFreeSnapshotVersion` when the view emits a synced, limbo-free snapshot, and
-        // only persist to `targetCache` when `ShouldPersistTargetData` allows it (initial
-        // transition from `.zero` or `>= 300s` elapsed) so global resume-token heartbeats are
-        // not prematurely flushed to disk.
-        if !isPendingReset,
-          let snap = res.snapshot,
-          !snap.isFromCache,
-          qv.view.syncState == .synced,
-          qv.view.limboDocuments.isEmpty,
-          let oldTD = activeTargetDataByID[tid],
-          oldTD.snapshotVersion != .zero,
-          oldTD.snapshotVersion > oldTD.lastLimboFreeSnapshotVersion
-        {
-          var td = oldTD
-          td.lastLimboFreeSnapshotVersion = oldTD.snapshotVersion
-          activeTargetDataByID[tid] = td
-          let limboFreeDelta = td.lastLimboFreeSnapshotVersion.seconds - oldTD.lastLimboFreeSnapshotVersion.seconds
-          if oldTD.lastLimboFreeSnapshotVersion == .zero || limboFreeDelta >= 300 {
-            try? localStore.backend.targetCache.updateTargetData(td)
-          }
-        }
-      }
-
-      if let snap = res.snapshot {
-        for (tok, var reg) in qv.registrations {
-          if reg.onViewSnapshot(snap, onlineState: onlineStateTracker.state) {
-            emittedAny = true
-          }
-          qv.registrations[tok] = reg
-        }
-      }
-      queryViewsByCanonical[qcid] = qv
-    }
-    return emittedAny
-  }
-
-  private func resendMismatchedTargets(_ mismatches: Set<Int32>) async {
-    for tid in mismatches.sorted() {
-      if var td = activeTargetDataByID[tid], let ws = watchStream {
-        td.resumeToken = Data()
-        td.expectedCount = nil
-        activeTargetDataByID[tid] = td
-        sentWatchTargets[tid] = Data()
-        watchAggregator.recordPendingTargetRequest(tid)
-        try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
-        watchAggregator.recordPendingTargetRequest(tid)
-        watchStreamRequestCount += 1
-        if let add = try? serializer.encodeListenAddTargetBytes(targetData: td) {
-          try? await ws.send(add)
-        }
-      }
-    }
-  }
-
-  func addLimboRef(key: DocumentKey, targetID: Int32) async {
-    limboRefCountByKey[key, default: []].insert(targetID)
-    guard limboTargetsByKey[key] == nil, !enqueuedLimboDocs.contains(key) else { return }
-    enqueuedLimboDocs.append(key)
-    await pumpEnqueuedLimboDocs()
-  }
-
-  func removeLimboRef(key: DocumentKey, targetID: Int32) async {
-    limboRefCountByKey[key]?.remove(targetID)
-    guard limboRefCountByKey[key]?.isEmpty ?? true else { return }
-    limboRefCountByKey.removeValue(forKey: key)
-    enqueuedLimboDocs.removeAll(where: { $0 == key })
-    if let tid = limboTargetsByKey.removeValue(forKey: key) {
-      limboResolutionsByTarget.removeValue(forKey: tid)
-      sentWatchTargets.removeValue(forKey: tid)
-      if let ws = watchStream {
-        watchAggregator.recordPendingTargetRequest(tid)
-        try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
-      }
-      await pumpEnqueuedLimboDocs()
-    }
-  }
-
-  func pumpEnqueuedLimboDocs() async {
-    while limboTargetsByKey.count < maxConcurrentLimboResolutions, !enqueuedLimboDocs.isEmpty {
-      let key = enqueuedLimboDocs.removeFirst()
-      guard !(limboRefCountByKey[key]?.isEmpty ?? true) else { continue }
-      let tid = nextLimboTargetID
-      nextLimboTargetID += 2
-      limboTargetsByKey[key] = tid
-      limboResolutionsByTarget[tid] = LimboResolution(key: key, documentReceived: false)
-      let td = TargetData(target: Target(path: key.path), targetID: tid)
-      if networkEnabled {
-        try? await ensureWatchStreamAndSendTarget(td)
-      }
-    }
-  }
-
-  func emitLocalDocChanges(_ docs: [DocumentKey: MutableDocument]) async {
-    guard !docs.isEmpty else { return }
-    var emitted = false
-    for cid in queryViewsByCanonical.keys.sorted() {
-      guard var qv = queryViewsByCanonical[cid] else { continue }
-      var docChanges = qv.view.computeDocumentChanges(docs)
-      if docChanges.needsRefill, let refilled = try? localStore.executeQuery(qv.view.query) {
-        let refillMap = Dictionary(uniqueKeysWithValues: refilled.map { ($0.key, $0) })
-        docChanges = qv.view.computeDocumentChanges(refillMap, previousChanges: docChanges)
-      }
-      let res = qv.view.applyChanges(docChanges)
-      if let tid = qv.targetID {
-        for (key, isAdded) in res.limboChanges {
-          if isAdded {
-            await addLimboRef(key: key, targetID: tid)
-          } else {
-            await removeLimboRef(key: key, targetID: tid)
-          }
-        }
-      }
-      if let snap = res.snapshot {
-        for (tok, var reg) in qv.registrations {
-          if reg.onViewSnapshot(snap, onlineState: onlineStateTracker.state) {
-            emitted = true
-          }
-          qv.registrations[tok] = reg
-        }
-      }
-      queryViewsByCanonical[cid] = qv
-    }
-    if emitted { notifySnapshotsInSync() }
+    return try localStore.namedQuery(named: name)?.bundledQuery.toQuery()
   }
 }

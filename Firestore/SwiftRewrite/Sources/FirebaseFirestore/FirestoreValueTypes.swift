@@ -1,35 +1,70 @@
 import CoreFoundation
 #if canImport(FirebaseCore)
-internal import FirestoreCore
-@_exported import class FirebaseCore.Timestamp
+  internal import FirestoreCore
+  @_exported import class FirebaseCore.Timestamp
 #else
-public import FirestoreCore
+  public import FirestoreCore
 #endif
 import Foundation
 
 // MARK: - Re-exported Core Value Types
 
 #if !canImport(FirebaseCore)
-public typealias Timestamp = FirestoreCore.Timestamp
+  /// A point in time represented as seconds and nanoseconds since the Unix epoch.
+  public typealias Timestamp = FirestoreCore.Timestamp
 
-extension FirestoreCore.Timestamp {
-  public init(date: Date) {
-    let interval = date.timeIntervalSince1970
-    let secs = floor(interval)
-    let nanos = Int32(((interval - secs) * 1_000_000_000.0).rounded())
-    if nanos >= 1_000_000_000 {
-      self.init(seconds: Int64(secs) + 1, nanoseconds: nanos - 1_000_000_000)
-    } else if nanos < 0 {
-      self.init(seconds: Int64(secs) - 1, nanoseconds: nanos + 1_000_000_000)
-    } else {
-      self.init(seconds: Int64(secs), nanoseconds: nanos)
+  extension FirestoreCore.Timestamp {
+    private static let minSupportedSeconds: Int64 = -62_135_596_800
+    private static let maxSupportedSeconds: Int64 = 253_402_300_799
+    private static let nanosPerSecond: Int32 = 1_000_000_000
+
+    /// Creates a `Timestamp` from a `Date`, truncating fractional nanoseconds toward zero and
+    /// clamping non-finite or out-of-range dates to Firestore's supported timestamp bounds.
+    public init(date: Date) {
+      let interval = date.timeIntervalSince1970
+      if interval.isNaN {
+        self.init(seconds: 0, nanoseconds: 0)
+        return
+      }
+      if interval >= Double(Self.maxSupportedSeconds + 1) {
+        self.init(seconds: Self.maxSupportedSeconds, nanoseconds: Self.nanosPerSecond - 1)
+        return
+      }
+      if interval < Double(Self.minSupportedSeconds) {
+        self.init(seconds: Self.minSupportedSeconds, nanoseconds: 0)
+        return
+      }
+      var secondsDouble = 0.0
+      var fraction = modf(interval, &secondsDouble)
+      if fraction < 0 {
+        fraction += 1.0
+        secondsDouble -= 1.0
+      }
+      var secs = Int64(secondsDouble)
+      var nanos = Int32(fraction * Double(Self.nanosPerSecond))
+      if nanos >= Self.nanosPerSecond {
+        secs += 1
+        nanos -= Self.nanosPerSecond
+      } else if nanos < 0 {
+        secs -= 1
+        nanos += Self.nanosPerSecond
+      }
+      if secs > Self.maxSupportedSeconds {
+        self.init(seconds: Self.maxSupportedSeconds, nanoseconds: Self.nanosPerSecond - 1)
+      } else if secs < Self.minSupportedSeconds {
+        self.init(seconds: Self.minSupportedSeconds, nanoseconds: 0)
+      } else {
+        self.init(seconds: secs, nanoseconds: nanos)
+      }
+    }
+
+    /// Converts this `Timestamp` to a `Date`.
+    public func dateValue() -> Date {
+      Date(
+        timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / Double(Self.nanosPerSecond)
+      )
     }
   }
-
-  public func dateValue() -> Date {
-    Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1_000_000_000.0)
-  }
-}
 #endif
 
 @inline(__always)
@@ -42,18 +77,18 @@ func truncateTimestampToMicroseconds(_ ts: FirestoreCore.Timestamp) -> Firestore
 @inline(__always)
 func toCoreTimestamp(_ ts: Timestamp) -> FirestoreCore.Timestamp {
   #if canImport(FirebaseCore)
-  return FirestoreCore.Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
+    return FirestoreCore.Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
   #else
-  return ts
+    return ts
   #endif
 }
 
 @inline(__always)
 func toPublicTimestamp(_ ts: FirestoreCore.Timestamp) -> Timestamp {
   #if canImport(FirebaseCore)
-  return Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
+    return Timestamp(seconds: ts.seconds, nanoseconds: ts.nanoseconds)
   #else
-  return ts
+    return ts
   #endif
 }
 
@@ -61,19 +96,29 @@ func toPublicTimestamp(_ ts: FirestoreCore.Timestamp) -> Timestamp {
 // SAFETY: Immutable `let` `latitude` and `longitude` properties.
 @objc(FIRGeoPoint)
 public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
+  /// The latitude of this geographic point in degrees, in the range `[-90, 90]`.
   @objc public let latitude: Double
+
+  /// The longitude of this geographic point in degrees, in the range `[-180, 180]`.
   @objc public let longitude: Double
 
+  /// Creates a `GeoPoint` with the provided `latitude` and `longitude`.
   @objc(initWithLatitude:longitude:)
   public init(latitude: Double, longitude: Double) {
     if latitude.isNaN || latitude < -90.0 || latitude > 90.0 {
       throwInvalidArgument(
-        String(format: "GeoPoint requires a latitude value in the range of [-90, 90], but was %g", latitude)
+        String(
+          format: "GeoPoint requires a latitude value in the range of [-90, 90], but was %g",
+          latitude
+        )
       )
     }
     if longitude.isNaN || longitude < -180.0 || longitude > 180.0 {
       throwInvalidArgument(
-        String(format: "GeoPoint requires a longitude value in the range of [-180, 180], but was %g", longitude)
+        String(
+          format: "GeoPoint requires a longitude value in the range of [-180, 180], but was %g",
+          longitude
+        )
       )
     }
     self.latitude = latitude
@@ -89,10 +134,12 @@ public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
     FirestoreCore.GeoPoint(latitude: latitude, longitude: longitude)
   }
 
+  /// Returns `self` since `GeoPoint` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
-    GeoPoint(latitude: latitude, longitude: longitude)
+    self
   }
 
+  /// Compares this `GeoPoint` against `other` by latitude then longitude.
   @objc(compare:)
   public func compare(_ other: GeoPoint) -> ComparisonResult {
     if latitude < other.latitude { return .orderedAscending }
@@ -102,59 +149,82 @@ public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
     return .orderedSame
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `GeoPoint` with bitwise-equal latitude and longitude.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? GeoPoint else { return false }
-    return latitude == other.latitude && longitude == other.longitude
+    return FirestoreCompare.doubleBitwiseEqual(latitude, other.latitude)
+      && FirestoreCompare.doubleBitwiseEqual(longitude, other.longitude)
   }
 
-  public override var hash: Int {
+  /// Bitwise hash value consistent with `isEqual(_:)`.
+  override public var hash: Int {
     var hasher = Hasher()
-    hasher.combine(latitude)
-    hasher.combine(longitude)
+    FirestoreCompare.hashDoubleBitwise(latitude, into: &hasher)
+    FirestoreCompare.hashDoubleBitwise(longitude, into: &hasher)
     return hasher.finalize()
+  }
+
+  /// Debug description of this `GeoPoint`.
+  override public var description: String {
+    String(format: "<FIRGeoPoint: (%f, %f)>", latitude, longitude)
   }
 }
 
-/// Represents a vector type in Firestore documents for vector embeddings and nearest-neighbor search.
+/// Represents a vector type in Firestore documents for vector embeddings and nearest-neighbor
+/// search.
 // SAFETY: Immutable `let` array of `Double` values.
 @objc(FIRVectorValue)
 public final class VectorValue: NSObject, NSCopying, @unchecked Sendable {
   let coreVector: FirestoreCore.VectorValue
 
+  /// Creates a `VectorValue` constructed with a copy of the given array of `Double` values.
   public init(_ array: [Double]) {
-    self.coreVector = FirestoreCore.VectorValue(array)
+    coreVector = FirestoreCore.VectorValue(array)
     super.init()
   }
 
+  /// Objective-C initializer accepting an array of `NSNumber` elements.
+  @available(swift, obsoleted: 1.0)
   @objc(initWithArray:)
   public init(objcArray array: [NSNumber]) {
-    self.coreVector = FirestoreCore.VectorValue(array.map(\.doubleValue))
+    coreVector = FirestoreCore.VectorValue(array.map(\.doubleValue))
     super.init()
   }
 
   init(core: FirestoreCore.VectorValue) {
-    self.coreVector = core
+    coreVector = core
     super.init()
   }
 
+  /// Returns a copy of the raw `Double` array that represents the vector.
   public var array: [Double] { coreVector.values }
 
+  /// Objective-C accessor returning the vector elements as `[NSNumber]`.
+  @available(swift, obsoleted: 1.0)
   @objc(array)
   public var objcArray: [NSNumber] {
     coreVector.values.map(NSNumber.init(value:))
   }
 
+  /// Returns `self` since `VectorValue` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
-    VectorValue(core: coreVector)
+    self
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `VectorValue` with identical elements.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? VectorValue else { return false }
     return coreVector == other.coreVector
   }
 
-  public override var hash: Int {
+  /// Hash value combining the vector elements.
+  override public var hash: Int {
     coreVector.hashValue
+  }
+
+  /// Debug description of this `VectorValue`.
+  override public var description: String {
+    "<FIRVectorValue: \(coreVector.values)>"
   }
 }
 
@@ -164,51 +234,63 @@ public final class VectorValue: NSObject, NSCopying, @unchecked Sendable {
 public final class FieldPath: NSObject, NSCopying, @unchecked Sendable {
   let corePath: FirestoreCore.FieldPath
 
+  /// Creates a `FieldPath` from an array of non-empty field name segments.
   @objc(initWithFields:)
   public init(_ fieldNames: [String]) {
     if fieldNames.isEmpty {
       throwInvalidArgument("Invalid field path. Provided names must not be empty.")
     }
-    for (idx, name) in fieldNames.enumerated() {
-      if name.isEmpty {
-        throwInvalidArgument("Invalid field name at index \(idx). Field names must not be empty.")
-      }
+    for (idx, name) in fieldNames.enumerated() where name.isEmpty {
+      throwInvalidArgument("Invalid field name at index \(idx). Field names must not be empty.")
     }
-    self.corePath = FirestoreCore.FieldPath(fieldNames)
+    corePath = FirestoreCore.FieldPath(fieldNames)
     super.init()
   }
 
   init(core: FirestoreCore.FieldPath) {
-    self.corePath = core
+    corePath = core
     super.init()
   }
 
+  /// Returns a special sentinel `FieldPath` to refer to the ID of a document.
   @objc(documentID)
   public class func documentID() -> FieldPath {
     FieldPath(core: .keyFieldPath)
   }
 
+  /// Returns `self` since `FieldPath` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
-    FieldPath(core: corePath)
+    self
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `FieldPath` with identical raw UTF-8 segments.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? FieldPath else { return false }
     return corePath == other.corePath
   }
 
-  public override var hash: Int {
+  /// Hash value combining the field path segments.
+  override public var hash: Int {
     corePath.hashValue
+  }
+
+  /// Server-formatted string representation of this `FieldPath`.
+  override public var description: String {
+    corePath.serverFormatString
   }
 }
 
 // MARK: - Public Enums & Metadata
 
-/// Configures the behavior of `getDocument` and `getDocuments` calls (`default`, `server`, or `cache`).
+/// Configures the behavior of `getDocument` and `getDocuments` calls (`default`, `server`, or
+/// `cache`).
 @objc(FIRFirestoreSource)
-public enum FirestoreSource: Int, Sendable, Equatable {
+public enum FirestoreSource: UInt, Sendable, Equatable {
+  /// Fetches an up-to-date server snapshot, falling back to cache if offline.
   case `default` = 0
+  /// Fetches exclusively from the server, failing if offline.
   case server = 1
+  /// Returns immediately from local cache without contacting the server.
   case cache = 2
 
   var coreSource: GetSource {
@@ -223,30 +305,42 @@ public enum FirestoreSource: Int, Sendable, Equatable {
 /// Controls the return value for server timestamps that have not yet been set to their final value.
 @objc(FIRServerTimestampBehavior)
 public enum ServerTimestampBehavior: Int, Sendable, Equatable {
+  /// Returns `NSNull` for pending server timestamps.
   case none = 0
+  /// Returns a local client estimate for pending server timestamps.
   case estimate = 1
+  /// Returns the previous field value for pending server timestamps, or `NSNull` if absent.
   case previous = 2
 }
 
-/// The type of change that occurred to a document in a query snapshot (`added`, `modified`, or `removed`).
+/// The type of change that occurred to a document in a query snapshot (`added`, `modified`, or
+/// `removed`).
+@frozen
 @objc(FIRDocumentChangeType)
 public enum DocumentChangeType: Int, Sendable, Equatable {
+  /// Indicates a new document was added to the set of documents matching the query.
   case added = 0
+  /// Indicates a document within the query was modified.
   case modified = 1
+  /// Indicates a document within the query was removed.
   case removed = 2
 }
 
 /// Configures the data source for `AggregateQuery` execution (`server`).
 @objc(FIRAggregateSource)
-public enum AggregateSource: Int, Sendable, Equatable {
+public enum AggregateSource: UInt, Sendable, Equatable {
+  /// Performs the aggregation on the server and downloads the result.
   case server = 0
 }
 
 /// The execution state of a `LoadBundleTask` (`error`, `inProgress`, or `success`).
 @objc(FIRLoadBundleTaskState)
 public enum LoadBundleTaskState: Int, Sendable, Equatable {
+  /// Bundle loading failed with an error.
   case error = 0
+  /// Bundle loading is currently in progress.
   case inProgress = 1
+  /// Bundle loading completed successfully.
   case success = 2
 }
 
@@ -254,13 +348,37 @@ public enum LoadBundleTaskState: Int, Sendable, Equatable {
 // SAFETY: Immutable `hasPendingWrites` and `isFromCache` booleans.
 @objc(FIRSnapshotMetadata)
 public final class SnapshotMetadata: NSObject, @unchecked Sendable {
+  /// `true` if the snapshot contains the result of local writes not yet committed to the backend.
   @objc public let hasPendingWrites: Bool
+
+  /// `true` if the snapshot was created from cached data rather than guaranteed up-to-date server
+  /// data.
   @objc public let isFromCache: Bool
 
-  private static let cachedSyncedServer = SnapshotMetadata(hasPendingWrites: false, isFromCache: false)
-  private static let cachedPendingServer = SnapshotMetadata(hasPendingWrites: true, isFromCache: false)
-  private static let cachedSyncedLocal = SnapshotMetadata(hasPendingWrites: false, isFromCache: true)
-  private static let cachedPendingLocal = SnapshotMetadata(hasPendingWrites: true, isFromCache: true)
+  @available(swift, obsoleted: 1.0)
+  @objc(pendingWrites)
+  public var _objcPendingWrites: Bool { hasPendingWrites }
+
+  @available(swift, obsoleted: 1.0)
+  @objc(fromCache)
+  public var _objcFromCache: Bool { isFromCache }
+
+  private static let cachedSyncedServer = SnapshotMetadata(
+    hasPendingWrites: false,
+    isFromCache: false
+  )
+  private static let cachedPendingServer = SnapshotMetadata(
+    hasPendingWrites: true,
+    isFromCache: false
+  )
+  private static let cachedSyncedLocal = SnapshotMetadata(
+    hasPendingWrites: false,
+    isFromCache: true
+  )
+  private static let cachedPendingLocal = SnapshotMetadata(
+    hasPendingWrites: true,
+    isFromCache: true
+  )
 
   static func shared(hasPendingWrites: Bool, isFromCache: Bool) -> SnapshotMetadata {
     switch (hasPendingWrites, isFromCache) {
@@ -277,12 +395,15 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `SnapshotMetadata` with equal `hasPendingWrites` and
+  /// `isFromCache`.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? SnapshotMetadata else { return false }
     return hasPendingWrites == other.hasPendingWrites && isFromCache == other.isFromCache
   }
 
-  public override var hash: Int {
+  /// Hash value combining `hasPendingWrites` and `isFromCache`.
+  override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(hasPendingWrites)
     hasher.combine(isFromCache)
@@ -293,13 +414,15 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
 /// Represents a listener that can be removed by calling `remove()`.
 @objc(FIRListenerRegistration)
 public protocol ListenerRegistration: NSObjectProtocol {
+  /// Removes the listener being tracked by this `ListenerRegistration`.
   @objc func remove()
 }
 
 // MARK: - FieldValue Sentinels
 
-/// Sentinel values that can be used when writing document fields with `setData()` or `updateData()`.
-// SAFETY: Immutable `kind` enum storing Sendable payloads.
+/// Sentinel values that can be used when writing document fields with `setData()` or
+/// `updateData()`.
+// SAFETY: Immutable kind; mutable array-transform inputs are copied at init time.
 @objc(FIRFieldValue)
 public final class FieldValue: NSObject, @unchecked Sendable {
   enum Kind: Sendable {
@@ -334,118 +457,146 @@ public final class FieldValue: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  /// Returns a sentinel for use with `updateData()` or `setData(merge: true)` to mark a field for
+  /// deletion.
   @objc(fieldValueForDelete)
   public class func delete() -> FieldValue {
     FieldValue(.delete)
   }
 
+  /// Returns a sentinel for use with `setData()` or `updateData()` to include a server-generated
+  /// timestamp.
   @objc(fieldValueForServerTimestamp)
   public class func serverTimestamp() -> FieldValue {
     FieldValue(.serverTimestamp)
   }
 
+  /// Returns a sentinel telling the server to union the given elements into an array field.
   @objc(fieldValueForArrayUnion:)
   public class func arrayUnion(_ elements: [Any]) -> FieldValue {
-    FieldValue(.arrayUnion(elements.map(UncheckedSendableBox.init)))
+    let copied = elements.map { UncheckedSendableBox(value: FirestoreValueSnapshot.copy($0)) }
+    return FieldValue(.arrayUnion(copied))
   }
 
+  /// Returns a sentinel telling the server to remove all instances of the given elements from an
+  /// array field.
   @objc(fieldValueForArrayRemove:)
   public class func arrayRemove(_ elements: [Any]) -> FieldValue {
-    FieldValue(.arrayRemove(elements.map(UncheckedSendableBox.init)))
+    let copied = elements.map { UncheckedSendableBox(value: FirestoreValueSnapshot.copy($0)) }
+    return FieldValue(.arrayRemove(copied))
   }
 
+  /// Returns a sentinel telling the server to increment the field's numeric value by `d`.
   @objc(fieldValueForDoubleIncrement:)
   public class func increment(_ d: Double) -> FieldValue {
     FieldValue(.doubleIncrement(d))
   }
 
+  /// Returns a sentinel telling the server to increment the field's numeric value by `l`.
   @objc(fieldValueForIntegerIncrement:)
   public class func increment(_ l: Int64) -> FieldValue {
     FieldValue(.integerIncrement(l))
   }
 
+  /// Returns a sentinel telling the server to set the field to the minimum of its current value and
+  /// `d`.
   @objc(fieldValueForDoubleMinimum:)
   public class func minimum(_ d: Double) -> FieldValue {
     FieldValue(.doubleMinimum(d))
   }
 
+  /// Returns a sentinel telling the server to set the field to the minimum of its current value and
+  /// `l`.
   @objc(fieldValueForIntegerMinimum:)
   public class func minimum(_ l: Int64) -> FieldValue {
     FieldValue(.integerMinimum(l))
   }
 
+  /// Returns a sentinel telling the server to set the field to the maximum of its current value and
+  /// `d`.
   @objc(fieldValueForDoubleMaximum:)
   public class func maximum(_ d: Double) -> FieldValue {
     FieldValue(.doubleMaximum(d))
   }
 
+  /// Returns a sentinel telling the server to set the field to the maximum of its current value and
+  /// `l`.
   @objc(fieldValueForIntegerMaximum:)
   public class func maximum(_ l: Int64) -> FieldValue {
     FieldValue(.integerMaximum(l))
   }
 
+  /// Creates a new `VectorValue` constructed with a copy of the given array of `Double` values.
   public class func vector(_ array: [Double]) -> VectorValue {
     VectorValue(array)
   }
 
-  @objc(vectorWithArray:)
-  public class func _objcVector(_ array: [NSNumber]) -> VectorValue {
-    VectorValue(objcArray: array)
+  /// Creates a new `VectorValue` constructed with a copy of the given array of `Float` values.
+  public class func vector(_ array: [Float]) -> VectorValue {
+    VectorValue(array.map(Double.init))
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  @available(swift, obsoleted: 1.0)
+  @objc(vectorWithArray:)
+  public class func _objcVector(_ array: [NSNumber]) -> VectorValue {
+    VectorValue(array.map(\.doubleValue))
+  }
+
+  /// Returns whether `object` is a `FieldValue` representing the same operation and payload.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? FieldValue else { return false }
     switch (kind, other.kind) {
     case (.delete, .delete), (.serverTimestamp, .serverTimestamp):
       return true
-    case (.doubleIncrement(let a), .doubleIncrement(let b)):
+    case let (.doubleIncrement(a), .doubleIncrement(b)):
       return a == b
-    case (.integerIncrement(let a), .integerIncrement(let b)):
+    case let (.integerIncrement(a), .integerIncrement(b)):
       return a == b
-    case (.doubleMinimum(let a), .doubleMinimum(let b)):
+    case let (.doubleMinimum(a), .doubleMinimum(b)):
       return a == b
-    case (.integerMinimum(let a), .integerMinimum(let b)):
+    case let (.integerMinimum(a), .integerMinimum(b)):
       return a == b
-    case (.doubleMaximum(let a), .doubleMaximum(let b)):
+    case let (.doubleMaximum(a), .doubleMaximum(b)):
       return a == b
-    case (.integerMaximum(let a), .integerMaximum(let b)):
+    case let (.integerMaximum(a), .integerMaximum(b)):
       return a == b
-    case (.arrayUnion(let a), .arrayUnion(let b)):
+    case let (.arrayUnion(a), .arrayUnion(b)):
       return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
-    case (.arrayRemove(let a), .arrayRemove(let b)):
+    case let (.arrayRemove(a), .arrayRemove(b)):
       return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
     default:
       return false
     }
   }
 
-  public override var hash: Int {
+  /// Hash value consistent with `isEqual(_:)`.
+  override public var hash: Int {
     var hasher = Hasher()
     switch kind {
     case .delete: hasher.combine(0)
     case .serverTimestamp: hasher.combine(1)
-    case .doubleIncrement(let d):
+    case let .doubleIncrement(d):
       hasher.combine(2)
       hasher.combine(d)
-    case .integerIncrement(let i):
+    case let .integerIncrement(i):
       hasher.combine(3)
       hasher.combine(i)
-    case .doubleMinimum(let d):
+    case let .doubleMinimum(d):
       hasher.combine(6)
       hasher.combine(d)
-    case .integerMinimum(let i):
+    case let .integerMinimum(i):
       hasher.combine(7)
       hasher.combine(i)
-    case .doubleMaximum(let d):
+    case let .doubleMaximum(d):
       hasher.combine(8)
       hasher.combine(d)
-    case .integerMaximum(let i):
+    case let .integerMaximum(i):
       hasher.combine(9)
       hasher.combine(i)
-    case .arrayUnion(let elems):
+    case let .arrayUnion(elems):
       hasher.combine(4)
       hasher.combine(elems.count)
-    case .arrayRemove(let elems):
+    case let .arrayRemove(elems):
       hasher.combine(5)
       hasher.combine(elems.count)
     }
@@ -454,204 +605,54 @@ public final class FieldValue: NSObject, @unchecked Sendable {
 }
 
 /// Typed sendable wrapper for Objective-C values and callback closures whose cross-thread access
-/// is synchronized by the owning Firestore dispatch queue or immutable value contract.
-// SAFETY: Transfers non-Sendable Objective-C/user values across async hops while preserving single-owner / user-queue access invariants.
+/// is synchronized by the owning Firestore dispatch queue or defensive snapshotting.
+// SAFETY: Callers either invoke boxed closures exclusively on `FirestoreSettings.dispatchQueue` /
+// the dedicated transaction worker queue, or defensively copy mutable Foundation collections via
+// `FirestoreValueSnapshot.copy(_:)` before boxing user values.
 struct UncheckedSendableBox<Value>: @unchecked Sendable {
-  // SAFETY: Closures are invoked exclusively on `FirestoreSettings.dispatchQueue` or the dedicated
-  // transaction worker queue; boxed Foundation values are immutable at the point of capture.
   let value: Value
 }
 
-// MARK: - Public Composite & Field Filters
+/// Defensively snapshots mutable Foundation collections (`NSMutableDictionary`, `NSMutableArray`,
+/// `NSMutableData`, `NSMutableString`) so `FieldValue` and `Filter` instances cannot observe
+/// concurrent caller mutations after construction.
+enum FirestoreValueSnapshot {
+  private static let maxCopyDepth = 100
 
-/// A `Filter` represents a restriction on one or more field values for use in a Firestore `Query`.
-// SAFETY: Immutable filter specification value.
-@objc(FIRFilter)
-public final class Filter: NSObject, @unchecked Sendable {
-  // SAFETY: `storage` is immutable after initialization.
-  enum Storage: Sendable {
-    case field(FirestoreCore.FieldPath, FilterOperator, UncheckedSendableBox<Any>)
-    case and([Filter])
-    case or([Filter])
-  }
-
-  let storage: Storage
-
-  init(_ storage: Storage) {
-    self.storage = storage
-    super.init()
-  }
-
-  private static func parseDottedFieldPath(_ field: String) -> FirestoreCore.FieldPath {
-    do {
-      return try UserDataConverter.parseDottedFieldPath(field)
-    } catch {
-      throwInvalidArgument(error.localizedDescription)
+  static func copy(_ value: Any, depth: Int = 0) -> Any {
+    guard depth < maxCopyDepth else { return value }
+    if let mutData = value as? NSMutableData {
+      return Data(mutData as Data)
     }
-  }
-
-  // String field overloads
-  @objc(filterWhereField:isEqualTo:)
-  public class func whereField(_ field: String, isEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .equal, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:isNotEqualTo:)
-  public class func whereField(_ field: String, isNotEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .notEqual, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:isLessThan:)
-  public class func whereField(_ field: String, isLessThan value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .lessThan, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:isLessThanOrEqualTo:)
-  public class func whereField(_ field: String, isLessThanOrEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .lessThanOrEqual, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:isGreaterThan:)
-  public class func whereField(_ field: String, isGreaterThan value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .greaterThan, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:isGreaterThanOrEqualTo:)
-  public class func whereField(_ field: String, isGreaterOrEqualTo value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .greaterThanOrEqual, UncheckedSendableBox(value: value)))
-  }
-
-  public class func whereField(_ field: String, isGreaterThanOrEqualTo value: Any) -> Filter {
-    whereField(field, isGreaterOrEqualTo: value)
-  }
-
-  @objc(filterWhereField:arrayContains:)
-  public class func whereField(_ field: String, arrayContains value: Any) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .arrayContains, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereField:arrayContainsAny:)
-  public class func whereField(_ field: String, arrayContainsAny values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .arrayContainsAny, UncheckedSendableBox(value: values)))
-  }
-
-  @objc(filterWhereField:in:)
-  public class func whereField(_ field: String, in values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .in, UncheckedSendableBox(value: values)))
-  }
-
-  @objc(filterWhereField:notIn:)
-  public class func whereField(_ field: String, notIn values: [Any]) -> Filter {
-    Filter(.field(parseDottedFieldPath(field), .notIn, UncheckedSendableBox(value: values)))
-  }
-
-  // FieldPath overloads
-  @objc(filterWhereFieldPath:isEqualTo:)
-  public class func whereField(_ path: FieldPath, isEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .equal, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:isNotEqualTo:)
-  public class func whereField(_ path: FieldPath, isNotEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .notEqual, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:isLessThan:)
-  public class func whereField(_ path: FieldPath, isLessThan value: Any) -> Filter {
-    Filter(.field(path.corePath, .lessThan, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:isLessThanOrEqualTo:)
-  public class func whereField(_ path: FieldPath, isLessThanOrEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .lessThanOrEqual, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:isGreaterThan:)
-  public class func whereField(_ path: FieldPath, isGreaterThan value: Any) -> Filter {
-    Filter(.field(path.corePath, .greaterThan, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:isGreaterThanOrEqualTo:)
-  public class func whereField(_ path: FieldPath, isGreaterOrEqualTo value: Any) -> Filter {
-    Filter(.field(path.corePath, .greaterThanOrEqual, UncheckedSendableBox(value: value)))
-  }
-
-  public class func whereField(_ path: FieldPath, isGreaterThanOrEqualTo value: Any) -> Filter {
-    whereField(path, isGreaterOrEqualTo: value)
-  }
-
-  @objc(filterWhereFieldPath:arrayContains:)
-  public class func whereField(_ path: FieldPath, arrayContains value: Any) -> Filter {
-    Filter(.field(path.corePath, .arrayContains, UncheckedSendableBox(value: value)))
-  }
-
-  @objc(filterWhereFieldPath:arrayContainsAny:)
-  public class func whereField(_ path: FieldPath, arrayContainsAny values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .arrayContainsAny, UncheckedSendableBox(value: values)))
-  }
-
-  @objc(filterWhereFieldPath:in:)
-  public class func whereField(_ path: FieldPath, in values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .in, UncheckedSendableBox(value: values)))
-  }
-
-  @objc(filterWhereFieldPath:notIn:)
-  public class func whereField(_ path: FieldPath, notIn values: [Any]) -> Filter {
-    Filter(.field(path.corePath, .notIn, UncheckedSendableBox(value: values)))
-  }
-
-  @objc(andFilterWithFilters:)
-  public class func andFilter(_ filters: [Filter]) -> Filter {
-    Filter(.and(filters))
-  }
-
-  @objc(orFilterWithFilters:)
-  public class func orFilter(_ filters: [Filter]) -> Filter {
-    Filter(.or(filters))
-  }
-
-  func toCoreFilter(databaseID: DatabaseID, collectionPath: ResourcePath, isCollectionGroup: Bool) throws -> FirestoreCore.Filter {
-    switch storage {
-    case .and(let sub):
-      let mapped = try sub.map {
-        try $0.toCoreFilter(databaseID: databaseID, collectionPath: collectionPath, isCollectionGroup: isCollectionGroup)
-      }
-      return mapped.count == 1 ? mapped[0] : .and(mapped)
-    case .or(let sub):
-      let mapped = try sub.map {
-        try $0.toCoreFilter(databaseID: databaseID, collectionPath: collectionPath, isCollectionGroup: isCollectionGroup)
-      }
-      return mapped.count == 1 ? mapped[0] : .or(mapped)
-    case .field(let fp, let op, let boxed):
-      let coreVal: FirestoreValue
-      if fp.isKeyFieldPath {
-        coreVal = try UserDataConverter.parseDocumentKeyFilterValue(
-          boxed.value,
-          op: op,
-          databaseID: databaseID,
-          collectionPath: collectionPath,
-          isCollectionGroup: isCollectionGroup
-        )
-      } else if op == .in || op == .notIn || op == .arrayContainsAny {
-        let opLabel: String
-        switch op {
-        case .in: opLabel = "in"
-        case .notIn: opLabel = "notIn"
-        case .arrayContainsAny: opLabel = "arrayContainsAny"
-        default: opLabel = op.rawValue
-        }
-        guard let arr = boxed.value as? [Any], !arr.isEmpty else {
-          throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Invalid Query. A non-empty array is required for '\(opLabel)' filters."
-          )
-        }
-        let elems = try arr.map { try UserDataConverter.parseQueryValue($0, databaseID: databaseID) }
-        coreVal = .array(elems)
-      } else {
-        coreVal = try UserDataConverter.parseQueryValue(boxed.value, databaseID: databaseID)
-      }
-      return .field(fp, op, coreVal)
+    if let data = value as? Data {
+      return Data(data)
     }
+    if let mutStr = value as? NSMutableString {
+      return String(mutStr)
+    }
+    if let nsArray = value as? NSArray {
+      var copied: [Any] = []
+      copied.reserveCapacity(nsArray.count)
+      for elem in nsArray {
+        copied.append(copy(elem, depth: depth + 1))
+      }
+      return copied
+    }
+    if let nsDict = value as? NSDictionary {
+      let copied = NSMutableDictionary(capacity: nsDict.count)
+      for (k, v) in nsDict {
+        let copiedKey: Any =
+          if let mutKey = k as? NSMutableString {
+            String(mutKey)
+          } else {
+            k
+          }
+        if let copyingKey = copiedKey as? NSCopying {
+          copied.setObject(copy(v, depth: depth + 1), forKey: copyingKey)
+        }
+      }
+      return copied.copy()
+    }
+    return value
   }
 }
-

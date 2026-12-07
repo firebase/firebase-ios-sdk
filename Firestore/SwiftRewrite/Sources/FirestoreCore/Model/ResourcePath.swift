@@ -11,7 +11,8 @@ import Foundation
 /// operate strictly on raw UTF-8 bytes rather than Swift's canonical Unicode equivalence.
 /// Prevents NFD (`"cafe\u{0301}"`) and NFC (`"caf\u{00E9}"`) keys from colliding in
 /// `Dictionary` or `Set`.
-public struct RawUTF8Key: Sendable, Equatable, Hashable, Comparable, ExpressibleByStringLiteral, CustomStringConvertible {
+public struct RawUTF8Key: Sendable, Equatable, Hashable, Comparable, ExpressibleByStringLiteral,
+  CustomStringConvertible {
   public let rawValue: String
 
   public init(_ rawValue: String) {
@@ -19,7 +20,7 @@ public struct RawUTF8Key: Sendable, Equatable, Hashable, Comparable, Expressible
   }
 
   public init(stringLiteral value: String) {
-    self.rawValue = value
+    rawValue = value
   }
 
   public var description: String { rawValue }
@@ -66,13 +67,19 @@ public struct GeoPoint: Sendable, Equatable, Hashable, Comparable {
   }
 
   public static func == (lhs: GeoPoint, rhs: GeoPoint) -> Bool {
-    FirestoreCompare.doubleBitwiseEqual(lhs.latitude, rhs.latitude)
-      && FirestoreCompare.doubleBitwiseEqual(lhs.longitude, rhs.longitude)
+    let lLat = lhs.latitude == 0.0 ? 0.0 : lhs.latitude
+    let rLat = rhs.latitude == 0.0 ? 0.0 : rhs.latitude
+    let lLng = lhs.longitude == 0.0 ? 0.0 : lhs.longitude
+    let rLng = rhs.longitude == 0.0 ? 0.0 : rhs.longitude
+    return FirestoreCompare.doubleBitwiseEqual(lLat, rLat)
+      && FirestoreCompare.doubleBitwiseEqual(lLng, rLng)
   }
 
   public func hash(into hasher: inout Hasher) {
-    FirestoreCompare.hashDoubleBitwise(latitude, into: &hasher)
-    FirestoreCompare.hashDoubleBitwise(longitude, into: &hasher)
+    let normLat = latitude == 0.0 ? 0.0 : latitude
+    let normLng = longitude == 0.0 ? 0.0 : longitude
+    FirestoreCompare.hashDoubleBitwise(normLat, into: &hasher)
+    FirestoreCompare.hashDoubleBitwise(normLng, into: &hasher)
   }
 
   public static func < (lhs: GeoPoint, rhs: GeoPoint) -> Bool {
@@ -91,7 +98,7 @@ public struct VectorValue: Sendable, Equatable, Hashable {
 
   public static func == (lhs: VectorValue, rhs: VectorValue) -> Bool {
     guard lhs.values.count == rhs.values.count else { return false }
-    for i in 0..<lhs.values.count {
+    for i in 0 ..< lhs.values.count {
       if !FirestoreCompare.doubleBitwiseEqual(lhs.values[i], rhs.values[i]) {
         return false
       }
@@ -121,22 +128,52 @@ public struct ResourcePath: Sendable, Equatable, Hashable, Comparable {
 
   public init(canonical: String) {
     if canonical.isEmpty {
-      self.segments = []
+      segments = []
     } else {
-      self.segments = canonical.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+      segments = canonical.unicodeScalars
+        .split(separator: "/", omittingEmptySubsequences: true)
+        .map { String($0) }
     }
   }
 
-  /// Validating initializer matching `ResourcePath::FromString` (rejects `"//"` empty segments).
+  /// Validating initializer matching `ResourcePath::FromString` (rejects `"//"` empty segments
+  /// on Unicode scalar boundaries so combining marks after `'/'` cannot fuse with separators).
   public static func parse(_ path: String) throws -> ResourcePath {
-    if path.contains("//") {
-      throw PathError.invalidResourcePath("Invalid path (\(path)). Paths must not contain // in them.")
+    let slash: UnicodeScalar = "/"
+    let scalars = path.unicodeScalars
+    var prevWasSlash = false
+    for scalar in scalars {
+      if scalar == slash {
+        if prevWasSlash {
+          throw PathError.invalidResourcePath(
+            "Invalid path (\(path)). Paths must not contain // in them."
+          )
+        }
+        prevWasSlash = true
+      } else {
+        prevWasSlash = false
+      }
     }
-    let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    if trimmed.isEmpty {
+    var start = scalars.startIndex
+    while start < scalars.endIndex && scalars[start] == slash {
+      start = scalars.index(after: start)
+    }
+    var end = scalars.endIndex
+    while end > start {
+      let prev = scalars.index(before: end)
+      if scalars[prev] == slash {
+        end = prev
+      } else {
+        break
+      }
+    }
+    if start == end {
       return ResourcePath([])
     }
-    return ResourcePath(trimmed.split(separator: "/", omittingEmptySubsequences: false).map(String.init))
+    let parts = scalars[start ..< end]
+      .split(separator: slash, omittingEmptySubsequences: false)
+      .map { String($0) }
+    return ResourcePath(parts)
   }
 
   public var canonicalString: String {
@@ -152,7 +189,7 @@ public struct ResourcePath: Sendable, Equatable, Hashable, Comparable {
 
   public static func == (lhs: ResourcePath, rhs: ResourcePath) -> Bool {
     guard lhs.segments.count == rhs.segments.count else { return false }
-    for i in 0..<lhs.segments.count {
+    for i in 0 ..< lhs.segments.count {
       if !FirestoreCompare.utf8Equal(lhs.segments[i], rhs.segments[i]) {
         return false
       }
@@ -171,7 +208,7 @@ public struct ResourcePath: Sendable, Equatable, Hashable, Comparable {
   /// ordering before UTF-8 string segments).
   public static func compare(_ lhs: ResourcePath, _ rhs: ResourcePath) -> FirestoreCompare.Result {
     let count = min(lhs.segments.count, rhs.segments.count)
-    for i in 0..<count {
+    for i in 0 ..< count {
       let cmp = FirestoreCompare.pathSegment(lhs.segments[i], rhs.segments[i])
       if cmp != .same { return cmp }
     }

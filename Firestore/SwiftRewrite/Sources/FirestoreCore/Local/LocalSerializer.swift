@@ -18,12 +18,15 @@ public struct LocalSerializer: Sendable {
 
   // MARK: - MaybeDocument (`remote_documents.contents`)
 
-  /// Encodes a `MutableDocument` as a local `MaybeDocument` protobuf payload.
+  /// Encodes a `MutableDocument` as a local `MaybeDocument` protobuf payload, transparently
+  /// wrapping compressible payloads exceeding 256 bytes in a `0x01`-prefixed LZ4 frame via
+  /// `LocalBlobCompression.compressIfBeneficial`.
   ///
-  /// Wire schema:
+  /// Wire schema (uncompressed protobuf body):
   /// - 1 (`int64`): `version.seconds`
   /// - 2 (`int32`): `version.nanoseconds`
-  /// - 3 (`enum`): `sync_state` (`0` = synced, `1` = hasLocalMutations, `2` = hasCommittedMutations)
+  /// - 3 (`enum`): `sync_state` (`0` = synced, `1` = hasLocalMutations, `2` =
+  /// hasCommittedMutations)
   /// - 4 (`google.firestore.v1.Document`): `document` (present when `state == .found`)
   public func encodeMaybeDocument(_ doc: MutableDocument) throws -> Data {
     var w = ProtobufWriter(capacity: 128)
@@ -45,12 +48,10 @@ public struct LocalSerializer: Sendable {
   }
 
   /// Decodes a local `MaybeDocument` protobuf payload back into a `MutableDocument`.
-  public func decodeMaybeDocument(
-    _ data: Data,
-    key: DocumentKey,
-    state: MutableDocument.State,
-    readTime: SnapshotVersion
-  ) throws -> MutableDocument {
+  public func decodeMaybeDocument(_ data: Data,
+                                  key: DocumentKey,
+                                  state: MutableDocument.State,
+                                  readTime: SnapshotVersion) throws -> MutableDocument {
     try data.withUnsafeBytes { raw in
       let buf = raw.bindMemory(to: UInt8.self)
       return try decodeMaybeDocument(bytes: buf, key: key, state: state, readTime: readTime)
@@ -59,12 +60,11 @@ public struct LocalSerializer: Sendable {
 
   /// Zero-copy decode of a local `MaybeDocument` protobuf payload directly from borrowed bytes,
   /// transparently decompressing `0x01`-prefixed LZ4 BLOBs when present.
-  public func decodeMaybeDocument(
-    bytes: UnsafeBufferPointer<UInt8>,
-    key: DocumentKey,
-    state: MutableDocument.State,
-    readTime: SnapshotVersion
-  ) throws -> MutableDocument {
+  // SAFETY: `bytes` is a caller-borrowed byte buffer valid for the duration of this call.
+  public func decodeMaybeDocument(bytes: UnsafeBufferPointer<UInt8>,
+                                  key: DocumentKey,
+                                  state: MutableDocument.State,
+                                  readTime: SnapshotVersion) throws -> MutableDocument {
     if bytes.first == LocalBlobCompression.lz4MagicByte {
       var decompressed: [UInt8] = []
       _ = try LocalBlobCompression.decompressIfNeeded(bytes, into: &decompressed)
@@ -72,33 +72,125 @@ public struct LocalSerializer: Sendable {
         try decodeUncompressedMaybeDocument(bytes: buf, key: key, state: state, readTime: readTime)
       }
     }
-    return try decodeUncompressedMaybeDocument(bytes: bytes, key: key, state: state, readTime: readTime)
+    return try decodeUncompressedMaybeDocument(
+      bytes: bytes,
+      key: key,
+      state: state,
+      readTime: readTime
+    )
   }
 
   /// Decodes only document metadata (`state`, `version`, `syncState`, `readTime`) without
-  /// deserializing the field map (`fieldNumber == 4`), used by `applyRemoteDocuments` version guards.
-  public func decodeMaybeDocumentMetadata(
-    bytes: UnsafeBufferPointer<UInt8>,
-    key: DocumentKey,
-    state: MutableDocument.State,
-    readTime: SnapshotVersion
-  ) throws -> MutableDocument {
+  /// deserializing the field map (`fieldNumber == 4`) or fully decompressing large LZ4 blobs,
+  /// used by `applyRemoteDocuments` version guards.
+  // SAFETY: `bytes` is a caller-borrowed byte buffer valid for the duration of this call.
+  public func decodeMaybeDocumentMetadata(bytes: UnsafeBufferPointer<UInt8>,
+                                          key: DocumentKey,
+                                          state: MutableDocument.State,
+                                          readTime: SnapshotVersion) throws -> MutableDocument {
     if bytes.first == LocalBlobCompression.lz4MagicByte {
+      var prefix: [UInt8] = []
+      let prefixLimit = 64
+      let (_, complete) = try LocalBlobCompression.decompressPrefixIfNeeded(
+        bytes,
+        maxBytes: prefixLimit,
+        into: &prefix
+      )
+      if complete, let meta = try prefix.withUnsafeBufferPointer({ buf in
+        try tryDecodePrefixMetadata(bytes: buf, key: key, state: state, readTime: readTime)
+      }) {
+        return meta
+      }
       var decompressed: [UInt8] = []
       _ = try LocalBlobCompression.decompressIfNeeded(bytes, into: &decompressed)
       return try decompressed.withUnsafeBufferPointer { buf in
-        try decodeUncompressedMaybeDocumentMetadata(bytes: buf, key: key, state: state, readTime: readTime)
+        try decodeUncompressedMaybeDocumentMetadata(
+          bytes: buf,
+          key: key,
+          state: state,
+          readTime: readTime
+        )
       }
     }
-    return try decodeUncompressedMaybeDocumentMetadata(bytes: bytes, key: key, state: state, readTime: readTime)
+    return try decodeUncompressedMaybeDocumentMetadata(
+      bytes: bytes,
+      key: key,
+      state: state,
+      readTime: readTime
+    )
   }
 
-  private func decodeUncompressedMaybeDocumentMetadata(
-    bytes: UnsafeBufferPointer<UInt8>,
-    key: DocumentKey,
-    state: MutableDocument.State,
-    readTime: SnapshotVersion
-  ) throws -> MutableDocument {
+  /// Attempts to decode fields 1..3 from a truncated leading LZ4 prefix, returning a result only
+  /// once field 4's tag is encountered (confirming all leading metadata fields were decoded).
+  // SAFETY: `bytes` is a caller-borrowed byte buffer valid for the duration of this call.
+  private func tryDecodePrefixMetadata(bytes: UnsafeBufferPointer<UInt8>,
+                                       key: DocumentKey,
+                                       state: MutableDocument.State,
+                                       readTime: SnapshotVersion) throws -> MutableDocument? {
+    var r = UnsafeProtobufReader(bytes)
+    var versionSeconds: Int64 = 0
+    var versionNanos: Int32 = 0
+    var syncCode: Int32 = 0
+
+    do {
+      while let (fn, wt) = try r.nextTag() {
+        switch fn {
+        case 1:
+          try r.expectWireType(wt, .varint)
+          versionSeconds = try r.readInt64()
+        case 2:
+          try r.expectWireType(wt, .varint)
+          versionNanos = try r.readInt32()
+        case 3:
+          try r.expectWireType(wt, .varint)
+          syncCode = try r.readInt32()
+        case 4:
+          return makeMetadataDocument(
+            key: key,
+            state: state,
+            versionSeconds: versionSeconds,
+            versionNanos: versionNanos,
+            syncCode: syncCode,
+            readTime: readTime
+          )
+        default:
+          return nil
+        }
+      }
+    } catch {
+      return nil
+    }
+    return nil
+  }
+
+  private func makeMetadataDocument(key: DocumentKey,
+                                    state: MutableDocument.State,
+                                    versionSeconds: Int64,
+                                    versionNanos: Int32,
+                                    syncCode: Int32,
+                                    readTime: SnapshotVersion) -> MutableDocument {
+    let version = Timestamp(seconds: versionSeconds, nanoseconds: versionNanos)
+    let syncState: MutableDocument.DocumentSyncState
+    switch syncCode {
+    case 1: syncState = .hasLocalMutations
+    case 2: syncState = .hasCommittedMutations
+    default: syncState = .synced
+    }
+    return MutableDocument(
+      key: key,
+      state: state,
+      version: version,
+      readTime: readTime,
+      syncState: syncState
+    )
+  }
+
+  // SAFETY: `bytes` is a caller-borrowed byte buffer valid for the duration of this call.
+  private func decodeUncompressedMaybeDocumentMetadata(bytes: UnsafeBufferPointer<UInt8>,
+                                                       key: DocumentKey,
+                                                       state: MutableDocument.State,
+                                                       readTime: SnapshotVersion) throws
+    -> MutableDocument {
     var r = UnsafeProtobufReader(bytes)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
@@ -116,48 +208,35 @@ public struct LocalSerializer: Sendable {
         try r.expectWireType(wt, .varint)
         syncCode = try r.readInt32()
       case 4:
-        // Fields 1..3 are always written before field 4 by `encodeMaybeDocument`; stop early.
-        let version = Timestamp(seconds: versionSeconds, nanoseconds: versionNanos)
-        let syncState: MutableDocument.DocumentSyncState
-        switch syncCode {
-        case 1: syncState = .hasLocalMutations
-        case 2: syncState = .hasCommittedMutations
-        default: syncState = .synced
-        }
-        return MutableDocument(
+        return makeMetadataDocument(
           key: key,
           state: state,
-          version: version,
-          readTime: readTime,
-          syncState: syncState
+          versionSeconds: versionSeconds,
+          versionNanos: versionNanos,
+          syncCode: syncCode,
+          readTime: readTime
         )
       default:
         try r.skip(wireType: wt)
       }
     }
 
-    let version = Timestamp(seconds: versionSeconds, nanoseconds: versionNanos)
-    let syncState: MutableDocument.DocumentSyncState
-    switch syncCode {
-    case 1: syncState = .hasLocalMutations
-    case 2: syncState = .hasCommittedMutations
-    default: syncState = .synced
-    }
-    return MutableDocument(
+    return makeMetadataDocument(
       key: key,
       state: state,
-      version: version,
-      readTime: readTime,
-      syncState: syncState
+      versionSeconds: versionSeconds,
+      versionNanos: versionNanos,
+      syncCode: syncCode,
+      readTime: readTime
     )
   }
 
-  private func decodeUncompressedMaybeDocument(
-    bytes: UnsafeBufferPointer<UInt8>,
-    key: DocumentKey,
-    state: MutableDocument.State,
-    readTime: SnapshotVersion
-  ) throws -> MutableDocument {
+  // SAFETY: `bytes` is a caller-borrowed byte buffer valid for the duration of this call.
+  private func decodeUncompressedMaybeDocument(bytes: UnsafeBufferPointer<UInt8>,
+                                               key: DocumentKey,
+                                               state: MutableDocument.State,
+                                               readTime: SnapshotVersion) throws
+    -> MutableDocument {
     var r = UnsafeProtobufReader(bytes)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
@@ -213,7 +292,11 @@ public struct LocalSerializer: Sendable {
 
   // MARK: - MutationBatch (`mutations.mutations`, mirrors `firestore/local/mutation.proto`)
 
-  /// Encodes a `MutationBatch` using the official `WriteBatch` proto field layout:
+  /// Encodes a `MutationBatch` using the official `WriteBatch` proto field layout, transparently
+  /// wrapping compressible payloads exceeding 256 bytes in a `0x01`-prefixed LZ4 frame via
+  /// `LocalBlobCompression.compressIfBeneficial`.
+  ///
+  /// Wire schema (uncompressed protobuf body):
   /// - 1 (`int32`): `batch_id`
   /// - 2 (repeated `google.firestore.v1.Write`): `writes`
   /// - 3 (`google.protobuf.Timestamp`): `local_write_time`
@@ -239,7 +322,8 @@ public struct LocalSerializer: Sendable {
     return LocalBlobCompression.compressIfBeneficial(w.data)
   }
 
-  /// Decodes a `WriteBatch` protobuf payload (uncompressed or LZ4-framed) back into a `MutationBatch`.
+  /// Decodes a `WriteBatch` protobuf payload (uncompressed or LZ4-framed) back into a
+  /// `MutationBatch`.
   public func decodeMutationBatch(_ data: Data) throws -> MutationBatch {
     let rawData = try LocalBlobCompression.decompressDataIfNeeded(data)
     var r = ProtobufReader(rawData)
@@ -256,7 +340,7 @@ public struct LocalSerializer: Sendable {
       case 2:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        mutations.append(try remoteSerializer.readMutation(from: &sub))
+        try mutations.append(remoteSerializer.readMutation(from: &sub))
       case 3:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
@@ -264,7 +348,7 @@ public struct LocalSerializer: Sendable {
       case 4:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        baseMutations.append(try remoteSerializer.readMutation(from: &sub))
+        try baseMutations.append(remoteSerializer.readMutation(from: &sub))
       default:
         try r.skip(wireType: wt)
       }
@@ -292,7 +376,10 @@ public struct LocalSerializer: Sendable {
     var w = ProtobufWriter(capacity: 128)
     w.writeInt32(fieldNumber: 1, value: targetData.targetID)
     if targetData.snapshotVersion != .zero {
-      w.writeMessage(fieldNumber: 2) { remoteSerializer.writeTimestamp(targetData.snapshotVersion, to: &$0) }
+      w.writeMessage(fieldNumber: 2) { remoteSerializer.writeTimestamp(
+        targetData.snapshotVersion,
+        to: &$0
+      ) }
     }
     w.writeBytes(fieldNumber: 3, value: targetData.resumeToken)
     w.writeInt64(fieldNumber: 4, value: targetData.sequenceNumber)
@@ -360,7 +447,8 @@ public struct LocalSerializer: Sendable {
 
   /// Encodes a `FieldIndex` using the `google.firestore.admin.v1.Index` layout:
   /// - 1 (`string`): `collection_group`
-  /// - 3 (repeated `IndexField`): field_path (1), order (2: 1=ASC, 2=DESC), array_config (3: 1=CONTAINS)
+  /// - 3 (repeated `IndexField`): field_path (1), order (2: 1=ASC, 2=DESC), array_config (3:
+  /// 1=CONTAINS)
   public func encodeFieldIndex(_ index: FieldIndex) -> Data {
     var w = ProtobufWriter(capacity: 64)
     w.writeString(fieldNumber: 1, value: index.collectionGroup)
@@ -394,7 +482,7 @@ public struct LocalSerializer: Sendable {
       case 3:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        segments.append(try readFieldIndexSegment(from: &sub))
+        try segments.append(readFieldIndexSegment(from: &sub))
       default:
         try r.skip(wireType: wt)
       }
@@ -422,7 +510,7 @@ public struct LocalSerializer: Sendable {
         try r.skip(wireType: wt)
       }
     }
-    return FieldIndexSegment(fieldPath: try FieldPath.parseServerFormat(pathStr), kind: kind)
+    return try FieldIndexSegment(fieldPath: FieldPath.parseServerFormat(pathStr), kind: kind)
   }
 
   // MARK: - BundledQuery (`named_queries.bundled_query_proto`)
@@ -449,7 +537,7 @@ public struct LocalSerializer: Sendable {
         target = try readTargetSpec(from: &sub)
       case 2:
         try r.expectWireType(wt, .varint)
-        limitType = (try r.readInt32() == 1) ? .last : .first
+        limitType = try (r.readInt32() == 1) ? .last : .first
       default:
         try r.skip(wireType: wt)
       }
@@ -504,18 +592,18 @@ public struct LocalSerializer: Sendable {
       switch fn {
       case 1:
         try r.expectWireType(wt, .lengthDelimited)
-        segments.append(try r.readString())
+        try segments.append(r.readString())
       case 2:
         try r.expectWireType(wt, .lengthDelimited)
         collectionGroup = try r.readString()
       case 3:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        filters.append(try readFilter(from: &sub))
+        try filters.append(readFilter(from: &sub))
       case 4:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        orderBy.append(try readOrderBy(from: &sub))
+        try orderBy.append(readOrderBy(from: &sub))
       case 5:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
@@ -554,12 +642,12 @@ public struct LocalSerializer: Sendable {
         fieldStr = try r.readString()
       case 2:
         try r.expectWireType(wt, .varint)
-        dir = (try r.readInt32() == 2) ? .descending : .ascending
+        dir = try (r.readInt32() == 2) ? .descending : .ascending
       default:
         try r.skip(wireType: wt)
       }
     }
-    return OrderBy(field: try FieldPath.parseServerFormat(fieldStr), direction: dir)
+    return try OrderBy(field: FieldPath.parseServerFormat(fieldStr), direction: dir)
   }
 
   private func readInt64Wrapper(from r: inout ProtobufReader) throws -> Int {
@@ -590,7 +678,7 @@ public struct LocalSerializer: Sendable {
       case 1:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        position.append(try remoteSerializer.readValue(from: &sub))
+        try position.append(remoteSerializer.readValue(from: &sub))
       case 2:
         try r.expectWireType(wt, .varint)
         inclusive = try r.readBool()
@@ -603,21 +691,21 @@ public struct LocalSerializer: Sendable {
 
   private func writeFilter(_ filter: Filter, to w: inout ProtobufWriter) throws {
     switch filter {
-    case .and(let sub):
+    case let .and(sub):
       try w.writeMessage(fieldNumber: 1) { cw in
         cw.writeEnum(fieldNumber: 1, rawValue: 1)
         for child in sub {
           try cw.writeMessage(fieldNumber: 2) { try writeFilter(child, to: &$0) }
         }
       }
-    case .or(let sub):
+    case let .or(sub):
       try w.writeMessage(fieldNumber: 1) { cw in
         cw.writeEnum(fieldNumber: 1, rawValue: 2)
         for child in sub {
           try cw.writeMessage(fieldNumber: 2) { try writeFilter(child, to: &$0) }
         }
       }
-    case .field(let fp, let op, let value):
+    case let .field(fp, op, value):
       try w.writeMessage(fieldNumber: 2) { fw in
         fw.writeString(fieldNumber: 1, value: fp.serverFormatString)
         fw.writeString(fieldNumber: 2, value: op.rawValue)
@@ -659,7 +747,7 @@ public struct LocalSerializer: Sendable {
       case 2:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        children.append(try readFilter(from: &sub))
+        try children.append(readFilter(from: &sub))
       default:
         try r.skip(wireType: wt)
       }
@@ -690,6 +778,6 @@ public struct LocalSerializer: Sendable {
     guard let op = FilterOperator(rawValue: opStr) else {
       throw SerializerError.invalidProto("Unknown FilterOperator: \(opStr)")
     }
-    return .field(try FieldPath.parseServerFormat(fieldStr), op, value)
+    return try .field(FieldPath.parseServerFormat(fieldStr), op, value)
   }
 }

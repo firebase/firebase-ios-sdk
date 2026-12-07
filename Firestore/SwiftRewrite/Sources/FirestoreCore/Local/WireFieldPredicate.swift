@@ -19,7 +19,7 @@ public struct WireFieldPredicate: Sendable {
     public let rhs: FirestoreValue
 
     public init(fieldName: String, op: FilterOperator, rhs: FirestoreValue) {
-      self.keyUTF8 = Array(fieldName.utf8)
+      keyUTF8 = Array(fieldName.utf8)
       self.op = op
       self.rhs = rhs
     }
@@ -39,12 +39,14 @@ public struct WireFieldPredicate: Sendable {
     var extracted: [Condition] = []
     func collect(_ filter: Filter) {
       switch filter {
-      case .field(let fieldPath, let op, let rhs):
+      case let .field(fieldPath, op, rhs):
         if fieldPath.segments.count == 1 && !fieldPath.isKeyFieldPath {
           extracted.append(Condition(fieldName: fieldPath.segments[0], op: op, rhs: rhs))
         }
-      case .and(let sub):
-        for child in sub { collect(child) }
+      case let .and(sub):
+        for child in sub {
+          collect(child)
+        }
       case .or:
         // Conservative: skip OR branches so we never reject a row matching another branch.
         break
@@ -59,36 +61,51 @@ public struct WireFieldPredicate: Sendable {
   /// Evaluates the predicate directly on a raw `remote_documents.contents` `MaybeDocument` BLOB.
   /// Returns `false` only when guaranteed to fail `query.matches`; returns `true` on match or
   /// on any malformed/unexpected wire state so the full decoder handles errors identically.
-  public func mightMatch(
-    maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-    serializer: FirestoreSerializer
-  ) -> Bool {
+  // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
+  public func mightMatch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+                         serializer: FirestoreSerializer) -> Bool {
     var scratch: [UInt8] = []
-    return mightMatch(maybeDocumentBytes: maybeDocumentBytes, serializer: serializer, scratch: &scratch)
+    return mightMatch(
+      maybeDocumentBytes: maybeDocumentBytes,
+      serializer: serializer,
+      scratch: &scratch
+    )
   }
 
-  public func mightMatch(
-    maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-    serializer: FirestoreSerializer,
-    scratch: inout [UInt8]
-  ) -> Bool {
-    guard !conditions.isEmpty else { return true }
+  // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
+  public func mightMatch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+                         serializer: FirestoreSerializer,
+                         scratch: inout [UInt8]) -> Bool {
+    evaluateWithScratch(
+      maybeDocumentBytes: maybeDocumentBytes,
+      serializer: serializer,
+      scratch: &scratch
+    ).matches
+  }
+
+  /// Evaluates the predicate and also reports whether `scratch` now holds the validly
+  /// decompressed uncompressed bytes so callers can avoid decompressing matched rows twice.
+  // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
+  func evaluateWithScratch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+                           serializer: FirestoreSerializer,
+                           scratch: inout [UInt8]) -> (matches: Bool, usedScratch: Bool) {
+    guard !conditions.isEmpty else { return (true, false) }
     do {
       if try LocalBlobCompression.decompressIfNeeded(maybeDocumentBytes, into: &scratch) {
-        return scratch.withUnsafeBufferPointer { buf in
+        let matched = scratch.withUnsafeBufferPointer { buf in
           mightMatchUncompressed(buf, serializer: serializer)
         }
+        return (matched, true)
       }
-      return mightMatchUncompressed(maybeDocumentBytes, serializer: serializer)
+      return (mightMatchUncompressed(maybeDocumentBytes, serializer: serializer), false)
     } catch {
-      return true
+      return (true, false)
     }
   }
 
-  private func mightMatchUncompressed(
-    _ maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-    serializer: FirestoreSerializer
-  ) -> Bool {
+  // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
+  private func mightMatchUncompressed(_ maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
+                                      serializer: FirestoreSerializer) -> Bool {
     do {
       var outer = UnsafeProtobufReader(maybeDocumentBytes)
       var docReader: UnsafeProtobufReader? = nil
@@ -122,7 +139,7 @@ public struct WireFieldPredicate: Sendable {
       try scanDocumentFields(&doc, serializer: serializer) { keySlice, entryReader in
         var decodedForThisKey: FirestoreValue? = nil
         var didDecode = false
-        for idx in 0..<conditions.count {
+        for idx in 0 ..< conditions.count {
           if bytesEqual(keySlice, conditions[idx].keyUTF8) {
             if !didDecode {
               decodedForThisKey = try readEntryValue(from: &entryReader, serializer: serializer)
@@ -132,7 +149,7 @@ public struct WireFieldPredicate: Sendable {
           }
         }
       }
-      for idx in 0..<conditions.count {
+      for idx in 0 ..< conditions.count {
         guard let val = matchedValues[idx] else { return false }
         if !Filter.matchesFieldValue(val, op: conditions[idx].op, rhs: conditions[idx].rhs) {
           return false
@@ -145,44 +162,40 @@ public struct WireFieldPredicate: Sendable {
     }
   }
 
-  private func scanDocumentFields(
-    _ doc: inout UnsafeProtobufReader,
-    serializer: FirestoreSerializer,
-    onEntry: (UnsafeBufferPointer<UInt8>, inout UnsafeProtobufReader) throws -> Void
-  ) throws {
+  // SAFETY: `onEntry` receives a slice pointing into `doc`'s backing buffer valid during the callback.
+  private func scanDocumentFields(_ doc: inout UnsafeProtobufReader,
+                                  serializer: FirestoreSerializer,
+                                  onEntry: (UnsafeBufferPointer<UInt8>,
+                                            inout UnsafeProtobufReader) throws -> Void) throws {
     while let (fn, wt) = try doc.nextTag() {
       if fn == 2 {
         try doc.expectWireType(wt, .lengthDelimited)
         var entry = try doc.readSubmessage()
+        // SAFETY: Empty buffer pointer (count 0) represents proto3's default empty-string key `""`
+        // when field 1 is omitted on the wire.
         var keySlice = UnsafeBufferPointer<UInt8>(start: nil, count: 0)
         // Map entry layout: field 1 = key (string), field 2 = value (Value).
-        // Save a copy of the entry reader from its start in case field 2 precedes field 1.
+        // Save a copy of the entry reader from its start in case field 2 precedes field 1,
+        // and scan all tags so proto3 last-occurrence-wins semantics apply to repeated field 1.
         let entryStart = entry
-        var foundKey = false
         while let (efn, ewt) = try entry.nextTag() {
           if efn == 1 {
             try entry.expectWireType(ewt, .lengthDelimited)
             keySlice = try entry.readLengthDelimitedSlice()
-            foundKey = true
-            break
           } else {
             try entry.skip(wireType: ewt)
           }
         }
-        if foundKey {
-          var valueReader = entryStart
-          try onEntry(keySlice, &valueReader)
-        }
+        var valueReader = entryStart
+        try onEntry(keySlice, &valueReader)
       } else {
         try doc.skip(wireType: wt)
       }
     }
   }
 
-  private func readEntryValue(
-    from entry: inout UnsafeProtobufReader,
-    serializer: FirestoreSerializer
-  ) throws -> FirestoreValue {
+  private func readEntryValue(from entry: inout UnsafeProtobufReader,
+                              serializer: FirestoreSerializer) throws -> FirestoreValue {
     var value: FirestoreValue? = nil
     while let (fn, wt) = try entry.nextTag() {
       if fn == 2 {
@@ -196,6 +209,7 @@ public struct WireFieldPredicate: Sendable {
     return value ?? .null
   }
 
+  // SAFETY: `slice` is a valid byte span for this comparison and `memcmp` bounds length to `slice.count`.
   @inline(__always)
   private func bytesEqual(_ slice: UnsafeBufferPointer<UInt8>, _ target: [UInt8]) -> Bool {
     guard slice.count == target.count else { return false }

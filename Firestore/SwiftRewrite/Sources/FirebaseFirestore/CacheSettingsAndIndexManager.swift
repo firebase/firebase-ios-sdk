@@ -3,130 +3,153 @@ import Foundation
 
 // MARK: - LocalCacheSettings
 
-/// Marker protocol for Firestore local cache settings (`PersistentCacheSettings` or `MemoryCacheSettings`).
+/// Marker protocol for Firestore local cache settings (`PersistentCacheSettings` or
+/// `MemoryCacheSettings`).
 @objc(FIRLocalCacheSettings)
 public protocol LocalCacheSettings: NSObjectProtocol {}
 
-/// Marker protocol for memory cache garbage collector settings (`MemoryEagerGCSetting` or `MemoryLRUGCSettings`).
+/// Marker protocol for memory cache garbage collector settings (`MemoryEagerGCSetting` or
+/// `MemoryLRUGCSettings`).
 @objc(FIRMemoryGarbageCollectorSettings)
 public protocol MemoryGarbageCollectorSettings: NSObjectProtocol {}
 
-/// Configures Firestore to use persistent disk-backed local caching with LRU garbage collection.
 // SAFETY: Immutable configuration object (`sizeBytes` is `let`).
+/// Configures Firestore to use persistent disk-backed local caching with LRU garbage collection.
 @objc(FIRPersistentCacheSettings)
-public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopying, @unchecked Sendable {
+public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopying,
+  @unchecked Sendable {
+  /// The approximate cache size threshold in bytes, or `FirestoreCacheSizeUnlimited`.
   @objc public let sizeBytes: NSNumber
 
-  @objc public override init() {
-    self.sizeBytes = NSNumber(value: Int64(100 * 1024 * 1024))
+  /// Creates persistent cache settings using the default 100 MB cache size threshold.
+  @objc override public init() {
+    sizeBytes = NSNumber(value: Int64(100 * 1024 * 1024))
     super.init()
   }
 
+  /// Creates persistent cache settings with the specified cache size threshold in bytes.
   @objc(initWithSizeBytes:)
   public init(sizeBytes: NSNumber) {
     let raw = sizeBytes.int64Value
-    if raw != FirestoreCacheSizeUnlimited && raw < 1 * 1024 * 1024 {
-      NSException(
-        name: .invalidArgumentException,
-        reason: "Cache size must be set to at least 1048576 bytes.",
-        userInfo: nil
-      ).raise()
+    if raw != FirestoreCacheSizeUnlimited, raw < 1 * 1024 * 1024 {
+      throwInvalidArgument("Cache size must be set to at least 1048576 bytes.")
     }
     self.sizeBytes = sizeBytes
     super.init()
   }
 
+  /// Returns a copy of this `PersistentCacheSettings` instance.
   public func copy(with zone: NSZone? = nil) -> Any {
     PersistentCacheSettings(sizeBytes: sizeBytes)
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `PersistentCacheSettings` with the same `sizeBytes`.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? PersistentCacheSettings else { return false }
     return sizeBytes.int64Value == other.sizeBytes.int64Value
   }
 
-  public override var hash: Int {
+  /// A hash value derived from `sizeBytes`.
+  override public var hash: Int {
     sizeBytes.int64Value.hashValue
   }
 }
 
-/// Configures memory-only persistence to eagerly garbage-collect unreferenced documents.
 // SAFETY: Stateless immutable `NSObject` configuration marker.
+/// Configures memory-only persistence to eagerly garbage-collect unreferenced documents.
 @objc(FIRMemoryEagerGCSettings)
-public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSettings, NSCopying, @unchecked Sendable {
-  @objc public override init() {
+public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSettings, NSCopying,
+  @unchecked Sendable {
+  /// Creates an eager garbage collector setting for in-memory caching.
+  @objc override public init() {
     super.init()
   }
 
+  /// Returns a copy of this `MemoryEagerGCSetting` instance.
   public func copy(with zone: NSZone? = nil) -> Any {
     MemoryEagerGCSetting()
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `MemoryEagerGCSetting`.
+  override public func isEqual(_ object: Any?) -> Bool {
     object is MemoryEagerGCSetting
   }
 
-  public override var hash: Int { 1 }
+  /// A constant hash value for `MemoryEagerGCSetting`.
+  override public var hash: Int { 1 }
 }
 
-/// Configures memory-only persistence to garbage-collect documents using an LRU byte threshold.
 // SAFETY: Immutable configuration object (`sizeBytes` is `let`).
+/// Configures memory-only persistence to garbage-collect documents using an LRU byte threshold.
 @objc(FIRMemoryLRUGCSettings)
-public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings, NSCopying, @unchecked Sendable {
+public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings, NSCopying,
+  @unchecked Sendable {
+  /// The approximate cache size threshold in bytes, or `FirestoreCacheSizeUnlimited`.
   @objc public let sizeBytes: NSNumber
 
-  @objc public override init() {
-    self.sizeBytes = NSNumber(value: Int64(100 * 1024 * 1024))
+  /// Creates LRU memory garbage collector settings using the default 100 MB threshold.
+  @objc override public init() {
+    sizeBytes = NSNumber(value: Int64(100 * 1024 * 1024))
     super.init()
   }
 
+  /// Creates LRU memory garbage collector settings with the specified byte threshold.
   @objc(initWithSizeBytes:)
   public init(sizeBytes: NSNumber) {
     self.sizeBytes = sizeBytes
     super.init()
   }
 
+  /// Returns a copy of this `MemoryLRUGCSettings` instance.
   public func copy(with zone: NSZone? = nil) -> Any {
     MemoryLRUGCSettings(sizeBytes: sizeBytes)
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `MemoryLRUGCSettings` with the same `sizeBytes`.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? MemoryLRUGCSettings else { return false }
     return sizeBytes.int64Value == other.sizeBytes.int64Value
   }
 
-  public override var hash: Int {
+  /// A hash value derived from `sizeBytes`.
+  override public var hash: Int {
     sizeBytes.int64Value.hashValue
   }
 }
 
-/// Configures Firestore to store cached data exclusively in memory.
 // SAFETY: Immutable `garbageCollectorSettings` reference.
+/// Configures Firestore to store cached data exclusively in memory.
 @objc(FIRMemoryCacheSettings)
-public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying, @unchecked Sendable {
+public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying,
+  @unchecked Sendable {
   let garbageCollectorSettings: any MemoryGarbageCollectorSettings
 
-  @objc public override init() {
-    self.garbageCollectorSettings = MemoryLRUGCSettings()
+  /// Creates memory cache settings using default `MemoryLRUGCSettings`.
+  @objc override public init() {
+    garbageCollectorSettings = MemoryLRUGCSettings()
     super.init()
   }
 
+  /// Creates memory cache settings with the specified garbage collector policy.
   @objc(initWithGarbageCollectorSettings:)
   public init(garbageCollectorSettings: any MemoryGarbageCollectorSettings) {
     self.garbageCollectorSettings = garbageCollectorSettings
     super.init()
   }
 
+  /// Returns a copy of this `MemoryCacheSettings` instance.
   public func copy(with zone: NSZone? = nil) -> Any {
     MemoryCacheSettings(garbageCollectorSettings: garbageCollectorSettings)
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `MemoryCacheSettings` with equal garbage collector settings.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? MemoryCacheSettings else { return false }
     return garbageCollectorSettings.isEqual(other.garbageCollectorSettings)
   }
 
-  public override var hash: Int {
+  /// A hash value derived from `garbageCollectorSettings`.
+  override public var hash: Int {
     garbageCollectorSettings.hash
   }
 }
@@ -146,34 +169,47 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  private func requireActiveClient() {
+  private func requireActiveClient() -> Firestore {
     guard let fs = firestore, !fs.isTerminated else {
-      NSException(
-        name: .internalInconsistencyException,
-        reason: "The client has already been terminated.",
-        userInfo: nil
-      ).raise()
-      return
+      throwIllegalState("The client has already been terminated.")
     }
+    return fs
   }
 
+  /// Enables local index auto-creation for queries executed against persistent cache.
   @objc public func enableIndexAutoCreation() {
-    requireActiveClient()
+    let fs = requireActiveClient()
     lock.lock()
     autoCreationEnabled = true
     lock.unlock()
+    fs.enqueueOperation {
+      if let engine = try? fs.ensureEngine() {
+        try? await engine.setIndexAutoCreationEnabled(true)
+      }
+    }
   }
 
+  /// Disables local index auto-creation for queries executed against persistent cache.
   @objc public func disableIndexAutoCreation() {
-    requireActiveClient()
+    let fs = requireActiveClient()
     lock.lock()
     autoCreationEnabled = false
     lock.unlock()
+    fs.enqueueOperation {
+      if let engine = try? fs.ensureEngine() {
+        try? await engine.setIndexAutoCreationEnabled(false)
+      }
+    }
   }
 
+  /// Deletes all persistent cache composite indexes and their stored index entries.
   @objc public func deleteAllIndexes() {
-    requireActiveClient()
-    // Ensure engine exists if started; index cache cleanup is safe as a no-op when no custom indexes exist.
+    let fs = requireActiveClient()
+    fs.enqueueOperation {
+      if let engine = try? fs.ensureEngine() {
+        try? await engine.deleteAllCompositeIndexes()
+      }
+    }
   }
 }
 
@@ -181,7 +217,7 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
 
 /// Configures the data source for snapshot listeners (`default` or `cache`).
 @objc(FIRListenSource)
-public enum ListenSource: Int, Sendable, Equatable {
+public enum ListenSource: UInt, Sendable, Equatable {
   case `default` = 0
   case cache = 1
 
@@ -193,16 +229,19 @@ public enum ListenSource: Int, Sendable, Equatable {
   }
 }
 
-/// Options that configure snapshot listener behavior, including metadata changes and listen source.
 // SAFETY: Immutable builder-style value object (`includeMetadataChanges` and `source` are `let`).
+/// Options that configure snapshot listener behavior, including metadata changes and listen source.
 @objc(FIRSnapshotListenOptions)
 public final class SnapshotListenOptions: NSObject, @unchecked Sendable {
+  /// Whether metadata-only changes should trigger listener events.
   @objc public let includeMetadataChanges: Bool
+  /// The data source (`default` or `cache`) from which the listener receives snapshots.
   @objc public let source: ListenSource
 
-  @objc public override init() {
-    self.includeMetadataChanges = false
-    self.source = .default
+  /// Creates default listen options (`includeMetadataChanges = false`, `source = .default`).
+  @objc override public init() {
+    includeMetadataChanges = false
+    source = .default
     super.init()
   }
 
@@ -212,22 +251,26 @@ public final class SnapshotListenOptions: NSObject, @unchecked Sendable {
     super.init()
   }
 
+  /// Returns a new `SnapshotListenOptions` instance with `includeMetadataChanges` set.
   @objc(optionsWithIncludeMetadataChanges:)
   public func withIncludeMetadataChanges(_ includeMetadataChanges: Bool) -> SnapshotListenOptions {
     SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: source)
   }
 
+  /// Returns a new `SnapshotListenOptions` instance with `source` set.
   @objc(optionsWithSource:)
   public func withSource(_ source: ListenSource) -> SnapshotListenOptions {
     SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: source)
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
+  /// Returns whether `object` is a `SnapshotListenOptions` with equal flags and source.
+  override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? SnapshotListenOptions else { return false }
     return includeMetadataChanges == other.includeMetadataChanges && source == other.source
   }
 
-  public override var hash: Int {
+  /// A hash value combining `includeMetadataChanges` and `source`.
+  override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(includeMetadataChanges)
     hasher.combine(source)

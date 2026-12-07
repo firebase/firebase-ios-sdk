@@ -5,11 +5,9 @@
 // Swift divergence: clock and RNG protocols (`FirestoreClock`, `FirestoreRandomSource`) for
 // deterministic backoff and testing; serial execution is enforced by `FirestoreWorkerExecutor`.
 
-import Dispatch
 import Foundation
 
-/// Single-actor isolation boundary for Firestore engine work.
-/// Compatible down to iOS 15 / macOS 11 / tvOS 15 / watchOS 8 with Swift 6 `Sendable` isolation.
+/// Single-actor isolation boundary for Firestore engine work on iOS 15+ / macOS 11+ / tvOS 15+.
 public actor WorkerQueue {
   public let label: String
 
@@ -47,6 +45,6 @@ public struct SystemFirestoreRandomSource: FirestoreRandomSource {
   public init() {}
 
   public func nextDouble() -> Double {
-    Double.random(in: 0.0..<1.0)
+    Double.random(in: 0.0 ..< 1.0)
   }
 }

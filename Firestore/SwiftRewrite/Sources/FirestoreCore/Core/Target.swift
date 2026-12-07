@@ -2,11 +2,13 @@
 //   C++:     Firestore/core/src/core/target.{h,cc}, model/value_util.cc (`CanonicalId`)
 //   Android: firebase-firestore/.../core/Target.java
 //   Web:     packages/firestore/src/core/target.ts
-// Swift divergence: `Target` hashes its canonical ID using raw UTF-8 bytes (`FirestoreCompare.hashUTF8`).
+// Swift divergence: `Target` hashes its canonical ID using raw UTF-8 bytes
+// (`FirestoreCompare.hashUTF8`).
 
 import Foundation
 
-/// Immutable normalized query target mirroring `firebase-ios-sdk/Firestore/core/src/core/target.cc`.
+/// Immutable normalized query target mirroring
+/// `firebase-ios-sdk/Firestore/core/src/core/target.cc`.
 public struct Target: Sendable, Equatable, Hashable {
   public let path: ResourcePath
   public let collectionGroup: String?
@@ -16,15 +18,13 @@ public struct Target: Sendable, Equatable, Hashable {
   public let startAt: Bound?
   public let endAt: Bound?
 
-  public init(
-    path: ResourcePath,
-    collectionGroup: String? = nil,
-    filters: [Filter] = [],
-    orderBy: [OrderBy] = [],
-    limit: Int? = nil,
-    startAt: Bound? = nil,
-    endAt: Bound? = nil
-  ) {
+  public init(path: ResourcePath,
+              collectionGroup: String? = nil,
+              filters: [Filter] = [],
+              orderBy: [OrderBy] = [],
+              limit: Int? = nil,
+              startAt: Bound? = nil,
+              endAt: Bound? = nil) {
     self.path = path
     self.collectionGroup = collectionGroup
     self.filters = filters
@@ -35,7 +35,7 @@ public struct Target: Sendable, Equatable, Hashable {
   }
 
   public var isDocumentQuery: Bool {
-    collectionGroup == nil && path.segments.count % 2 == 0 && !path.segments.isEmpty
+    collectionGroup == nil && DocumentKey.isDocumentKey(path) && filters.isEmpty
   }
 
   public var canonicalID: String {
@@ -65,42 +65,67 @@ public struct Target: Sendable, Equatable, Hashable {
     return out
   }
 
+  public static func == (lhs: Target, rhs: Target) -> Bool {
+    let cgEqual: Bool
+    switch (lhs.collectionGroup, rhs.collectionGroup) {
+    case (nil, nil):
+      cgEqual = true
+    case let (a?, b?):
+      cgEqual = FirestoreCompare.utf8Equal(a, b)
+    default:
+      cgEqual = false
+    }
+    return cgEqual
+      && lhs.path == rhs.path
+      && lhs.filters == rhs.filters
+      && lhs.orderBy == rhs.orderBy
+      && lhs.limit == rhs.limit
+      && lhs.startAt == rhs.startAt
+      && lhs.endAt == rhs.endAt
+  }
+
   public func hash(into hasher: inout Hasher) {
     FirestoreCompare.hashUTF8(canonicalID, into: &hasher)
   }
 }
 
 extension FirestoreValue {
-  /// Canonical description string matching C++ `CanonicalId(google_firestore_v1_Value)` in `value_util.cc`.
+  private static func canonicalDouble(_ value: Double) -> String {
+    if value.isNaN { return "NaN" }
+    if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
+    let normalized = value == 0.0 ? 0.0 : value
+    return String(normalized)
+  }
+
+  /// Canonical description string matching C++ `CanonicalId(google_firestore_v1_Value)` in
+  /// `value_util.cc`.
   public var canonicalDescription: String {
     switch self {
     case .null: return "null"
-    case .boolean(let b): return b ? "true" : "false"
-    case .integer(let i): return String(i)
-    case .double(let d):
-      if d.isNaN { return "NaN" }
-      return String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), d)
-    case .timestamp(let ts):
+    case let .boolean(b): return b ? "true" : "false"
+    case let .integer(i): return String(i)
+    case let .double(d):
+      return Self.canonicalDouble(d)
+    case let .timestamp(ts):
       return "time(\(ts.seconds),\(ts.nanoseconds))"
-    case .serverTimestamp(let ts, _):
+    case let .serverTimestamp(ts, _):
       return "time(\(ts.seconds),\(ts.nanoseconds))"
-    case .string(let s): return s
-    case .bytes(let b):
+    case let .string(s): return s
+    case let .bytes(b):
       return b.map { String(format: "%02x", $0) }.joined()
-    case .reference(let r):
+    case let .reference(r):
       return r.key.canonicalString
-    case .geoPoint(let g):
-      let lat = String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), g.latitude)
-      let lng = String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), g.longitude)
-      return "geo(\(lat),\(lng))"
-    case .array(let arr):
+    case let .geoPoint(g):
+      return "geo(\(Self.canonicalDouble(g.latitude)),\(Self.canonicalDouble(g.longitude)))"
+    case let .array(arr):
       return "[\(arr.map(\.canonicalDescription).joined(separator: ","))]"
-    case .vector(let v):
-      let vals = v.values.map { String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), $0) }.joined(separator: ",")
+    case let .vector(v):
+      let vals = v.values.map { Self.canonicalDouble($0) }.joined(separator: ",")
       return "{__type__:__vector__,value:[\(vals)]}"
-    case .map(let m):
-      let keys = m.keys.sorted()
-      let inner = keys.map { "\($0.rawValue):\(m[$0]!.canonicalDescription)" }.joined(separator: ",")
+    case let .map(m):
+      let inner = m.sorted { $0.key < $1.key }
+        .map { "\($0.key.rawValue):\($0.value.canonicalDescription)" }
+        .joined(separator: ",")
       return "{\(inner)}"
     }
   }

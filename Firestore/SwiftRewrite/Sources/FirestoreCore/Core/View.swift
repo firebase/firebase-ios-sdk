@@ -25,13 +25,11 @@ struct TargetChange: Sendable, Equatable {
   let modifiedDocuments: Set<DocumentKey>
   let removedDocuments: Set<DocumentKey>
 
-  init(
-    resumeToken: Data = Data(),
-    current: Bool = false,
-    addedDocuments: Set<DocumentKey> = [],
-    modifiedDocuments: Set<DocumentKey> = [],
-    removedDocuments: Set<DocumentKey> = []
-  ) {
+  init(resumeToken: Data = Data(),
+       current: Bool = false,
+       addedDocuments: Set<DocumentKey> = [],
+       modifiedDocuments: Set<DocumentKey> = [],
+       removedDocuments: Set<DocumentKey> = []) {
     self.resumeToken = resumeToken
     self.current = current
     self.addedDocuments = addedDocuments
@@ -75,13 +73,29 @@ final class View {
 
   init(query: Query, remoteDocuments: Set<DocumentKey>) {
     self.query = query
-    self.syncedDocuments = remoteDocuments
+    syncedDocuments = remoteDocuments
   }
 
-  func computeDocumentChanges(
-    _ docChanges: [DocumentKey: MutableDocument],
-    previousChanges: DocumentChanges? = nil
-  ) -> DocumentChanges {
+  /// Hydrates `syncedDocuments` when a cache-only view upgrades to a server-backed target.
+  func hydrateSyncedDocuments(_ remoteDocuments: Set<DocumentKey>) {
+    syncedDocuments = remoteDocuments
+    limboTrackingSynced = false
+  }
+
+  /// Resets remote sync and limbo tracking when the last server-backed listener detaches while
+  /// cache-only listeners remain attached to this view.
+  func detachFromRemoteStore() {
+    current = false
+    syncedDocuments.removeAll()
+    limboDocuments.removeAll()
+    limboTrackingSynced = false
+    if syncState == .synced {
+      syncState = .local
+    }
+  }
+
+  func computeDocumentChanges(_ docChanges: [DocumentKey: MutableDocument],
+                              previousChanges: DocumentChanges? = nil) -> DocumentChanges {
     var changesByKey = previousChanges?.changesByKey ?? [:]
     var nextByKey = previousChanges?.documentsByKey ?? documentsByKey
     let oldSorted = previousChanges?.documents ?? documents
@@ -100,7 +114,8 @@ final class View {
     }
 
     var appliedDelta: [(oldDoc: MutableDocument?, newDoc: MutableDocument?)] = []
-    let canTrackIncremental = (previousChanges == nil && docChanges.count < 16 && oldSorted.count >= 32)
+    let canTrackIncremental = (previousChanges == nil && docChanges.count < 16 && oldSorted
+      .count >= 32)
     if canTrackIncremental {
       appliedDelta.reserveCapacity(docChanges.count)
     }
@@ -111,45 +126,16 @@ final class View {
       let newDoc: MutableDocument? =
         (candidateDoc.isFoundDocument && query.matches(candidateDoc)) ? candidateDoc : nil
 
-      let oldDocHadPendingMutations = (oldDoc != nil && oldMutatedKeys.contains(key))
-      // Mirrors view.cc:193-198: Only consider committed mutations for documents
-      // that were mutated during the lifetime of the view.
-      let newDocHasPendingMutations: Bool
-      if let nd = newDoc {
-        newDocHasPendingMutations =
-          nd.hasLocalMutations || (oldMutatedKeys.contains(key) && nd.hasCommittedMutations)
-      } else {
-        newDocHasPendingMutations = false
-      }
-
-      var changeApplied = false
-      if let oldDoc, let newDoc {
-        let docsEqual = (oldDoc.data == newDoc.data)
-        if !docsEqual {
-          if !shouldWaitForSyncedDocument(newDoc: newDoc, oldDoc: oldDoc) {
-            addChange(&changesByKey, type: .modified, doc: newDoc)
-            changeApplied = true
-            if let last = lastDocInLimit, query.compare(newDoc, last) == .descending {
-              needsRefill = true
-            }
-            if let first = firstDocInLimit, query.compare(newDoc, first) == .ascending {
-              needsRefill = true
-            }
-          }
-        } else if oldDocHadPendingMutations != newDocHasPendingMutations {
-          addChange(&changesByKey, type: .metadata, doc: newDoc)
-          changeApplied = true
-        }
-      } else if oldDoc == nil, let newDoc {
-        addChange(&changesByKey, type: .added, doc: newDoc)
-        changeApplied = true
-      } else if let oldDoc, newDoc == nil {
-        addChange(&changesByKey, type: .removed, doc: oldDoc)
-        changeApplied = true
-        if lastDocInLimit != nil || firstDocInLimit != nil {
-          needsRefill = true
-        }
-      }
+      let changeApplied = recordDocumentChange(
+        key: key,
+        oldDoc: oldDoc,
+        newDoc: newDoc,
+        oldMutatedKeys: oldMutatedKeys,
+        lastDocInLimit: lastDocInLimit,
+        firstDocInLimit: firstDocInLimit,
+        changesByKey: &changesByKey,
+        needsRefill: &needsRefill
+      )
 
       if changeApplied {
         anyApplied = true
@@ -196,14 +182,67 @@ final class View {
     )
   }
 
-  private func applyIncrementalSortDelta(
-    _ appliedDelta: [(oldDoc: MutableDocument?, newDoc: MutableDocument?)],
-    to oldSorted: [MutableDocument]
-  ) -> [MutableDocument] {
+  private func recordDocumentChange(key: DocumentKey,
+                                    oldDoc: MutableDocument?,
+                                    newDoc: MutableDocument?,
+                                    oldMutatedKeys: Set<DocumentKey>,
+                                    lastDocInLimit: MutableDocument?,
+                                    firstDocInLimit: MutableDocument?,
+                                    changesByKey: inout [DocumentKey: DocumentChange],
+                                    needsRefill: inout Bool) -> Bool {
+    let oldDocHadPendingMutations = (oldDoc != nil && oldMutatedKeys.contains(key))
+    // Mirrors view.cc:193-198: Only consider committed mutations for documents
+    // that were mutated during the lifetime of the view.
+    let newDocHasPendingMutations: Bool
+    if let nd = newDoc {
+      newDocHasPendingMutations =
+        nd.hasLocalMutations || (oldMutatedKeys.contains(key) && nd.hasCommittedMutations)
+    } else {
+      newDocHasPendingMutations = false
+    }
+
+    if let oldDoc, let newDoc {
+      if oldDoc.data != newDoc.data {
+        guard !shouldWaitForSyncedDocument(newDoc: newDoc, oldDoc: oldDoc) else {
+          return false
+        }
+        addChange(&changesByKey, type: .modified, doc: newDoc)
+        if let last = lastDocInLimit, query.compare(newDoc, last) == .descending {
+          needsRefill = true
+        }
+        if let first = firstDocInLimit, query.compare(newDoc, first) == .ascending {
+          needsRefill = true
+        }
+        return true
+      }
+      if oldDocHadPendingMutations != newDocHasPendingMutations {
+        addChange(&changesByKey, type: .metadata, doc: newDoc)
+        return true
+      }
+      return false
+    }
+    if oldDoc == nil, let newDoc {
+      addChange(&changesByKey, type: .added, doc: newDoc)
+      return true
+    }
+    if let oldDoc, newDoc == nil {
+      addChange(&changesByKey, type: .removed, doc: oldDoc)
+      if lastDocInLimit != nil || firstDocInLimit != nil {
+        needsRefill = true
+      }
+      return true
+    }
+    return false
+  }
+
+  private func applyIncrementalSortDelta(_ appliedDelta: [
+    (oldDoc: MutableDocument?, newDoc: MutableDocument?)
+  ],
+  to oldSorted: [MutableDocument]) -> [MutableDocument] {
     var sorted = oldSorted
     for delta in appliedDelta {
       switch (delta.oldDoc, delta.newDoc) {
-      case (let old?, let new?):
+      case let (old?, new?):
         if let oldIdx = exactIndex(of: old, in: sorted) {
           if query.compare(old, new) == .same {
             sorted[oldIdx] = new
@@ -231,12 +270,10 @@ final class View {
   }
 
   /// Drops documents outside `limitToFirst` / `limitToLast` bounds (view.cc:291-306).
-  private func trimLimitOverflow(
-    sorted: inout [MutableDocument],
-    nextByKey: inout [DocumentKey: MutableDocument],
-    newMutatedKeys: inout Set<DocumentKey>,
-    changesByKey: inout [DocumentKey: DocumentChange]
-  ) {
+  private func trimLimitOverflow(sorted: inout [MutableDocument],
+                                 nextByKey: inout [DocumentKey: MutableDocument],
+                                 newMutatedKeys: inout Set<DocumentKey>,
+                                 changesByKey: inout [DocumentKey: DocumentChange]) {
     guard let limit = query.limit, sorted.count > limit else { return }
     let overflowCount = sorted.count - limit
     let dropped: ArraySlice<MutableDocument>
@@ -254,52 +291,20 @@ final class View {
     }
   }
 
-  func applyChanges(
-    _ docChanges: DocumentChanges,
-    targetChange: TargetChange? = nil,
-    targetIsPendingReset: Bool = false
-  ) -> ApplyResult {
+  func applyChanges(_ docChanges: DocumentChanges,
+                    targetChange: TargetChange? = nil,
+                    targetIsPendingReset: Bool = false) -> ApplyResult {
     let oldDocs = documents
     let oldByKey = documentsByKey
     documents = docChanges.documents
     documentsByKey = docChanges.documentsByKey
     mutatedKeys = docChanges.mutatedKeys
 
-    var changes: [DocumentChange]
-    let rawChangeCount = docChanges.changesByKey.count
-    if rawChangeCount == 0 {
-      changes = []
-    } else if rawChangeCount < 16 && (oldDocs.count >= 32 || documents.count >= 32) {
-      changes = []
-      changes.reserveCapacity(rawChangeCount)
-      for ch in docChanges.changesByKey.values {
-        let key = ch.document.key
-        let oldIdx = oldByKey[key].flatMap { exactIndex(of: $0, in: oldDocs) }
-        let newIdx = documentsByKey[key].flatMap { exactIndex(of: $0, in: documents) }
-        changes.append(DocumentChange(type: ch.type, document: ch.document, oldIndex: oldIdx, newIndex: newIdx))
-      }
-    } else {
-      var oldIndexByKey: [DocumentKey: Int] = [:]
-      oldIndexByKey.reserveCapacity(oldDocs.count)
-      for (i, d) in oldDocs.enumerated() { oldIndexByKey[d.key] = i }
-      var newIndexByKey: [DocumentKey: Int] = [:]
-      newIndexByKey.reserveCapacity(documents.count)
-      for (i, d) in documents.enumerated() { newIndexByKey[d.key] = i }
-
-      changes = docChanges.changesByKey.values.map { ch in
-        let oldIdx = oldIndexByKey[ch.document.key]
-        let newIdx = newIndexByKey[ch.document.key]
-        return DocumentChange(type: ch.type, document: ch.document, oldIndex: oldIdx, newIndex: newIdx)
-      }
-    }
-    if changes.count > 1 {
-      changes.sort { lhs, rhs in
-        let p1 = Self.changeTypePosition(lhs.type)
-        let p2 = Self.changeTypePosition(rhs.type)
-        if p1 != p2 { return p1 < p2 }
-        return query.compare(lhs.document, rhs.document) == .ascending
-      }
-    }
+    let changes = computeSequentialDocumentChanges(
+      rawChanges: docChanges.changesByKey.values,
+      oldDocs: oldDocs,
+      oldByKey: oldByKey
+    )
 
     applyTargetChange(targetChange)
     if targetIsPendingReset || !current {
@@ -307,11 +312,11 @@ final class View {
     }
     let limboChanges =
       targetIsPendingReset
-      ? []
-      : updateLimboDocuments(
-        changedKeys: docChanges.changesByKey.keys,
-        targetChange: targetChange
-      )
+        ? []
+        : updateLimboDocuments(
+          changedKeys: docChanges.changesByKey.keys,
+          targetChange: targetChange
+        )
 
     let synced = limboDocuments.isEmpty && current && !targetIsPendingReset
     let newSyncState: SyncState = synced ? .synced : .local
@@ -322,7 +327,7 @@ final class View {
       return ApplyResult(snapshot: nil, limboChanges: limboChanges)
     }
 
-    let hasCachedResults = (targetChange != nil && !(targetChange!.resumeToken.isEmpty))
+    let hasCachedResults = targetChange.map { !$0.resumeToken.isEmpty } ?? false
     let snapshot = ViewSnapshot(
       query: query,
       documents: documents,
@@ -334,6 +339,76 @@ final class View {
       mutatedKeys: mutatedKeys
     )
     return ApplyResult(snapshot: snapshot, limboChanges: limboChanges)
+  }
+
+  /// Computes incremental `oldIndex` and `newIndex` relative to applying each sorted change in
+  /// sequence onto `oldDocs`, mirroring `GenerateChangesFromSnapshot`
+  /// (`api/query_snapshot.h:91-124`).
+  private func computeSequentialDocumentChanges(rawChanges: Dictionary<DocumentKey, DocumentChange>
+    .Values,
+    oldDocs: [MutableDocument],
+    oldByKey: [DocumentKey: MutableDocument])
+    -> [DocumentChange] {
+    guard !rawChanges.isEmpty else { return [] }
+    var sortedRaw = Array(rawChanges)
+    if sortedRaw.count > 1 {
+      sortedRaw.sort { lhs, rhs in
+        let p1 = Self.changeTypePosition(lhs.type)
+        let p2 = Self.changeTypePosition(rhs.type)
+        if p1 != p2 { return p1 < p2 }
+        return query.compare(lhs.document, rhs.document) == .ascending
+      }
+    }
+
+    var indexTracker = oldDocs
+    var changes: [DocumentChange] = []
+    changes.reserveCapacity(sortedRaw.count)
+
+    for ch in sortedRaw {
+      let key = ch.document.key
+      switch ch.type {
+      case .removed:
+        let lookupDoc = oldByKey[key] ?? ch.document
+        let oldIdx =
+          exactIndex(of: lookupDoc, in: indexTracker)
+            ?? indexTracker.firstIndex(where: { $0.key == key })
+        if let oldIdx {
+          indexTracker.remove(at: oldIdx)
+        }
+        changes.append(DocumentChange(
+          type: .removed,
+          document: ch.document,
+          oldIndex: oldIdx,
+          newIndex: nil
+        ))
+      case .added:
+        let newIdx = lowerBound(of: ch.document, in: indexTracker)
+        indexTracker.insert(ch.document, at: newIdx)
+        changes.append(DocumentChange(
+          type: .added,
+          document: ch.document,
+          oldIndex: nil,
+          newIndex: newIdx
+        ))
+      case .modified, .metadata:
+        let lookupDoc = oldByKey[key] ?? ch.document
+        let oldIdx =
+          exactIndex(of: lookupDoc, in: indexTracker)
+            ?? indexTracker.firstIndex(where: { $0.key == key })
+        if let oldIdx {
+          indexTracker.remove(at: oldIdx)
+        }
+        let newIdx = lowerBound(of: ch.document, in: indexTracker)
+        indexTracker.insert(ch.document, at: newIdx)
+        changes.append(DocumentChange(
+          type: ch.type,
+          document: ch.document,
+          oldIndex: oldIdx,
+          newIndex: newIdx
+        ))
+      }
+    }
+    return changes
   }
 
   func applyOnlineStateChange(_ onlineState: OnlineState) -> ApplyResult {
@@ -368,7 +443,8 @@ final class View {
 
   // MARK: - Private Helpers (mirrors view.cc)
 
-  private func shouldWaitForSyncedDocument(newDoc: MutableDocument, oldDoc: MutableDocument) -> Bool {
+  private func shouldWaitForSyncedDocument(newDoc: MutableDocument,
+                                           oldDoc: MutableDocument) -> Bool {
     oldDoc.hasLocalMutations && newDoc.hasCommittedMutations && !newDoc.hasLocalMutations
   }
 
@@ -402,16 +478,17 @@ final class View {
 
   private func exactIndex(of target: MutableDocument, in sorted: [MutableDocument]) -> Int? {
     let idx = lowerBound(of: target, in: sorted)
-    if idx < sorted.count && sorted[idx].key == target.key {
+    if idx < sorted.count, sorted[idx].key == target.key {
       return idx
     }
     return nil
   }
 
-  private func updateLimboDocuments(
-    changedKeys: Dictionary<DocumentKey, DocumentChange>.Keys,
-    targetChange: TargetChange?
-  ) -> [(key: DocumentKey, isAdded: Bool)] {
+  private func updateLimboDocuments(changedKeys: Dictionary<DocumentKey, DocumentChange>.Keys,
+                                    targetChange: TargetChange?) -> [(
+    key: DocumentKey,
+    isAdded: Bool
+  )] {
     guard current else {
       limboTrackingSynced = false
       return []
@@ -420,27 +497,37 @@ final class View {
       var removed: [DocumentKey] = []
       var added: [DocumentKey] = []
       var candidates: Set<DocumentKey> = limboDocuments
-      for k in changedKeys { candidates.insert(k) }
+      for k in changedKeys {
+        candidates.insert(k)
+      }
       if let tc = targetChange {
-        for k in tc.addedDocuments { candidates.insert(k) }
-        for k in tc.removedDocuments { candidates.insert(k) }
+        for k in tc.addedDocuments {
+          candidates.insert(k)
+        }
+        for k in tc.removedDocuments {
+          candidates.insert(k)
+        }
       }
       for key in candidates {
         let wasInLimbo = limboDocuments.contains(key)
         let nowInLimbo = shouldBeInLimbo(key)
-        if wasInLimbo && !nowInLimbo {
+        if wasInLimbo, !nowInLimbo {
           limboDocuments.remove(key)
           removed.append(key)
-        } else if !wasInLimbo && nowInLimbo {
+        } else if !wasInLimbo, nowInLimbo {
           limboDocuments.insert(key)
           added.append(key)
         }
       }
-      if removed.isEmpty && added.isEmpty { return [] }
+      if removed.isEmpty, added.isEmpty { return [] }
       var changes: [(DocumentKey, Bool)] = []
       changes.reserveCapacity(removed.count + added.count)
-      for key in removed.sorted() { changes.append((key, false)) }
-      for key in added.sorted() { changes.append((key, true)) }
+      for key in removed.sorted() {
+        changes.append((key, false))
+      }
+      for key in added.sorted() {
+        changes.append((key, true))
+      }
       return changes
     }
 
@@ -464,12 +551,10 @@ final class View {
     return changes
   }
 
-  /// Mirrors `DocumentViewChangeSet::AddChange` in `core/document_view_change_set.cc`.
-  private func addChange(
-    _ changesByKey: inout [DocumentKey: DocumentChange],
-    type: DocumentChange.ChangeType,
-    doc: MutableDocument
-  ) {
+  /// Mirrors `DocumentViewChangeSet::AddChange` in `core/view_snapshot.cc:61-122`.
+  private func addChange(_ changesByKey: inout [DocumentKey: DocumentChange],
+                         type: DocumentChange.ChangeType,
+                         doc: MutableDocument) {
     let key = doc.key
     guard let old = changesByKey[key] else {
       changesByKey[key] = DocumentChange(type: type, document: doc, oldIndex: nil, newIndex: nil)
@@ -481,7 +566,7 @@ final class View {
     case (.added, .removed):
       merged = .modified
     case (.removed, .added):
-      merged = nil  // Added then removed in same pass -> cancel out!
+      merged = nil // Added then removed in same pass -> cancel out!
     case (.modified, .added):
       merged = .added
     case (.metadata, .added):

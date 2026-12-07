@@ -33,27 +33,38 @@ public struct FieldTransform: Sendable, Equatable {
 }
 
 public enum Mutation: Sendable, Equatable {
-  case set(key: DocumentKey, data: ObjectValue, precondition: Precondition, transforms: [FieldTransform])
-  case patch(key: DocumentKey, data: ObjectValue, mask: Set<FieldPath>, precondition: Precondition, transforms: [FieldTransform])
+  case set(
+    key: DocumentKey,
+    data: ObjectValue,
+    precondition: Precondition,
+    transforms: [FieldTransform]
+  )
+  case patch(
+    key: DocumentKey,
+    data: ObjectValue,
+    mask: Set<FieldPath>,
+    precondition: Precondition,
+    transforms: [FieldTransform]
+  )
   case delete(key: DocumentKey, precondition: Precondition)
   case verify(key: DocumentKey, precondition: Precondition)
 
   public var key: DocumentKey {
     switch self {
-    case .set(let key, _, _, _),
-      .patch(let key, _, _, _, _),
-      .delete(let key, _),
-      .verify(let key, _):
+    case let .set(key, _, _, _),
+         let .patch(key, _, _, _, _),
+         let .delete(key, _),
+         let .verify(key, _):
       return key
     }
   }
 
   public var precondition: Precondition {
     switch self {
-    case .set(_, _, let p, _),
-      .patch(_, _, _, let p, _),
-      .delete(_, let p),
-      .verify(_, let p):
+    case let .set(_, _, p, _),
+         let .patch(_, _, _, p, _),
+         let .delete(_, p),
+         let .verify(_, p):
       return p
     }
   }

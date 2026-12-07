@@ -3,7 +3,7 @@
 //   Android: firebase-firestore/.../util/ExponentialBackoff.java
 //   Web:     packages/firestore/src/remote/backoff.ts
 // Swift divergence: value-type `struct ExponentialBackoff` parameterized by `FirestoreRandomSource`
-// for deterministic unit testing.
+// and an optional timestamp seam for deterministic unit testing.
 
 import Foundation
 
@@ -16,22 +16,34 @@ public struct ExponentialBackoff: Sendable {
   public let jitterFactor: Double
 
   public private(set) var currentBase: TimeInterval = 0
+  public private(set) var lastAttemptTime: Date? = nil
 
-  public init(
-    initialDelay: TimeInterval = 1.0,
-    backoffFactor: Double = 1.5,
-    maxDelay: TimeInterval = 60.0,
-    jitterFactor: Double = 0.5
-  ) {
-    self.initialDelay = initialDelay
-    self.backoffFactor = backoffFactor
-    self.maxDelay = maxDelay
-    self.jitterFactor = jitterFactor
+  public init(initialDelay: TimeInterval = 1.0,
+              backoffFactor: Double = 1.5,
+              maxDelay: TimeInterval = 60.0,
+              jitterFactor: Double = 0.5,
+              now: Date? = nil) {
+    let validMaxDelay = max(0.0, maxDelay)
+    let validInitialDelay = min(max(0.0, initialDelay), validMaxDelay)
+    self.initialDelay = validInitialDelay
+    self.backoffFactor = max(1.0, backoffFactor)
+    self.maxDelay = validMaxDelay
+    self.jitterFactor = max(0.0, jitterFactor)
+    lastAttemptTime = now
   }
 
-  /// Resets the backoff delay to zero (called after a successful stream message or reachability recovery).
-  public mutating func reset() {
+  /// Records the timestamp of the most recent connection or retry attempt.
+  public mutating func markAttempt(now: Date) {
+    lastAttemptTime = now
+  }
+
+  /// Resets the backoff delay to zero (called after a successful stream message or reachability
+  /// recovery).
+  public mutating func reset(now: Date? = nil) {
     currentBase = 0
+    if let now {
+      lastAttemptTime = now
+    }
   }
 
   /// Jumps directly to `maxDelay` (called on `RESOURCE_EXHAUSTED` per `remote_store.cc`).
@@ -39,20 +51,31 @@ public struct ExponentialBackoff: Sendable {
     currentBase = maxDelay
   }
 
-  /// Computes the next jittered delay in seconds and advances `currentBase`.
-  public mutating func nextDelay(random: any FirestoreRandomSource) -> TimeInterval {
+  /// Computes the next jittered delay in seconds (subtracting elapsed time since `lastAttemptTime`
+  /// when `now` is supplied) and advances `currentBase`.
+  public mutating func nextDelay(random: any FirestoreRandomSource,
+                                 now: Date? = nil) -> TimeInterval {
     let jitter = computeJitter(base: currentBase, random: random)
-    let desired = min(maxDelay, max(0, currentBase + jitter))
+    let desired = max(0.0, currentBase + jitter)
+
+    let remaining: TimeInterval
+    if let now, let lastAttempt = lastAttemptTime {
+      let elapsed = max(0.0, now.timeIntervalSince(lastAttempt))
+      remaining = max(0.0, desired - elapsed)
+    } else {
+      remaining = desired
+    }
 
     if currentBase == 0 {
       currentBase = initialDelay
     } else {
       currentBase = min(maxDelay, currentBase * backoffFactor)
     }
-    return desired
+    return remaining
   }
 
-  private func computeJitter(base: TimeInterval, random: any FirestoreRandomSource) -> TimeInterval {
+  private func computeJitter(base: TimeInterval,
+                             random: any FirestoreRandomSource) -> TimeInterval {
     guard base > 0, jitterFactor > 0 else { return 0 }
     let unit = min(1.0, max(0.0, random.nextDouble()))
     return (unit - 0.5) * 2.0 * jitterFactor * base

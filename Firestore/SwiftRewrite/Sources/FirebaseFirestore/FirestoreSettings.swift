@@ -20,21 +20,6 @@ final class SerialTaskQueue: @unchecked Sendable {
     lock.unlock()
   }
 
-  /// Launches `operation` after all previously enqueued initiations finish, without adding
-  /// `operation` to `tail`. Used for network-bound reads so a stalled RPC never blocks
-  /// subsequent `.cache` reads, writes, or snapshot listeners.
-  func enqueueAfterPending(_ operation: @escaping @Sendable () async -> Void) {
-    let previous: Task<Void, Never>? = {
-      lock.lock()
-      defer { lock.unlock() }
-      return tail
-    }()
-    Task {
-      await previous?.value
-      await operation()
-    }
-  }
-
   func drain() async {
     let currentTail: Task<Void, Never>? = {
       lock.lock()
@@ -45,116 +30,187 @@ final class SerialTaskQueue: @unchecked Sendable {
   }
 }
 
-/// Option A backwards-compatible public API facade (`@objc(FIRFirestoreSettings)`).
-// SAFETY: Copied defensively into `Firestore` under `Firestore.lock` when applied; public ObjC mutators follow shipping `FIRFirestoreSettings` copy semantics.
+// SAFETY: Settings instances are copied defensively when applied to or read from `Firestore`,
+// following shipping `FIRFirestoreSettings` copy semantics.
+/// Settings used to configure a `Firestore` instance (`@objc(FIRFirestoreSettings)`).
 @objc(FIRFirestoreSettings)
 public final class FirestoreSettings: NSObject, NSCopying, @unchecked Sendable {
-  private var _host: String = "firestore.googleapis.com"
-  private var _dispatchQueue: DispatchQueue = .main
+  private static let installObjCNilGuards: Void = {
+    _FSTInstallSettingsNilGuards(FirestoreSettings.self)
+  }()
 
+  private static let defaultHost = "firestore.googleapis.com"
+  private static let minimumCacheSizeBytes: Int64 = 1 * 1024 * 1024
+  private static let defaultCacheSizeBytes: Int64 = 100 * 1024 * 1024
+
+  private var _host: String = defaultHost
+  private var _dispatchQueue: DispatchQueue = .main
+  private var _isPersistenceEnabled: Bool = true
+  private var _cacheSizeBytes: Int64 = defaultCacheSizeBytes
+  private var _hasExplicitDeprecatedCacheSetting: Bool = false
+  private var _explicitCacheSettings: (any LocalCacheSettings)?
+
+  /// The hostname to connect to.
+  @objc(host)
   public var host: String {
     get { _host }
     set { _host = newValue }
   }
 
-  @objc(host)
-  public var _objcHost: String? {
-    get { _host }
-    set {
-      guard let newValue else {
-        throwInvalidArgument(
-          "Host setting may not be nil. You should generally just use the default value (which is firestore.googleapis.com)"
-        )
-      }
-      _host = newValue
-    }
-  }
+  /// Whether to use SSL when connecting.
+  @objc(sslEnabled)
+  public var isSSLEnabled: Bool = true
 
-  @objc(sslEnabled) public var isSSLEnabled: Bool = true
-
+  /// A dispatch queue used to execute all completion handlers and event handlers.
+  @objc(dispatchQueue)
   public var dispatchQueue: DispatchQueue {
     get { _dispatchQueue }
     set { _dispatchQueue = newValue }
   }
 
-  @objc(dispatchQueue)
-  public var _objcDispatchQueue: DispatchQueue? {
-    get { _dispatchQueue }
+  /// Set to `false` to disable local persistent storage.
+  @available(*, deprecated, message: "This field is deprecated. Use `cacheSettings` instead.")
+  @objc(persistenceEnabled)
+  public var isPersistenceEnabled: Bool {
+    get { _isPersistenceEnabled }
     set {
-      guard let newValue else {
-        throwInvalidArgument(
-          "Dispatch queue setting may not be nil. Create a new dispatch queue with dispatch_queue_create(\"com.example.MyQueue\", NULL) or just use the default (which is the main queue, returned from dispatch_get_main_queue())"
-        )
-      }
-      _dispatchQueue = newValue
+      _isPersistenceEnabled = newValue
+      _hasExplicitDeprecatedCacheSetting = true
     }
   }
 
-  private var _hasExplicitDeprecatedCacheSetting: Bool = false
+  /// Sets the cache size threshold above which the SDK attempts to collect least-recently-used
+  /// documents. Set to `FirestoreCacheSizeUnlimited` to disable garbage collection.
+  @available(*, deprecated, message: "This field is deprecated. Use `cacheSettings` instead.")
+  @objc public var cacheSizeBytes: Int64 {
+    get { _cacheSizeBytes }
+    set {
+      if newValue != FirestoreCacheSizeUnlimited && newValue < Self.minimumCacheSizeBytes {
+        throwInvalidArgument("Cache size must be set to at least 1048576 bytes.")
+      }
+      _cacheSizeBytes = newValue
+      _hasExplicitDeprecatedCacheSetting = true
+    }
+  }
 
-  @objc(persistenceEnabled) public var isPersistenceEnabled: Bool = true {
-    didSet { _hasExplicitDeprecatedCacheSetting = true }
+  /// Specifies the cache used by the SDK (`PersistentCacheSettings` or `MemoryCacheSettings`).
+  @objc public var cacheSettings: any LocalCacheSettings {
+    get {
+      if let explicit = _explicitCacheSettings {
+        return explicit
+      }
+      if !_isPersistenceEnabled {
+        return MemoryCacheSettings(
+          garbageCollectorSettings: MemoryLRUGCSettings(sizeBytes: NSNumber(value: _cacheSizeBytes))
+        )
+      }
+      return PersistentCacheSettings(sizeBytes: NSNumber(value: _cacheSizeBytes))
+    }
+    set {
+      _explicitCacheSettings =
+        (newValue as? NSCopying)?.copy(with: nil) as? (any LocalCacheSettings) ?? newValue
+    }
   }
-  @objc public var cacheSizeBytes: Int64 = 100 * 1024 * 1024 {
-    didSet { _hasExplicitDeprecatedCacheSetting = true }
-  }
-  @objc public var cacheSettings: (any LocalCacheSettings)? = nil
-  public var persistenceDirectoryURL: URL? = nil
+
+  /// Optional directory override for local SQLite persistence files.
+  public var persistenceDirectoryURL: URL?
 
   var hasMixedCacheSettings: Bool {
-    _hasExplicitDeprecatedCacheSetting && cacheSettings != nil
+    _hasExplicitDeprecatedCacheSetting && _explicitCacheSettings != nil
   }
 
-  @objc public override init() {
+  var isDefaultHost: Bool {
+    _host == Self.defaultHost
+  }
+
+  /// Creates and returns a `FirestoreSettings` instance with default configuration values.
+  @objc override public init() {
+    _ = Self.installObjCNilGuards
     super.init()
   }
 
-  @objc(isSSLEnabled) public func _objcIsSSLEnabled() -> Bool { isSSLEnabled }
-  @objc(isPersistenceEnabled) public func _objcIsPersistenceEnabled() -> Bool { isPersistenceEnabled }
+  @available(swift, obsoleted: 1.0)
+  @objc(isSSLEnabled)
+  public func _objcIsSSLEnabled() -> Bool {
+    isSSLEnabled
+  }
 
-  public func copy(with zone: NSZone? = nil) -> Any {
+  @available(swift, obsoleted: 1.0)
+  @objc(isPersistenceEnabled)
+  public func _objcIsPersistenceEnabled() -> Bool {
+    _isPersistenceEnabled
+  }
+
+  func defensiveCopy() -> FirestoreSettings {
     let copy = FirestoreSettings()
-    copy.host = host
+    copy._host = _host
     copy.isSSLEnabled = isSSLEnabled
-    copy.dispatchQueue = dispatchQueue
-    copy.isPersistenceEnabled = isPersistenceEnabled
-    copy.cacheSizeBytes = cacheSizeBytes
+    copy._dispatchQueue = _dispatchQueue
+    copy._isPersistenceEnabled = _isPersistenceEnabled
+    copy._cacheSizeBytes = _cacheSizeBytes
     copy._hasExplicitDeprecatedCacheSetting = _hasExplicitDeprecatedCacheSetting
-    copy.cacheSettings = cacheSettings
+    copy._explicitCacheSettings =
+      (_explicitCacheSettings as? NSCopying)?.copy(with: nil) as? (any LocalCacheSettings)
+        ?? _explicitCacheSettings
     copy.persistenceDirectoryURL = persistenceDirectoryURL
     return copy
   }
 
-  public override func isEqual(_ object: Any?) -> Bool {
-    guard let other = object as? FirestoreSettings else { return false }
-    return host == other.host
-      && isSSLEnabled == other.isSSLEnabled
-      && isPersistenceEnabled == other.isPersistenceEnabled
-      && cacheSizeBytes == other.cacheSizeBytes
-      && (cacheSettings?.isEqual(other.cacheSettings) ?? (other.cacheSettings == nil))
+  /// Creates a copy of this `FirestoreSettings` instance.
+  public func copy(with zone: NSZone? = nil) -> Any {
+    defensiveCopy()
   }
 
-  public override var hash: Int {
+  /// Returns whether `object` is a `FirestoreSettings` instance with identical configuration.
+  override public func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? FirestoreSettings else { return false }
+    return _host == other._host
+      && isSSLEnabled == other.isSSLEnabled
+      && _dispatchQueue === other._dispatchQueue
+      && _isPersistenceEnabled == other._isPersistenceEnabled
+      && _cacheSizeBytes == other._cacheSizeBytes
+      && persistenceDirectoryURL == other.persistenceDirectoryURL
+      && cacheSettings.isEqual(other.cacheSettings)
+  }
+
+  /// A hash value combining all configuration fields of this `FirestoreSettings` instance.
+  override public var hash: Int {
     var hasher = Hasher()
-    hasher.combine(host)
+    hasher.combine(_host)
     hasher.combine(isSSLEnabled)
-    hasher.combine(isPersistenceEnabled)
-    hasher.combine(cacheSizeBytes)
+    hasher.combine(ObjectIdentifier(_dispatchQueue))
+    hasher.combine(_isPersistenceEnabled)
+    hasher.combine(_cacheSizeBytes)
+    hasher.combine(persistenceDirectoryURL)
+    hasher.combine(cacheSettings.hash)
     return hasher.finalize()
   }
 
   var usesPersistentCache: Bool {
-    if let cacheSettings {
-      return cacheSettings is PersistentCacheSettings
+    if let explicit = _explicitCacheSettings {
+      return explicit is PersistentCacheSettings
     }
-    return isPersistenceEnabled
+    return _isPersistenceEnabled
   }
 
   var usesMemoryEagerGC: Bool {
-    if let mem = cacheSettings as? MemoryCacheSettings {
+    if let mem = _explicitCacheSettings as? MemoryCacheSettings {
       return mem.garbageCollectorSettings is MemoryEagerGCSetting
     }
     return false
   }
-}
 
+  var effectiveCacheSizeBytes: Int64 {
+    if let explicit = _explicitCacheSettings {
+      if let persistent = explicit as? PersistentCacheSettings {
+        return persistent.sizeBytes.int64Value
+      }
+      if let mem = explicit as? MemoryCacheSettings,
+         let lru = mem.garbageCollectorSettings as? MemoryLRUGCSettings {
+        return lru.sizeBytes.int64Value
+      }
+      return FirestoreClient.cacheSizeUnlimited
+    }
+    return _cacheSizeBytes
+  }
+}

@@ -8,35 +8,37 @@
 import FirestoreTransport
 import Foundation
 
-/// Full `TransactionContext` and `TransactionRunner` mirroring `core/transaction.cc`
-/// and `core/transaction_runner.cc` (`BatchGetDocuments` + `Commit` + `VerifyMutation`
-/// preconditions + read-after-write guard + `ABORTED` retry loop).
+/// Transaction state machine mirroring `core/transaction.cc` (tracks read versions,
+/// enforces read-before-write and single-commit invariants, and builds `VerifyMutation`
+/// preconditions; the `ABORTED` retry loop lives in `Remote/Datastore.swift`).
 public actor TransactionContext {
-  private let databaseID: DatabaseID
-  private let serializer: FirestoreSerializer
-  private let transport: any FirestoreTransport
-  private let metadata: GRPCMetadata
   private let localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])?
 
   private var readVersions: [DocumentKey: SnapshotVersion?] = [:]
   private var mutations: [Mutation] = []
   private var writtenKeys: Set<DocumentKey> = []
-  private var lastWriteError: GRPCStatus? = nil
+  private var lastWriteError: GRPCStatus?
+  private var isCommitted: Bool = false
 
-  init(
-    databaseID: DatabaseID,
-    transport: any FirestoreTransport,
-    metadata: GRPCMetadata,
-    localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])? = nil
-  ) {
-    self.databaseID = databaseID
-    self.serializer = FirestoreSerializer(databaseID: databaseID)
-    self.transport = transport
-    self.metadata = metadata
+  init(databaseID: DatabaseID,
+       transport: any FirestoreTransport,
+       metadata: GRPCMetadata,
+       localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])? = nil) {
+    _ = (databaseID, transport, metadata)
     self.localLookup = localLookup
   }
 
+  private func ensureNotCommitted() throws {
+    if isCommitted {
+      throw GRPCStatus(
+        code: .failedPrecondition,
+        message: "A transaction object cannot be used after its update callback has been invoked."
+      )
+    }
+  }
+
   public func lookup(_ keys: [DocumentKey]) async throws -> [MutableDocument] {
+    try ensureNotCommitted()
     if !mutations.isEmpty {
       throw GRPCStatus(
         code: .invalidArgument,
@@ -49,6 +51,15 @@ public actor TransactionContext {
     } else {
       // Fall back to empty missing docs if transport is an unconfigured mock.
       results = keys.map { MutableDocument(key: $0, state: .noDocument, version: .zero) }
+    }
+    // Re-check commit and write invariants after suspension so concurrent writes interleaved
+    // across `await` cannot violate transaction read-before-write or post-commit guarantees.
+    try ensureNotCommitted()
+    if !mutations.isEmpty {
+      throw GRPCStatus(
+        code: .invalidArgument,
+        message: "Firestore transactions require all reads to be executed before all writes."
+      )
     }
     // Mirrors transaction.cc:RecordVersion — fail with ABORTED if the same doc's version changed.
     for doc in results {
@@ -78,12 +89,11 @@ public actor TransactionContext {
     return .none
   }
 
-  public func set(
-    _ key: DocumentKey,
-    data: ObjectValue,
-    mergeMask: Set<FieldPath>? = nil,
-    transforms: [FieldTransform] = []
-  ) throws {
+  public func set(_ key: DocumentKey,
+                  data: ObjectValue,
+                  mergeMask: Set<FieldPath>? = nil,
+                  transforms: [FieldTransform] = []) throws {
+    try ensureNotCommitted()
     let pre = precondition(for: key)
     writtenKeys.insert(key)
     if let mask = mergeMask {
@@ -108,13 +118,13 @@ public actor TransactionContext {
     }
   }
 
-  /// Mirrors `Transaction::CreateUpdatePrecondition` & `Transaction::Update` (`transaction.cc:145-189`).
-  public func update(
-    _ key: DocumentKey,
-    data: ObjectValue,
-    mask: Set<FieldPath>,
-    transforms: [FieldTransform] = []
-  ) throws {
+  /// Mirrors `Transaction::CreateUpdatePrecondition` & `Transaction::Update`
+  /// (`transaction.cc:145-189`).
+  public func update(_ key: DocumentKey,
+                     data: ObjectValue,
+                     mask: Set<FieldPath>,
+                     transforms: [FieldTransform] = []) throws {
+    try ensureNotCommitted()
     defer { writtenKeys.insert(key) }
     let pre: Precondition
     if !writtenKeys.contains(key), let recorded = readVersions[key] {
@@ -130,10 +140,17 @@ public actor TransactionContext {
     } else {
       pre = .exists(true)
     }
-    mutations.append(.patch(key: key, data: data, mask: mask, precondition: pre, transforms: transforms))
+    mutations.append(.patch(
+      key: key,
+      data: data,
+      mask: mask,
+      precondition: pre,
+      transforms: transforms
+    ))
   }
 
   public func delete(_ key: DocumentKey) throws {
+    try ensureNotCommitted()
     let pre = precondition(for: key)
     writtenKeys.insert(key)
     mutations.append(.delete(key: key, precondition: pre))
@@ -142,6 +159,8 @@ public actor TransactionContext {
   /// Finalizes transaction mutations, throwing any deferred write error and appending
   /// `VerifyMutation` for every read-only document (`transaction.cc:197-220`).
   func buildCommitMutations() throws -> [Mutation] {
+    try ensureNotCommitted()
+    defer { isCommitted = true }
     if let lastWriteError {
       throw lastWriteError
     }

@@ -2,10 +2,12 @@
 //   C++:     Firestore/core/src/remote/watch_change_aggregator.{h,cc}, target_state.{h,cc}
 //   Android: firebase-firestore/.../remote/WatchChangeAggregator.java, TargetState.java
 //   Web:     packages/firestore/src/remote/watch_change.ts
-// Swift divergence: `TargetMetadataProvider` and `QueryPurpose` are modeled cleanly alongside
-// actor-isolated closure overloads used inside `FirestoreClient`.
+// Swift divergence: `QueryPurpose` is modeled directly alongside actor-isolated closure providers
+// used inside `FirestoreClient`.
 
+import Dispatch
 import Foundation
+import os
 
 /// Snapshot of a Watch existence-filter mismatch reported to internal testing hooks.
 public struct ExistenceFilterMismatchInfo: Sendable {
@@ -16,14 +18,12 @@ public struct ExistenceFilterMismatchInfo: Sendable {
   public let bloomFilter: BloomFilter?
   public let bloomFilterApplied: Bool
 
-  public init(
-    localCacheCount: Int32,
-    existenceFilterCount: Int32,
-    projectID: String,
-    databaseID: String,
-    bloomFilter: BloomFilter?,
-    bloomFilterApplied: Bool
-  ) {
+  public init(localCacheCount: Int32,
+              existenceFilterCount: Int32,
+              projectID: String,
+              databaseID: String,
+              bloomFilter: BloomFilter?,
+              bloomFilterApplied: Bool) {
     self.localCacheCount = localCacheCount
     self.existenceFilterCount = existenceFilterCount
     self.projectID = projectID
@@ -33,32 +33,126 @@ public struct ExistenceFilterMismatchInfo: Sendable {
   }
 }
 
-/// Process-wide testing hook registry mirroring C++ `util::TestingHooks` for existence filter tests.
-public final class ExistenceFilterTestingHooks: @unchecked Sendable {
-  public static let shared = ExistenceFilterTestingHooks()
-  private let lock = NSLock()
-  private var nextToken: UInt64 = 1
-  private var observers: [UInt64: @Sendable (ExistenceFilterMismatchInfo) -> Void] = [:]
+private struct ExistenceFilterHookRegistryState: Sendable {
+  var nextToken: UInt64 = 1
+  var observers: [UInt64: @Sendable (ExistenceFilterMismatchInfo) -> Void] = [:]
+}
 
-  public func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void) -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    let token = nextToken
-    nextToken &+= 1
-    observers[token] = observer
+private protocol ExistenceFilterHookStorage: Sendable {
+  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void) -> UInt64
+  func removeObserver(_ token: UInt64)
+  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void]
+}
+
+@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
+private final class UnfairLockExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
+  private let lock = OSAllocatedUnfairLock(initialState: ExistenceFilterHookRegistryState())
+
+  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
+    -> UInt64 {
+    lock.withLock { state in
+      let token = state.nextToken
+      state.nextToken &+= 1
+      state.observers[token] = observer
+      return token
+    }
+  }
+
+  func removeObserver(_ token: UInt64) {
+    lock.withLock { state in
+      _ = state.observers.removeValue(forKey: token)
+    }
+  }
+
+  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
+    lock.withLock { state in
+      state.observers.isEmpty ? [] : Array(state.observers.values)
+    }
+  }
+}
+
+private actor ActorExistenceFilterHookStorage {
+  private var state = ExistenceFilterHookRegistryState()
+
+  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
+    -> UInt64 {
+    let token = state.nextToken
+    state.nextToken &+= 1
+    state.observers[token] = observer
     return token
   }
 
+  func removeObserver(_ token: UInt64) {
+    state.observers.removeValue(forKey: token)
+  }
+
+  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
+    state.observers.isEmpty ? [] : Array(state.observers.values)
+  }
+}
+
+private final class LegacyExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
+  private let storage = ActorExistenceFilterHookStorage()
+
+  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
+    -> UInt64 {
+    let sem = DispatchSemaphore(value: 0)
+    // SAFETY: Written once by the detached task before signaling `sem`, and read only after `sem.wait()` returns.
+    nonisolated(unsafe) var token: UInt64 = 0
+    Task.detached { [storage] in
+      token = await storage.addObserver(observer)
+      sem.signal()
+    }
+    sem.wait()
+    return token
+  }
+
+  func removeObserver(_ token: UInt64) {
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached { [storage] in
+      await storage.removeObserver(token)
+      sem.signal()
+    }
+    sem.wait()
+  }
+
+  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
+    let sem = DispatchSemaphore(value: 0)
+    // SAFETY: Written once by the detached task before signaling `sem`, and read only after `sem.wait()` returns.
+    nonisolated(unsafe) var snapshot: [@Sendable (ExistenceFilterMismatchInfo) -> Void] = []
+    Task.detached { [storage] in
+      snapshot = await storage.snapshotObservers()
+      sem.signal()
+    }
+    sem.wait()
+    return snapshot
+  }
+}
+
+private func makeExistenceFilterHookStorage() -> any ExistenceFilterHookStorage {
+  if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
+    return UnfairLockExistenceFilterHookStorage()
+  }
+  return LegacyExistenceFilterHookStorage()
+}
+
+/// Process-wide testing hook registry mirroring C++ `util::TestingHooks` for existence filter
+/// tests.
+public final class ExistenceFilterTestingHooks: Sendable {
+  public static let shared = ExistenceFilterTestingHooks()
+  private let storage: any ExistenceFilterHookStorage = makeExistenceFilterHookStorage()
+
+  public func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
+    -> UInt64 {
+    storage.addObserver(observer)
+  }
+
   public func removeObserver(_ token: UInt64) {
-    lock.lock()
-    observers.removeValue(forKey: token)
-    lock.unlock()
+    storage.removeObserver(token)
   }
 
   func notify(_ info: ExistenceFilterMismatchInfo) {
-    lock.lock()
-    let snapshot = observers.isEmpty ? [] : Array(observers.values)
-    lock.unlock()
+    let snapshot = storage.snapshotObservers()
     for cb in snapshot {
       cb(info)
     }
@@ -73,19 +167,11 @@ enum QueryPurpose: Sendable, Equatable {
   case limboResolution
 }
 
-/// Supplies active target metadata and cached remote keys to `WatchChangeAggregator`
-/// (mirrors `TargetMetadataProvider` in `watch_change_aggregator.h`).
-protocol TargetMetadataProvider: AnyObject {
-  func targetData(forTarget targetID: Int32) -> TargetData?
-  func remoteKeys(forTarget targetID: Int32) -> Set<DocumentKey>
-  func isLimboTarget(_ targetID: Int32) -> Bool
-}
-
 /// Per-target Watch stream state machine (mirrors `remote/target_state.cc`).
 struct TargetState {
   var outstandingResponses: Int = 0
   var documentChanges: [DocumentKey: DocumentChange.ChangeType] = [:]
-  var resumeToken: Data = Data()
+  var resumeToken: Data = .init()
   var current: Bool = false
   var hasPendingChanges: Bool = false
 
@@ -166,6 +252,10 @@ final class WatchChangeAggregator {
     targetStates.removeValue(forKey: targetID)
   }
 
+  func pendingTargetResetsSnapshot() -> [Int32: QueryPurpose] {
+    pendingTargetResets
+  }
+
   func reset() {
     targetStates.removeAll()
     pendingDocumentUpdates.removeAll()
@@ -173,17 +263,14 @@ final class WatchChangeAggregator {
     pendingTargetResets.removeAll()
   }
 
-  private func isActiveTarget(
-    _ targetID: Int32,
-    targetDataProvider: (Int32) -> TargetData?
-  ) -> Bool {
+  private func isActiveTarget(_ targetID: Int32,
+                              targetDataProvider: (Int32) -> TargetData?) -> Bool {
     targetDataForActiveTarget(targetID, targetDataProvider: targetDataProvider) != nil
   }
 
-  private func targetDataForActiveTarget(
-    _ targetID: Int32,
-    targetDataProvider: (Int32) -> TargetData?
-  ) -> TargetData? {
+  private func targetDataForActiveTarget(_ targetID: Int32,
+                                         targetDataProvider: (Int32) -> TargetData?)
+    -> TargetData? {
     // INVARIANT: A target with unacknowledged ADD/REMOVE requests (`isPending`) must ignore
     // incoming Watch updates until the server's matching `TargetChange.add`/`remove` arrives,
     // preventing stale responses from an earlier Listen incarnation from corrupting state.
@@ -193,14 +280,12 @@ final class WatchChangeAggregator {
     return targetDataProvider(targetID)
   }
 
-  func handleDocumentChange(
-    updatedTargets: [Int32],
-    removedTargets: [Int32],
-    key: DocumentKey,
-    document: MutableDocument?,
-    targetDataProvider: (Int32) -> TargetData?,
-    hasRemoteKey: (Int32, DocumentKey) -> Bool
-  ) {
+  func handleDocumentChange(updatedTargets: [Int32],
+                            removedTargets: [Int32],
+                            key: DocumentKey,
+                            document: MutableDocument?,
+                            targetDataProvider: (Int32) -> TargetData?,
+                            hasRemoteKey: (Int32, DocumentKey) -> Bool) {
     for tid in updatedTargets {
       if let doc = document, doc.isFoundDocument {
         addDocumentToTarget(
@@ -230,13 +315,11 @@ final class WatchChangeAggregator {
     }
   }
 
-  func handleTargetChange(
-    type: WatchTargetChangeType,
-    targetIDs: [Int32],
-    resumeToken: Data,
-    targetDataProvider: (Int32) -> TargetData?,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
-  ) {
+  func handleTargetChange(type: WatchTargetChangeType,
+                          targetIDs: [Int32],
+                          resumeToken: Data,
+                          targetDataProvider: (Int32) -> TargetData?,
+                          remoteKeysProvider: (Int32) -> Set<DocumentKey>) {
     let affected: [Int32]
     if !targetIDs.isEmpty {
       affected = targetIDs
@@ -289,17 +372,16 @@ final class WatchChangeAggregator {
     }
   }
 
-  func handleExistenceFilter(
-    targetID: Int32,
-    expectedCount: Int32,
-    bloomFilter: BloomFilter?,
-    serializer: FirestoreSerializer,
-    targetDataProvider: (Int32) -> TargetData?,
-    hasRemoteKey: (Int32, DocumentKey) -> Bool,
-    remoteKeyCount: (Int32) -> Int,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
-  ) {
-    guard let td = targetDataForActiveTarget(targetID, targetDataProvider: targetDataProvider) else {
+  func handleExistenceFilter(targetID: Int32,
+                             expectedCount: Int32,
+                             bloomFilter: BloomFilter?,
+                             serializer: FirestoreSerializer,
+                             targetDataProvider: (Int32) -> TargetData?,
+                             hasRemoteKey: (Int32, DocumentKey) -> Bool,
+                             remoteKeyCount: (Int32) -> Int,
+                             remoteKeysProvider: (Int32) -> Set<DocumentKey>) {
+    guard let td = targetDataForActiveTarget(targetID, targetDataProvider: targetDataProvider)
+    else {
       return
     }
     // INVARIANT: For single-document targets, `expectedCount == 0` proves the document does not
@@ -327,7 +409,8 @@ final class WatchChangeAggregator {
       // INVARIANT: A BloomFilter has zero false negatives, so any locally cached key missing from
       // `bloomFilter` is guaranteed removed on the server. Only if removing those keys brings
       // the local count to exact parity with `expectedCount` do we avoid a full target reset;
-      // otherwise a false positive hid a deletion and we must reset with `.existenceFilterMismatchBloom`.
+      // otherwise a false positive hid a deletion and we must reset with
+      // `.existenceFilterMismatchBloom`.
       var bloomSuccess = false
       if let bloomFilter {
         let existingKeys = remoteKeysProvider(targetID)
@@ -371,18 +454,16 @@ final class WatchChangeAggregator {
     }
   }
 
-  func createRemoteEvent(
-    snapshotVersion: SnapshotVersion,
-    targetDataProvider: (Int32) -> TargetData?,
-    isLimboTarget: (Int32) -> Bool,
-    hasRemoteKey: (Int32, DocumentKey) -> Bool
-  ) -> RemoteEvent {
+  func createRemoteEvent(snapshotVersion: SnapshotVersion,
+                         targetDataProvider: (Int32) -> TargetData?,
+                         isLimboTarget: (Int32) -> Bool,
+                         hasRemoteKey: (Int32, DocumentKey) -> Bool) -> RemoteEvent {
     var targetChanges: [Int32: TargetChange] = [:]
 
     let targetIDs = Array(targetStates.keys)
     for tid in targetIDs {
       guard let state = targetStates[tid],
-        let td = targetDataForActiveTarget(tid, targetDataProvider: targetDataProvider)
+            let td = targetDataForActiveTarget(tid, targetDataProvider: targetDataProvider)
       else { continue }
 
       // INVARIANT: Once a single-document target becomes `current` without delivering the
@@ -394,7 +475,11 @@ final class WatchChangeAggregator {
           removeDocumentFromTarget(
             tid,
             key: key,
-            updatedDocument: MutableDocument(key: key, state: .noDocument, version: snapshotVersion),
+            updatedDocument: MutableDocument(
+              key: key,
+              state: .noDocument,
+              version: snapshotVersion
+            ),
             targetDataProvider: targetDataProvider,
             hasRemoteKey: hasRemoteKey
           )
@@ -413,8 +498,7 @@ final class WatchChangeAggregator {
       var isOnlyLimbo = true
       for tid in targetIDSet {
         if targetDataForActiveTarget(tid, targetDataProvider: targetDataProvider) != nil,
-          !isLimboTarget(tid)
-        {
+           !isLimboTarget(tid) {
           isOnlyLimbo = false
           break
         }
@@ -428,6 +512,7 @@ final class WatchChangeAggregator {
       snapshotVersion: snapshotVersion,
       targetChanges: targetChanges,
       targetMismatches: Set(pendingTargetResets.keys),
+      targetMismatchPurposes: pendingTargetResets,
       documentUpdates: pendingDocumentUpdates,
       resolvedLimboDocuments: resolvedLimboDocuments
     )
@@ -439,12 +524,10 @@ final class WatchChangeAggregator {
 
   // MARK: - Private Helpers
 
-  private func addDocumentToTarget(
-    _ targetID: Int32,
-    document: MutableDocument,
-    targetDataProvider: (Int32) -> TargetData?,
-    hasRemoteKey: (Int32, DocumentKey) -> Bool
-  ) {
+  private func addDocumentToTarget(_ targetID: Int32,
+                                   document: MutableDocument,
+                                   targetDataProvider: (Int32) -> TargetData?,
+                                   hasRemoteKey: (Int32, DocumentKey) -> Bool) {
     guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else { return }
     let changeType: DocumentChange.ChangeType =
       hasRemoteKey(targetID, document.key) ? .modified : .added
@@ -456,13 +539,11 @@ final class WatchChangeAggregator {
     pendingDocumentTargetMappings[document.key, default: []].insert(targetID)
   }
 
-  private func removeDocumentFromTarget(
-    _ targetID: Int32,
-    key: DocumentKey,
-    updatedDocument: MutableDocument?,
-    targetDataProvider: (Int32) -> TargetData?,
-    hasRemoteKey: (Int32, DocumentKey) -> Bool
-  ) {
+  private func removeDocumentFromTarget(_ targetID: Int32,
+                                        key: DocumentKey,
+                                        updatedDocument: MutableDocument?,
+                                        targetDataProvider: (Int32) -> TargetData?,
+                                        hasRemoteKey: (Int32, DocumentKey) -> Bool) {
     guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else { return }
     var state = targetStates[targetID] ?? TargetState()
     if hasRemoteKey(targetID, key) {
@@ -477,20 +558,16 @@ final class WatchChangeAggregator {
     }
   }
 
-  private func getCurrentDocumentCountForTarget(
-    _ targetID: Int32,
-    remoteKeyCount: (Int32) -> Int
-  ) -> Int {
+  private func getCurrentDocumentCountForTarget(_ targetID: Int32,
+                                                remoteKeyCount: (Int32) -> Int) -> Int {
     let state = targetStates[targetID] ?? TargetState()
     let tc = state.toTargetChange()
     return remoteKeyCount(targetID) + tc.addedDocuments.count - tc.removedDocuments.count
   }
 
-  private func resetTarget(
-    _ targetID: Int32,
-    targetDataProvider: (Int32) -> TargetData?,
-    remoteKeysProvider: (Int32) -> Set<DocumentKey>
-  ) {
+  private func resetTarget(_ targetID: Int32,
+                           targetDataProvider: (Int32) -> TargetData?,
+                           remoteKeysProvider: (Int32) -> Set<DocumentKey>) {
     guard isActiveTarget(targetID, targetDataProvider: targetDataProvider) else {
       targetStates[targetID] = TargetState()
       return
