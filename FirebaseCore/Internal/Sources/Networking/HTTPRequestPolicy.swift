@@ -31,9 +31,13 @@ public struct HTTPRequestPolicy: Sendable {
   public var holdsBackgroundTask: Bool
 
   /// The hosts, including their subdomains, that keep receiving credential headers after a
-  /// redirect to a different origin. Credential headers are removed for every other origin.
+  /// redirect to an `https` URL on a different origin. Credential headers are removed for every
+  /// other origin.
   public var trustedRedirectHosts: Set<String>
 
+  /// Creates a policy. By default, only `https` requests are allowed, each request holds a
+  /// background task, and credentials follow redirects to other origins only for
+  /// `defaultTrustedRedirectHosts`.
   public init(allowsInsecureHTTP: Bool = false,
               allowsLoopbackHTTP: Bool = false,
               holdsBackgroundTask: Bool = true,

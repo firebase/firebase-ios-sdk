@@ -46,8 +46,9 @@ public final class FirebaseHTTPClient: Sendable {
   ///
   /// If `request` has no `User-Agent` header, the client sends `FirebaseUserAgent.standard`.
   ///
-  /// - Throws: A `URLError` for transport failures and for requests that `policy` doesn't allow,
-  ///   or `CancellationError` if the calling task is cancelled.
+  /// - Throws: A `URLError` for requests that `policy` doesn't allow, the transport's error for
+  ///   transport failures (usually a `URLError`), or `CancellationError` if the calling task is
+  ///   cancelled.
   public func data(for request: URLRequest,
                    policy: HTTPRequestPolicy = HTTPRequestPolicy()) async throws
     -> (Data, HTTPURLResponse) {
@@ -68,10 +69,14 @@ public final class FirebaseHTTPClient: Sendable {
   /// `data(for:policy:)`. It doesn't hold a background task, because the body arrives after this
   /// method returns.
   ///
-  /// - Throws: A `URLError` for transport failures and for requests that `policy` doesn't allow,
-  ///   or `CancellationError` if the calling task is cancelled before the response arrives.
-  ///   Throws `URLError(.unsupportedURL)` if the client's transport isn't a
-  ///   `URLSessionTransport`.
+  /// Streaming needs a `URLSessionTransport`, because other transports can't create
+  /// `URLSession.AsyncBytes`. Tests that stream install a `URLProtocol` in the transport's session
+  /// instead of using a fake transport.
+  ///
+  /// - Throws: A `URLError` for requests that `policy` doesn't allow, the transport's error for
+  ///   transport failures (usually a `URLError`), or `CancellationError` if the calling task is
+  ///   cancelled before the response arrives. Throws `URLError(.unsupportedURL)` if the client's
+  ///   transport isn't a `URLSessionTransport`.
   @available(iOS 15.0, macOS 12.0, tvOS 15.0, watchOS 8.0, *)
   public func bytes(for request: URLRequest,
                     policy: HTTPRequestPolicy = HTTPRequestPolicy()) async throws

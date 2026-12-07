@@ -56,8 +56,9 @@ public final class URLSessionTransport: HTTPTransport {
   }
 
   deinit {
-    // The session keeps its delegate until it's invalidated. Requests in flight keep the
-    // transport alive, so none can be using the session at this point.
+    // The session keeps its delegate until it's invalidated. `finishTasksAndInvalidate()` lets
+    // tasks in flight finish, including streams that are still being read after
+    // `bytes(for:policy:)` returned, so don't replace it with `invalidateAndCancel()`.
     session.finishTasksAndInvalidate()
   }
 
