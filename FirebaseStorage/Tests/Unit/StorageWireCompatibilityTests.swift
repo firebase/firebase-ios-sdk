@@ -364,6 +364,7 @@ import XCTest
 
     /// Answers the `start` request with an upload session URL and the upload request with the
     /// final object metadata.
+    @Sendable
     private static func resumableUploadResponder(_ request: HTTPWireRecorder.Request)
       -> HTTPWireRecorder.Reply {
       if request.header("X-Goog-Upload-Command") == "start" {

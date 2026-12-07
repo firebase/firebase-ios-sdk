@@ -26,7 +26,7 @@ import XCTest
 ///
 /// SwiftPM test targets get it by depending on the `FirebaseWireCompatibilityTestingSupport`
 /// target. CocoaPods test specs compile it by listing this file in their `source_files`.
-public final class HTTPWireRecorder: URLProtocol, @unchecked Sendable {
+public final class HTTPWireRecorder: URLProtocol {
   /// A request as observed by the URL loading system.
   public struct Request: Sendable {
     public let url: URL
@@ -71,7 +71,8 @@ public final class HTTPWireRecorder: URLProtocol, @unchecked Sendable {
     }
   }
 
-  public typealias Responder = (Request) -> Reply
+  /// Answers a request. It's called on the URL loading system's thread.
+  public typealias Responder = @Sendable (Request) -> Reply
 
   private static let lock = NSLock()
   private nonisolated(unsafe) static var recordedRequests: [Request] = []
