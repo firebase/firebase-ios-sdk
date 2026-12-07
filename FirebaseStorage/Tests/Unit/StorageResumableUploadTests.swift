@@ -441,7 +441,7 @@ class StorageResumableUploadTests: StorageTestHelpers {
     XCTAssertEqual(request.value(forHTTPHeaderField: "X-Goog-Upload-Protocol"), "resumable",
                    file: file, line: line)
     XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"),
-                   "\(FirebaseUserAgent.standard) (GTMSUF/1)", file: file, line: line)
+                   "\(HTTPUserAgent.standard) (GTMSUF/1)", file: file, line: line)
     XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"), file: file, line: line)
     XCTAssertNil(request.value(forHTTPHeaderField: "X-Firebase-AppCheck"), file: file, line: line)
   }

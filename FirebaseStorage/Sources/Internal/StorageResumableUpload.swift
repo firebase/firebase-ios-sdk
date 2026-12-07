@@ -44,7 +44,7 @@ struct StorageResumableUpload {
   /// The User-Agent of every request of an upload session: the standard one followed by
   /// `(GTMSUF/1)`, as Storage uploads have always sent it, so the upload server's logs see no
   /// change.
-  static let userAgent = "\(FirebaseUserAgent.standard) (GTMSUF/1)"
+  static let userAgent = "\(HTTPUserAgent.standard) (GTMSUF/1)"
 
   /// The largest chunk that is read into memory, unless the server's granularity is larger. An
   /// upload of a whole file at once is sent from the file instead.

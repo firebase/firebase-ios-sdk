@@ -567,7 +567,7 @@ import XCTest
 
     /// The User-Agent of the requests that aren't part of an upload.
     private var standardUserAgent: String {
-      FirebaseUserAgent.standard
+      HTTPUserAgent.standard
     }
 
     /// The User-Agent of every request of a resumable upload. Uploads append `(GTMSUF/1)`, as

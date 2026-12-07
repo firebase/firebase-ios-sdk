@@ -473,7 +473,7 @@ import XCTest
       _ = try await client.upload(URLRequest(url: url), from: .data(body), progress: { _ in })
 
       XCTAssertEqual(try HTTPWireRecorder.singleRequest().header("User-Agent"),
-                     FirebaseUserAgent.standard)
+                     HTTPUserAgent.standard)
     }
 
     func testClientDownloadAddsTheUserAgentAndHoldsABackgroundTask() async throws {
