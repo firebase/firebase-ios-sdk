@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
 from typing import Any
 
@@ -98,14 +99,20 @@ class SchemaProcessor:
       self,
       config: config_lib.GeneratorConfig,
       doc_wrap_width: int = 100,
+      qualified_names: Mapping[str, str] | None = None,
   ) -> None:
     """Initializes the processor with configuration and formatting bounds.
 
     Args:
         config: GeneratorConfig containing overrides and exclusions.
         doc_wrap_width: Column width for DocC text wrapping.
+        qualified_names: Optional Swift names for schemas, keyed by schema name
+          (e.g. 'GenerateContentRequest' -> 'GenerateContent.Request'). Used for
+          the declared type and for references to it. Overrides and exclusions
+          remain keyed by schema name.
     """
     self.config = config
+    self.qualified_names: Mapping[str, str] = qualified_names or {}
     self.doc_wrap_width = doc_wrap_width
     self.top_wrap_width = max(20, doc_wrap_width - 4)
     self.member_wrap_width = max(20, doc_wrap_width - 6)
@@ -126,7 +133,11 @@ class SchemaProcessor:
     self.swift_types = []
     for name in sorted(resolved_schemas.keys()):
       self._process_schema(
-          name, resolved_schemas[name], namespace, resolved_schemas
+          name,
+          resolved_schemas[name],
+          namespace,
+          resolved_schemas,
+          swift_name=self.qualified_names.get(name, name),
       )
     return self.swift_types
 
@@ -136,22 +147,29 @@ class SchemaProcessor:
       data: dict[str, Any],
       namespace: str,
       resolved_schemas: dict[str, Any],
+      swift_name: str | None = None,
   ) -> None:
     """Appends the Swift type(s) generated for a single schema.
 
-    A dotted name (e.g. 'Candidate.FinishReason') is split so that its last
-    component becomes the type name and the rest extends `namespace`.
+    A dotted Swift name (e.g. 'Candidate.FinishReason') is split so that
+    its last component becomes the type name and the rest extends
+    `namespace`.
 
     Args:
         name: The schema name, possibly dotted.
         data: The resolved OpenAPI schema.
         namespace: The root namespace, or an empty string for none.
         resolved_schemas: All resolved schemas, keyed by name.
+        swift_name: The Swift name of the type, possibly dotted. Defaults to
+          `name`.
     """
-    actual_name = name
+    swift_name = swift_name or name
+    # Overrides are keyed by the schema's own (unqualified) name.
+    lookup_name = name.rsplit(".", 1)[-1]
+    actual_name = swift_name
     actual_namespace = namespace or ""
-    if "." in name:
-      name_parts = name.split(".")
+    if "." in swift_name:
+      name_parts = swift_name.split(".")
       actual_name = name_parts[-1]
       parent_parts = name_parts[:-1]
       if namespace:
@@ -164,7 +182,12 @@ class SchemaProcessor:
       return
 
     self._process_struct(
-        name, data, actual_name, actual_namespace, resolved_schemas
+        name,
+        data,
+        actual_name,
+        actual_namespace,
+        resolved_schemas,
+        lookup_name=lookup_name,
     )
 
   def _process_enum(
@@ -201,6 +224,7 @@ class SchemaProcessor:
       actual_name: str,
       actual_namespace: str,
       resolved_schemas: dict[str, Any],
+      lookup_name: str | None = None,
   ) -> None:
     """Appends a Swift struct for an object schema.
 
@@ -213,7 +237,10 @@ class SchemaProcessor:
         actual_name: The Swift type name.
         actual_namespace: The enclosing namespace, or an empty string.
         resolved_schemas: All resolved schemas, keyed by name.
+        lookup_name: The unqualified schema name used to look up
+          `propertyTypeOverrides`. Defaults to `actual_name`.
     """
+    lookup_name = lookup_name or actual_name
     st = models.SwiftType(
         name=actual_name,
         namespace=actual_namespace,
@@ -303,7 +330,7 @@ class SchemaProcessor:
 
       else:
         swift_type_str = self._resolve_swift_type_string(
-            prop_name, prop_data, actual_name
+            prop_name, prop_data, lookup_name
         )
 
       is_prop_deprecated = bool(prop_data.get("deprecated", False))
@@ -329,7 +356,7 @@ class SchemaProcessor:
           swift_type_str = "String"
           const_value = f'"{const_val}"'
         else:
-          swift_type_str = "JSONValue"
+          swift_type_str = self.config.json_value_type
           const_value = "nil"
 
       init_desc = docc.format_init_description(prop_data, swift_prop_name)
@@ -367,8 +394,8 @@ class SchemaProcessor:
 
     Resolution order: `propertyTypeOverrides` (keyed by
     'Parent.property', then by property name), primitive types, `$ref`s
-    (with `typeOverrides` applied), arrays, and maps. Anything else is
-    `JSONValue`.
+    (with `typeOverrides` applied, else qualified), arrays, and maps.
+    Anything else is `jsonValueType`.
 
     Args:
         prop_name: The JSON property name.
@@ -382,12 +409,16 @@ class SchemaProcessor:
       return self.config.property_type_overrides[prop_name]
 
     prim = get_primitive_type(prop_data)
+    if prim == "JSONValue":
+      return self.config.json_value_type
     if prim:
       return prim
 
     if "$ref" in prop_data:
       ref = graph.resolve_ref(prop_data["$ref"])
-      return self.config.type_overrides.get(ref, ref)
+      return self.config.type_overrides.get(
+          ref, self.qualified_names.get(ref, ref)
+      )
 
     if prop_data.get("type") == "array":
       items_data = prop_data.get("items", {})
@@ -401,11 +432,11 @@ class SchemaProcessor:
       val_type = self._resolve_swift_type_string(
           prop_name, add_props, parent_name
       )
-      if val_type == "JSONValue":
-        return "JSONObject"
+      if val_type == self.config.json_value_type:
+        return self.config.json_object_type
       return f"[String: {val_type}]"
 
-    return "JSONValue"
+    return self.config.json_value_type
 
   def _build_enum_cases(
       self, data: dict[str, Any]

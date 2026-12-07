@@ -30,7 +30,7 @@ extension {{ namespace }} {
   {% if is_deprecated %}
   @available(*, deprecated)
   {% endif %}
-  {{ access_level }} struct {{ name }}: Codable, Sendable, Equatable, Hashable, Buildable {
+  {{ type_access_level }} struct {{ name }}: Codable, Sendable, Equatable, Hashable, Buildable {
     {% for prop in properties %}
     {% if not loop.first %}
 
@@ -55,7 +55,7 @@ extension {{ namespace }} {
       {% for prop in oneof_properties %}
       case {{ prop.swift_name }}({{ prop.swift_type }})
       {% endfor %}
-      case unrecognized([String: JSONValue])
+      case unrecognized([String: {{ json_value_type }}])
     }
 
     {{ access_level }} var data: {{ oneof_name }}?
@@ -108,10 +108,10 @@ extension {{ namespace }} {
       {% endfor %}
       {% if oneof_properties %}else {% endif %}{
         let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
-        var unrecognizedFields = [String: JSONValue]()
+        var unrecognizedFields = [String: {{ json_value_type }}]()
         for key in dynamicContainer.allKeys {
           if CodingKeys(stringValue: key.stringValue) == nil,
-             let value = try? dynamicContainer.decode(JSONValue.self, forKey: key) {
+             let value = try? dynamicContainer.decode({{ json_value_type }}.self, forKey: key) {
             unrecognizedFields[key.stringValue] = value
           }
         }

@@ -315,3 +315,96 @@ class TestTemplateRendering(unittest.TestCase):
         models.SwiftType(name="Thing", namespace="", kind="struct"),
     )
     self.assertEqual(filename, "Shared+Thing.swift")
+
+
+class TestSPIRendering(unittest.TestCase):
+  """Tests for `@_spi` access and namespace declarations."""
+
+  def setUp(self):
+    super().setUp()
+    self.renderer = render.SwiftRenderer(
+        TEMPLATES_DIR,
+        access_level="package",
+        root_namespace="",
+        spi_group="WireTypes",
+        json_value_type="Core.JSONValue",
+    )
+
+  def test_top_level_types_are_spi(self):
+    st = models.SwiftType(name="Thing", namespace="", kind="struct")
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="name", json_name="name", swift_type="String"
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn(
+        "@_spi(WireTypes) public struct Thing: Codable, Sendable,", content
+    )
+    self.assertIn("  public var name: String?", content)
+    self.assertNotIn("package", content)
+
+  def test_top_level_enum_is_spi(self):
+    st = models.SwiftType(name="Kind", namespace="", kind="enum")
+    st.cases = [models.SwiftEnumCase(swift_name="one", raw_value="ONE")]
+    _, content = _render(self.renderer, st)
+    self.assertIn(
+        "@_spi(WireTypes) public enum Kind: Codable, Sendable, Equatable,"
+        " Hashable {",
+        content,
+    )
+    self.assertIn("extension Kind: RawRepresentable {", content)
+    self.assertIn("  public var rawValue: String {", content)
+    self.assertIn("  public init(rawValue: String) {", content)
+    self.assertEqual(content.count("@_spi"), 1)
+    self.assertNotIn("package", content)
+
+  def test_namespaced_types_inherit_spi(self):
+    st = models.SwiftType(name="Kind", namespace="Shared", kind="enum")
+    st.cases = [models.SwiftEnumCase(swift_name="one", raw_value="ONE")]
+    filename, content = _render(self.renderer, st)
+    self.assertEqual(filename, "Shared+Kind.swift")
+    self.assertIn("extension Shared {", content)
+    self.assertIn(
+        "  public enum Kind: Codable, Sendable, Equatable, Hashable {",
+        content,
+    )
+    self.assertNotIn("@_spi", content)
+    self.assertIn("extension Shared.Kind: RawRepresentable {", content)
+    self.assertIn("  public var rawValue: String {", content)
+
+  def test_oneof_unrecognized_uses_json_value_type(self):
+    st = models.SwiftType(name="Message", namespace="Bidi", kind="struct")
+    st.has_oneof = True
+    st.oneof_name = "MessageData"
+    st.oneof_properties = [
+        models.SwiftProperty(
+            swift_name="setup", json_name="setup", swift_type="Bidi.Setup"
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn("case setup(Bidi.Setup)", content)
+    self.assertIn("case unrecognized([String: Core.JSONValue])", content)
+    self.assertIn(
+        "dynamicContainer.decode(Core.JSONValue.self, forKey: key)",
+        content,
+    )
+    self.assertNotIn(" JSONValue", content)
+
+  def test_render_namespace(self):
+    filename, content = self.renderer.render_namespace(
+        "Shared", "Types used by more than one surface."
+    )
+    self.assertEqual(filename, "Shared.swift")
+    self.assertIn(
+        "/// Types used by more than one surface.\n"
+        "@_spi(WireTypes) public enum Shared {}\n",
+        content,
+    )
+
+  def test_render_namespace_without_spi_uses_access_level(self):
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="package", root_namespace=""
+    )
+    _, content = renderer.render_namespace("Shared", "Shared types.")
+    self.assertIn("package enum Shared {}", content)

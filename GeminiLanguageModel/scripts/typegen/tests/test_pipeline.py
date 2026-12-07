@@ -266,12 +266,42 @@ class TestRunPipeline(unittest.TestCase):
         models.SwiftType(name="Thing", namespace="NS", kind="struct")
     ]
 
-    written = pipeline.write_types(swift_types, options, ["Manual.swift"])
+    written = pipeline.write_types(
+        swift_types,
+        options,
+        config_lib.GeneratorConfig(preserved_files={"Manual.swift"}),
+    )
 
     self.assertEqual(len(written), 1)
     self.assertEqual(
         set(os.listdir(self.out)),
         {os.path.basename(written[0]), "Manual.swift", "NS.swift"},
+    )
+    mock_format.assert_called_once_with(written, verbose=False)
+
+  def test_write_types_forwards_spi_and_json_value_type(self, mock_format):
+    st = models.SwiftType(name="Envelope", namespace="", kind="struct")
+    st.has_oneof = True
+    st.oneof_name = "EnvelopeData"
+    st.oneof_properties = [
+        models.SwiftProperty(
+            swift_name="text", json_name="text", swift_type="String"
+        )
+    ]
+    written = pipeline.write_types(
+        [st],
+        self.options,
+        config_lib.GeneratorConfig(
+            spi_group="WireTypes", json_value_type="Core.JSONValue"
+        ),
+    )
+    self.assertEqual(len(written), 1)
+    with open(written[0], encoding="utf-8") as f:
+      content = f.read()
+    self.assertIn("@_spi(WireTypes) public struct Envelope:", content)
+    self.assertIn("case unrecognized([String: Core.JSONValue])", content)
+    self.assertIn(
+        "dynamicContainer.decode(Core.JSONValue.self, forKey: key)", content
     )
     mock_format.assert_called_once_with(written, verbose=False)
 
@@ -496,7 +526,9 @@ class TestRunPipelineWithOutputLayout(unittest.TestCase):
     }
     before = self._listing()
     with self.assertRaisesRegex(ValueError, "collides"):
-      pipeline.write_layout_types(types_by_directory, self.options, [])
+      pipeline.write_layout_types(
+          types_by_directory, self.options, config_lib.GeneratorConfig()
+      )
     self.assertEqual(self._listing(), before)
     mock_format.assert_not_called()
 
@@ -528,6 +560,186 @@ class TestRunPipelineWithOutputLayout(unittest.TestCase):
         pipeline.run(self.options)
     self.assertEqual(self._listing(), before)
     mock_format.assert_not_called()
+
+  def _enable_namespaces(self, **generator_config):
+    with open(self.overrides, encoding="utf-8") as f:
+      overrides = yaml.safe_load(f)
+    overrides["generatorConfig"]["output"]["namespaces"] = True
+    overrides["generatorConfig"].update(generator_config)
+    write_yaml(self.overrides, overrides)
+
+  def test_run_with_namespaces_nests_types_in_directories(self, mock_format):
+    self._enable_namespaces(spiGroup="WireTypes")
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    self.assertEqual(
+        self._listing(),
+        {
+            "Core": {"Core+Hand.swift"},
+            "Shared": {"Shared.swift", "Shared+Common.swift"},
+            "A": {
+                "A.swift",
+                "A+RequestA.swift",
+                "A+OnlyA.swift",
+                "A+OnlyA+Kind.swift",
+                "A+ManualChild.swift",
+            },
+            "B": {"B.swift", "B+RequestB.swift", "Keep.swift"},
+        },
+    )
+    a_namespace = os.path.join(self.out, "A", "A.swift")
+    with open(a_namespace, encoding="utf-8") as f:
+      self.assertIn("@_spi(WireTypes) public enum A {}", f.read())
+    with open(
+        os.path.join(self.out, "A", "A+RequestA.swift"), encoding="utf-8"
+    ) as f:
+      request = f.read()
+    self.assertIn("extension A {", request)
+    self.assertIn("  public struct RequestA:", request)
+    self.assertIn("public var common: Shared.Common?", request)
+    self.assertIn("public var onlyA: A.OnlyA?", request)
+    # Manual overrides keep their configured (unqualified) names.
+    self.assertIn("public var manual: Manual?", request)
+    formatted = mock_format.call_args.args[0]
+    self.assertEqual(len(formatted), 9)
+
+  def test_run_with_namespaces_and_generate_false_surface(self, mock_format):
+    with open(self.overrides, encoding="utf-8") as f:
+      overrides = yaml.safe_load(f)
+    overrides["generatorConfig"]["output"]["namespaces"] = True
+    overrides["generatorConfig"]["output"]["surfaces"][1]["generate"] = False
+    write_yaml(self.overrides, overrides)
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    self.assertEqual(
+        self._listing(),
+        {
+            "Core": {"Core+Hand.swift"},
+            "Shared": {"Shared.swift", "Shared+Common.swift"},
+            "A": {
+                "A.swift",
+                "A+RequestA.swift",
+                "A+OnlyA.swift",
+                "A+OnlyA+Kind.swift",
+                "A+ManualChild.swift",
+            },
+            "B": {"Keep.swift"},
+        },
+    )
+    mock_format.assert_called_once()
+
+  def test_run_forwards_json_types_in_namespaced_layout(self, mock_format):
+    with open(self.spec, encoding="utf-8") as f:
+      spec = yaml.safe_load(f)
+    spec["components"]["schemas"][f"{DEVELOPER.prefix}Common"] = {
+        "type": "object",
+        "properties": {
+            "anything": {},
+            "metadata": {"type": "object", "additionalProperties": {}},
+            "text": {"type": "string"},
+        },
+        "oneOf": [{"required": ["text"]}],
+    }
+    write_yaml(self.spec, spec)
+    self._enable_namespaces(
+        jsonValueType="Core.JSONValue",
+        jsonObjectType="Core.JSONObject",
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+      pipeline.run(self.options)
+    with open(
+        os.path.join(self.out, "Shared", "Shared+Common.swift"),
+        encoding="utf-8",
+    ) as f:
+      common = f.read()
+    self.assertIn("package var anything: Core.JSONValue?", common)
+    self.assertIn("package var metadata: Core.JSONObject?", common)
+    self.assertIn("case unrecognized([String: Core.JSONValue])", common)
+    self.assertIn(
+        "dynamicContainer.decode(Core.JSONValue.self, forKey: key)", common
+    )
+    mock_format.assert_called_once()
+
+  def test_run_rejects_namespace_option_with_namespaced_layout(
+      self, mock_format
+  ):
+    self._enable_namespaces()
+    options = dataclasses.replace(self.options, namespace="NS")
+    before = self._listing()
+    with contextlib.redirect_stdout(io.StringIO()):
+      with self.assertRaisesRegex(ValueError, "--namespace"):
+        pipeline.run(options)
+    self.assertEqual(self._listing(), before)
+    mock_format.assert_not_called()
+
+
+class TestNamespacedSchemaNames(unittest.TestCase):
+
+  def test_strips_redundant_directory_prefix(self):
+    assignments = {
+        "BidiGenerateContentSetup": "BidiGenerateContent",
+        "BidiGenerateContentServerContent.TurnReason": "BidiGenerateContent",
+        "GoAway": "BidiGenerateContent",
+        "Part.MediaResolution": "Shared",
+        # Not followed by an uppercase letter, so not a prefix.
+        "Sharedness": "Shared",
+        # Would leave a reserved nested type name.
+        "SharedType": "Shared",
+        # Nothing would remain.
+        "Shared": "Shared",
+    }
+    self.assertEqual(
+        pipeline.namespaced_schema_names(assignments, assignments),
+        {
+            "BidiGenerateContentSetup": "BidiGenerateContent.Setup",
+            "BidiGenerateContentServerContent.TurnReason": (
+                "BidiGenerateContent.ServerContent.TurnReason"
+            ),
+            "GoAway": "BidiGenerateContent.GoAway",
+            "Part.MediaResolution": "Shared.Part.MediaResolution",
+            "Sharedness": "Shared.Sharedness",
+            "SharedType": "Shared.SharedType",
+            "Shared": "Shared.Shared",
+        },
+    )
+
+  def test_only_qualifies_requested_schemas(self):
+    assignments = {"A": "Shared", "Manual": "Shared"}
+    self.assertEqual(
+        pipeline.namespaced_schema_names(assignments, ["A"]),
+        {"A": "Shared.A"},
+    )
+
+  def test_rejects_colliding_names(self):
+    assignments = {"BidiUsage": "Bidi", "Usage": "Bidi"}
+    with self.assertRaisesRegex(ValueError, "Bidi.Usage"):
+      pipeline.namespaced_schema_names(assignments, assignments)
+
+
+class TestGroupByNamespace(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.layout = config_lib.OutputLayout(
+        "Shared", (config_lib.Surface("A", ("RequestA",)),)
+    )
+
+  def test_groups_by_outermost_namespace(self):
+    types = [
+        models.SwiftType(name="Request", namespace="A", kind="struct"),
+        models.SwiftType(name="Kind", namespace="A.Request", kind="enum"),
+        models.SwiftType(name="Content", namespace="Shared", kind="struct"),
+    ]
+    grouped = pipeline.group_by_namespace(types, self.layout)
+    self.assertEqual(
+        {d: [t.name for t in ts] for d, ts in grouped.items()},
+        {"Shared": ["Content"], "A": ["Request", "Kind"]},
+    )
+
+  def test_rejects_types_outside_layout_namespaces(self):
+    types = [models.SwiftType(name="Stray", namespace="", kind="struct")]
+    with self.assertRaisesRegex(ValueError, "Stray"):
+      pipeline.group_by_namespace(types, self.layout)
 
 
 class TestAssignDirectories(unittest.TestCase):
