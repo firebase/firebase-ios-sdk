@@ -330,7 +330,7 @@ import XCTest
       try? FileManager.default.removeItem(at: fileURL)
 
       XCTAssertEqual(try HTTPWireRecorder.singleRequest().header("User-Agent"),
-                     FirebaseUserAgent.standard)
+                     HTTPUserAgent.standard)
       XCTAssertEqual(application.begunIdentifiers, [1])
       XCTAssertEqual(application.endedIdentifiers, [1])
     }
@@ -343,7 +343,7 @@ import XCTest
 
       XCTAssertEqual(data, body)
       XCTAssertEqual(try HTTPWireRecorder.singleRequest().header("User-Agent"),
-                     FirebaseUserAgent.standard)
+                     HTTPUserAgent.standard)
     }
 
     func testClientRejectsInsecureDownloads() async {
