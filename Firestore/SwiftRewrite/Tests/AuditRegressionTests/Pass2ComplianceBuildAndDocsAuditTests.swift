@@ -1445,54 +1445,6 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
     )
   }
 
-  // MARK: - P2-53 (TB-10 / TR-14): README.md Technical Accuracy
-
-  // EPHEMERAL: Documentation accuracy check for README.md (P2-53); remove once docs are stabilized.
-  func testP2_53_ReadmeIsAccurateAndUpToDate() throws {
-    let root = AuditPaths.swiftRewriteRoot
-    let readme = try String(
-      contentsOf: root.appendingPathComponent("README.md"),
-      encoding: .utf8
-    )
-
-    XCTAssertTrue(
-      readme.contains("TLS 1.2"),
-      "README.md must document TLS 1.2+ support rather than TLS 1.3-only (P2-53)"
-    )
-    XCTAssertFalse(
-      readme.contains("+ TLS 1.3 ALPN"),
-      "README.md must not claim TLS 1.3-only ALPN when HTTP2Connection allows TLS 1.2+ (P2-53)"
-    )
-    XCTAssertTrue(
-      readme.contains("Swift 6.2.3+"),
-      "README.md must state Swift 6.2.3+ for root firebase-ios-sdk builds (P2-53)"
-    )
-    XCTAssertFalse(
-      readme.contains("(Swift 6.2+)"),
-      "README.md must not understate the root firebase-ios-sdk compiler floor as Swift 6.2+ (P2-53)"
-    )
-
-    let pipelineLines = readme
-      .components(separatedBy: .newlines)
-      .filter { $0.contains("ExecutePipeline") }
-    for line in pipelineLines {
-      let clarifiesCoreOnly =
-        line.localizedCaseInsensitiveContains("core-layer")
-          || line.localizedCaseInsensitiveContains("core layer")
-          || line.localizedCaseInsensitiveContains("core only")
-          || line.localizedCaseInsensitiveContains("internal")
-          || line.localizedCaseInsensitiveContains("not public")
-          || line.localizedCaseInsensitiveContains("no public")
-          || line.localizedCaseInsensitiveContains("non-public")
-          || line.localizedCaseInsensitiveContains("not exposed")
-      XCTAssertTrue(
-        clarifiesCoreOnly,
-        "README.md must clarify that ExecutePipeline is core-layer only and not public API "
-          + "(P2-53): \(line)"
-      )
-    }
-  }
-
   // MARK: - P2-54 (TB-11 / FC-17, Directive 3): Public API Parity, Availability & Foundation Export
 
   func testP2_54_PrototypeAPIsRemovedAndSnapshotsMatchShippingAvailability() throws {
