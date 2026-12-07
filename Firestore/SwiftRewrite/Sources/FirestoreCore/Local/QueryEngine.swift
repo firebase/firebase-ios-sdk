@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/query_engine.{h,cc}
 //   Android: firebase-firestore/.../local/QueryEngine.java
@@ -14,7 +28,15 @@ import Foundation
 ///    `lastLimboFreeSnapshotVersion` is valid and `needsRefill` does not trigger.
 /// 3. Full collection scan (`executeFullCollectionScan`) as the correctness fallback.
 final class QueryEngine {
+  /// Minimum collection scan size before automatic local index creation triggers
+  /// (mirrors `kDefaultIndexAutoCreationMinCollectionSize` in `query_engine.cc`).
+  private static let indexAutoCreationMinCollectionSize = 100
+  /// Relative read cost multiplier per returned document before auto-creating a cache index
+  /// (mirrors `KDefaultRelativeIndexReadCostPerDocument` in `query_engine.cc`).
+  private static let relativeIndexReadCostPerDocument = 3.4
+
   let backend: any PersistenceBackend
+  var indexAutoCreationEnabled: Bool = false
 
   init(backend: any PersistenceBackend) {
     self.backend = backend
@@ -25,6 +47,23 @@ final class QueryEngine {
                                  remoteKeys: Set<DocumentKey> = [],
                                  localDocuments: LocalDocumentsView,
                                  user: User) throws -> [MutableDocument] {
+    var unusedTarget: Target?
+    return try getDocumentsMatchingQuery(
+      query,
+      lastLimboFreeSnapshotVersion: lastLimboFreeSnapshotVersion,
+      remoteKeys: remoteKeys,
+      localDocuments: localDocuments,
+      user: user,
+      autoCreateTarget: &unusedTarget
+    )
+  }
+
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 lastLimboFreeSnapshotVersion: SnapshotVersion = .zero,
+                                 remoteKeys: Set<DocumentKey> = [],
+                                 localDocuments: LocalDocumentsView,
+                                 user: User,
+                                 autoCreateTarget: inout Target?) throws -> [MutableDocument] {
     if query.isDocumentQuery {
       let fetched = try localDocuments.getDocumentsMatchingQuery(query)
       return sortAndLimit(Array(fetched.values), query: query)
@@ -43,7 +82,20 @@ final class QueryEngine {
       return incremental
     }
 
-    return try executeFullCollectionScan(query, localDocuments: localDocuments)
+    var scannedRowCount = 0
+    let fullScanResult = try executeFullCollectionScan(
+      query,
+      localDocuments: localDocuments,
+      scannedRowCount: &scannedRowCount
+    )
+    if indexAutoCreationEnabled,
+       !Self.matchesAllDocuments(query),
+       scannedRowCount >= Self.indexAutoCreationMinCollectionSize,
+       Double(scannedRowCount) > Self
+       .relativeIndexReadCostPerDocument * Double(fullScanResult.count) {
+      autoCreateTarget = query.toTarget()
+    }
+    return fullScanResult
   }
 
   private static func matchesAllDocuments(_ query: Query) -> Bool {
@@ -65,12 +117,15 @@ final class QueryEngine {
       return nil
     }
     let target = query.toTarget()
-    guard let minOffset = try backend.indexOffset(for: target, user: user) else {
+    let indexType = try backend.indexType(for: target, user: user)
+    guard indexType != .none,
+          let minOffset = try backend.indexOffset(for: target, user: user) else {
       return nil
     }
 
     let canPushLimit =
-      query.limit != nil
+      indexType == .full
+        && query.limit != nil
         && query.startAt == nil
         && query.endAt == nil
         && query.limitType == .first
@@ -97,10 +152,10 @@ final class QueryEngine {
     )
 
     // Merge documents updated after the index's recorded `IndexOffset` (mirrors
-    // AppendRemainingResults).
+    // AppendRemainingResults), honoring `readTime`, `documentKey`, and `largestBatchID`.
     let remaining = try localDocuments.getDocumentsMatchingQuery(
       query,
-      sinceReadTime: minOffset.readTime
+      sinceOffset: minOffset
     )
     for (k, doc) in remaining {
       matchedByKey[k] = doc
@@ -230,9 +285,14 @@ final class QueryEngine {
   /// Tier 3: scans the full collection or collection group when neither index nor incremental
   /// remote-key execution is applicable.
   private func executeFullCollectionScan(_ query: Query,
-                                         localDocuments: LocalDocumentsView) throws
+                                         localDocuments: LocalDocumentsView,
+                                         scannedRowCount: inout Int) throws
     -> [MutableDocument] {
-    let fetched = try localDocuments.getDocumentsMatchingQuery(query, sinceReadTime: .zero)
+    let fetched = try localDocuments.getDocumentsMatchingQuery(
+      query,
+      sinceReadTime: .zero,
+      scannedRowCount: &scannedRowCount
+    )
     return sortAndLimit(Array(fetched.values), query: query)
   }
 

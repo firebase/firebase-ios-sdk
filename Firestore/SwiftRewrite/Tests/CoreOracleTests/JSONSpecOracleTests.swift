@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirestoreCore
 import FirestoreTestSupport
 import FirestoreTransport
@@ -12,8 +26,10 @@ import XCTest
 /// - All 18 JSON spec files (including `bundle_spec_test.json`)
 /// - Excludes tags `no-ios`, `multi-client`, `benchmark`
 /// - Zero skipped single-client iOS cases: 188 cases -> 358 runs:
-///   - 180 on file-backed `SQLitePersistence` (LRU GC, skipping `eager-gc`, real DB reopen on `restart`)
-///   - 178 on `MemoryPersistence` (honoring `config.useEagerGCForMemory`, skipping `durable-persistence`)
+///   - 180 on file-backed `SQLitePersistence` (LRU GC, skipping `eager-gc`, real DB reopen on
+/// `restart`)
+///   - 178 on `MemoryPersistence` (honoring `config.useEagerGCForMemory`, skipping
+/// `durable-persistence`)
 final class JSONSpecOracleTests: XCTestCase {
   private static let listenRPCPath = "/google.firestore.v1.Firestore/Listen"
   private static let writeRPCPath = "/google.firestore.v1.Firestore/Write"
@@ -123,7 +139,11 @@ final class JSONSpecOracleTests: XCTestCase {
     .filter { $0.pathExtension == "json" && !Self.excludedFiles.contains($0.lastPathComponent) }
     .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-    XCTAssertEqual(files.count, 18, "Expected all 18 JSON spec files (including bundle_spec_test.json)")
+    XCTAssertEqual(
+      files.count,
+      18,
+      "Expected all 18 JSON spec files (including bundle_spec_test.json)"
+    )
 
     var cases: [SpecCase] = []
     for url in files {
@@ -139,7 +159,13 @@ final class JSONSpecOracleTests: XCTestCase {
         let id = "\(url.lastPathComponent)::\(key)"
         let config = (body["config"] as? [String: Any]) ?? [:]
         let steps = (body["steps"] as? [[String: Any]]) ?? []
-        cases.append(SpecCase(file: url.lastPathComponent, name: id, tags: tags, config: config, steps: steps))
+        cases.append(SpecCase(
+          file: url.lastPathComponent,
+          name: id,
+          tags: tags,
+          config: config,
+          steps: steps
+        ))
       }
     }
     return cases
@@ -147,7 +173,11 @@ final class JSONSpecOracleTests: XCTestCase {
 
   func testAll188SpecCasesLoadWithZeroUnknownKeys() throws {
     let cases = try loadCoreSpecCases()
-    XCTAssertEqual(cases.count, 188, "Expected all 188 single-client iOS spec cases across 18 files (0 skips)")
+    XCTAssertEqual(
+      cases.count,
+      188,
+      "Expected all 188 single-client iOS spec cases across 18 files (0 skips)"
+    )
     XCTAssertEqual(cases.filter { !$0.tags.contains("eager-gc") }.count, 180)
     XCTAssertEqual(cases.filter { !$0.tags.contains("durable-persistence") }.count, 178)
 
@@ -158,15 +188,25 @@ final class JSONSpecOracleTests: XCTestCase {
 
     for spec in cases {
       XCTAssertFalse(spec.steps.isEmpty, "Spec \(spec.name) has no steps")
-      for k in spec.config.keys where !Self.knownConfigKeys.contains(k) { unknownConfig.insert(k) }
+      for k in spec.config.keys where !Self.knownConfigKeys.contains(k) {
+        unknownConfig.insert(k)
+      }
       for step in spec.steps {
-        for k in step.keys where !Self.knownStepKeys.contains(k) { unknownSteps.insert(k) }
+        for k in step.keys where !Self.knownStepKeys.contains(k) {
+          unknownSteps.insert(k)
+        }
         if let state = step["expectedState"] as? [String: Any] {
-          for k in state.keys where !Self.knownExpectedStateKeys.contains(k) { unknownState.insert(k) }
+          for k in state.keys
+            where !Self.knownExpectedStateKeys.contains(k) {
+            unknownState.insert(k)
+          }
         }
         if let snaps = step["expectedSnapshotEvents"] as? [[String: Any]] {
           for ev in snaps {
-            for k in ev.keys where !Self.knownSnapshotEventKeys.contains(k) { unknownSnap.insert(k) }
+            for k in ev.keys
+              where !Self.knownSnapshotEventKeys.contains(k) {
+              unknownSnap.insert(k)
+            }
           }
         }
       }
@@ -175,7 +215,10 @@ final class JSONSpecOracleTests: XCTestCase {
     XCTAssertTrue(unknownConfig.isEmpty, "Unknown config keys: \(unknownConfig.sorted())")
     XCTAssertTrue(unknownSteps.isEmpty, "Unknown step keys: \(unknownSteps.sorted())")
     XCTAssertTrue(unknownState.isEmpty, "Unknown expectedState keys: \(unknownState.sorted())")
-    XCTAssertTrue(unknownSnap.isEmpty, "Unknown expectedSnapshotEvents keys: \(unknownSnap.sorted())")
+    XCTAssertTrue(
+      unknownSnap.isEmpty,
+      "Unknown expectedSnapshotEvents keys: \(unknownSnap.sorted())"
+    )
   }
 
   // MARK: - Spec Parsing & Wire Encoding Helpers (Zero SwiftProtobuf)
@@ -192,7 +235,7 @@ final class JSONSpecOracleTests: XCTestCase {
         return .boolean(n.boolValue)
       }
       let d = n.doubleValue
-      if d.rounded() == d && d >= Double(Int64.min) && d < 9223372036854775808.0 {
+      if d.rounded() == d && d >= Double(Int64.min) && d < 9_223_372_036_854_775_808.0 {
         return .integer(n.int64Value)
       }
       return .double(d)
@@ -201,20 +244,21 @@ final class JSONSpecOracleTests: XCTestCase {
     if let arr = raw as? [Any] { return .array(arr.map(parseSpecValue)) }
     if let dict = raw as? [String: Any] {
       if dict.count == 1, let decObj = dict["__decimal128__"] as? [String: Any],
-        let decStr = decObj["stringValue"] as? String
-      {
+         let decStr = decObj["stringValue"] as? String {
         return .decimal128(decStr)
       }
       var out: [RawUTF8Key: FirestoreValue] = [:]
-      for (k, v) in dict { out[RawUTF8Key(k)] = parseSpecValue(v) }
+      for (k, v) in dict {
+        out[RawUTF8Key(k)] = parseSpecValue(v)
+      }
       return .map(out)
     }
     return .null
   }
 
-  private static func parseSpecDataAndTransforms(
-    _ raw: Any
-  ) -> (data: ObjectValue, mask: Set<FieldPath>, transforms: [FieldTransform]) {
+  private static func parseSpecDataAndTransforms(_ raw: Any) -> (data: ObjectValue, mask: Set<
+    FieldPath
+  >, transforms: [FieldTransform]) {
     guard let dict = raw as? [String: Any] else { return (ObjectValue(), [], []) }
     var obj = ObjectValue()
     var mask: Set<FieldPath> = []
@@ -229,7 +273,10 @@ final class JSONSpecOracleTests: XCTestCase {
           transforms.append(FieldTransform(fieldPath: fp, operation: .serverTimestamp))
         case "increment":
           if let opRaw = vDict["_operand"] {
-            transforms.append(FieldTransform(fieldPath: fp, operation: .increment(parseSpecValue(opRaw))))
+            transforms.append(FieldTransform(
+              fieldPath: fp,
+              operation: .increment(parseSpecValue(opRaw))
+            ))
           }
         case "arrayUnion":
           let elems = ((vDict["_elements"] as? [Any]) ?? []).map(parseSpecValue)
@@ -259,7 +306,8 @@ final class JSONSpecOracleTests: XCTestCase {
     var filters: [Filter] = []
     if let rawFilters = dict["filters"] as? [[Any]] {
       for f in rawFilters where f.count == 3 {
-        if let field = f[0] as? String, let opStr = f[1] as? String, let op = FilterOperator(rawValue: opStr) {
+        if let field = f[0] as? String, let opStr = f[1] as? String,
+           let op = FilterOperator(rawValue: opStr) {
           filters.append(.field(FieldPath(dotted: field), op, parseSpecValue(f[2])))
         }
       }
@@ -267,28 +315,38 @@ final class JSONSpecOracleTests: XCTestCase {
     var orderBy: [OrderBy] = []
     if let rawOrders = dict["orderBys"] as? [[String]] {
       for o in rawOrders where o.count == 2 {
-        orderBy.append(OrderBy(field: FieldPath(dotted: o[0]), direction: o[1] == "desc" ? .descending : .ascending))
+        orderBy.append(OrderBy(
+          field: FieldPath(dotted: o[0]),
+          direction: o[1] == "desc" ? .descending : .ascending
+        ))
       }
     }
     let limit = (dict["limit"] as? NSNumber)?.intValue
-    let limitType: Query.LimitType = ((dict["limitType"] as? String) == "LimitToLast") ? .last : .first
-    return Query(path: path, collectionGroup: cgroup, filters: filters, orderBy: orderBy, limit: limit, limitType: limitType)
+    let limitType: Query
+      .LimitType = ((dict["limitType"] as? String) == "LimitToLast") ? .last : .first
+    return Query(
+      path: path,
+      collectionGroup: cgroup,
+      filters: filters,
+      orderBy: orderBy,
+      limit: limit,
+      limitType: limitType
+    )
   }
 
   private static func timestampFromMicros(_ micros: Int64) -> Timestamp {
-    Timestamp(seconds: micros / 1_000_000, nanoseconds: Int32((micros % 1_000_000) * 1_000))
+    Timestamp(seconds: micros / 1_000_000, nanoseconds: Int32((micros % 1_000_000) * 1000))
   }
 
-  private static func parseExpectedDocumentChange(
-    _ jsonDoc: [String: Any],
-    type: DocumentChange.ChangeType
-  ) -> ExpectedDocumentChange {
+  private static func parseExpectedDocumentChange(_ jsonDoc: [String: Any],
+                                                  type: DocumentChange
+                                                    .ChangeType) -> ExpectedDocumentChange {
     let keyStr = (jsonDoc["key"] as? String) ?? ""
     let key = DocumentKey(canonical: keyStr)
     let rawVal = jsonDoc["value"] as Any
     let parsedVal = parseSpecValue(rawVal)
     let fields: [RawUTF8Key: FirestoreValue]
-    if case .map(let map) = parsedVal {
+    if case let .map(map) = parsedVal {
       fields = map
     } else {
       fields = [:]
@@ -334,9 +392,10 @@ final class JSONSpecOracleTests: XCTestCase {
     }
   }
 
-  private static func extractTargetQueryOrDocumentsPayload(
-    from targetBytes: Data
-  ) throws -> (queryBytes: Data?, documentsBytes: Data?) {
+  private static func extractTargetQueryOrDocumentsPayload(from targetBytes: Data) throws -> (
+    queryBytes: Data?,
+    documentsBytes: Data?
+  ) {
     var r = ProtobufReader(targetBytes)
     var queryBytes: Data? = nil
     var documentsBytes: Data? = nil
@@ -368,7 +427,7 @@ final class JSONSpecOracleTests: XCTestCase {
 
     while let (fn, wt) = try r.nextTag() {
       switch fn {
-      case 2:  // add_target (google.firestore.v1.Target)
+      case 2: // add_target (google.firestore.v1.Target)
         try r.expectWireType(wt, .lengthDelimited)
         var t = try r.readSubmessage()
         var tid: Int32 = 0
@@ -408,10 +467,10 @@ final class JSONSpecOracleTests: XCTestCase {
           }
         }
         targetID = tid
-      case 3:  // remove_target
+      case 3: // remove_target
         try r.expectWireType(wt, .varint)
         removeTargetID = try r.readInt32()
-      case 4:  // labels (map<string, string>)
+      case 4: // labels (map<string, string>)
         try r.expectWireType(wt, .lengthDelimited)
         var entry = try r.readSubmessage()
         var key = ""
@@ -453,13 +512,12 @@ final class JSONSpecOracleTests: XCTestCase {
     return .empty
   }
 
-  private static func encodeTargetChangeListenResponse(
-    typeRaw: Int32,
-    targetIDs: [Int32] = [],
-    resumeToken: Data = Data(),
-    readTimeMicros: Int64? = nil,
-    cause: (code: Int32, message: String)? = nil
-  ) -> Data {
+  private static func encodeTargetChangeListenResponse(typeRaw: Int32,
+                                                       targetIDs: [Int32] = [],
+                                                       resumeToken: Data = Data(),
+                                                       readTimeMicros: Int64? = nil,
+                                                       cause: (code: Int32,
+                                                               message: String)? = nil) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 2) { tc in
       tc.writeEnum(fieldNumber: 1, rawValue: typeRaw)
@@ -479,17 +537,19 @@ final class JSONSpecOracleTests: XCTestCase {
     return w.data
   }
 
-  private static func encodeDocumentChangeListenResponse(
-    key: String,
-    versionMicros: Int64,
-    fields: [RawUTF8Key: FirestoreValue],
-    targetIDs: [Int32],
-    removedTargetIDs: [Int32]
-  ) throws -> Data {
+  private static func encodeDocumentChangeListenResponse(key: String,
+                                                         versionMicros: Int64,
+                                                         fields: [RawUTF8Key: FirestoreValue],
+                                                         targetIDs: [Int32],
+                                                         removedTargetIDs: [Int32]) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 3) { dc in
       try dc.writeMessage(fieldNumber: 1) { docW in
-        try serializer.writeDocument(key: DocumentKey(canonical: key), data: ObjectValue(fields), to: &docW)
+        try serializer.writeDocument(
+          key: DocumentKey(canonical: key),
+          data: ObjectValue(fields),
+          to: &docW
+        )
         let ts = timestampFromMicros(versionMicros)
         docW.writeMessage(fieldNumber: 4) { serializer.writeTimestamp(ts, to: &$0) }
       }
@@ -499,11 +559,9 @@ final class JSONSpecOracleTests: XCTestCase {
     return w.data
   }
 
-  private static func encodeDocumentDeleteListenResponse(
-    key: String,
-    versionMicros: Int64,
-    removedTargetIDs: [Int32]
-  ) -> Data {
+  private static func encodeDocumentDeleteListenResponse(key: String,
+                                                         versionMicros: Int64,
+                                                         removedTargetIDs: [Int32]) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 4) { dd in
       dd.writeString(fieldNumber: 1, value: dbPrefix + key)
@@ -514,10 +572,8 @@ final class JSONSpecOracleTests: XCTestCase {
     return w.data
   }
 
-  private static func encodeDocumentRemoveListenResponse(
-    key: String,
-    removedTargetIDs: [Int32]
-  ) -> Data {
+  private static func encodeDocumentRemoveListenResponse(key: String,
+                                                         removedTargetIDs: [Int32]) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 6) { dr in
       dr.writeString(fieldNumber: 1, value: dbPrefix + key)
@@ -526,13 +582,11 @@ final class JSONSpecOracleTests: XCTestCase {
     return w.data
   }
 
-  private static func encodeExistenceFilterListenResponse(
-    targetID: Int32,
-    count: Int32,
-    bloomBitmap: Data?,
-    bloomPadding: Int32,
-    bloomHashCount: Int32
-  ) -> Data {
+  private static func encodeExistenceFilterListenResponse(targetID: Int32,
+                                                          count: Int32,
+                                                          bloomBitmap: Data?,
+                                                          bloomPadding: Int32,
+                                                          bloomHashCount: Int32) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 5) { ef in
       ef.writeInt32(fieldNumber: 1, value: targetID)
@@ -550,10 +604,8 @@ final class JSONSpecOracleTests: XCTestCase {
     return w.data
   }
 
-  private static func encodeWriteResponse(
-    versionMicros: Int64,
-    transformResults: [FirestoreValue]
-  ) throws -> Data {
+  private static func encodeWriteResponse(versionMicros: Int64,
+                                          transformResults: [FirestoreValue]) throws -> Data {
     let ts = timestampFromMicros(versionMicros)
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 3) { wr in
@@ -609,11 +661,11 @@ final class JSONSpecOracleTests: XCTestCase {
     func drainSentListenRequests() async throws {
       let requests = (await transport.sentRequestsByPath[Self.listenRPCPath]) ?? []
       guard processedListenRequestCount < requests.count else { return }
-      for i in processedListenRequestCount..<requests.count {
+      for i in processedListenRequestCount ..< requests.count {
         switch try Self.decodeListenRequestBytes(requests[i]) {
-        case .addTarget(let wireTarget):
+        case let .addTarget(wireTarget):
           sentWireTargets[wireTarget.targetID] = wireTarget
-        case .removeTarget(let tid):
+        case let .removeTarget(tid):
           sentWireTargets.removeValue(forKey: tid)
         case .empty:
           break
@@ -645,8 +697,23 @@ final class JSONSpecOracleTests: XCTestCase {
         let q = Self.parseSpecQuery(listenSpec["query"] as Any)
         let opts = listenSpec["options"] as? [String: Any]
         let source: ListenSource = ((opts?["source"] as? String) == "cache") ? .cache : .default
-        let token = try await engine.listen(to: q, includeMetadataChanges: true, source: source) { result in
-          capturedSnapshots.withLock { $0.append((q, result)) }
+        let token = try await engine
+          .listen(to: q, includeMetadataChanges: true, source: source) { result in
+            capturedSnapshots.withLock { $0.append((q, result)) }
+          }
+        if let expectedTargetID = (listenSpec["targetId"] as? NSNumber)?.int32Value {
+          let actualTargetID = await engine.activeTargetData(for: q.toTarget())?.targetID
+          if source != .cache {
+            XCTAssertEqual(
+              actualTargetID, expectedTargetID,
+              "[\(spec.name)] step \(stepIdx) userListen targetId mismatch"
+            )
+          } else if let actualTargetID {
+            XCTAssertEqual(
+              actualTargetID, expectedTargetID,
+              "[\(spec.name)] step \(stepIdx) cache userListen targetId mismatch"
+            )
+          }
         }
         activeListenerTokensByQuery[q.canonicalID, default: []].append(token)
       }
@@ -656,11 +723,15 @@ final class JSONSpecOracleTests: XCTestCase {
           let token = stack.removeFirst()
           activeListenerTokensByQuery[q.canonicalID] = stack.isEmpty ? nil : stack
           try await engine.unlisten(token: token)
+        } else {
+          XCTFail(
+            "[\(spec.name)] step \(stepIdx) userUnlisten had no active listener for "
+              + "\(q.canonicalID)"
+          )
         }
       }
       if let setArr = step["userSet"] as? [Any], setArr.count >= 2,
-        let keyStr = setArr[0] as? String
-      {
+         let keyStr = setArr[0] as? String {
         let parsed = Self.parseSpecDataAndTransforms(setArr[1])
         _ = try await engine.write([
           .set(
@@ -668,12 +739,11 @@ final class JSONSpecOracleTests: XCTestCase {
             data: parsed.data,
             precondition: .none,
             transforms: parsed.transforms
-          )
+          ),
         ])
       }
       if let patchArr = step["userPatch"] as? [Any], patchArr.count >= 2,
-        let keyStr = patchArr[0] as? String
-      {
+         let keyStr = patchArr[0] as? String {
         let parsed = Self.parseSpecDataAndTransforms(patchArr[1])
         _ = try await engine.write([
           .patch(
@@ -682,27 +752,29 @@ final class JSONSpecOracleTests: XCTestCase {
             mask: parsed.mask,
             precondition: .exists(true),
             transforms: parsed.transforms
-          )
+          ),
         ])
       }
       if let bundleStr = step["loadBundle"] as? String {
         _ = try await engine.loadBundle(Data(bundleStr.utf8))
       }
       if let delKey = step["userDelete"] as? String {
-        _ = try await engine.write([.delete(key: DocumentKey(canonical: delKey), precondition: .none)])
+        _ = try await engine.write([.delete(
+          key: DocumentKey(canonical: delKey),
+          precondition: .none
+        )])
       }
       if let targets = step["watchAck"] as? [NSNumber] {
         let bytes = Self.encodeTargetChangeListenResponse(
-          typeRaw: 1,  // ADD
+          typeRaw: 1, // ADD
           targetIDs: targets.map(\.int32Value)
         )
         try await pushListenBytes(bytes)
       }
       if let cur = step["watchCurrent"] as? [Any], cur.count >= 2,
-        let targets = cur[0] as? [NSNumber], let tokenStr = cur[1] as? String
-      {
+         let targets = cur[0] as? [NSNumber], let tokenStr = cur[1] as? String {
         let bytes = Self.encodeTargetChangeListenResponse(
-          typeRaw: 3,  // CURRENT
+          typeRaw: 3, // CURRENT
           targetIDs: targets.map(\.int32Value),
           resumeToken: Data(tokenStr.utf8)
         )
@@ -710,19 +782,31 @@ final class JSONSpecOracleTests: XCTestCase {
       }
       if let resetTargets = step["watchReset"] as? [NSNumber] {
         let bytes = Self.encodeTargetChangeListenResponse(
-          typeRaw: 4,  // RESET
+          typeRaw: 4, // RESET
           targetIDs: resetTargets.map(\.int32Value)
         )
         try await pushListenBytes(bytes)
       }
       if let rem = step["watchRemove"] as? [String: Any] {
+        try await drainSentListenRequests()
         let targets = (rem["targetIds"] as? [NSNumber])?.map(\.int32Value) ?? []
         var cause: (Int32, String)? = nil
         if let c = rem["cause"] as? [String: Any], let code = (c["code"] as? NSNumber)?.int32Value {
           cause = (code, (c["message"] as? String) ?? "")
         }
+        if cause != nil {
+          // Mirrors FSTMockDatastore.mm:137-148: server-side removal with cause drops the target
+          // from the wire active set without the client sending removeTarget back.
+          for tid in targets {
+            let removed = sentWireTargets.removeValue(forKey: tid)
+            XCTAssertNotNil(
+              removed,
+              "[\(spec.name)] step \(stepIdx) watchRemove(cause:) targeted inactive target \(tid)"
+            )
+          }
+        }
         let bytes = Self.encodeTargetChangeListenResponse(
-          typeRaw: 2,  // REMOVE
+          typeRaw: 2, // REMOVE
           targetIDs: targets,
           cause: cause
         )
@@ -752,7 +836,7 @@ final class JSONSpecOracleTests: XCTestCase {
             if let rawVal = d["value"], !(rawVal is NSNull) {
               let parsed = Self.parseSpecValue(rawVal)
               let fields: [RawUTF8Key: FirestoreValue]
-              if case .map(let m) = parsed { fields = m } else { fields = [:] }
+              if case let .map(m) = parsed { fields = m } else { fields = [:] }
               let bytes = try Self.encodeDocumentChangeListenResponse(
                 key: key,
                 versionMicros: ver,
@@ -779,10 +863,9 @@ final class JSONSpecOracleTests: XCTestCase {
         var padding: Int32 = 0
         var hashCount: Int32 = 0
         if let bf = filter["bloomFilter"] as? [String: Any],
-          let bits = bf["bits"] as? [String: Any],
-          let b64 = bits["bitmap"] as? String,
-          let decodedBitmap = Data(base64Encoded: b64)
-        {
+           let bits = bf["bits"] as? [String: Any],
+           let b64 = bits["bitmap"] as? String,
+           let decodedBitmap = Data(base64Encoded: b64) {
           bitmap = decodedBitmap
           padding = (bits["padding"] as? NSNumber)?.int32Value ?? 0
           hashCount = (bf["hashCount"] as? NSNumber)?.int32Value ?? 0
@@ -801,7 +884,7 @@ final class JSONSpecOracleTests: XCTestCase {
         let ver = (snap["version"] as? NSNumber)?.int64Value ?? 0
         let token = (snap["resumeToken"] as? String) ?? ""
         let bytes = Self.encodeTargetChangeListenResponse(
-          typeRaw: 0,  // NO_CHANGE
+          typeRaw: 0, // NO_CHANGE
           targetIDs: targets,
           resumeToken: Data(token.utf8),
           readTimeMicros: ver
@@ -811,10 +894,13 @@ final class JSONSpecOracleTests: XCTestCase {
       if let closeSpec = step["watchStreamClose"] as? [String: Any] {
         try await drainSentListenRequests()
         let err = (closeSpec["error"] as? [String: Any]) ?? [:]
-        let code = GRPCStatusCode(rawValue: (err["code"] as? NSNumber)?.int32Value ?? 14) ?? .unavailable
+        let code = GRPCStatusCode(rawValue: (err["code"] as? NSNumber)?.int32Value ?? 14) ??
+          .unavailable
         let msg = (err["message"] as? String) ?? ""
         if let stream = await transport.latestStream(forPath: Self.listenRPCPath) {
           await stream.pushAndWaitProcessed(.closed(GRPCStatus(code: code, message: msg)))
+        } else {
+          XCTFail("[\(spec.name)] step \(stepIdx) watchStreamClose had no active Listen stream")
         }
         sentWireTargets.removeAll()
         if (closeSpec["runBackoffTimer"] as? Bool) ?? true {
@@ -822,12 +908,20 @@ final class JSONSpecOracleTests: XCTestCase {
         }
       }
       if let ack = step["writeAck"] as? [String: Any] {
+        let keepInQueue = (ack["keepInQueue"] as? Bool) ?? false
+        XCTAssertFalse(
+          keepInQueue,
+          "[\(spec.name)] step \(stepIdx) writeAck keepInQueue=true is unsupported on iOS"
+        )
         let ver = (ack["version"] as? NSNumber)?.int64Value ?? 0
         var trValues: [FirestoreValue] = []
         if let rawTRs = ack["transformResults"] as? [NSDictionary] {
-          let bundleReader = BundleReader(databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)"))
+          let bundleReader = BundleReader(databaseID: DatabaseID(
+            projectID: "test-project",
+            databaseID: "(default)"
+          ))
           for trDict in rawTRs {
-            trValues.append(try bundleReader.decodeRESTValue(trDict))
+            try trValues.append(bundleReader.decodeRESTValue(trDict))
           }
         }
         let bytes = try Self.encodeWriteResponse(versionMicros: ver, transformResults: trValues)
@@ -835,10 +929,23 @@ final class JSONSpecOracleTests: XCTestCase {
       }
       if let fail = step["failWrite"] as? [String: Any] {
         let err = (fail["error"] as? [String: Any]) ?? [:]
-        let code = GRPCStatusCode(rawValue: (err["code"] as? NSNumber)?.int32Value ?? 9) ?? .failedPrecondition
+        let code = GRPCStatusCode(rawValue: (err["code"] as? NSNumber)?.int32Value ?? 9) ??
+          .failedPrecondition
         let msg = (err["message"] as? String) ?? ""
-        if let stream = await transport.latestStream(forPath: Self.writeRPCPath) {
+        let keepInQueue = (fail["keepInQueue"] as? Bool) ?? false
+        if let batchID = await engine.specFirstInFlightWriteBatchID(),
+           let stream = await transport.latestStream(forPath: Self.writeRPCPath) {
           await stream.pushAndWaitProcessed(.closed(GRPCStatus(code: code, message: msg)))
+          let stillInQueue = try await engine.specHasPendingMutationBatch(id: batchID)
+          XCTAssertEqual(
+            stillInQueue, keepInQueue,
+            "[\(spec.name)] step \(stepIdx) failWrite keepInQueue=\(keepInQueue) mismatch "
+              + "for batch \(batchID)"
+          )
+        } else {
+          XCTFail(
+            "[\(spec.name)] step \(stepIdx) failWrite requires active Write stream and batch"
+          )
         }
       }
       if let enabled = step["enableNetwork"] as? Bool {
@@ -902,9 +1009,13 @@ final class JSONSpecOracleTests: XCTestCase {
 
       // --- Strict per-step validation (mirrors FSTSpecTests.mm:869-1245) ---
       let expectedSnaps = ((step["expectedSnapshotEvents"] as? [[String: Any]]) ?? []).sorted {
-        Self.parseSpecQuery($0["query"] as Any).canonicalID < Self.parseSpecQuery($1["query"] as Any).canonicalID
+        Self.parseSpecQuery($0["query"] as Any).canonicalID < Self
+          .parseSpecQuery($1["query"] as Any).canonicalID
       }
-      let actualSnaps = capturedSnapshots.withLock { arr -> [(Query, Result<ViewSnapshot, GRPCStatus>)] in
+      let actualSnaps = capturedSnapshots.withLock { arr -> [(
+        Query,
+        Result<ViewSnapshot, GRPCStatus>
+      )] in
         let copy = arr
         arr.removeAll()
         return copy
@@ -921,10 +1032,18 @@ final class JSONSpecOracleTests: XCTestCase {
         )
         let expectedErr = (exp["errorCode"] as? NSNumber)?.int32Value ?? 0
         switch actual.1 {
-        case .failure(let st):
-          XCTAssertEqual(st.code.rawValue, expectedErr, "[\(spec.name)] step \(stepIdx) errorCode mismatch")
-        case .success(let snap):
-          XCTAssertEqual(expectedErr, 0, "[\(spec.name)] step \(stepIdx) expected error \(expectedErr)")
+        case let .failure(st):
+          XCTAssertEqual(
+            st.code.rawValue,
+            expectedErr,
+            "[\(spec.name)] step \(stepIdx) errorCode mismatch"
+          )
+        case let .success(snap):
+          XCTAssertEqual(
+            expectedErr,
+            0,
+            "[\(spec.name)] step \(stepIdx) expected error \(expectedErr)"
+          )
           XCTAssertEqual(
             snap.query.canonicalID, expectedQuery.canonicalID,
             "[\(spec.name)] step \(stepIdx) snapshot query canonicalID mismatch"
@@ -973,7 +1092,11 @@ final class JSONSpecOracleTests: XCTestCase {
             XCTAssertEqual(actualChange.document.key, expectedChange.key, "\(ctx) key mismatch")
             XCTAssertEqual(actualChange.document.state, .found, "\(ctx) state mismatch")
             XCTAssertEqual(actualChange.document.data, expectedChange.data, "\(ctx) data mismatch")
-            XCTAssertEqual(actualChange.document.version, expectedChange.version, "\(ctx) version mismatch")
+            XCTAssertEqual(
+              actualChange.document.version,
+              expectedChange.version,
+              "\(ctx) version mismatch"
+            )
             XCTAssertEqual(
               actualChange.document.hasLocalMutations, expectedChange.hasLocalMutations,
               "\(ctx) hasLocalMutations mismatch"
@@ -996,7 +1119,11 @@ final class JSONSpecOracleTests: XCTestCase {
         c = 0
         return v
       }
-      XCTAssertEqual(actualInSync, expectedInSync, "[\(spec.name)] step \(stepIdx) snapshotsInSync mismatch")
+      XCTAssertEqual(
+        actualInSync,
+        expectedInSync,
+        "[\(spec.name)] step \(stepIdx) snapshotsInSync mismatch"
+      )
 
       let expectedPending = (step["expectedWaitForPendingWritesEvents"] as? NSNumber)?.intValue ?? 0
       let actualPending = pendingWritesCount.withLock { c -> Int in
@@ -1004,11 +1131,14 @@ final class JSONSpecOracleTests: XCTestCase {
         c = 0
         return v
       }
-      XCTAssertEqual(actualPending, expectedPending, "[\(spec.name)] step \(stepIdx) waitForPendingWrites mismatch")
+      XCTAssertEqual(
+        actualPending,
+        expectedPending,
+        "[\(spec.name)] step \(stepIdx) waitForPendingWrites mismatch"
+      )
 
       try await drainSentListenRequests()
       let diag = await engine.diagnostics()
-      sentWireTargets = sentWireTargets.filter { diag.activeTargets[$0.key] != nil }
 
       let expState = (step["expectedState"] as? [String: Any]) ?? [:]
       if let rawActiveLimbo = expState["activeLimboDocs"] as? [String] {
@@ -1041,42 +1171,79 @@ final class JSONSpecOracleTests: XCTestCase {
         expectedActiveTargets = nextTargets
       }
 
-      XCTAssertEqual(diag.activeLimboDocs, expectedActiveLimbo, "[\(spec.name)] step \(stepIdx) activeLimboDocs mismatch")
-      XCTAssertEqual(diag.enqueuedLimboDocs, expectedEnqueuedLimbo, "[\(spec.name)] step \(stepIdx) enqueuedLimboDocs mismatch")
+      XCTAssertEqual(
+        diag.activeLimboDocs,
+        expectedActiveLimbo,
+        "[\(spec.name)] step \(stepIdx) activeLimboDocs mismatch"
+      )
+      XCTAssertEqual(
+        diag.enqueuedLimboDocs,
+        expectedEnqueuedLimbo,
+        "[\(spec.name)] step \(stepIdx) enqueuedLimboDocs mismatch"
+      )
 
       if let expNumWrites = (expState["numOutstandingWrites"] as? NSNumber)?.intValue {
-        XCTAssertEqual(diag.numOutstandingWrites, expNumWrites, "[\(spec.name)] step \(stepIdx) numOutstandingWrites mismatch")
+        XCTAssertEqual(
+          diag.numOutstandingWrites,
+          expNumWrites,
+          "[\(spec.name)] step \(stepIdx) numOutstandingWrites mismatch"
+        )
       }
       if let expWatchCount = (expState["watchStreamRequestCount"] as? NSNumber)?.intValue {
-        XCTAssertEqual(diag.watchStreamRequestCount, expWatchCount, "[\(spec.name)] step \(stepIdx) watchStreamRequestCount mismatch")
+        XCTAssertEqual(
+          diag.watchStreamRequestCount,
+          expWatchCount,
+          "[\(spec.name)] step \(stepIdx) watchStreamRequestCount mismatch"
+        )
       }
       if let expWriteCount = (expState["writeStreamRequestCount"] as? NSNumber)?.intValue {
-        XCTAssertEqual(diag.writeStreamRequestCount, expWriteCount, "[\(spec.name)] step \(stepIdx) writeStreamRequestCount mismatch")
+        XCTAssertEqual(
+          diag.writeStreamRequestCount,
+          expWriteCount,
+          "[\(spec.name)] step \(stepIdx) writeStreamRequestCount mismatch"
+        )
       }
       if networkEnabled {
-        XCTAssertEqual(diag.activeTargets.count, expectedActiveTargets.count, "[\(spec.name)] step \(stepIdx) activeTargets count mismatch")
+        XCTAssertEqual(
+          diag.activeTargets.count, expectedActiveTargets.count,
+          "[\(spec.name)] step \(stepIdx) activeTargets count mismatch"
+        )
+        XCTAssertEqual(
+          sentWireTargets.count, expectedActiveTargets.count,
+          "[\(spec.name)] step \(stepIdx) sentWireTargets count mismatch "
+            + "(actual=\(sentWireTargets.keys.sorted()) "
+            + "expected=\(expectedActiveTargets.keys.sorted()))"
+        )
         for (tid, expInfo) in expectedActiveTargets {
-          XCTAssertEqual(diag.activeTargets[tid], expInfo.resumeToken, "[\(spec.name)] step \(stepIdx) target \(tid) resumeToken mismatch")
-          if let expRT = expInfo.readTime {
-            XCTAssertEqual(diag.activeTargetReadTimes[tid], expRT, "[\(spec.name)] step \(stepIdx) target \(tid) readTime mismatch")
-          }
+          XCTAssertEqual(
+            diag.activeTargets[tid], expInfo.resumeToken,
+            "[\(spec.name)] step \(stepIdx) target \(tid) resumeToken mismatch"
+          )
+          XCTAssertEqual(
+            diag.activeTargetReadTimes[tid], expInfo.readTime,
+            "[\(spec.name)] step \(stepIdx) target \(tid) readTime mismatch"
+          )
           guard let wireTarget = sentWireTargets[tid] else {
-            XCTFail("[\(spec.name)] step \(stepIdx) target \(tid) missing from sent ListenRequest wire targets")
+            XCTFail(
+              "[\(spec.name)] step \(stepIdx) target \(tid) missing from sent ListenRequest wire targets"
+            )
             continue
           }
           XCTAssertEqual(
             wireTarget.resumeToken, expInfo.resumeToken,
             "[\(spec.name)] step \(stepIdx) target \(tid) wire resumeToken mismatch"
           )
-          if let expRT = expInfo.readTime {
-            XCTAssertEqual(
-              wireTarget.readTime, expRT,
-              "[\(spec.name)] step \(stepIdx) target \(tid) wire readTime mismatch"
-            )
-          }
+          XCTAssertEqual(
+            wireTarget.readTime, expInfo.readTime,
+            "[\(spec.name)] step \(stepIdx) target \(tid) wire readTime mismatch"
+          )
           for expectedQuery in expInfo.queries {
-            let encodedExpected = try Self.serializer.encodeTargetBytes(query: expectedQuery, targetID: tid)
-            let expectedPayload = try Self.extractTargetQueryOrDocumentsPayload(from: encodedExpected)
+            let encodedExpected = try Self.serializer.encodeTargetBytes(
+              query: expectedQuery,
+              targetID: tid
+            )
+            let expectedPayload = try Self
+              .extractTargetQueryOrDocumentsPayload(from: encodedExpected)
             XCTAssertEqual(
               wireTarget.queryBytes, expectedPayload.queryBytes,
               "[\(spec.name)] step \(stepIdx) target \(tid) QueryTarget mismatch for \(expectedQuery.canonicalID)"
@@ -1095,18 +1262,49 @@ final class JSONSpecOracleTests: XCTestCase {
               wireTarget.expectedCount, expCount,
               "[\(spec.name)] step \(stepIdx) target \(tid) expectedCount mismatch"
             )
+          } else if expInfo.resumeToken.isEmpty && expInfo.readTime == nil {
+            XCTAssertNil(
+              wireTarget.expectedCount,
+              "[\(spec.name)] step \(stepIdx) target \(tid) unexpected expectedCount "
+                + "on non-resumed target"
+            )
           }
         }
+      } else {
+        XCTAssertTrue(
+          diag.activeTargets.isEmpty,
+          "[\(spec.name)] step \(stepIdx) expected empty diag.activeTargets while offline"
+        )
+        XCTAssertTrue(
+          sentWireTargets.isEmpty,
+          "[\(spec.name)] step \(stepIdx) expected empty sentWireTargets while offline"
+        )
       }
       let callbacks = ackObserver.drain()
       if let cb = expState["userCallbacks"] as? [String: [String]] {
         let expAck = (cb["acknowledgedDocs"] ?? []).map { DocumentKey(canonical: $0) }
         let expRej = (cb["rejectedDocs"] ?? []).map { DocumentKey(canonical: $0) }
-        XCTAssertEqual(callbacks.acknowledged, expAck, "[\(spec.name)] step \(stepIdx) acknowledgedDocs mismatch")
-        XCTAssertEqual(callbacks.rejected, expRej, "[\(spec.name)] step \(stepIdx) rejectedDocs mismatch")
+        XCTAssertEqual(
+          callbacks.acknowledged,
+          expAck,
+          "[\(spec.name)] step \(stepIdx) acknowledgedDocs mismatch"
+        )
+        XCTAssertEqual(
+          callbacks.rejected,
+          expRej,
+          "[\(spec.name)] step \(stepIdx) rejectedDocs mismatch"
+        )
       } else {
-        XCTAssertEqual(callbacks.acknowledged, [], "[\(spec.name)] step \(stepIdx) unexpected acknowledgedDocs")
-        XCTAssertEqual(callbacks.rejected, [], "[\(spec.name)] step \(stepIdx) unexpected rejectedDocs")
+        XCTAssertEqual(
+          callbacks.acknowledged,
+          [],
+          "[\(spec.name)] step \(stepIdx) unexpected acknowledgedDocs"
+        )
+        XCTAssertEqual(
+          callbacks.rejected,
+          [],
+          "[\(spec.name)] step \(stepIdx) unexpected rejectedDocs"
+        )
       }
     }
 
@@ -1127,5 +1325,15 @@ final class JSONSpecOracleTests: XCTestCase {
     for spec in cases {
       try await runSpecCase(spec, durable: false)
     }
+  }
+}
+
+private extension FirestoreClient {
+  func specFirstInFlightWriteBatchID() -> Int32? {
+    inFlightBatchIDs.first
+  }
+
+  func specHasPendingMutationBatch(id: Int32) throws -> Bool {
+    try localStore.mutationQueue.lookupMutationBatch(id) != nil
   }
 }

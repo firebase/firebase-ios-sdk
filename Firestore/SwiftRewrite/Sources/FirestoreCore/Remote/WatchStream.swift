@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/watch_stream.{h,cc}, stream.{h,cc}
 //   Android: firebase-firestore/.../remote/WatchStream.java, AbstractStream.java
@@ -9,31 +23,67 @@ import FirestoreTransport
 import Foundation
 
 extension FirestoreClient {
-  private static let watchHealthyThresholdSeconds: TimeInterval = 10.0
+  private static let watchHealthyTimeoutNanoseconds: UInt64 = 10_000_000_000
   private static let watchIdleTimeoutNanoseconds: UInt64 = 60_000_000_000
 
+  struct DetachedWatchStream {
+    let stream: (any TransportBidiStream)?
+    let closedGeneration: UInt64
+  }
+
   func startWatchTargetInBackground(targetID: Int32) async {
+    let gen = userGeneration
+    let startStreamGen = remoteState.watchStreamGeneration
     guard !isTerminated, networkEnabled, let td = activeTargetDataByID[targetID] else { return }
     do {
       try await ensureWatchStreamAndSendTarget(td)
     } catch {
-      handleWatchOpenFailure()
+      await handleWatchOpenFailure(
+        error,
+        expectedUserGen: gen,
+        openStartStreamGen: startStreamGen
+      )
     }
   }
 
   func reopenActiveWatchTargetsInBackground() async {
+    let gen = userGeneration
+    let startStreamGen = remoteState.watchStreamGeneration
     guard !isTerminated, networkEnabled else { return }
     let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
     guard hasActiveTargets else { return }
     do {
       try await reopenActiveWatchTargets()
     } catch {
-      handleWatchOpenFailure()
+      await handleWatchOpenFailure(
+        error,
+        expectedUserGen: gen,
+        openStartStreamGen: startStreamGen
+      )
     }
   }
 
-  private func handleWatchOpenFailure() {
-    guard !isTerminated, networkEnabled, watchStream == nil else { return }
+  private func handleWatchOpenFailure(_ error: any Error,
+                                      expectedUserGen: Int,
+                                      openStartStreamGen: UInt64? = nil) async {
+    guard !isTerminated,
+          expectedUserGen == userGeneration,
+          networkEnabled,
+          watchStream == nil
+    else {
+      return
+    }
+    // If an explicit `detachWatchStream()` (e.g., from `handleNetworkReachabilityChange`)
+    // cancelled this open attempt and bumped `watchStreamGeneration`, ignore the superseded
+    // cancellation so we do not falsely mark a Watch failure or stall the replacement reconnect.
+    if error is CancellationError {
+      if let openStartStreamGen, remoteState.watchStreamGeneration != openStartStreamGen {
+        return
+      }
+      if remoteState.watchOpenTask != nil {
+        return
+      }
+    }
     let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
     guard hasActiveTargets else { return }
     if let nextState = onlineStateTracker.handleWatchStreamFailure() {
@@ -42,24 +92,45 @@ extension FirestoreClient {
     if !onlineStateTracker.hasOnlineStateTimer {
       cancelOnlineStateTimer()
     }
-    if transport.supportsAutoReconnect, watchReconnectTask == nil {
+    if let status = error as? GRPCStatus {
+      if status.code == .unauthenticated {
+        guard await invalidateTokensGuarded(
+          expectedUserGen: expectedUserGen,
+          requireWatchStreamNil: true
+        ), networkEnabled else {
+          return
+        }
+      } else if status.code == .resourceExhausted {
+        watchBackoff.resetToMax()
+      }
+    }
+    let stillHasTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
+    if transport.supportsAutoReconnect, stillHasTargets, watchReconnectTask == nil {
       scheduleWatchReconnect()
     }
   }
 
   func reopenActiveWatchTargets() async throws {
-    guard networkEnabled else { return }
-    let sortedTargets = activeTargetDataByID.values.sorted { $0.targetID < $1.targetID }
-    for var td in sortedTargets {
+    guard !isTerminated, networkEnabled else { return }
+    if watchStream == nil, transport.supportsAutoReconnect, watchReconnectTask != nil {
+      return
+    }
+    let gen = userGeneration
+    let targetIDs = activeTargetDataByID.keys.sorted()
+    for tid in targetIDs {
+      guard !isTerminated, networkEnabled, gen == userGeneration else { return }
+      guard var td = activeTargetDataByID[tid] else { continue }
       if !td.resumeToken.isEmpty || td.snapshotVersion != .zero {
-        let keys = (try? localStore.backend.targetCache.matchingKeys(forTargetID: td.targetID)) ??
-          []
+        let keys = (try? localStore.backend.targetCache.matchingKeys(forTargetID: tid)) ?? []
         td.expectedCount = Int32(keys.count)
-        activeTargetDataByID[td.targetID] = td
+        activeTargetDataByID[tid] = td
       }
       try await ensureWatchStreamAndSendTarget(td)
     }
-    for (tid, res) in limboResolutionsByTarget.sorted(by: { $0.key < $1.key }) {
+    let limboIDs = limboResolutionsByTarget.keys.sorted()
+    for tid in limboIDs {
+      guard !isTerminated, networkEnabled, gen == userGeneration else { return }
+      guard let res = limboResolutionsByTarget[tid] else { continue }
       try await ensureWatchStreamAndSendTarget(
         TargetData(target: Target(path: res.key.path), targetID: tid)
       )
@@ -72,6 +143,9 @@ extension FirestoreClient {
     let gen = userGeneration
 
     if watchStream == nil {
+      if transport.supportsAutoReconnect, watchReconnectTask != nil {
+        return
+      }
       try await ensureWatchStreamOpen(expectedUserGeneration: gen)
     }
 
@@ -99,20 +173,37 @@ extension FirestoreClient {
     if sentWatchTargets[currentTD.targetID] != nil {
       return
     }
-    if let ws = watchStream {
-      sentWatchTargets[currentTD.targetID] = currentTD.resumeToken
-      if currentTD.resumeToken.isEmpty, currentTD.snapshotVersion != .zero {
-        sentWatchTargetReadTimes[currentTD.targetID] = currentTD.snapshotVersion
-      } else {
-        sentWatchTargetReadTimes.removeValue(forKey: currentTD.targetID)
+    guard let ws = watchStream else {
+      // A concurrent stream teardown closed `watchStream` while awaiting `openTask.value`;
+      // ensure auto-reconnect stays armed if targets are still active and no open/reconnect
+      // is already in flight.
+      if transport.supportsAutoReconnect,
+         remoteState.watchOpenTask == nil,
+         watchReconnectTask == nil {
+        scheduleWatchReconnect()
       }
-      watchStreamRequestCount += 1
-      watchAggregator.recordPendingTargetRequest(currentTD.targetID)
-      let reqBytes = try serializer.encodeListenAddTargetBytes(
-        targetData: currentTD,
-        purpose: purpose
-      )
+      return
+    }
+    let reqBytes = try serializer.encodeListenAddTargetBytes(
+      targetData: currentTD,
+      purpose: purpose
+    )
+    let streamGen = remoteState.watchStreamGeneration
+    sentWatchTargets[currentTD.targetID] = currentTD.resumeToken
+    if currentTD.resumeToken.isEmpty, currentTD.snapshotVersion != .zero {
+      sentWatchTargetReadTimes[currentTD.targetID] = currentTD.snapshotVersion
+    } else {
+      sentWatchTargetReadTimes.removeValue(forKey: currentTD.targetID)
+    }
+    watchStreamRequestCount += 1
+    watchAggregator.recordPendingTargetRequest(currentTD.targetID)
+    do {
       try await ws.send(reqBytes)
+    } catch {
+      if remoteState.watchStreamGeneration == streamGen {
+        await closeWatchStream()
+      }
+      throw error
     }
   }
 
@@ -126,8 +217,9 @@ extension FirestoreClient {
     }
     scheduleOnlineStateTimerIfNeeded()
 
+    let openStartGen = remoteState.watchStreamGeneration
     let openTask = Task<Void, any Error> {
-      try await self.openWatchStream(expectedUserGeneration: gen)
+      try await self.openWatchStream(expectedUserGeneration: gen, openStartGen: openStartGen)
     }
     remoteState.watchOpenTask = openTask
     remoteState.watchOpenTaskUserGen = gen
@@ -144,14 +236,38 @@ extension FirestoreClient {
     }
   }
 
-  private func openWatchStream(expectedUserGeneration gen: Int) async throws {
-    guard !isTerminated, gen == userGeneration, networkEnabled, watchStream == nil else { return }
+  private func openWatchStream(expectedUserGeneration gen: Int,
+                               openStartGen: UInt64) async throws {
+    guard !isTerminated,
+          gen == userGeneration,
+          networkEnabled,
+          watchStream == nil,
+          remoteState.watchStreamGeneration == openStartGen
+    else {
+      return
+    }
     guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
+    try Task.checkCancellation()
+    guard !isTerminated,
+          gen == userGeneration,
+          networkEnabled,
+          remoteState.watchStreamGeneration == openStartGen
+    else {
+      return
+    }
     let stream = try await transport.openBidiStream(path: Self.listenRPCPath, metadata: md)
-    // After suspending across credential fetch and stream open, verify lifecycle state before
-    // installing `watchStream`, cancelling any redundant or stale stream cleanly.
-    guard !isTerminated, gen == userGeneration, networkEnabled else {
+    // After suspending across credential fetch and stream open, verify lifecycle state,
+    // cancellation, and stream generation before installing `watchStream`.
+    guard !Task.isCancelled,
+          !isTerminated,
+          gen == userGeneration,
+          networkEnabled,
+          remoteState.watchStreamGeneration == openStartGen
+    else {
       await stream.cancel()
+      if Task.isCancelled {
+        throw CancellationError()
+      }
       return
     }
     if watchStream != nil {
@@ -161,14 +277,44 @@ extension FirestoreClient {
     remoteState.watchStreamGeneration &+= 1
     let streamGen = remoteState.watchStreamGeneration
     watchStream = stream
-    let now = clock.now()
-    remoteState.watchStreamOpenedAt = now
-    watchBackoff.markAttempt(now: now)
+    scheduleWatchHealthTimer(streamGeneration: streamGen)
+    watchBackoff.markAttempt(now: clock.now())
     watchReaderTask = Task { [weak self] in
       for await ev in stream.incoming {
         await self?.handleWatchEvent(ev, streamGeneration: streamGen, userGeneration: gen)
       }
     }
+  }
+
+  private func scheduleWatchHealthTimer(streamGeneration: UInt64) {
+    cancelWatchHealthTimer()
+    let clock = self.clock
+    remoteState.watchHealthTimerTask = Task { [weak self] in
+      do {
+        try await clock.sleep(nanoseconds: Self.watchHealthyTimeoutNanoseconds)
+      } catch {
+        return
+      }
+      guard !Task.isCancelled else { return }
+      await self?.markWatchStreamHealthy(streamGeneration: streamGeneration)
+    }
+  }
+
+  private func cancelWatchHealthTimer() {
+    remoteState.watchHealthTimerTask?.cancel()
+    remoteState.watchHealthTimerTask = nil
+    remoteState.watchStreamHealthy = false
+  }
+
+  private func markWatchStreamHealthy(streamGeneration: UInt64) {
+    guard !isTerminated,
+          streamGeneration == remoteState.watchStreamGeneration,
+          watchStream != nil
+    else {
+      return
+    }
+    remoteState.watchHealthTimerTask = nil
+    remoteState.watchStreamHealthy = true
   }
 
   func targetDataForAggregator(_ targetID: Int32) -> TargetData? {
@@ -185,9 +331,9 @@ extension FirestoreClient {
     if let limbo = limboResolutionsByTarget[targetID] {
       return limbo.documentReceived && limbo.key == key
     }
-    guard let qCids = queryCanonicalsByTargetID[targetID] else { return false }
-    for qcid in qCids {
-      if let qv = queryViewsByCanonical[qcid], qv.view.syncedDocuments.contains(key) {
+    guard let queries = queriesByTargetID[targetID] else { return false }
+    for query in queries {
+      if let qv = queryViewsByQuery[query], qv.view.syncedDocuments.contains(key) {
         return true
       }
     }
@@ -198,9 +344,9 @@ extension FirestoreClient {
     if let limbo = limboResolutionsByTarget[targetID] {
       return limbo.documentReceived ? 1 : 0
     }
-    guard let qCids = queryCanonicalsByTargetID[targetID] else { return 0 }
-    if qCids.count == 1, let only = qCids.first {
-      return queryViewsByCanonical[only]?.view.syncedDocuments.count ?? 0
+    guard let queries = queriesByTargetID[targetID] else { return 0 }
+    if queries.count == 1, let only = queries.first {
+      return queryViewsByQuery[only]?.view.syncedDocuments.count ?? 0
     }
     return remoteKeysForAggregator(targetID).count
   }
@@ -209,13 +355,13 @@ extension FirestoreClient {
     if let limbo = limboResolutionsByTarget[targetID] {
       return limbo.documentReceived ? [limbo.key] : []
     }
-    guard let qCids = queryCanonicalsByTargetID[targetID] else { return [] }
-    if qCids.count == 1, let only = qCids.first {
-      return queryViewsByCanonical[only]?.view.syncedDocuments ?? []
+    guard let queries = queriesByTargetID[targetID] else { return [] }
+    if queries.count == 1, let only = queries.first {
+      return queryViewsByQuery[only]?.view.syncedDocuments ?? []
     }
     var keys: Set<DocumentKey> = []
-    for qcid in qCids {
-      if let qv = queryViewsByCanonical[qcid] {
+    for query in queries {
+      if let qv = queryViewsByQuery[query] {
         keys.formUnion(qv.view.syncedDocuments)
       }
     }
@@ -242,7 +388,8 @@ extension FirestoreClient {
         guard let decoded = try serializer.decodeListenResponseBytes(bytes) else {
           await handleWatchStreamClosed(
             GRPCStatus(code: .internal, message: "Received empty or unrecognized ListenResponse."),
-            cancelReader: true
+            cancelReader: true,
+            expectedUserGen: expectedUserGen
           )
           return
         }
@@ -250,7 +397,8 @@ extension FirestoreClient {
       } catch {
         await handleWatchStreamClosed(
           GRPCStatus(code: .internal, message: "Failed to decode ListenResponse: \(error)"),
-          cancelReader: true
+          cancelReader: true,
+          expectedUserGen: expectedUserGen
         )
         return
       }
@@ -261,15 +409,22 @@ extension FirestoreClient {
       }
       await processWatchChange(change)
     case let .closed(status):
-      await handleWatchStreamClosed(status, cancelReader: false)
+      await handleWatchStreamClosed(status, cancelReader: false, expectedUserGen: expectedUserGen)
     }
   }
 
-  private func handleWatchStreamClosed(_ status: GRPCStatus, cancelReader: Bool) async {
-    let wasHealthy = remoteState.watchStreamOpenedAt.map {
-      clock.now().timeIntervalSince($0) >= Self.watchHealthyThresholdSeconds
-    } ?? false
-    await closeWatchStream(cancelReader: cancelReader)
+  private func handleWatchStreamClosed(_ status: GRPCStatus,
+                                       cancelReader: Bool,
+                                       expectedUserGen: Int) async {
+    let wasHealthy = remoteState.watchStreamHealthy
+    let closedStreamGen = await closeWatchStream(cancelReader: cancelReader)
+    guard !isTerminated,
+          expectedUserGen == userGeneration,
+          remoteState.watchStreamGeneration == closedStreamGen,
+          watchStream == nil
+    else {
+      return
+    }
     let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
     if status.isOK {
       watchBackoff.reset(now: clock.now())
@@ -294,13 +449,19 @@ extension FirestoreClient {
         }
       }
       if status.code == .unauthenticated, !wasHealthy {
-        await authProvider?.invalidateToken()
-        await appCheckProvider?.invalidateToken()
+        guard await invalidateTokensGuarded(
+          expectedUserGen: expectedUserGen,
+          expectedWatchStreamGen: closedStreamGen,
+          requireWatchStreamNil: true
+        ) else {
+          return
+        }
       } else if status.code == .resourceExhausted {
         watchBackoff.resetToMax()
       }
     }
-    if transport.supportsAutoReconnect, networkEnabled, !isTerminated, hasActiveTargets {
+    let stillHasTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
+    if transport.supportsAutoReconnect, networkEnabled, !isTerminated, stillHasTargets {
       scheduleWatchReconnect()
     }
   }
@@ -348,8 +509,6 @@ extension FirestoreClient {
         if readTime < lastRemote {
           return
         }
-        serializer.registerPendingListenPurposes(watchAggregator.pendingTargetResetsSnapshot())
-        defer { serializer.clearPendingListenPurposes() }
         await commitWatchSnapshot(version: readTime)
       }
       if activeTargetDataByID.isEmpty, limboResolutionsByTarget.isEmpty {
@@ -373,15 +532,15 @@ extension FirestoreClient {
         continue
       }
       if let td = activeTargetDataByID.removeValue(forKey: tid) {
-        targetIDByTargetCanonical.removeValue(forKey: td.target.canonicalID)
-        if let qCids = queryCanonicalsByTargetID.removeValue(forKey: tid) {
-          for qcid in qCids {
-            if let qv = queryViewsByCanonical.removeValue(forKey: qcid) {
+        targetIDByTarget.removeValue(forKey: td.target)
+        if let queries = queriesByTargetID.removeValue(forKey: tid) {
+          for query in queries {
+            if let qv = queryViewsByQuery.removeValue(forKey: query) {
               for key in qv.view.limboDocuments {
                 await removeLimboRef(key: key, targetID: tid)
               }
               for reg in qv.registrations.values {
-                queryCanonicalByListenerToken.removeValue(forKey: reg.token)
+                queryByListenerToken.removeValue(forKey: reg.token)
                 reg.onSnapshot(.failure(cause))
               }
             }
@@ -391,7 +550,7 @@ extension FirestoreClient {
           let orphaned = (try? localStore.backend.targetCache.matchingKeys(forTargetID: tid)) ?? []
           try? localStore.backend.targetCache.removeTargetData(td)
           let viewKeys = Set(
-            queryViewsByCanonical.values.flatMap { $0.view.documents.map(\.key) }
+            queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) }
           )
           try? localStore.collectEagerOrphans(candidates: orphaned.subtracting(viewKeys))
         }
@@ -468,21 +627,26 @@ extension FirestoreClient {
 
   private func performScheduledWatchReconnect() async {
     watchReconnectTask = nil
+    let gen = userGeneration
+    let startStreamGen = remoteState.watchStreamGeneration
     guard networkEnabled, !isTerminated, watchStream == nil else { return }
     guard !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty else { return }
     watchBackoff.markAttempt(now: clock.now())
     do {
       try await reopenActiveWatchTargets()
     } catch {
-      if transport.supportsAutoReconnect, networkEnabled, !isTerminated, watchStream == nil {
-        scheduleWatchReconnect()
-      }
+      await handleWatchOpenFailure(
+        error,
+        expectedUserGen: gen,
+        openStartStreamGen: startStreamGen
+      )
     }
   }
 
-  func closeWatchStream(cancelReader: Bool = true) async {
+  func detachWatchStream(cancelReader: Bool = true) -> DetachedWatchStream {
     remoteState.watchStreamGeneration &+= 1
-    remoteState.watchStreamOpenedAt = nil
+    let closedGen = remoteState.watchStreamGeneration
+    cancelWatchHealthTimer()
     remoteState.watchOpenTask?.cancel()
     remoteState.watchOpenTask = nil
     cancelWatchIdleTimer()
@@ -492,13 +656,20 @@ extension FirestoreClient {
       watchReaderTask?.cancel()
     }
     watchReaderTask = nil
-    if let ws = watchStream {
-      watchStream = nil
-      await ws.cancel()
-    }
     sentWatchTargets.removeAll()
     sentWatchTargetReadTimes.removeAll()
-    serializer.clearPendingListenPurposes()
     watchAggregator.reset()
+    let ws = watchStream
+    watchStream = nil
+    return DetachedWatchStream(stream: ws, closedGeneration: closedGen)
+  }
+
+  @discardableResult
+  func closeWatchStream(cancelReader: Bool = true) async -> UInt64 {
+    let detached = detachWatchStream(cancelReader: cancelReader)
+    if let ws = detached.stream {
+      await ws.cancel()
+    }
+    return detached.closedGeneration
   }
 }

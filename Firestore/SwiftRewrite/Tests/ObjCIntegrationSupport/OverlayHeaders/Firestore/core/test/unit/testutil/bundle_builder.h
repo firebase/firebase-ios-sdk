@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #ifndef FIRESTORE_SWIFTREWRITE_BUNDLE_BUILDER_H_
 #define FIRESTORE_SWIFTREWRITE_BUNDLE_BUILDER_H_
 
@@ -9,9 +23,7 @@ namespace firebase {
 namespace firestore {
 namespace testutil {
 
-inline std::string ReplaceAll(std::string text,
-                              const std::string& from,
-                              const std::string& to) {
+inline std::string ReplaceAll(std::string text, const std::string &from, const std::string &to) {
   size_t pos = 0;
   while ((pos = text.find(from, pos)) != std::string::npos) {
     text.replace(pos, from.length(), to);
@@ -20,8 +32,7 @@ inline std::string ReplaceAll(std::string text,
   return text;
 }
 
-inline std::string CreateBundle(const std::string& project_id,
-                                const std::string& database_id) {
+inline std::string CreateBundle(const std::string &project_id, const std::string &database_id) {
   std::string metadata =
       R"|({
    "metadata":{
@@ -184,13 +195,12 @@ inline std::string CreateBundle(const std::string& project_id,
    }
 })|";
 
-  std::vector<std::string> elements = {
-      named_query1, named_query2, document_metadata1,
-      document_1,   document_metadata2, document_2};
+  std::vector<std::string> elements = {named_query1, named_query2,       document_metadata1,
+                                       document_1,   document_metadata2, document_2};
   std::string bundle;
-  for (const auto& tmpl : elements) {
-    auto element = ReplaceAll(ReplaceAll(tmpl, "{projectId}", project_id),
-                              "(default)", database_id);
+  for (const auto &tmpl : elements) {
+    auto element =
+        ReplaceAll(ReplaceAll(tmpl, "{projectId}", project_id), "(default)", database_id);
     bundle.append(std::to_string(element.size()));
     bundle.append(std::move(element));
   }

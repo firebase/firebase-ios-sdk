@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/leveldb_persistence.{h,cc}
 //   Android: firebase-firestore/.../local/SQLitePersistence.java, EncodedPath.java
@@ -13,9 +27,11 @@ public enum SQLiteError: Error, Sendable, Equatable {
   case openFailed(code: Int32, message: String)
   case execFailed(code: Int32, message: String, sql: String)
   case prepareFailed(code: Int32, message: String, sql: String)
+  case bindFailed(code: Int32, message: String, index: Int32)
   case stepFailed(code: Int32, message: String)
   case walNotEnabled(actual: String)
   case invalidEncodedPath(String)
+  case unsupportedSchemaVersion(existing: Int32, supported: Int32)
 }
 
 /// Firestore SQLite EncodedPath helper matching Android `EncodedPath.java:78-208`.
@@ -27,6 +43,7 @@ public enum EncodedPath {
   private static let encodedEscapeByte: UInt8 = 0x11
   private static let encodedSeparatorByte: UInt8 = 0x01
 
+  /// Encodes `path` into the order-preserving Firestore SQLite `EncodedPath` representation.
   public static func encode(_ path: ResourcePath) -> String {
     if path.segments.isEmpty {
       return "\u{01}\u{01}"
@@ -55,6 +72,8 @@ public enum EncodedPath {
     return String(decoding: bytes, as: UTF8.self)
   }
 
+  /// Decodes an `EncodedPath` string back into a `ResourcePath`, throwing
+  /// `SQLiteError.invalidEncodedPath` if escape sequences or trailing separators are malformed.
   public static func decode(_ encoded: String) throws -> ResourcePath {
     if let result = try encoded.utf8.withContiguousStorageIfAvailable({ buf in
       try decodeUTF8(buf)
@@ -65,7 +84,7 @@ public enum EncodedPath {
     return try arr.withUnsafeBufferPointer { try decodeUTF8($0) }
   }
 
-  // SAFETY: `buf` is a caller-borrowed UTF-8 byte span valid for the duration of this synchronous call.
+  // SAFETY: `buf` is a caller-borrowed UTF-8 byte span valid for this synchronous call.
   static func decodeUTF8(_ buf: UnsafeBufferPointer<UInt8>) throws -> ResourcePath {
     let count = buf.count
     guard count >= 2,
@@ -130,7 +149,7 @@ public enum EncodedPath {
 
   /// Fast path for `getDocumentsInCollection`: decodes only the final document ID segment when
   /// the encoded path begins with the known encoded collection prefix.
-  // SAFETY: `buf` is a caller-borrowed UTF-8 byte span valid for the duration of this synchronous call.
+  // SAFETY: `buf` is a caller-borrowed UTF-8 byte span valid for this synchronous call.
   static func decodeDocumentKey(_ buf: UnsafeBufferPointer<UInt8>,
                                 knownCollectionPrefixUTF8 prefixLen: Int,
                                 parentSegments: [String]) throws -> DocumentKey {
@@ -181,29 +200,71 @@ public enum EncodedPath {
 // MARK: - Explicit-Length UTF-8, BLOB, and Step Helpers
 
 extension SQLitePersistence {
+  @inline(__always)
+  private static func checkBind(_ rc: Int32, stmt: OpaquePointer, index: Int32) throws {
+    guard rc == SQLITE_OK else {
+      let msg = sqlite3_db_handle(stmt).map { String(cString: sqlite3_errmsg($0)) }
+        ?? "SQLite bind failed"
+      throw SQLiteError.bindFailed(code: rc, message: msg, index: index)
+    }
+  }
+
+  /// Binds a 32-bit signed integer parameter and throws `SQLiteError.bindFailed` on error.
+  @inline(__always)
+  static func bindInt(_ stmt: OpaquePointer, index: Int32, _ value: Int32) throws {
+    try checkBind(sqlite3_bind_int(stmt, index, value), stmt: stmt, index: index)
+  }
+
+  /// Binds a 64-bit signed integer parameter and throws `SQLiteError.bindFailed` on error.
+  @inline(__always)
+  static func bindInt64(_ stmt: OpaquePointer, index: Int32, _ value: Int64) throws {
+    try checkBind(sqlite3_bind_int64(stmt, index, value), stmt: stmt, index: index)
+  }
+
   /// Binds a UTF-8 string using its exact byte length so embedded NUL (`\u{0000}`) bytes are
   /// preserved verbatim rather than truncated at the first NUL byte.
   @inline(__always)
-  static func bindUTF8(_ stmt: OpaquePointer, index: Int32, _ value: String) {
+  static func bindUTF8(_ stmt: OpaquePointer, index: Int32, _ value: String) throws {
     if value.isEmpty {
-      sqlite3_bind_text(stmt, index, "", 0, staticDestructor)
+      try checkBind(
+        sqlite3_bind_text(stmt, index, "", 0, staticDestructor),
+        stmt: stmt,
+        index: index
+      )
       return
     }
-    let bound: Bool? = value.utf8.withContiguousStorageIfAvailable { buf in
+    let bound: Bool? = try value.utf8.withContiguousStorageIfAvailable { buf in
       guard let base = buf.baseAddress else { return false }
+      guard let byteCount = Int32(exactly: buf.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "UTF-8 bind length \(buf.count) exceeds Int32.max",
+          index: index
+        )
+      }
       // SAFETY: `base` points to `buf.count` valid UTF-8 bytes for the duration of this closure;
       // `transientDestructor` instructs SQLite to copy the bytes immediately before returning.
       let rawPtr = UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self)
-      sqlite3_bind_text(stmt, index, rawPtr, Int32(buf.count), transientDestructor)
+      let rc = sqlite3_bind_text(stmt, index, rawPtr, byteCount, transientDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
       return true
     }
     if bound != true {
       let bytes = Array(value.utf8)
-      bytes.withUnsafeBufferPointer { buf in
+      try bytes.withUnsafeBufferPointer { buf in
         guard let base = buf.baseAddress else { return }
-        // SAFETY: `base` points to `buf.count` bytes in `bytes`; `transientDestructor` copies them.
+        guard let byteCount = Int32(exactly: buf.count) else {
+          throw SQLiteError.bindFailed(
+            code: SQLITE_TOOBIG,
+            message: "UTF-8 bind length \(buf.count) exceeds Int32.max",
+            index: index
+          )
+        }
+        // SAFETY: `base` points to `buf.count` bytes in `bytes`; `transientDestructor` copies
+        // them before returning.
         let rawPtr = UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self)
-        sqlite3_bind_text(stmt, index, rawPtr, Int32(buf.count), transientDestructor)
+        let rc = sqlite3_bind_text(stmt, index, rawPtr, byteCount, transientDestructor)
+        try checkBind(rc, stmt: stmt, index: index)
       }
     }
   }
@@ -211,53 +272,103 @@ extension SQLitePersistence {
   /// Binds a `Data` BLOB using `sqlite3_bind_zeroblob` for empty data and `transientDestructor`
   /// for non-empty data so SQLite never binds `SQLITE_NULL` for empty BLOBs.
   @inline(__always)
-  static func bindBlob(_ stmt: OpaquePointer, index: Int32, _ value: Data) {
+  static func bindBlob(_ stmt: OpaquePointer, index: Int32, _ value: Data) throws {
     if value.isEmpty {
-      sqlite3_bind_zeroblob(stmt, index, 0)
+      try checkBind(sqlite3_bind_zeroblob(stmt, index, 0), stmt: stmt, index: index)
       return
     }
-    value.withUnsafeBytes { raw in
-      _ = sqlite3_bind_blob(stmt, index, raw.baseAddress, Int32(raw.count), transientDestructor)
+    try value.withUnsafeBytes { raw in
+      guard let byteCount = Int32(exactly: raw.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "BLOB bind length \(raw.count) exceeds Int32.max",
+          index: index
+        )
+      }
+      let rc = sqlite3_bind_blob(stmt, index, raw.baseAddress, byteCount, transientDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
     }
   }
 
   /// Binds a `Data` BLOB with `staticDestructor` for the duration of `body` to avoid copying
-  /// multi-KB document payloads, using `sqlite3_bind_zeroblob` when `value` is empty.
+  /// multi-KB document payloads, clearing the binding via `sqlite3_bind_null` in `defer` before
+  /// leaving `withUnsafeBytes` so SQLite never retains a dangling pointer.
   @inline(__always)
   static func withStaticBlob<R>(_ stmt: OpaquePointer,
                                 index: Int32,
                                 _ value: Data,
                                 _ body: () throws -> R) throws -> R {
     if value.isEmpty {
-      sqlite3_bind_zeroblob(stmt, index, 0)
+      try checkBind(sqlite3_bind_zeroblob(stmt, index, 0), stmt: stmt, index: index)
+      defer { _ = sqlite3_bind_null(stmt, index) }
       return try body()
     }
     return try value.withUnsafeBytes { raw in
-      _ = sqlite3_bind_blob(stmt, index, raw.baseAddress, Int32(raw.count), staticDestructor)
+      guard let byteCount = Int32(exactly: raw.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "Static BLOB bind length \(raw.count) exceeds Int32.max",
+          index: index
+        )
+      }
+      let rc = sqlite3_bind_blob(stmt, index, raw.baseAddress, byteCount, staticDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
+      defer { _ = sqlite3_bind_null(stmt, index) }
       return try body()
     }
   }
 
-  /// Reads a TEXT column using `sqlite3_column_bytes` so embedded NUL bytes are preserved and
-  /// SQLite `NULL` or out-of-memory `nil` pointers never trap.
+  /// Reads a TEXT column by calling `sqlite3_column_text` before `sqlite3_column_bytes` per the
+  /// SQLite C API contract, preserving embedded NUL bytes and surfacing `SQLITE_NOMEM` errors.
   @inline(__always)
-  static func columnUTF8(_ stmt: OpaquePointer, index: Int32) -> String? {
+  static func columnUTF8(_ stmt: OpaquePointer, index: Int32) throws -> String? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    let ptr = sqlite3_column_text(stmt, index)
     let byteCount = Int(sqlite3_column_bytes(stmt, index))
-    if byteCount == 0 { return "" }
-    guard let ptr = sqlite3_column_text(stmt, index) else { return nil }
-    // SAFETY: SQLite guarantees `ptr` remains valid for `byteCount` bytes until the next step/reset.
-    return String(decoding: UnsafeBufferPointer(start: ptr, count: byteCount), as: UTF8.self)
+    if let ptr {
+      if byteCount == 0 { return "" }
+      // SAFETY: SQLite keeps `ptr` valid for `byteCount` bytes until the next step or reset.
+      return String(decoding: UnsafeBufferPointer(start: ptr, count: byteCount), as: UTF8.self)
+    }
+    let db = sqlite3_db_handle(stmt)
+    if byteCount == 0 {
+      if let db, sqlite3_errcode(db) == SQLITE_NOMEM {
+        throw SQLiteError.stepFailed(
+          code: SQLITE_NOMEM,
+          message: String(cString: sqlite3_errmsg(db))
+        )
+      }
+      return ""
+    }
+    let code = db.map { sqlite3_errcode($0) } ?? SQLITE_NOMEM
+    let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite column_text failed"
+    throw SQLiteError.stepFailed(code: code, message: msg)
   }
 
-  /// Reads a BLOB column, returning `Data()` for zero-byte BLOBs and `nil` only for `SQLITE_NULL`.
+  /// Reads a BLOB column by calling `sqlite3_column_blob` before `sqlite3_column_bytes`, returning
+  /// `Data()` for zero-byte BLOBs, `nil` for `SQLITE_NULL`, and throwing on OOM allocation errors.
   @inline(__always)
-  static func columnBlob(_ stmt: OpaquePointer, index: Int32) -> Data? {
+  static func columnBlob(_ stmt: OpaquePointer, index: Int32) throws -> Data? {
     guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    let ptr = sqlite3_column_blob(stmt, index)
     let byteCount = Int(sqlite3_column_bytes(stmt, index))
-    if byteCount == 0 { return Data() }
-    guard let ptr = sqlite3_column_blob(stmt, index) else { return Data() }
-    return Data(bytes: ptr, count: byteCount)
+    if let ptr {
+      if byteCount == 0 { return Data() }
+      return Data(bytes: ptr, count: byteCount)
+    }
+    let db = sqlite3_db_handle(stmt)
+    if byteCount == 0 {
+      if let db, sqlite3_errcode(db) == SQLITE_NOMEM {
+        throw SQLiteError.stepFailed(
+          code: SQLITE_NOMEM,
+          message: String(cString: sqlite3_errmsg(db))
+        )
+      }
+      return Data()
+    }
+    let code = db.map { sqlite3_errcode($0) } ?? SQLITE_NOMEM
+    let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite column_blob failed"
+    throw SQLiteError.stepFailed(code: code, message: msg)
   }
 
   /// Steps a statement expected to complete with `SQLITE_DONE`, throwing on any SQLite error.

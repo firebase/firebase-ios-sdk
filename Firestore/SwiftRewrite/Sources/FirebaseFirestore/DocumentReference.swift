@@ -1,14 +1,32 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+internal import FirebaseFirestoreObjCInternal
 internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
 
-// SAFETY: Removal flag and callback invocation are guarded by an internal `NSLock`.
+// SAFETY: Removal flag and teardown closure are guarded by `lock` (`NSLock`), while in-flight
+// callback completion synchronization waits on `box.waitForInFlightCallback()` (`NSRecursiveLock`).
 final class TokenListenerRegistration: NSObject, ListenerRegistration, @unchecked Sendable {
   private let lock = NSLock()
+  private let box: ListenerTokenBox?
   private var removed = false
   private var removeAction: (@Sendable () -> Void)?
 
-  init(onRemove: @escaping @Sendable () -> Void) {
+  init(box: ListenerTokenBox? = nil, onRemove: @escaping @Sendable () -> Void) {
+    self.box = box
     removeAction = onRemove
     super.init()
   }
@@ -25,7 +43,11 @@ final class TokenListenerRegistration: NSObject, ListenerRegistration, @unchecke
       removeAction = nil
     }
     lock.unlock()
-    action?()
+    if let action {
+      action()
+    } else {
+      box?.waitForInFlightCallback()
+    }
   }
 }
 
@@ -68,6 +90,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     return CollectionReference(firestore: firestore, path: combined)
   }
 
+  /// Objective-C bridge for `collection(_:)` validating non-nil `collectionPath`.
   @available(swift, obsoleted: 1.0)
   @objc(collectionWithPath:)
   public func _objcCollection(_ collectionPath: String?) -> CollectionReference {
@@ -83,8 +106,8 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   public func setData(_ documentData: [String: Any]) async throws {
     let parsed = try UserDataConverter.parseSetData(documentData, databaseID: firestore.databaseID)
     await firestore.drainPendingOperations()
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       try await engine.writeAndWait([
         .set(key: key, data: parsed.data, precondition: .none, transforms: parsed.transforms),
       ])
@@ -104,8 +127,8 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       databaseID: firestore.databaseID
     )
     await firestore.drainPendingOperations()
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       try await engine.writeAndWait([
         .patch(
           key: key,
@@ -128,8 +151,8 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       databaseID: firestore.databaseID
     )
     await firestore.drainPendingOperations()
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       try await engine.writeAndWait([
         .patch(
           key: key,
@@ -144,61 +167,76 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
+  private static func validateObjCDictionary(_ rawData: NSDictionary?) -> [String: Any] {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let documentData = dict as? [String: Any]
+    else {
+      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    return documentData
+  }
+
+  /// Objective-C bridge for `setData(_:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:)
-  public func _objcSetData(_ rawData: Any?) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
-    }
-    setData(documentData, completion: nil)
+  public func _objcSetData(_ rawData: NSDictionary?) {
+    setData(Self.validateObjCDictionary(rawData), completion: nil)
   }
 
+  /// Objective-C bridge for `setData(_:merge:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:merge:)
-  public func _objcSetData(_ rawData: Any?, merge: Bool) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
-    }
-    setData(documentData, merge: merge, completion: nil)
+  public func _objcSetData(_ rawData: NSDictionary?, merge: Bool) {
+    setData(Self.validateObjCDictionary(rawData), merge: merge, completion: nil)
   }
 
+  /// Objective-C bridge for `setData(_:mergeFields:)` validating `rawData` and `rawMergeFields`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:mergeFields:)
-  public func _objcSetData(_ rawData: Any?, mergeFields: [Any]) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
+  public func _objcSetData(_ rawData: NSDictionary?, mergeFields rawMergeFields: Any?) {
+    let documentData = Self.validateObjCDictionary(rawData)
+    guard let rawMergeFields else {
+      setData(documentData, merge: true, completion: nil)
+      return
+    }
+    guard let mergeFields = rawMergeFields as? [Any] else {
+      throwInvalidArgument("mergeFields must be an NSArray.")
     }
     setData(documentData, mergeFields: mergeFields, completion: nil)
   }
 
+  /// Objective-C bridge for `setData(_:completion:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:completion:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            completion: ((Error?) -> Void)?) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
-    }
-    setData(documentData, completion: completion)
+    setData(Self.validateObjCDictionary(rawData), completion: completion)
   }
 
+  /// Objective-C bridge for `setData(_:merge:completion:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:merge:completion:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            merge: Bool,
                            completion: ((Error?) -> Void)?) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
-    }
-    setData(documentData, merge: merge, completion: completion)
+    setData(Self.validateObjCDictionary(rawData), merge: merge, completion: completion)
   }
 
+  /// Objective-C bridge for `setData(_:mergeFields:completion:)` validating `rawData` and
+  /// `rawMergeFields`.
   @available(swift, obsoleted: 1.0)
   @objc(setData:mergeFields:completion:)
-  public func _objcSetData(_ rawData: Any?,
-                           mergeFields: [Any],
+  public func _objcSetData(_ rawData: NSDictionary?,
+                           mergeFields rawMergeFields: Any?,
                            completion: ((Error?) -> Void)?) {
-    guard let documentData = rawData as? [String: Any] else {
-      throwInvalidArgument("Data to be written must be an NSDictionary.")
+    let documentData = Self.validateObjCDictionary(rawData)
+    guard let rawMergeFields else {
+      setData(documentData, merge: true, completion: completion)
+      return
+    }
+    guard let mergeFields = rawMergeFields as? [Any] else {
+      throwInvalidArgument("mergeFields must be an NSArray.")
     }
     setData(documentData, mergeFields: mergeFields, completion: completion)
   }
@@ -282,8 +320,8 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
       databaseID: firestore.databaseID
     )
     await firestore.drainPendingOperations()
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       try await engine.writeAndWait([
         .patch(
           key: key,
@@ -298,20 +336,28 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Objective-C bridge for `updateData(_:)` validating `rawFields`.
   @available(swift, obsoleted: 1.0)
   @objc(updateData:)
-  public func _objcUpdateData(_ rawFields: Any?) {
-    guard let fields = rawFields as? [AnyHashable: Any] else {
+  public func _objcUpdateData(_ rawFields: NSDictionary?) {
+    guard let dict = rawFields,
+          dict.isKind(of: NSDictionary.self),
+          let fields = dict as? [AnyHashable: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     updateData(fields, completion: nil)
   }
 
+  /// Objective-C bridge for `updateData(_:completion:)` validating `rawFields`.
   @available(swift, obsoleted: 1.0)
   @objc(updateData:completion:)
-  public func _objcUpdateData(_ rawFields: Any?,
+  public func _objcUpdateData(_ rawFields: NSDictionary?,
                               completion: ((Error?) -> Void)?) {
-    guard let fields = rawFields as? [AnyHashable: Any] else {
+    guard let dict = rawFields,
+          dict.isKind(of: NSDictionary.self),
+          let fields = dict as? [AnyHashable: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     updateData(fields, completion: completion)
@@ -347,14 +393,15 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   /// Deletes the document referred to by this `DocumentReference`.
   public func delete() async throws {
     await firestore.drainPendingOperations()
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       try await engine.writeAndWait([.delete(key: key, precondition: .none)])
     } catch {
       throw FirestoreErrorMapper.map(error)
     }
   }
 
+  /// Objective-C bridge for `delete()` without a completion handler.
   @available(swift, obsoleted: 1.0)
   @objc(deleteDocument)
   public func _objcDeleteDocument() {
@@ -400,15 +447,14 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   // MARK: Reads & Listeners
 
   /// Reads the document referenced by this `DocumentReference` from `source`.
-  @discardableResult
   public func getDocument(source: FirestoreSource = .default) async throws -> DocumentSnapshot {
     await firestore.drainPendingOperations()
     return try await getDocumentDirect(source: source)
   }
 
   private func getDocumentDirect(source: FirestoreSource) async throws -> DocumentSnapshot {
-    let engine = try firestore.ensureEngine()
     do {
+      let engine = try firestore.ensureEngine()
       let (doc, isFromCache, hasPendingWrites) = try await engine.getDocument(
         key: key,
         source: source.coreSource
@@ -428,6 +474,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
   }
 
+  /// Objective-C bridge for `getDocument(completion:)` using the default source.
   @available(swift, obsoleted: 1.0)
   @objc(getDocumentWithCompletion:)
   public func _objcGetDocument(completion: @escaping (DocumentSnapshot?, Error?) -> Void) {
@@ -461,11 +508,13 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               metadata: meta
             )
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               completionBox.value(snap, nil)
             }
           case let .failure(error):
             let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               completionBox.value(nil, mapped)
             }
           }
@@ -474,6 +523,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
         if fs.isTerminated { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
+          if fs.isTerminated { return }
           completionBox.value(nil, mapped)
         }
       }
@@ -517,7 +567,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     let includeMetadataChanges = options.includeMetadataChanges
     let listenSource = options.source.coreSource
     fs.enqueueOperation {
-      if box.isRemoved { return }
+      if box.isRemoved || fs.isTerminated { return }
       do {
         let engine = try fs.ensureEngine()
         let token = try await engine.listen(
@@ -525,10 +575,12 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           includeMetadataChanges: includeMetadataChanges,
           source: listenSource
         ) { result in
+          if fs.isTerminated { return }
           switch result {
           case let .failure(status):
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               box.invokeIfActive {
                 listenerBox.value(nil, mapped)
               }
@@ -546,6 +598,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
               metadata: meta
             )
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               box.invokeIfActive {
                 listenerBox.value(snap, nil)
               }
@@ -556,15 +609,17 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
           try? await engine.unlisten(token: token)
         }
       } catch {
+        if fs.isTerminated { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
+          if fs.isTerminated { return }
           box.invokeIfActive {
             listenerBox.value(nil, mapped)
           }
         }
       }
     }
-    return TokenListenerRegistration {
+    return TokenListenerRegistration(box: box) {
       let maybeToken = box.markRemoved()
       if let token = maybeToken {
         fs.enqueueOperation {
@@ -577,17 +632,24 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
   }
 
   /// An asynchronous sequence of document snapshots that attaches a listener lazily upon iteration.
+  // TODO: Lower this availability floor to iOS 15 / macOS 11 once alignment with the legacy
+  // C++/Swift SDK availability constraint is revisited separately.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   public var snapshots: DocumentSnapshotsSequence {
     snapshots(includeMetadataChanges: false)
   }
 
   /// Returns an asynchronous sequence of document snapshots that attaches a listener lazily upon
   /// iteration.
+  // TODO: Lower this availability floor to iOS 15 / macOS 11 once alignment with the legacy
+  // C++/Swift SDK availability constraint is revisited separately.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   public func snapshots(includeMetadataChanges: Bool) -> DocumentSnapshotsSequence {
     DocumentSnapshotsSequence(self, includeMetadataChanges: includeMetadataChanges)
   }
 
   /// An `AsyncSequence` that emits `DocumentSnapshot` values whenever the document changes.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   public struct DocumentSnapshotsSequence: AsyncSequence, Sendable {
     /// The snapshot element type produced by this sequence.
     public typealias Element = DocumentSnapshot
@@ -612,6 +674,7 @@ public final class DocumentReference: NSObject, @unchecked Sendable {
     }
 
     /// The asynchronous iterator for `DocumentSnapshotsSequence`.
+    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
     public struct Iterator: AsyncIteratorProtocol {
       /// The snapshot element type produced by this iterator.
       public typealias Element = DocumentSnapshot
@@ -695,6 +758,11 @@ final class ListenerTokenBox: @unchecked Sendable {
     return false
   }
 
+  func waitForInFlightCallback() {
+    callbackLock.lock()
+    callbackLock.unlock()
+  }
+
   func markRemoved() -> Int32? {
     let existing: Int32? = {
       lock.lock()
@@ -706,8 +774,7 @@ final class ListenerTokenBox: @unchecked Sendable {
     }()
     // Wait for any in-flight callback on another thread/queue to finish; `NSRecursiveLock`
     // permits re-entrant `remove()` from inside the callback itself without deadlocking.
-    callbackLock.lock()
-    callbackLock.unlock()
+    waitForInFlightCallback()
     return existing
   }
 }

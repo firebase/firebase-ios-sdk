@@ -1,11 +1,24 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/watch_change_aggregator.{h,cc}, target_state.{h,cc}
+//   C++:     Firestore/core/src/remote/remote_event.{h,cc}
 //   Android: firebase-firestore/.../remote/WatchChangeAggregator.java, TargetState.java
 //   Web:     packages/firestore/src/remote/watch_change.ts
 // Swift divergence: `QueryPurpose` is modeled directly alongside actor-isolated closure providers
 // used inside `FirestoreClient`.
 
-import Dispatch
 import Foundation
 import os
 
@@ -71,11 +84,15 @@ private final class UnfairLockExistenceFilterHookStorage: ExistenceFilterHookSto
   }
 }
 
-private actor ActorExistenceFilterHookStorage {
-  private var state = ExistenceFilterHookRegistryState()
+private final class LockExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
+  private let lock = NSLock()
+  // SAFETY: All reads and writes to `state` are serialized by `lock`.
+  private nonisolated(unsafe) var state = ExistenceFilterHookRegistryState()
 
   func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
     -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
     let token = state.nextToken
     state.nextToken &+= 1
     state.observers[token] = observer
@@ -83,49 +100,15 @@ private actor ActorExistenceFilterHookStorage {
   }
 
   func removeObserver(_ token: UInt64) {
-    state.observers.removeValue(forKey: token)
+    lock.lock()
+    defer { lock.unlock() }
+    _ = state.observers.removeValue(forKey: token)
   }
 
   func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
-    state.observers.isEmpty ? [] : Array(state.observers.values)
-  }
-}
-
-private final class LegacyExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
-  private let storage = ActorExistenceFilterHookStorage()
-
-  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
-    -> UInt64 {
-    let sem = DispatchSemaphore(value: 0)
-    // SAFETY: Written once by the detached task before signaling `sem`, and read only after `sem.wait()` returns.
-    nonisolated(unsafe) var token: UInt64 = 0
-    Task.detached { [storage] in
-      token = await storage.addObserver(observer)
-      sem.signal()
-    }
-    sem.wait()
-    return token
-  }
-
-  func removeObserver(_ token: UInt64) {
-    let sem = DispatchSemaphore(value: 0)
-    Task.detached { [storage] in
-      await storage.removeObserver(token)
-      sem.signal()
-    }
-    sem.wait()
-  }
-
-  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
-    let sem = DispatchSemaphore(value: 0)
-    // SAFETY: Written once by the detached task before signaling `sem`, and read only after `sem.wait()` returns.
-    nonisolated(unsafe) var snapshot: [@Sendable (ExistenceFilterMismatchInfo) -> Void] = []
-    Task.detached { [storage] in
-      snapshot = await storage.snapshotObservers()
-      sem.signal()
-    }
-    sem.wait()
-    return snapshot
+    lock.lock()
+    defer { lock.unlock() }
+    return state.observers.isEmpty ? [] : Array(state.observers.values)
   }
 }
 
@@ -133,7 +116,7 @@ private func makeExistenceFilterHookStorage() -> any ExistenceFilterHookStorage 
   if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
     return UnfairLockExistenceFilterHookStorage()
   }
-  return LegacyExistenceFilterHookStorage()
+  return LockExistenceFilterHookStorage()
 }
 
 /// Process-wide testing hook registry mirroring C++ `util::TestingHooks` for existence filter
@@ -167,7 +150,7 @@ enum QueryPurpose: Sendable, Equatable {
   case limboResolution
 }
 
-/// Per-target Watch stream state machine (mirrors `remote/target_state.cc`).
+/// Per-target Watch stream state machine (mirrors `TargetState` in `remote/remote_event.cc`).
 struct TargetState {
   var outstandingResponses: Int = 0
   var documentChanges: [DocumentKey: DocumentChange.ChangeType] = [:]
@@ -175,13 +158,14 @@ struct TargetState {
   var current: Bool = false
   var hasPendingChanges: Bool = false
 
-  var isPending: Bool { outstandingResponses != 0 }
+  var isPending: Bool { outstandingResponses > 0 }
 
   mutating func recordPendingTargetRequest() {
     outstandingResponses += 1
   }
 
   mutating func recordTargetResponse() {
+    guard outstandingResponses > 0 else { return }
     outstandingResponses -= 1
   }
 
@@ -235,7 +219,7 @@ struct TargetState {
 }
 
 /// Aggregates streaming `WatchChange` messages into atomic `RemoteEvent` snapshots
-/// (mirrors `remote/watch_change_aggregator.cc` 1:1).
+/// (mirrors `WatchChangeAggregator` in `remote/remote_event.cc` 1:1).
 final class WatchChangeAggregator {
   private var targetStates: [Int32: TargetState] = [:]
   private var pendingDocumentUpdates: [DocumentKey: MutableDocument] = [:]

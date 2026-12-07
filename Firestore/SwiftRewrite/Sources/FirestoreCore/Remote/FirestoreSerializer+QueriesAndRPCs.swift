@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/serializer.{h,cc} (`EncodeMutation`, `EncodeTarget`, `EncodeQueryTarget`, `RunAggregationQuery`, `BatchGetDocuments`, `Write`)
 //   Android: firebase-firestore/.../remote/RemoteSerializer.java
@@ -569,7 +583,9 @@ public extension FirestoreSerializer {
       return doc
     }
     if let missingKey = parsed.missingKey {
-      let rt = parsed.readTime ?? .zero
+      guard let rt = parsed.readTime, rt != .zero else {
+        throw SerializerError.invalidProto("Got a no document response with no snapshot version")
+      }
       return MutableDocument(key: missingKey, state: .noDocument, version: rt, readTime: rt)
     }
     return nil
@@ -589,7 +605,11 @@ public extension FirestoreSerializer {
       case 1: // found (Document)
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        foundDoc = try readDocument(from: &sub)
+        let decoded = try readDocument(from: &sub, requireUpdateTime: true)
+        guard decoded.version != .zero else {
+          throw SerializerError.invalidProto("Got a document response with no snapshot version")
+        }
+        foundDoc = decoded
       case 2: // missing (string)
         try r.expectWireType(wt, .lengthDelimited)
         missingKey = try decodeKey(r.readString())

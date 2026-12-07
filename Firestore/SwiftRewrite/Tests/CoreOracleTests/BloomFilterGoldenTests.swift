@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreCore
 import Foundation
 import XCTest
@@ -8,6 +22,7 @@ final class BloomFilterGoldenTests: XCTestCase {
       let bitmap: String
       let padding: Int32
     }
+
     let bits: Bits
     let hashCount: Int32
   }
@@ -25,7 +40,11 @@ final class BloomFilterGoldenTests: XCTestCase {
       .filter { $0.lastPathComponent.hasSuffix("_bloom_filter_proto.json") }
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-    XCTAssertEqual(protoFiles.count, 12, "Expected 12 Bloom filter proto golden files (24 total files)")
+    XCTAssertEqual(
+      protoFiles.count,
+      12,
+      "Expected 12 Bloom filter proto golden files (24 total files)"
+    )
 
     let prefix = "projects/project-1/databases/database-1/documents/coll/doc"
     let decoder = JSONDecoder()
@@ -55,7 +74,7 @@ final class BloomFilterGoldenTests: XCTestCase {
 
       var actual = ""
       actual.reserveCapacity(expected.membershipTestResults.count)
-      for i in 0..<expected.membershipTestResults.count {
+      for i in 0 ..< expected.membershipTestResults.count {
         actual.append(filter.mightContain("\(prefix)\(i)") ? "1" : "0")
       }
 
@@ -78,8 +97,8 @@ final class BloomFilterGoldenTests: XCTestCase {
     XCTAssertFalse(empty.mightContain("projects/p/databases/d/documents/coll/doc0"))
 
     // Padding-bit equality matching C++ HasSameBits (unused top 3 bits in last byte ignored).
-    let bf1 = try BloomFilter(bitmap: Data([0xAA, 0b111_01010]), padding: 3, hashCount: 4)
-    let bf2 = try BloomFilter(bitmap: Data([0xAA, 0b000_01010]), padding: 3, hashCount: 4)
+    let bf1 = try BloomFilter(bitmap: Data([0xAA, 0b1110_1010]), padding: 3, hashCount: 4)
+    let bf2 = try BloomFilter(bitmap: Data([0xAA, 0b0000_1010]), padding: 3, hashCount: 4)
     XCTAssertEqual(bf1, bf2)
   }
 }

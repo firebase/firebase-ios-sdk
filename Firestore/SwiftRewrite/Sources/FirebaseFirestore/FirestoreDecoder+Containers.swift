@@ -1,52 +1,97 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
 // MARK: - Firestore Decoder Containers
 
 struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
+  enum MapStorage {
+    case values([RawUTF8Key: FirestoreValue])
+    case nodes([RawUTF8Key: _DecodingNode])
+
+    var keys: [RawUTF8Key] {
+      switch self {
+      case let .values(dict): return Array(dict.keys)
+      case let .nodes(dict): return Array(dict.keys)
+      }
+    }
+
+    subscript(key: RawUTF8Key) -> _DecodingNode? {
+      switch self {
+      case let .values(dict): return dict[key].map(_DecodingNode.value)
+      case let .nodes(dict): return dict[key]
+      }
+    }
+  }
+
   let decoder: _FirestoreValueDecoder
-  let map: [RawUTF8Key: FirestoreValue]
+  let storage: MapStorage
 
   var codingPath: [any CodingKey] { decoder.codingPath }
 
-  init(decoder: _FirestoreValueDecoder, map: [RawUTF8Key: FirestoreValue]) {
+  init(decoder: _FirestoreValueDecoder, storage: MapStorage) {
     self.decoder = decoder
     switch decoder.keyDecodingStrategy {
     case .useDefaultKeys:
-      self.map = map
+      self.storage = storage
     case .convertFromSnakeCase:
-      var converted: [RawUTF8Key: FirestoreValue] = [:]
-      converted.reserveCapacity(map.count)
-      for (k, v) in map {
-        let camelKey = RawUTF8Key(Self.fromSnakeCase(k.rawValue))
-        if converted[camelKey] == nil {
-          converted[camelKey] = v
-        }
-      }
-      self.map = converted
+      self.storage = Self.convertKeys(storage) { RawUTF8Key(Self.fromSnakeCase($0.rawValue)) }
     case let .custom(converter):
+      let path = decoder.codingPath
+      self.storage = Self.convertKeys(storage) { k in
+        let rawKey = _StringCodingKey(stringValue: k.rawValue)
+        return RawUTF8Key(converter(path + [rawKey]).stringValue)
+      }
+    @unknown default:
+      self.storage = storage
+    }
+  }
+
+  private static func convertKeys(_ storage: MapStorage,
+                                  transform: (RawUTF8Key) -> RawUTF8Key) -> MapStorage {
+    switch storage {
+    case let .values(map):
       var converted: [RawUTF8Key: FirestoreValue] = [:]
       converted.reserveCapacity(map.count)
       for (k, v) in map {
-        let rawKey = _StringCodingKey(stringValue: k.rawValue)
-        let customKey = converter(decoder.codingPath + [rawKey])
-        let mappedKey = RawUTF8Key(customKey.stringValue)
-        if converted[mappedKey] == nil {
-          converted[mappedKey] = v
+        let mapped = transform(k)
+        if converted[mapped] == nil {
+          converted[mapped] = v
         }
       }
-      self.map = converted
-    @unknown default:
-      self.map = map
+      return .values(converted)
+    case let .nodes(map):
+      var converted: [RawUTF8Key: _DecodingNode] = [:]
+      converted.reserveCapacity(map.count)
+      for (k, v) in map {
+        let mapped = transform(k)
+        if converted[mapped] == nil {
+          converted[mapped] = v
+        }
+      }
+      return .nodes(converted)
     }
   }
 
   var allKeys: [Key] {
-    map.keys.compactMap { Key(stringValue: $0.rawValue) }
+    storage.keys.compactMap { Key(stringValue: $0.rawValue) }
   }
 
-  private func lookup(_ key: Key) -> FirestoreValue? {
-    map[RawUTF8Key(key.stringValue)]
+  private func lookup(_ key: Key) -> _DecodingNode? {
+    storage[RawUTF8Key(key.stringValue)]
   }
 
   static func fromSnakeCase(_ stringKey: String) -> String {
@@ -86,10 +131,10 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
   private func childDecoder(forKey key: Key,
                             required: Bool = true) throws -> _FirestoreValueDecoder {
     if let found = lookup(key) {
-      return decoder.makeChild(value: found, codingPath: codingPath + [key])
+      return decoder.makeChild(node: found, codingPath: codingPath + [key])
     }
     if !required {
-      return decoder.makeChild(value: .null, codingPath: codingPath + [key])
+      return decoder.makeChild(node: .value(.null), codingPath: codingPath + [key])
     }
     throw DecodingError.keyNotFound(
       key,
@@ -105,7 +150,7 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
   }
 
   func decodeNil(forKey key: Key) throws -> Bool {
-    guard let v = lookup(key) else {
+    guard let found = lookup(key) else {
       throw DecodingError.keyNotFound(
         key,
         DecodingError.Context(
@@ -114,7 +159,10 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
         )
       )
     }
-    return decoder.resolveServerTimestamp(v) == .null
+    if case let .deferredError(error) = found {
+      throw error
+    }
+    return found.isNull(behavior: decoder.serverTimestampBehavior)
   }
 
   func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool {
@@ -175,7 +223,7 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
 
   func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
     if type is any DocumentIDMarker.Type {
-      let c = try childDecoder(forKey: key, required: false)
+      let c = decoder.makeChild(node: .value(.null), codingPath: codingPath + [key])
       return try c.decodeValue(type)
     }
     let c = try childDecoder(forKey: key)
@@ -184,12 +232,15 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
 
   func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
     if type is any DocumentIDMarker.Type {
-      let c = try childDecoder(forKey: key, required: false)
+      let c = decoder.makeChild(node: .value(.null), codingPath: codingPath + [key])
       return try c.decodeValue(type)
     }
     guard let found = lookup(key) else { return nil }
-    if decoder.resolveServerTimestamp(found) == .null { return nil }
-    let c = try childDecoder(forKey: key)
+    if case let .deferredError(error) = found {
+      throw error
+    }
+    if found.isNull(behavior: decoder.serverTimestampBehavior) { return nil }
+    let c = decoder.makeChild(node: found, codingPath: codingPath + [key])
     return try c.decodeValue(type)
   }
 
@@ -205,10 +256,10 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
 
   func superDecoder() throws -> any Swift.Decoder {
     let superKey = _StringCodingKey(stringValue: "super")
-    if let found = map[RawUTF8Key("super")] {
-      return decoder.makeChild(value: found, codingPath: codingPath + [superKey])
+    if let found = storage[RawUTF8Key("super")] {
+      return decoder.makeChild(node: found, codingPath: codingPath + [superKey])
     }
-    return decoder.makeChild(value: .null, codingPath: codingPath + [superKey])
+    return decoder.makeChild(node: .value(.null), codingPath: codingPath + [superKey])
   }
 
   func superDecoder(forKey key: Key) throws -> any Swift.Decoder {
@@ -217,28 +268,45 @@ struct _FirestoreKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingContainerP
 }
 
 struct _FirestoreUnkeyedDecodingContainer: UnkeyedDecodingContainer {
+  enum ArrayStorage {
+    case values([FirestoreValue])
+    case nodes([_DecodingNode])
+
+    var count: Int {
+      switch self {
+      case let .values(arr): return arr.count
+      case let .nodes(arr): return arr.count
+      }
+    }
+
+    subscript(index: Int) -> _DecodingNode {
+      switch self {
+      case let .values(arr): return .value(arr[index])
+      case let .nodes(arr): return arr[index]
+      }
+    }
+  }
+
   let decoder: _FirestoreValueDecoder
-  let array: [FirestoreValue]
+  let storage: ArrayStorage
   var currentIndex: Int = 0
 
   var codingPath: [any CodingKey] { decoder.codingPath }
-  var count: Int? { array.count }
-  var isAtEnd: Bool { currentIndex >= array.count }
+  var count: Int? { storage.count }
+  var isAtEnd: Bool { currentIndex >= storage.count }
 
-  private func peekChild() throws -> _FirestoreValueDecoder {
+  private func peekChild(for expectedType: Any.Type) throws -> _FirestoreValueDecoder {
+    let indexPath = codingPath + [_StringCodingKey(intValue: currentIndex)]
     guard !isAtEnd else {
       throw DecodingError.valueNotFound(
-        Any.self,
+        expectedType,
         DecodingError.Context(
-          codingPath: codingPath,
+          codingPath: indexPath,
           debugDescription: "Unkeyed container is at end."
         )
       )
     }
-    return decoder.makeChild(
-      value: array[currentIndex],
-      codingPath: codingPath + [_StringCodingKey(intValue: currentIndex)]
-    )
+    return decoder.makeChild(node: storage[currentIndex], codingPath: indexPath)
   }
 
   mutating func decodeNil() throws -> Bool {
@@ -246,20 +314,25 @@ struct _FirestoreUnkeyedDecodingContainer: UnkeyedDecodingContainer {
       throw DecodingError.valueNotFound(
         Any?.self,
         DecodingError.Context(
-          codingPath: codingPath,
+          codingPath: codingPath + [_StringCodingKey(intValue: currentIndex)],
           debugDescription: "Unkeyed container is at end."
         )
       )
     }
-    if decoder.resolveServerTimestamp(array[currentIndex]) == .null {
+    let elem = storage[currentIndex]
+    if case let .deferredError(error) = elem {
+      throw error
+    }
+    if elem.isNull(behavior: decoder.serverTimestampBehavior) {
       currentIndex += 1
       return true
     }
     return false
   }
 
-  private mutating func decodeElement<T>(_ body: (_FirestoreValueDecoder) throws -> T) throws -> T {
-    let child = try peekChild()
+  private mutating func decodeElement<T>(for expectedType: Any.Type = T.self,
+                                         _ body: (_FirestoreValueDecoder) throws -> T) throws -> T {
+    let child = try peekChild(for: expectedType)
     let result = try body(child)
     currentIndex += 1
     return result
@@ -327,15 +400,19 @@ struct _FirestoreUnkeyedDecodingContainer: UnkeyedDecodingContainer {
 
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey
     .Type) throws -> KeyedDecodingContainer<NestedKey> {
-    try decodeElement { try $0.container(keyedBy: type) }
+    try decodeElement(for: KeyedDecodingContainer<NestedKey>.self) {
+      try $0.container(keyedBy: type)
+    }
   }
 
   mutating func nestedUnkeyedContainer() throws -> any UnkeyedDecodingContainer {
-    try decodeElement { try $0.unkeyedContainer() }
+    try decodeElement(for: (any UnkeyedDecodingContainer).self) {
+      try $0.unkeyedContainer()
+    }
   }
 
   mutating func superDecoder() throws -> any Swift.Decoder {
-    try decodeElement { $0 }
+    try decodeElement(for: (any Swift.Decoder).self) { $0 }
   }
 }
 
@@ -344,12 +421,21 @@ struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContainer {
   var codingPath: [any CodingKey] { decoder.codingPath }
 
   func decodeNil() -> Bool {
-    decoder.value == .null
+    if case .value(.null) = decoder.node {
+      return true
+    }
+    return false
   }
 
   func decode(_ type: Bool.Type) throws -> Bool {
-    if case .null = decoder.value { throw decoder.valueNotFoundError(type) }
-    if case let .boolean(b) = decoder.value { return b }
+    guard let v = try decoder.scalarValue() else {
+      throw DecodingError.typeMismatch(
+        type,
+        .init(codingPath: codingPath, debugDescription: "Expected Bool.")
+      )
+    }
+    if case .null = v { throw decoder.valueNotFoundError(type) }
+    if case let .boolean(b) = v { return b }
     throw DecodingError.typeMismatch(
       type,
       .init(codingPath: codingPath, debugDescription: "Expected Bool.")
@@ -357,8 +443,14 @@ struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContainer {
   }
 
   func decode(_ type: String.Type) throws -> String {
-    if case .null = decoder.value { throw decoder.valueNotFoundError(type) }
-    if case let .string(s) = decoder.value { return s }
+    guard let v = try decoder.scalarValue() else {
+      throw DecodingError.typeMismatch(
+        type,
+        .init(codingPath: codingPath, debugDescription: "Expected String.")
+      )
+    }
+    if case .null = v { throw decoder.valueNotFoundError(type) }
+    if case let .string(s) = v { return s }
     throw DecodingError.typeMismatch(
       type,
       .init(codingPath: codingPath, debugDescription: "Expected String.")
@@ -366,7 +458,13 @@ struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContainer {
   }
 
   func decode(_ type: Double.Type) throws -> Double {
-    switch decoder.value {
+    guard let v = try decoder.scalarValue() else {
+      throw DecodingError.typeMismatch(
+        type,
+        .init(codingPath: codingPath, debugDescription: "Expected Double.")
+      )
+    }
+    switch v {
     case .null:
       throw decoder.valueNotFoundError(type)
     case let .double(d):
@@ -403,7 +501,13 @@ struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContainer {
   }
 
   func decode(_ type: Float.Type) throws -> Float {
-    switch decoder.value {
+    guard let v = try decoder.scalarValue() else {
+      throw DecodingError.typeMismatch(
+        type,
+        .init(codingPath: codingPath, debugDescription: "Expected Float.")
+      )
+    }
+    switch v {
     case .null:
       throw decoder.valueNotFoundError(type)
     case let .double(d):
@@ -449,7 +553,13 @@ struct _FirestoreSingleValueDecodingContainer: SingleValueDecodingContainer {
   }
 
   private func decodeExactInteger<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
-    switch decoder.value {
+    guard let v = try decoder.scalarValue() else {
+      throw DecodingError.typeMismatch(
+        type,
+        .init(codingPath: codingPath, debugDescription: "Expected \(type).")
+      )
+    }
+    switch v {
     case .null:
       throw decoder.valueNotFoundError(type)
     case let .integer(i):

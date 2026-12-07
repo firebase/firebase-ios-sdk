@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Darwin
 @testable import FirebaseFirestore
 import FirestoreCore
@@ -12,7 +26,8 @@ import XCTest
 final class SystemsAndMetamorphicOracleTests: XCTestCase {
   private static func currentPhysFootprintBytes() -> UInt64 {
     var info = task_vm_info_data_t()
-    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>
+      .size / MemoryLayout<natural_t>.size)
     let kr = withUnsafeMutablePointer(to: &info) { ptr in
       ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
         task_info(task_self_trap(), task_flavor_t(TASK_VM_INFO), intPtr, &count)
@@ -21,19 +36,20 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     return kr == KERN_SUCCESS ? info.phys_footprint : 0
   }
 
-  /// Deterministic parser fuzz smoke guard: feeds pseudo-random bytes AND non-zero `Data.startIndex`
+  /// Deterministic parser fuzz smoke guard: feeds pseudo-random bytes AND non-zero
+  /// `Data.startIndex`
   /// slices into every untrusted parser (`GRPCFrameBuffer`, `HPACKDecoder`, `FieldPath`,
   /// `ResourcePath`, `EncodedPath`, `BloomFilter`) to prove zero Swift bounds/overflow traps.
   func testUntrustedInputParserFuzzSmokeNeverTraps() throws {
     var state: UInt64 = 0x9E37_79B9_7F4A_7C15
     func nextByte() -> UInt8 {
-      state = state &* 6364136223846793005 &+ 1442695040888963407
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
       return UInt8(truncatingIfNeeded: state >> 56)
     }
 
-    for iter in 0..<250 {
+    for iter in 0 ..< 250 {
       let len = Int(nextByte()) % 64
-      let raw = Data((0..<len).map { _ in nextByte() })
+      let raw = Data((0 ..< len).map { _ in nextByte() })
       // Force non-zero Data.startIndex slice!
       let prefix = Data([0xDE, 0xAD, 0xBE])
       let sliced = (prefix + raw).dropFirst(3)
@@ -94,7 +110,7 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     )
 
     var docs: [MutableDocument] = []
-    for i in 0..<100 {
+    for i in 0 ..< 100 {
       let key = DocumentKey(canonical: "items/doc_\(i)")
       let ver = Timestamp(seconds: Int64(1_700_000_000 + i), nanoseconds: 0)
       let fields: [RawUTF8Key: FirestoreValue] = [
@@ -102,7 +118,13 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
         "score": .integer(Int64((i * 37) % 100 - 50)),
         "tags": .array([.string("t\(i % 3)"), .string("t\((i + 1) % 4)")]),
       ]
-      docs.append(MutableDocument(key: key, state: .found, version: ver, readTime: ver, data: ObjectValue(fields)))
+      docs.append(MutableDocument(
+        key: key,
+        state: .found,
+        version: ver,
+        readTime: ver,
+        data: ObjectValue(fields)
+      ))
     }
     let snapVer = Timestamp(seconds: 1_700_001_000, nanoseconds: 0)
     try await engNoIdx.applyRemoteDocuments(docs, snapshotVersion: snapVer)
@@ -135,7 +157,12 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
         ]
       )
     )
-    let backfilled = try await engIdx.backfillIndexes()
+    var backfilled = 0
+    while true {
+      let processed = try await engIdx.backfillIndexes()
+      if processed == 0 { break }
+      backfilled += processed
+    }
     XCTAssertGreaterThanOrEqual(backfilled, 100)
 
     let queries: [FirestoreCore.Query] = [
@@ -183,7 +210,10 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     for q in queries {
       let baseline = try await engNoIdx.executeQuery(q)
       let indexed = try await engIdx.executeQuery(q)
-      XCTAssertFalse(baseline.isEmpty, "NoREC baseline query returned zero documents: \(q.canonicalID)")
+      XCTAssertFalse(
+        baseline.isEmpty,
+        "NoREC baseline query returned zero documents: \(q.canonicalID)"
+      )
       XCTAssertEqual(indexed, baseline, "Indexed query diverged from full-scan baseline!")
     }
 
@@ -194,7 +224,10 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     let db = try XCTUnwrap(rawDB)
     defer { sqlite3_close_v2(db) }
     var st: OpaquePointer?
-    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM index_entries;", -1, &st, nil), SQLITE_OK)
+    XCTAssertEqual(
+      sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM index_entries;", -1, &st, nil),
+      SQLITE_OK
+    )
     XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
     XCTAssertGreaterThan(sqlite3_column_int64(st, 0), 0, "index_entries table is empty!")
     sqlite3_finalize(st)
@@ -213,8 +246,8 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     var rng: UInt64 = 0x517C_C1B7_2722_0A95
     var randomASCII = [UInt8]()
     randomASCII.reserveCapacity(8192)
-    for _ in 0..<8192 {
-      rng = rng &* 6364136223846793005 &+ 1442695040888963407
+    for _ in 0 ..< 8192 {
+      rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
       let byte = UInt8(33 + ((rng >> 33) % 94))
       randomASCII.append(byte)
     }
@@ -230,7 +263,7 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       )
       var docs: [MutableDocument] = []
       docs.reserveCapacity(seededCount)
-      for i in 0..<seededCount {
+      for i in 0 ..< seededCount {
         let key = DocumentKey(canonical: "bulk/doc_\(i)")
         let ver = Timestamp(seconds: Int64(1_700_000_000 + i), nanoseconds: 0)
         docs.append(
@@ -243,13 +276,17 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
           )
         )
       }
-      try await engine.applyRemoteDocuments(docs, snapshotVersion: Timestamp(seconds: 1_700_010_000, nanoseconds: 0))
+      try await engine.applyRemoteDocuments(
+        docs,
+        snapshotVersion: Timestamp(seconds: 1_700_010_000, nanoseconds: 0)
+      )
       await engine.terminate()
     }
 
     let persistedBytes: Int64 = ["", "-wal"].reduce(0) { sum, suffix in
       let path = dbURL.path + suffix
-      let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+      let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?
+        .int64Value ?? 0
       return sum + size
     }
     XCTAssertGreaterThanOrEqual(
@@ -302,7 +339,10 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       let db = try XCTUnwrap(rawDB)
       defer { sqlite3_close_v2(db) }
       var st: OpaquePointer?
-      XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil), SQLITE_OK)
+      XCTAssertEqual(
+        sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil),
+        SQLITE_OK
+      )
       XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
       let remaining = Int(sqlite3_column_int64(st, 0))
       sqlite3_finalize(st)
@@ -322,9 +362,10 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       weakEngine = engine
 
       try await withThrowingTaskGroup(of: Void.self) { group in
-        for i in 0..<16 {
+        for i in 0 ..< 16 {
           group.addTask {
-            let token = try await engine.listen(to: FirestoreCore.Query(path: ResourcePath(["c\(i)"])))
+            let token = try await engine
+              .listen(to: FirestoreCore.Query(path: ResourcePath(["c\(i)"])))
             XCTAssertGreaterThan(token, 0)
           }
           group.addTask {
@@ -337,5 +378,4 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     }
     XCTAssertNil(weakEngine, "FirestoreEngine retained after terminate() — retain cycle detected!")
   }
-
 }

@@ -1,45 +1,27 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/leveldb_persistence.{h,cc}
 //   Android: firebase-firestore/.../local/SQLitePersistence.java, EncodedPath.java
 //   Web:     packages/firestore/src/local/indexeddb_persistence.ts
 // Swift divergence: native Apple SQLite3 WAL persistence (`libsqlite3`) using
-// `SQLITE_OPEN_FULLMUTEX`,
-// `PRAGMA busy_timeout` before WAL/locking acquisition, and `NSFileProtectionComplete`
-// preservation,
-// plus a dedicated serial `DispatchQueue` executor (`FirestoreWorkerExecutor`) so synchronous disk
-// I/O never blocks Swift Concurrency's cooperative thread pool.
+// `SQLITE_OPEN_FULLMUTEX`, `PRAGMA busy_timeout` before WAL/locking acquisition, and preservation
+// of stricter iOS file protection classes (`.complete` and `.completeUnlessOpen`).
 
-import Dispatch
 import Foundation
 import SQLite3
-
-/// Serial actor executor backed by a dedicated non-cooperative `DispatchQueue` so synchronous
-/// `libsqlite3` disk I/O never starves Swift Concurrency's cooperative thread pool.
-///
-/// Enqueues every actor job onto a serial `DispatchQueue` via `queue.async`, retaining `self`
-/// strictly for the lifetime of queued/running jobs and supporting `checkIsolated()` without
-/// trapping on Swift 6 runtimes.
-final class FirestoreWorkerExecutor: SerialExecutor {
-  private let queue: DispatchQueue
-
-  init(label: String) {
-    queue = DispatchQueue(label: label, qos: .userInitiated)
-  }
-
-  func enqueue(_ job: UnownedJob) {
-    queue.async { [self] in
-      job.runSynchronously(on: self.asUnownedSerialExecutor())
-    }
-  }
-
-  func asUnownedSerialExecutor() -> UnownedSerialExecutor {
-    UnownedSerialExecutor(ordinary: self)
-  }
-
-  func checkIsolated() {
-    dispatchPrecondition(condition: .onQueue(queue))
-  }
-}
 
 private final class TraceBox {
   let callback: @Sendable (String) -> Void
@@ -69,6 +51,7 @@ public final class SQLitePersistence {
     case write
   }
 
+  /// Database file location on disk, or `nil` for an in-memory SQLite store.
   public let fileURL: URL?
   private var db: OpaquePointer?
   var rawDB: OpaquePointer? { db }
@@ -76,22 +59,27 @@ public final class SQLitePersistence {
   private var statementCache: [String: OpaquePointer] = [:]
   private var transactionDepth: Int = 0
   private var transactionMode: ActiveTransactionMode = .none
-  private var pendingTruncateCheckpoint: Bool = false
+  private var pendingPassiveCheckpoint: Bool = false
   private var needsSidecarBackupCheck: Bool = false
   private(set) var rollbackGeneration: Int = 0
   private var cachedNextGlobalBatchID: Int32?
   private var overlayStateByUser: [RawUTF8Key: TrackingState] = [:]
   private var mutationStateByUser: [RawUTF8Key: TrackingState] = [:]
 
+  /// Opens (or creates) a SQLite persistence database at `fileURL`, or in memory when `nil`,
+  /// configuring WAL mode, PRAGMAs, file protection, and schema migrations.
   public init(fileURL: URL?) throws {
     self.fileURL = fileURL
     let path = fileURL?.path ?? ":memory:"
 
     var flags: Int32 = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
     #if os(iOS) || os(tvOS) || os(visionOS)
-      if Self.preservesCompleteFileProtection(for: fileURL) {
+      switch Self.existingFileProtection(for: fileURL) {
+      case .complete:
         flags |= SQLITE_OPEN_FILEPROTECTION_COMPLETE
-      } else {
+      case .completeUnlessOpen:
+        flags |= SQLITE_OPEN_FILEPROTECTION_COMPLETEUNLESSOPEN
+      default:
         flags |= SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
       }
     #endif
@@ -117,26 +105,25 @@ public final class SQLitePersistence {
     close()
   }
 
-  /// Returns `true` when the database file or its parent directory is already configured with
-  /// `NSFileProtectionComplete` (`FileProtectionType.complete`), ensuring opening SQLite never
-  /// silently downgrades an application's stricter data protection class.
-  private static func preservesCompleteFileProtection(for fileURL: URL?) -> Bool {
-    guard let fileURL else { return false }
-    let candidates = [fileURL, fileURL.deletingLastPathComponent()]
-    for url in candidates {
-      if let values = try? url.resourceValues(forKeys: [.fileProtectionKey]),
-         values.fileProtection == .complete {
-        return true
+  #if os(iOS) || os(tvOS) || os(visionOS)
+    /// Inspects `URL.resourceValues(forKeys: [.fileProtectionKey])` on the database file and its
+    /// parent directory so opening SQLite preserves stricter `.complete` or `.completeUnlessOpen`
+    /// protection without invoking Required-Reason file timestamp APIs.
+    private static func existingFileProtection(for fileURL: URL?) -> FileProtectionType? {
+      guard let fileURL else { return nil }
+      let candidates = [fileURL, fileURL.deletingLastPathComponent()]
+      for url in candidates {
+        if let values = try? url.resourceValues(forKeys: [.fileProtectionKey]),
+           let protection = values.fileProtection,
+           protection == .complete || protection == .completeUnlessOpen {
+          return protection
+        }
       }
-      if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-         let protection = attrs[.protectionKey] as? FileProtectionType,
-         protection == .complete {
-        return true
-      }
+      return nil
     }
-    return false
-  }
+  #endif
 
+  /// Finalizes cached statements, invalidates sibling caches, and closes the SQLite handle.
   public func close() {
     if let db {
       for stmt in statementCache.values {
@@ -148,7 +135,12 @@ public final class SQLitePersistence {
       cachedNextGlobalBatchID = nil
       transactionDepth = 0
       transactionMode = .none
-      sqlite3_trace_v2(db, 0, nil, nil)
+      pendingPassiveCheckpoint = false
+      rollbackGeneration &+= 1
+      let previousTraceBox = traceBox
+      withExtendedLifetime(previousTraceBox) {
+        _ = sqlite3_trace_v2(db, 0, nil, nil)
+      }
       traceBox = nil
       sqlite3_db_release_memory(db)
       sqlite3_close_v2(db)
@@ -214,13 +206,12 @@ public final class SQLitePersistence {
       let cacheSP = transactionDepth <= 4
       try stepCachedControlStatement("SAVEPOINT \(spName);", cache: cacheSP)
       transactionDepth += 1
+      defer { transactionDepth -= 1 }
       do {
         let result = try block()
-        transactionDepth -= 1
         try stepCachedControlStatement("RELEASE SAVEPOINT \(spName);", cache: cacheSP)
         return result
       } catch {
-        transactionDepth -= 1
         try? stepCachedControlStatement("ROLLBACK TO SAVEPOINT \(spName);", cache: cacheSP)
         try? stepCachedControlStatement("RELEASE SAVEPOINT \(spName);", cache: cacheSP)
         invalidateTrackingAfterRollback()
@@ -236,16 +227,16 @@ public final class SQLitePersistence {
       transactionDepth = 0
       transactionMode = .none
       ensureSidecarsExcludedFromBackupIfNeeded()
-      if pendingTruncateCheckpoint {
-        pendingTruncateCheckpoint = false
-        checkpointWAL(truncate: true)
+      if pendingPassiveCheckpoint {
+        pendingPassiveCheckpoint = false
+        checkpointWAL(truncate: false)
       }
       return result
     } catch {
       try? stepCachedControlStatement("ROLLBACK;")
       transactionDepth = 0
       transactionMode = .none
-      pendingTruncateCheckpoint = false
+      pendingPassiveCheckpoint = false
       invalidateTrackingAfterRollback()
       throw error
     }
@@ -267,16 +258,16 @@ public final class SQLitePersistence {
       try stepCachedControlStatement("COMMIT;")
       transactionDepth = 0
       transactionMode = .none
-      if pendingTruncateCheckpoint {
-        pendingTruncateCheckpoint = false
-        checkpointWAL(truncate: true)
+      if pendingPassiveCheckpoint {
+        pendingPassiveCheckpoint = false
+        checkpointWAL(truncate: false)
       }
       return result
     } catch {
       try? stepCachedControlStatement("ROLLBACK;")
       transactionDepth = 0
       transactionMode = .none
-      pendingTruncateCheckpoint = false
+      pendingPassiveCheckpoint = false
       invalidateTrackingAfterRollback()
       throw error
     }
@@ -294,11 +285,17 @@ public final class SQLitePersistence {
   /// Allocates the next globally unique `batch_id` across all users in `mutations` and
   /// `mutation_queues`, preventing cross-user batch-ID collisions upon user switch.
   func allocateGlobalBatchID() throws -> Int32 {
+    guard db != nil else {
+      throw SQLiteError.prepareFailed(
+        code: SQLITE_MISUSE,
+        message: "Database closed",
+        sql: "SELECT MAX(batch_id) FROM mutations;"
+      )
+    }
     if let nextID = cachedNextGlobalBatchID {
       cachedNextGlobalBatchID = nextID + 1
       return nextID
     }
-    guard db != nil else { return 1 }
     let maxMut: Int32 = try withPreparedStatement("SELECT MAX(batch_id) FROM mutations;") { stmt in
       if try stepRow(stmt), sqlite3_column_type(stmt, 0) != SQLITE_NULL {
         return sqlite3_column_int(stmt, 0)
@@ -323,9 +320,13 @@ public final class SQLitePersistence {
   private func probeRowExists(sql: String, uid: String) throws -> Bool {
     guard db != nil else { return false }
     return try withPreparedStatement(sql) { stmt in
-      Self.bindUTF8(stmt, index: 1, uid)
+      try Self.bindUTF8(stmt, index: 1, uid)
       return try stepRow(stmt)
     }
+  }
+
+  func invalidateOverlayState(forUID uid: String) {
+    overlayStateByUser.removeValue(forKey: RawUTF8Key(uid))
   }
 
   func hasOverlays(forUID uid: String) throws -> Bool {
@@ -425,37 +426,43 @@ public final class SQLitePersistence {
   /// executed by `LocalStore` for runtime query-plan auditing.
   public func installSQLTrace(_ callback: (@Sendable (String) -> Void)?) {
     guard let db else { return }
+    let previousBox = traceBox
     guard let callback else {
-      sqlite3_trace_v2(db, 0, nil, nil)
+      withExtendedLifetime(previousBox) {
+        _ = sqlite3_trace_v2(db, 0, nil, nil)
+      }
       traceBox = nil
       return
     }
     let box = TraceBox(callback)
-    traceBox = box
-    // SAFETY: `self.traceBox` retains `box` until `installSQLTrace` is cleared or `close()` runs
-    // (which disables `sqlite3_trace_v2` before clearing `traceBox`).
+    // SAFETY: `previousBox` stays alive via `withExtendedLifetime` while `sqlite3_trace_v2`
+    // switches the C context pointer, and `box` is stored in `self.traceBox` immediately after so
+    // it remains alive for the lifetime of the registered trace callback.
     let ctx = Unmanaged.passUnretained(box).toOpaque()
-    sqlite3_trace_v2(
-      db,
-      UInt32(SQLITE_TRACE_STMT),
-      { _, context, stmtPtr, sqlPtr in
-        guard let context else { return 0 }
-        // SAFETY: `context` was created via `Unmanaged.passUnretained(box).toOpaque()` above and
-        // stays alive for the lifetime of the registered trace callback.
-        let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
-        if let sqlPtr {
-          // SAFETY: SQLite passes a NUL-terminated UTF-8 C string in `sqlPtr` for `SQLITE_TRACE_STMT`.
-          let cstr = sqlPtr.assumingMemoryBound(to: CChar.self)
-          box.callback(String(cString: cstr))
-        } else if let stmtPtr {
-          if let sql = sqlite3_sql(OpaquePointer(stmtPtr)) {
-            box.callback(String(cString: sql))
+    withExtendedLifetime(previousBox) {
+      _ = sqlite3_trace_v2(
+        db,
+        UInt32(SQLITE_TRACE_STMT),
+        { _, context, stmtPtr, sqlPtr in
+          guard let context else { return 0 }
+          // SAFETY: `context` was created via `Unmanaged.passUnretained(box).toOpaque()` above and
+          // stays alive for the lifetime of the registered trace callback.
+          let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
+          if let sqlPtr {
+            // SAFETY: SQLite passes a NUL-terminated UTF-8 C string in `sqlPtr`.
+            let cstr = sqlPtr.assumingMemoryBound(to: CChar.self)
+            box.callback(String(cString: cstr))
+          } else if let stmtPtr {
+            if let sql = sqlite3_sql(OpaquePointer(stmtPtr)) {
+              box.callback(String(cString: sql))
+            }
           }
-        }
-        return 0
-      },
-      ctx
-    )
+          return 0
+        },
+        ctx
+      )
+    }
+    traceBox = box
   }
 
   private func excludeFromBackup(_ dbURL: URL) {
@@ -471,7 +478,7 @@ public final class SQLitePersistence {
       values.isExcludedFromBackup = true
       try? url.setResourceValues(values)
     }
-    needsSidecarBackupCheck = !walExists
+    needsSidecarBackupCheck = !(walExists && shmExists)
   }
 
   /// Marks lazily created `-wal` and `-shm` sidecar files excluded from iCloud backup on the first
@@ -482,6 +489,7 @@ public final class SQLitePersistence {
     let shmURL = URL(fileURLWithPath: dbURL.path + "-shm")
     let fm = FileManager.default
     var markedWal = false
+    var markedShm = false
     if fm.fileExists(atPath: walURL.path) {
       var url = walURL
       var values = URLResourceValues()
@@ -494,8 +502,9 @@ public final class SQLitePersistence {
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try? url.setResourceValues(values)
+      markedShm = true
     }
-    if markedWal {
+    if markedWal, markedShm {
       needsSidecarBackupCheck = false
     }
   }
@@ -526,12 +535,12 @@ public final class SQLitePersistence {
     try execute("PRAGMA foreign_keys = OFF;")
   }
 
-  /// Schedules a post-commit WAL truncation checkpoint once the active outer transaction finishes.
-  func scheduleTruncateCheckpointAfterCommit() {
+  /// Schedules a non-blocking passive WAL checkpoint once the active outer transaction finishes.
+  func schedulePassiveCheckpointAfterCommit() {
     if transactionDepth > 0 {
-      pendingTruncateCheckpoint = true
+      pendingPassiveCheckpoint = true
     } else {
-      checkpointWAL(truncate: true)
+      checkpointWAL(truncate: false)
     }
   }
 
@@ -546,20 +555,22 @@ public final class SQLitePersistence {
     return size >= 0 ? Int64(size) : 0
   }
 
-  /// Schedules a post-commit WAL truncation checkpoint only when the on-disk `-wal` file currently
-  /// exceeds `threshold` bytes without invoking Required-Reason `stat(2)` APIs.
-  func scheduleTruncateCheckpointIfWALExceeds(bytes threshold: Int64) {
+  /// Schedules a non-blocking post-commit passive WAL checkpoint only when the on-disk `-wal`
+  /// file currently exceeds `threshold` bytes without invoking Required-Reason `stat(2)` APIs.
+  func schedulePassiveCheckpointIfWALExceeds(bytes threshold: Int64) {
     if currentWALByteSize() >= threshold {
-      scheduleTruncateCheckpointAfterCommit()
+      schedulePassiveCheckpointAfterCommit()
     }
   }
 
-  /// Runs a non-blocking passive (or truncating) WAL checkpoint to reclaim WAL disk space.
+  /// Runs a WAL checkpoint to reclaim WAL disk space. Passive checkpoints (`truncate: false`)
+  /// never block concurrent readers; truncating checkpoints (`truncate: true`) may wait for
+  /// active readers up to `busy_timeout` and should be reserved for idle or shutdown maintenance.
   public func checkpointWAL(truncate: Bool = false) {
     guard let db else { return }
     let mode = truncate ? SQLITE_CHECKPOINT_TRUNCATE : SQLITE_CHECKPOINT_PASSIVE
-    _ = sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil)
-    if truncate {
+    let rc = sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil)
+    if truncate, rc == SQLITE_OK {
       needsSidecarBackupCheck = (fileURL != nil)
     }
   }
@@ -577,9 +588,9 @@ public final class SQLitePersistence {
     guard db != nil else { return nil }
     let sql = "SELECT value FROM globals WHERE name = ?1;"
     return try withPreparedStatement(sql) { stmt in
-      Self.bindUTF8(stmt, index: 1, name)
+      try Self.bindUTF8(stmt, index: 1, name)
       if try stepRow(stmt) {
-        return Self.columnBlob(stmt, index: 0)
+        return try Self.columnBlob(stmt, index: 0)
       }
       return nil
     }
@@ -587,13 +598,12 @@ public final class SQLitePersistence {
 
   /// Writes a value into the `globals` table (for example, `"session_token"`).
   public func setGlobal(name: String, value: Data) throws {
-    guard db != nil else { return }
     let sql = """
     INSERT INTO globals (name, value) VALUES (?1, ?2)
     ON CONFLICT(name) DO UPDATE SET value = excluded.value;
     """
     try withPreparedStatement(sql) { stmt in
-      Self.bindUTF8(stmt, index: 1, name)
+      try Self.bindUTF8(stmt, index: 1, name)
       try Self.withStaticBlob(stmt, index: 2, value) {
         try stepDone(stmt)
       }
@@ -605,17 +615,16 @@ public final class SQLitePersistence {
     guard db != nil else { return false }
     let sql = "SELECT 1 FROM data_migrations WHERE migration_name = ?1 LIMIT 1;"
     return try withPreparedStatement(sql) { stmt in
-      Self.bindUTF8(stmt, index: 1, name)
+      try Self.bindUTF8(stmt, index: 1, name)
       return try stepRow(stmt)
     }
   }
 
   /// Records a completed data migration in `data_migrations`.
   public func recordDataMigration(_ name: String) throws {
-    guard db != nil else { return }
     let sql = "INSERT OR IGNORE INTO data_migrations (migration_name) VALUES (?1);"
     try withPreparedStatement(sql) { stmt in
-      Self.bindUTF8(stmt, index: 1, name)
+      try Self.bindUTF8(stmt, index: 1, name)
       try stepDone(stmt)
     }
   }
@@ -636,27 +645,31 @@ public final class SQLitePersistence {
     defer { sqlite3_finalize(stmt) }
     var details: [String] = []
     try stepRows(stmt) {
-      if let detail = Self.columnUTF8(stmt, index: 3) {
+      if let detail = try Self.columnUTF8(stmt, index: 3) {
         details.append(detail)
       }
     }
     return details
   }
 
+  /// Executes one or more SQL statements directly via `sqlite3_exec`.
   public func execute(_ sql: String) throws {
     guard let db else {
       throw SQLiteError.execFailed(code: SQLITE_MISUSE, message: "Database closed", sql: sql)
     }
-    // SAFETY: `errMsg` is an out-parameter allocated by `sqlite3_exec` on error and freed via `sqlite3_free`.
+    // SAFETY: `errMsg` is allocated by `sqlite3_exec` when non-nil and freed via `sqlite3_free`.
     var errMsg: UnsafeMutablePointer<CChar>?
+    defer {
+      if let errMsg { sqlite3_free(errMsg) }
+    }
     let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
     if rc != SQLITE_OK {
       let msg = errMsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
-      if let errMsg { sqlite3_free(errMsg) }
       throw SQLiteError.execFailed(code: rc, message: msg, sql: sql)
     }
   }
 
+  /// Runs a SQL query and returns the first column of the first row as a `String`, or `nil`.
   public func querySingleString(_ sql: String) throws -> String? {
     guard let db else {
       throw SQLiteError.prepareFailed(code: SQLITE_MISUSE, message: "Database closed", sql: sql)
@@ -673,7 +686,7 @@ public final class SQLitePersistence {
       if sqlite3_column_type(stmt, 0) == SQLITE_NULL {
         return nil
       }
-      if let str = Self.columnUTF8(stmt, index: 0) {
+      if let str = try Self.columnUTF8(stmt, index: 0) {
         return str
       }
       return String(sqlite3_column_int64(stmt, 0))

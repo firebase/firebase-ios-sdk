@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/online_state_tracker.{h,cc}, stream.{h,cc}
 //   Android: firebase-firestore/.../remote/OnlineStateTracker.java, AbstractStream.java
@@ -20,10 +34,13 @@ final class RemoteStreamState {
   // Monotonic stream generation counters (mirrors C++ `Stream::close_count_`).
   var watchStreamGeneration: UInt64 = 0
   var writeStreamGeneration: UInt64 = 0
+  var reachabilityGeneration: UInt64 = 0
 
-  // Stream open timestamps for 10-second `Healthy` stream detection (`stream.cc:191-198`).
-  var watchStreamOpenedAt: Date?
-  var writeStreamOpenedAt: Date?
+  // Cancellable 10-second health timers (`stream.cc:191-198`), immune to wall-clock jumps.
+  var watchStreamHealthy: Bool = false
+  var watchHealthTimerTask: Task<Void, Never>?
+  var writeStreamHealthy: Bool = false
+  var writeHealthTimerTask: Task<Void, Never>?
 
   // Single-flight open coalescing for concurrent Watch and Write opens.
   var watchOpenTask: Task<Void, any Error>?
@@ -33,7 +50,6 @@ final class RemoteStreamState {
 
   // Write pipeline pump serialization keyed by active `writeStreamGeneration`.
   var activeWriteSendStreamGen: UInt64?
-  var needsWritePipelineRefill: Bool = false
 
   // Cancellable production timers (`online_state_timeout` 10s, Watch/Write idle 60s).
   var onlineStateTimerTask: Task<Void, Never>?
@@ -45,11 +61,28 @@ final class RemoteStreamState {
   var writeIdleTimerTask: Task<Void, Never>?
   var writeIdleTimerGeneration: UInt64 = 0
 
-  // User-scoped write completions, async waiters, and early completions (fixes P0-08).
+  // Active transaction retry backoff sleep tasks cancelled immediately on `terminate()`.
+  var nextTransactionRetrySleepID: UInt64 = 0
+  var transactionRetrySleepTasks: [UInt64: Task<Void, any Error>] = [:]
+
+  // User-scoped write completions, async waiters, and early completions.
   var userWriteCompletions: [UserBatchKey: @Sendable (GRPCStatus?) -> Void] = [:]
   var userWriteWaiters: [UserBatchKey: CheckedContinuation<Void, any Error>] = [:]
   var userEarlyWriteResults: [UserBatchKey: GRPCStatus?] = [:]
   var pendingWriteAndWaitKeys: Set<UserBatchKey> = []
+
+  deinit {
+    watchHealthTimerTask?.cancel()
+    writeHealthTimerTask?.cancel()
+    watchOpenTask?.cancel()
+    writeOpenTask?.cancel()
+    onlineStateTimerTask?.cancel()
+    watchIdleTimerTask?.cancel()
+    writeIdleTimerTask?.cancel()
+    for task in transactionRetrySleepTasks.values {
+      task.cancel()
+    }
+  }
 }
 
 /// Tracks Watch stream connectivity health and transitions between `.unknown`, `.online`, and

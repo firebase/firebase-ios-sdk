@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/bloom_filter.{h,cc}
 //   Android: firebase-firestore/.../remote/BloomFilter.java
@@ -59,6 +73,8 @@ public struct BloomFilter: Sendable, Equatable {
     }
     let count = lhs.bitmap.count
     let pad = UInt8(truncatingIfNeeded: (count * 8) - Int(lhs.bitCount))
+    // SAFETY: Both raw buffers are borrowed synchronously within these closures; `count >= 1`
+    // because `lhs.bitCount > 0` and `lhs.bitmap.count == rhs.bitmap.count`.
     return lhs.bitmap.withUnsafeBytes { lRaw in
       rhs.bitmap.withUnsafeBytes { rRaw in
         for i in 0 ..< (count - 1) {
@@ -80,12 +96,13 @@ public struct BloomFilter: Sendable, Equatable {
     let h2 = Self.readLittleEndianUInt64(digest, offset: 8)
     let bitCount64 = UInt64(bitCount)
 
+    // SAFETY: `raw` is borrowed synchronously within this closure, and `bitIndex >> 3` stays
+    // in `0 ..< bitmap.count` because `0 <= bitIndex < bitCount <= bitmap.count * 8`.
     return bitmap.withUnsafeBytes { raw in
-      let bytes = raw.bindMemory(to: UInt8.self)
       for i in 0 ..< hashCount {
         let combined = h1 &+ (UInt64(i) &* h2)
         let bitIndex = Int(combined % bitCount64)
-        let byte = bytes[bitIndex >> 3]
+        let byte = raw[bitIndex >> 3]
         let mask = UInt8(1) << (bitIndex & 7)
         if (byte & mask) == 0 {
           return false

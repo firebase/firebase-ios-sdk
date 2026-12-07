@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
@@ -6,30 +20,16 @@ import Foundation
 
 extension Query {
   func validateLimitToLastOrThrow() {
-    if coreQuery.limitType == .last, coreQuery.orderBy.isEmpty {
+    if coreQuery.limit != nil, coreQuery.limitType == .last, coreQuery.orderBy.isEmpty {
       throwInvalidArgument(
         "limit(toLast:) queries require specifying at least one OrderBy() clause."
       )
     }
   }
-}
 
-public extension Query {
-  /// Reads the documents matching this query asynchronously from `source`.
-  @discardableResult
-  func getDocuments(source: FirestoreSource = .default) async throws -> QuerySnapshot {
-    if coreQuery.limitType == .last && coreQuery.orderBy.isEmpty {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "limit(toLast:) queries require specifying at least one OrderBy() clause."
-      )
-    }
-    await firestore.drainPendingOperations()
-    return try await getDocumentsDirect(source: source)
-  }
-
-  private func getDocumentsDirect(source: FirestoreSource) async throws -> QuerySnapshot {
-    let engine = try firestore.ensureEngine()
+  func getDocumentsDirect(source: FirestoreSource) async throws -> QuerySnapshot {
     do {
+      let engine = try firestore.ensureEngine()
       let viewSnap = try await engine.getDocuments(query: coreQuery, source: source.coreSource)
       return QuerySnapshot(
         firestore: firestore,
@@ -41,7 +41,10 @@ public extension Query {
       throw FirestoreErrorMapper.map(error)
     }
   }
+}
 
+public extension Query {
+  /// Objective-C bridge for `getDocuments(completion:)` using the default source.
   @available(swift, obsoleted: 1.0)
   @objc(getDocumentsWithCompletion:)
   func _objcGetDocuments(completion: @escaping (QuerySnapshot?, Error?) -> Void) {
@@ -87,7 +90,7 @@ public extension Query {
     let includeMetadataChanges = options.includeMetadataChanges
     let listenSource = options.source.coreSource
     fs.enqueueOperation {
-      if box.isRemoved { return }
+      if box.isRemoved || fs.isTerminated { return }
       do {
         let engine = try fs.ensureEngine()
         let token = try await engine.listen(
@@ -95,10 +98,12 @@ public extension Query {
           includeMetadataChanges: includeMetadataChanges,
           source: listenSource
         ) { result in
+          if fs.isTerminated { return }
           switch result {
           case let .failure(status):
             let mapped = FirestoreErrorMapper.map(status)
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               box.invokeIfActive {
                 listenerBox.value(nil, mapped)
               }
@@ -111,6 +116,7 @@ public extension Query {
               excludesMetadataChanges: !includeMetadataChanges
             )
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               box.invokeIfActive {
                 listenerBox.value(snap, nil)
               }
@@ -121,15 +127,17 @@ public extension Query {
           try? await engine.unlisten(token: token)
         }
       } catch {
+        if fs.isTerminated { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
+          if fs.isTerminated { return }
           box.invokeIfActive {
             listenerBox.value(nil, mapped)
           }
         }
       }
     }
-    return TokenListenerRegistration {
+    return TokenListenerRegistration(box: box) {
       let maybeToken = box.markRemoved()
       if let token = maybeToken {
         fs.enqueueOperation {
@@ -142,17 +150,24 @@ public extension Query {
   }
 
   /// An asynchronous sequence of query snapshots that attaches a listener lazily upon iteration.
+  // TODO: Lower this availability floor to iOS 15 / macOS 11 once alignment with the legacy
+  // C++/Swift SDK availability constraint is revisited separately.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   var snapshots: QuerySnapshotsSequence {
     snapshots(includeMetadataChanges: false)
   }
 
   /// Returns an asynchronous sequence of query snapshots that attaches a listener lazily upon
   /// iteration.
+  // TODO: Lower this availability floor to iOS 15 / macOS 11 once alignment with the legacy
+  // C++/Swift SDK availability constraint is revisited separately.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   func snapshots(includeMetadataChanges: Bool) -> QuerySnapshotsSequence {
     QuerySnapshotsSequence(self, includeMetadataChanges: includeMetadataChanges)
   }
 
   /// An `AsyncSequence` that emits `QuerySnapshot` values whenever query results change.
+  @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
   struct QuerySnapshotsSequence: AsyncSequence, Sendable {
     /// The snapshot element type produced by this sequence.
     public typealias Element = QuerySnapshot
@@ -174,6 +189,7 @@ public extension Query {
     }
 
     /// The asynchronous iterator for `QuerySnapshotsSequence`.
+    @available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *)
     public struct Iterator: AsyncIteratorProtocol {
       /// The snapshot element type produced by this iterator.
       public typealias Element = QuerySnapshot

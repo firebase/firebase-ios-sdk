@@ -1,7 +1,21 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @_exported import FirebaseFirestoreObjCShim
 internal import FirestoreCore
 internal import FirestoreTransport
-@_exported import Foundation
+import Foundation
 
 @inline(__always)
 func throwInvalidArgument(_ reason: String) -> Never {
@@ -177,9 +191,10 @@ enum FirestoreErrorMapper {
   }
 
   private static func mapSQLiteError(_ error: SQLiteError) -> NSError {
-    // SQLite result codes: SQLITE_CORRUPT = 11, SQLITE_FULL = 13, SQLITE_NOTADB = 26.
+    // Primary SQLite result codes (masked via `status & 0xFF` for extended codes):
+    // SQLITE_CORRUPT = 11, SQLITE_FULL = 13, SQLITE_NOTADB = 26.
     func codeForSQLiteStatus(_ status: Int32) -> FirestoreErrorCode.Code {
-      switch status {
+      switch status & 0xFF {
       case 13:
         return .resourceExhausted
       case 11, 26:
@@ -201,6 +216,10 @@ enum FirestoreErrorMapper {
       return codeForSQLiteStatus(code).makeNSError(
         description: "Failed to prepare local persistence statement (SQLite \(code)): \(msg)"
       )
+    case let .bindFailed(code, msg, _):
+      return codeForSQLiteStatus(code).makeNSError(
+        description: "Failed to bind local persistence parameter (SQLite \(code)): \(msg)"
+      )
     case let .stepFailed(code, msg):
       return codeForSQLiteStatus(code).makeNSError(
         description: "Failed to step local persistence query (SQLite \(code)): \(msg)"
@@ -212,6 +231,11 @@ enum FirestoreErrorMapper {
     case let .invalidEncodedPath(msg):
       return FirestoreErrorCode.dataLoss.makeNSError(
         description: "Corrupted encoded path in local persistence: \(msg)"
+      )
+    case let .unsupportedSchemaVersion(existing, supported):
+      return FirestoreErrorCode.failedPrecondition.makeNSError(
+        description: "Local persistence schema version \(existing) is newer than supported "
+          + "version \(supported)."
       )
     }
   }

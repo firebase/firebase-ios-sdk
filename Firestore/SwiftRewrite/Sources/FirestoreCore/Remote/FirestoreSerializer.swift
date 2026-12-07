@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/serializer.{h,cc}
 //   Android: firebase-firestore/.../remote/RemoteSerializer.java
@@ -5,10 +19,8 @@
 // Swift divergence: zero-dependency `ProtobufWireCodec` wire codec for `google.firestore.v1`
 // RPCs, preserving raw UTF-8 map keys (`RawUTF8Key`) and IEEE-754 double bit patterns.
 
-import Dispatch
 import FirestoreTransport
 import Foundation
-import os
 
 public enum SerializerError: Error, Sendable, Equatable {
   case unimplemented(String)
@@ -64,107 +76,6 @@ public enum DecodedBatchGetDocument: Sendable, Equatable {
   case empty
 }
 
-/// Per-serializer one-shot storage for pending target listen purposes (such as existence filter
-/// mismatch tags) bridged across `SyncEngine.resendMismatchedTargets` without requiring
-/// `@unchecked Sendable`.
-private protocol PendingListenPurposeStorage: Sendable {
-  func setAll(_ purposes: [Int32: QueryPurpose])
-  func clearAll()
-  func clear(targetID: Int32)
-  func take(targetID: Int32) -> QueryPurpose?
-}
-
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-private final class UnfairLockPendingListenPurposeStorage: PendingListenPurposeStorage, Sendable {
-  private let lock = OSAllocatedUnfairLock<[Int32: QueryPurpose]>(initialState: [:])
-
-  func setAll(_ purposes: [Int32: QueryPurpose]) {
-    lock.withLock { $0 = purposes }
-  }
-
-  func clearAll() {
-    lock.withLock { $0.removeAll() }
-  }
-
-  func clear(targetID: Int32) {
-    lock.withLock { _ = $0.removeValue(forKey: targetID) }
-  }
-
-  func take(targetID: Int32) -> QueryPurpose? {
-    lock.withLock { $0.removeValue(forKey: targetID) }
-  }
-}
-
-private actor ActorPendingListenPurposeStorage {
-  private var purposes: [Int32: QueryPurpose] = [:]
-
-  func setAll(_ next: [Int32: QueryPurpose]) {
-    purposes = next
-  }
-
-  func clearAll() {
-    purposes.removeAll()
-  }
-
-  func clear(targetID: Int32) {
-    purposes.removeValue(forKey: targetID)
-  }
-
-  func take(targetID: Int32) -> QueryPurpose? {
-    purposes.removeValue(forKey: targetID)
-  }
-}
-
-private final class LegacyPendingListenPurposeStorage: PendingListenPurposeStorage, Sendable {
-  private let storage = ActorPendingListenPurposeStorage()
-
-  func setAll(_ purposes: [Int32: QueryPurpose]) {
-    let sem = DispatchSemaphore(value: 0)
-    Task.detached { [storage] in
-      await storage.setAll(purposes)
-      sem.signal()
-    }
-    sem.wait()
-  }
-
-  func clearAll() {
-    let sem = DispatchSemaphore(value: 0)
-    Task.detached { [storage] in
-      await storage.clearAll()
-      sem.signal()
-    }
-    sem.wait()
-  }
-
-  func clear(targetID: Int32) {
-    let sem = DispatchSemaphore(value: 0)
-    Task.detached { [storage] in
-      await storage.clear(targetID: targetID)
-      sem.signal()
-    }
-    sem.wait()
-  }
-
-  func take(targetID: Int32) -> QueryPurpose? {
-    let sem = DispatchSemaphore(value: 0)
-    // SAFETY: Written once by the detached task before signaling `sem`, and read only after `sem.wait()` completes.
-    nonisolated(unsafe) var result: QueryPurpose? = nil
-    Task.detached { [storage] in
-      result = await storage.take(targetID: targetID)
-      sem.signal()
-    }
-    sem.wait()
-    return result
-  }
-}
-
-private func makePendingListenPurposeStorage() -> any PendingListenPurposeStorage {
-  if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
-    return UnfairLockPendingListenPurposeStorage()
-  }
-  return LegacyPendingListenPurposeStorage()
-}
-
 /// Zero-dependency protobuf3 wire serializer between `FirestoreCore` domain types and
 /// `google.firestore.v1` binary wire payloads, mirroring
 /// `firebase-ios-sdk/Firestore/core/src/remote/serializer.cc`.
@@ -181,11 +92,9 @@ public struct FirestoreSerializer: Sendable {
   static let maxTimestampSeconds: Int64 = 253_402_300_799
 
   public let databaseID: DatabaseID
-  private let pendingListenPurposes: any PendingListenPurposeStorage
 
   public init(databaseID: DatabaseID) {
     self.databaseID = databaseID
-    pendingListenPurposes = makePendingListenPurposeStorage()
   }
 
   public var databaseName: String {
@@ -253,24 +162,6 @@ public struct FirestoreSerializer: Sendable {
     }
     segments.append(String(decoding: utf8[start ..< utf8.endIndex], as: UTF8.self))
     return segments
-  }
-
-  // MARK: - Pending Listen Purpose Bridge
-
-  func registerPendingListenPurposes(_ purposes: [Int32: QueryPurpose]) {
-    pendingListenPurposes.setAll(purposes)
-  }
-
-  func clearPendingListenPurposes() {
-    pendingListenPurposes.clearAll()
-  }
-
-  func clearPendingListenPurpose(for targetID: Int32) {
-    pendingListenPurposes.clear(targetID: targetID)
-  }
-
-  func consumePendingListenPurpose(for targetID: Int32) -> QueryPurpose? {
-    pendingListenPurposes.take(targetID: targetID)
   }
 
   // MARK: - Mandatory GFE gRPC Routing & Auth Metadata

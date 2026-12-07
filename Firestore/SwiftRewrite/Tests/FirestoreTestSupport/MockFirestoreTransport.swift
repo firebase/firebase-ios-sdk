@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreTransport
 import Foundation
 
@@ -63,7 +77,9 @@ public actor MockFirestoreTransport: FirestoreTransport {
       if !inFlightDoneWaiters.isEmpty {
         let waiters = inFlightDoneWaiters
         inFlightDoneWaiters.removeAll()
-        for w in waiters { w.resume() }
+        for w in waiters {
+          w.resume()
+        }
       }
 
       if !queue.isEmpty {
@@ -110,7 +126,9 @@ public actor MockFirestoreTransport: FirestoreTransport {
       if (!closeInFlight || forceResumeInFlight) && !inFlightDoneWaiters.isEmpty {
         let waiters = inFlightDoneWaiters
         inFlightDoneWaiters.removeAll()
-        for w in waiters { w.resume() }
+        for w in waiters {
+          w.resume()
+        }
       }
     }
   }
@@ -121,10 +139,10 @@ public actor MockFirestoreTransport: FirestoreTransport {
 
     public init(events: [TransportEvent]) {
       var captured: AsyncStream<TransportEvent>.Continuation!
-      self.incoming = AsyncStream<TransportEvent> { cont in
+      incoming = AsyncStream<TransportEvent> { cont in
         captured = cont
       }
-      self.continuation = captured
+      continuation = captured
       for ev in events {
         captured.yield(ev)
       }
@@ -146,21 +164,19 @@ public actor MockFirestoreTransport: FirestoreTransport {
     private let onHalfClose: @Sendable () async -> Void
     private let onCancel: @Sendable () async -> Void
 
-    init(
-      path: String,
-      metadata: GRPCMetadata,
-      onSend: @escaping @Sendable (Data) async -> Void,
-      onHalfClose: @escaping @Sendable () async -> Void,
-      onCancel: @escaping @Sendable () async -> Void
-    ) {
+    init(path: String,
+         metadata: GRPCMetadata,
+         onSend: @escaping @Sendable (Data) async -> Void,
+         onHalfClose: @escaping @Sendable () async -> Void,
+         onCancel: @escaping @Sendable () async -> Void) {
       self.path = path
       self.metadata = metadata
       self.onSend = onSend
       self.onHalfClose = onHalfClose
       self.onCancel = onCancel
       let ch = EventChannel()
-      self.channel = ch
-      self.incoming = AsyncStream<TransportEvent>(
+      channel = ch
+      incoming = AsyncStream<TransportEvent>(
         unfolding: {
           await ch.next()
         },
@@ -206,17 +222,16 @@ public actor MockFirestoreTransport: FirestoreTransport {
   public typealias UnaryHandler = @Sendable (String, Data, GRPCMetadata) async throws -> (
     response: Data, headers: GRPCMetadata, trailers: GRPCMetadata
   )
-  public typealias ServerStreamHandler = @Sendable (String, Data, GRPCMetadata) async throws -> [TransportEvent]
+  public typealias ServerStreamHandler = @Sendable (String, Data, GRPCMetadata) async throws
+    -> [TransportEvent]
 
   private var unaryHandler: UnaryHandler?
   private var serverStreamHandler: ServerStreamHandler?
 
-  public init(
-    requiresWriteStreamHandshakeAck: Bool = false,
-    supportsAutoReconnect: Bool = false,
-    unaryHandler: UnaryHandler? = nil,
-    serverStreamHandler: ServerStreamHandler? = nil
-  ) {
+  public init(requiresWriteStreamHandshakeAck: Bool = false,
+              supportsAutoReconnect: Bool = false,
+              unaryHandler: UnaryHandler? = nil,
+              serverStreamHandler: ServerStreamHandler? = nil) {
     self.requiresWriteStreamHandshakeAck = requiresWriteStreamHandshakeAck
     self.supportsAutoReconnect = supportsAutoReconnect
     self.unaryHandler = unaryHandler
@@ -224,17 +239,15 @@ public actor MockFirestoreTransport: FirestoreTransport {
   }
 
   public func setUnaryHandler(_ handler: UnaryHandler?) {
-    self.unaryHandler = handler
+    unaryHandler = handler
   }
 
   public func setServerStreamHandler(_ handler: ServerStreamHandler?) {
-    self.serverStreamHandler = handler
+    serverStreamHandler = handler
   }
 
-  public func openBidiStream(
-    path: String,
-    metadata: GRPCMetadata
-  ) async throws -> any TransportBidiStream {
+  public func openBidiStream(path: String,
+                             metadata: GRPCMetadata) async throws -> any TransportBidiStream {
     openCountByPath[path, default: 0] += 1
     let stream = MockBidiStream(
       path: path,
@@ -249,11 +262,9 @@ public actor MockFirestoreTransport: FirestoreTransport {
     return stream
   }
 
-  public func openServerStream(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> any TransportServerStream {
+  public func openServerStream(path: String,
+                               request: Data,
+                               metadata: GRPCMetadata) async throws -> any TransportServerStream {
     sentRequestsByPath[path, default: []].append(request)
     if let handler = serverStreamHandler {
       let events = try await handler(path, request, metadata)
@@ -262,11 +273,13 @@ public actor MockFirestoreTransport: FirestoreTransport {
     throw TransportError.unimplemented("MockFirestoreTransport.openServerStream not configured")
   }
 
-  public func unaryCall(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> (response: Data, headers: GRPCMetadata, trailers: GRPCMetadata) {
+  public func unaryCall(path: String,
+                        request: Data,
+                        metadata: GRPCMetadata) async throws -> (
+    response: Data,
+    headers: GRPCMetadata,
+    trailers: GRPCMetadata
+  ) {
     sentRequestsByPath[path, default: []].append(request)
     if let handler = unaryHandler {
       return try await handler(path, request, metadata)

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/firestore_client.{h,cc}
 //   Android: firebase-firestore/.../core/FirestoreClient.java
@@ -155,16 +169,21 @@ public actor FirestoreClient {
   var nextListenerToken: Int32 = 1
   var nextLimboTargetID: Int32 = 1 // Odd target IDs (1, 3, 5, ...) mirroring TargetIdGenerator
 
-  // Separate Target tracking (targetID -> TargetData) from Query View tracking (queryCanonicalID ->
-  // ActiveQueryView)
-  // so mirror queries (e.g. limitToFirst & limitToLast with same Target) share one TargetID.
+  // Separate Target tracking (targetID -> TargetData) from Query View tracking (Query ->
+  // ActiveQueryView) so mirror queries (e.g. limitToFirst & limitToLast with same Target) share
+  // one TargetID without string canonicalID collisions.
   var activeTargetDataByID: [Int32: TargetData] = [:]
   var sentWatchTargets: [Int32: Data] = [:]
   var sentWatchTargetReadTimes: [Int32: SnapshotVersion] = [:]
-  var targetIDByTargetCanonical: [String: Int32] = [:]
-  var queryViewsByCanonical: [String: ActiveQueryView] = [:]
-  var queryCanonicalsByTargetID: [Int32: Set<String>] = [:]
-  var queryCanonicalByListenerToken: [Int32: String] = [:]
+  var targetIDByTarget: [Target: Int32] = [:]
+  var queryViewsByQuery: [Query: ActiveQueryView] = [:]
+  var queriesByTargetID: [Int32: Set<Query>] = [:]
+  var queryByListenerToken: [Int32: Query] = [:]
+
+  // Compatibility view for audit helpers reading active listener counts by token.
+  var queryCanonicalByListenerToken: [Int32: String] {
+    queryByListenerToken.mapValues(\.canonicalID)
+  }
 
   // Limbo reference tracking (mirrors SyncEngine::limbo_document_refs_)
   var limboRefCountByKey: [DocumentKey: Set<Int32>] = [:]
@@ -183,9 +202,11 @@ public actor FirestoreClient {
   var oneShotPendingCallbacks: [Int32: @Sendable (Result<ViewSnapshot, any Error>) -> Void] = [:]
   var earlyOneShotResults: [Int32: Result<ViewSnapshot, any Error>] = [:]
 
-  // Background maintenance tasks
+  // Background maintenance tasks & termination state
   private var lruGCTask: Task<Void, Never>?
   private var indexBackfillTask: Task<Void, Never>?
+  private var terminationTask: Task<Void, Never>?
+  private var hasTerminated = false
   var skipTransactionRetryDelays = false
 
   // Streams
@@ -246,6 +267,38 @@ public actor FirestoreClient {
     }
   }
 
+  deinit {
+    lruGCTask?.cancel()
+    indexBackfillTask?.cancel()
+    watchReaderTask?.cancel()
+    watchReconnectTask?.cancel()
+    writeReaderTask?.cancel()
+    writeReconnectTask?.cancel()
+  }
+
+  private var isLruGCEnabled: Bool {
+    if case .memory(eagerGC: true) = localStore.persistenceMode {
+      return false
+    }
+    return cacheSizeBytes >= 0 && localStore.lruParams.isEnabled
+  }
+
+  /// Collects all document keys pinned in memory by active views (including cache-only views)
+  /// and active or enqueued limbo document resolutions so LRU GC never evicts them.
+  private func activePinnedDocumentKeys() -> Set<DocumentKey> {
+    var pinned = Set<DocumentKey>()
+    for qv in queryViewsByQuery.values {
+      for doc in qv.view.documents {
+        pinned.insert(doc.key)
+      }
+      pinned.formUnion(qv.view.limboDocuments)
+    }
+    pinned.formUnion(limboRefCountByKey.keys)
+    pinned.formUnion(limboTargetsByKey.keys)
+    pinned.formUnion(enqueuedLimboDocs)
+    return pinned
+  }
+
   /// Starts network write-pipeline draining for persisted mutations and schedules periodic
   /// LRU garbage collection and index backfilling (mirrors `FirestoreClient::Initialize`).
   public func start() async throws {
@@ -262,7 +315,7 @@ public actor FirestoreClient {
 
   private func scheduleBackgroundMaintenanceIfNeeded() {
     guard transport.supportsAutoReconnect, !isTerminated else { return }
-    if cacheSizeBytes != Self.cacheSizeUnlimited, lruGCTask == nil {
+    if isLruGCEnabled, lruGCTask == nil {
       let clock = self.clock
       lruGCTask = Task { [weak self] in
         var delay = Self.lruGCInitialDelayNanos
@@ -279,7 +332,7 @@ public actor FirestoreClient {
         }
       }
     }
-    if indexBackfillTask == nil {
+    if localStore.persistence != nil, indexBackfillTask == nil {
       let clock = self.clock
       indexBackfillTask = Task { [weak self] in
         var delay = Self.indexBackfillInitialDelayNanos
@@ -300,9 +353,13 @@ public actor FirestoreClient {
 
   private func runScheduledLruGCCycle() -> Bool {
     guard !isTerminated else { return false }
-    if cacheSizeBytes != Self.cacheSizeUnlimited {
+    if isLruGCEnabled {
       let active = Set(activeTargetDataByID.keys)
-      _ = try? localStore.triggerScheduledLruGC(activeTargets: active)
+      let pinned = activePinnedDocumentKeys()
+      _ = try? localStore.triggerScheduledLruGC(
+        activeTargets: active,
+        pinnedDocumentKeys: pinned
+      )
     }
     return true
   }
@@ -352,12 +409,7 @@ public actor FirestoreClient {
   }
 
   func activeTargetData(for target: Target) -> TargetData? {
-    if let tid = targetIDByTargetCanonical[target.canonicalID],
-       let td = activeTargetDataByID[tid],
-       td.target == target {
-      return td
-    }
-    return activeTargetDataByID.values.first(where: { $0.target == target })
+    targetIDByTarget[target].flatMap { activeTargetDataByID[$0] }
   }
 
   public func executeQuery(_ query: Query) throws -> [MutableDocument] {
@@ -419,7 +471,12 @@ public actor FirestoreClient {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
     let active = Set(activeTargetDataByID.keys)
-    return try localStore.triggerLruGC(targetByteSize: targetByteSize, activeTargets: active)
+    let pinned = activePinnedDocumentKeys()
+    return try localStore.triggerLruGC(
+      targetByteSize: targetByteSize,
+      activeTargets: active,
+      pinnedDocumentKeys: pinned
+    )
   }
 
   public func diagnostics() -> SyncEngineDiagnostics {
@@ -435,7 +492,20 @@ public actor FirestoreClient {
   }
 
   public func terminate() async {
+    if hasTerminated { return }
+    if let existing = terminationTask {
+      await existing.value
+      return
+    }
     isTerminated = true
+    let task = Task {
+      await self.performTermination()
+    }
+    terminationTask = task
+    await task.value
+  }
+
+  private func performTermination() async {
     userGeneration += 1
     lruGCTask?.cancel()
     lruGCTask = nil
@@ -453,23 +523,30 @@ public actor FirestoreClient {
     for (_, callback) in pendingCallbacks {
       callback(.failure(EngineError.failedPrecondition("Engine terminated")))
     }
+    let terminatedErr = EngineError.failedPrecondition("The client has already been terminated.")
+    let pendingWaiters = pendingWritesWaiters
+    pendingWritesWaiters.removeAll(keepingCapacity: false)
+    for waiters in pendingWaiters.values {
+      for w in waiters {
+        w.onComplete(.failure(terminatedErr))
+      }
+    }
     await closeStreams(countWriteStop: false)
     activeTargetDataByID.removeAll(keepingCapacity: false)
     sentWatchTargets.removeAll(keepingCapacity: false)
     sentWatchTargetReadTimes.removeAll(keepingCapacity: false)
-    targetIDByTargetCanonical.removeAll(keepingCapacity: false)
-    queryViewsByCanonical.removeAll(keepingCapacity: false)
-    queryCanonicalsByTargetID.removeAll(keepingCapacity: false)
-    queryCanonicalByListenerToken.removeAll(keepingCapacity: false)
+    targetIDByTarget.removeAll(keepingCapacity: false)
+    queryViewsByQuery.removeAll(keepingCapacity: false)
+    queriesByTargetID.removeAll(keepingCapacity: false)
+    queryByListenerToken.removeAll(keepingCapacity: false)
     limboRefCountByKey.removeAll(keepingCapacity: false)
     limboTargetsByKey.removeAll(keepingCapacity: false)
     limboResolutionsByTarget.removeAll(keepingCapacity: false)
     enqueuedLimboDocs.removeAll(keepingCapacity: false)
     snapshotsInSyncListeners.removeAll(keepingCapacity: false)
-    let pendingWaiters = pendingWritesWaiters
+    let lateWaiters = pendingWritesWaiters
     pendingWritesWaiters.removeAll(keepingCapacity: false)
-    let terminatedErr = EngineError.failedPrecondition("The client has already been terminated.")
-    for waiters in pendingWaiters.values {
+    for waiters in lateWaiters.values {
       for w in waiters {
         w.onComplete(.failure(terminatedErr))
       }
@@ -479,5 +556,7 @@ public actor FirestoreClient {
     watchAggregator.reset()
     localStore.close()
     await transport.shutdown()
+    hasTerminated = true
+    terminationTask = nil
   }
 }

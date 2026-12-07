@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_stream.{h,cc} (via gRPC C core HTTP/2 chttp2)
 //   Android: firebase-firestore/.../remote/FirestoreChannel.java (via gRPC-Java OkHttp)
@@ -24,7 +38,13 @@ extension HTTP2Connection {
       framedInitial = nil
     }
 
-    try await waitForStreamSlot()
+    try await acquireStreamSlot()
+    var slotReserved = true
+    defer {
+      if slotReserved {
+        releaseReservedStreamSlot()
+      }
+    }
     guard isUsable else {
       throw ConnectionUnusableError(message: "Connection is closed or draining")
     }
@@ -54,6 +74,8 @@ extension HTTP2Connection {
       localHalfClosed: endStreamAfterInitial,
       isWriting: true
     )
+    reservedStreamSlots -= 1
+    slotReserved = false
     openingStreamIDs.insert(sid)
     defer {
       openingStreamIDs.remove(sid)
@@ -61,12 +83,14 @@ extension HTTP2Connection {
       releaseWriteTurn(streamID: sid)
     }
 
+    var headersTransmitted = false
     do {
       try await transmitInitialFrames(
         streamID: sid,
         headerBlock: headerBlock,
         framedInitial: framedInitial,
-        endStreamAfterInitial: endStreamAfterInitial
+        endStreamAfterInitial: endStreamAfterInitial,
+        headersTransmitted: &headersTransmitted
       )
     } catch {
       if openingStreamsFinishedRemotely.contains(sid) {
@@ -77,6 +101,12 @@ extension HTTP2Connection {
         failWriteWaiters(removed.writeWaiters, error: error)
         removed.continuation.finish()
         wakeNextStreamSlotWaiterIfAvailable()
+        if headersTransmitted, !isClosed {
+          enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: sid, errorCode: 0x8))
+        }
+        if goawayReceived || streamIDsExhausted, streams.isEmpty {
+          shutdown()
+        }
       }
       throw error
     }
@@ -150,6 +180,7 @@ extension HTTP2Connection {
     let sid = nextStreamID
     if sid >= 0x7FFF_FFFE {
       streamIDsExhausted = true
+      failStreamSlotWaiters(ConnectionUnusableError(message: "HTTP/2 stream IDs exhausted"))
     } else {
       nextStreamID = sid + 2
     }
@@ -159,7 +190,8 @@ extension HTTP2Connection {
   private func transmitInitialFrames(streamID sid: UInt32,
                                      headerBlock: Data,
                                      framedInitial: Data?,
-                                     endStreamAfterInitial: Bool) async throws {
+                                     endStreamAfterInitial: Bool,
+                                     headersTransmitted: inout Bool) async throws {
     if let framed = framedInitial {
       let maxHeaderChunk = max(16384, peerMaxFrameSize)
       let availWindow = min(connSendWindow, streams[sid]?.sendWindow ?? 0)
@@ -183,12 +215,20 @@ extension HTTP2Connection {
         combined.append(headerFrame)
         combined.append(dataFrame)
         try await rawSend(combined)
+        headersTransmitted = true
       } else {
         try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: false)
-        try await sendData(streamID: sid, data: framed, endStream: endStreamAfterInitial)
+        headersTransmitted = true
+        try await sendData(
+          streamID: sid,
+          data: framed,
+          endStream: endStreamAfterInitial,
+          resetStreamOnPartialFailure: false
+        )
       }
     } else {
       try await sendHeaderBlock(streamID: sid, block: headerBlock, endStream: endStreamAfterInitial)
+      headersTransmitted = true
     }
   }
 
@@ -204,10 +244,12 @@ extension HTTP2Connection {
     guard !st.localHalfClosed else {
       throw TransportError.protocolViolation("Cannot send DATA after halfClose")
     }
-    if endStream {
-      streams[streamID]?.localHalfClosed = true
-    }
-    try await sendData(streamID: streamID, data: framed, endStream: endStream)
+    try await sendData(
+      streamID: streamID,
+      data: framed,
+      endStream: endStream,
+      resetStreamOnPartialFailure: true
+    )
   }
 
   func halfClose(streamID: UInt32) async throws {
@@ -229,6 +271,10 @@ extension HTTP2Connection {
   }
 
   func cancelStream(streamID: UInt32) async {
+    performCancelStream(streamID: streamID)
+  }
+
+  private func performCancelStream(streamID: UInt32) {
     guard let st = streams.removeValue(forKey: streamID) else { return }
     let cancelErr = TransportError.connectionClosed("Stream cancelled")
     failWindowWaiters(for: streamID, error: cancelErr)
@@ -241,7 +287,7 @@ extension HTTP2Connection {
     if !isClosed {
       enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
     }
-    if goawayReceived, streams.isEmpty {
+    if goawayReceived || streamIDsExhausted, streams.isEmpty {
       shutdown()
     }
   }
@@ -250,46 +296,58 @@ extension HTTP2Connection {
 
   private func acquireWriteTurn(streamID: UInt32) async throws {
     try Task.checkCancellation()
-    while true {
-      guard !isClosed, let st = streams[streamID], !st.finished else {
-        throw TransportError.connectionClosed("Stream closed")
-      }
-      if !st.isWriting {
-        streams[streamID]?.isWriting = true
-        return
-      }
-      let waiterID = nextWaiterID
-      nextWaiterID &+= 1
-      try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-          if Task.isCancelled {
-            cont.resume(throwing: CancellationError())
-            return
-          }
-          guard !isClosed, let cur = streams[streamID], !cur.finished else {
-            cont.resume(throwing: TransportError.connectionClosed("Stream closed"))
-            return
-          }
-          if !cur.isWriting {
-            cont.resume()
-            return
-          }
-          streams[streamID]?.writeWaiters.append(WriteWaiter(id: waiterID, continuation: cont))
+    guard !isClosed, let st = streams[streamID], !st.finished else {
+      throw TransportError.connectionClosed("Stream closed")
+    }
+    if !st.isWriting {
+      streams[streamID]?.isWriting = true
+      return
+    }
+    let waiterID = nextWaiterID
+    nextWaiterID &+= 1
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          cont.resume(throwing: CancellationError())
+          return
         }
-      } onCancel: {
-        Task { [weak self] in
-          await self?.cancelWriteWaiter(streamID: streamID, id: waiterID)
+        guard !isClosed, let cur = streams[streamID], !cur.finished else {
+          cont.resume(throwing: TransportError.connectionClosed("Stream closed"))
+          return
         }
+        if !cur.isWriting {
+          streams[streamID]?.isWriting = true
+          cont.resume()
+          return
+        }
+        streams[streamID]?.writeWaiters.append(WriteWaiter(id: waiterID, continuation: cont))
       }
+    } onCancel: {
+      Task { [weak self] in
+        await self?.cancelWriteWaiter(streamID: streamID, id: waiterID)
+      }
+    }
+    // Returning normally means we own the write turn handed off directly by `releaseWriteTurn`.
+    // If cancelled while waiting to re-enter the actor, pass the turn onward before throwing.
+    if Task.isCancelled {
+      releaseWriteTurn(streamID: streamID)
+      throw CancellationError()
     }
   }
 
   private func releaseWriteTurn(streamID: UInt32) {
     guard var st = streams[streamID] else { return }
-    st.isWriting = false
-    let next = st.writeWaiters.isEmpty ? nil : st.writeWaiters.removeFirst()
+    if st.writeWaiters.isEmpty {
+      st.isWriting = false
+      streams[streamID] = st
+      return
+    }
+    // Keep `isWriting = true` across handoff so newly arriving writers cannot barge ahead of the
+    // queued FIFO waiter before it resumes on the actor.
+    let next = st.writeWaiters.removeFirst()
+    st.isWriting = true
     streams[streamID] = st
-    next?.continuation.resume()
+    next.continuation.resume()
   }
 
   private func cancelWriteWaiter(streamID: UInt32, id: UInt64) {
@@ -309,9 +367,16 @@ extension HTTP2Connection {
     }
   }
 
-  private func waitForStreamSlot() async throws {
+  private func acquireStreamSlot() async throws {
     try Task.checkCancellation()
-    while isUsable, streams.count >= peerMaxConcurrentStreams {
+    while true {
+      guard isUsable else {
+        throw ConnectionUnusableError(message: "Connection is closed or draining")
+      }
+      if streams.count + reservedStreamSlots < peerMaxConcurrentStreams {
+        reservedStreamSlots += 1
+        return
+      }
       let waiterID = nextWaiterID
       nextWaiterID &+= 1
       try await withTaskCancellationHandler {
@@ -326,7 +391,8 @@ extension HTTP2Connection {
             )
             return
           }
-          if streams.count < peerMaxConcurrentStreams {
+          if streams.count + reservedStreamSlots < peerMaxConcurrentStreams {
+            reservedStreamSlots += 1
             cont.resume()
             return
           }
@@ -337,7 +403,28 @@ extension HTTP2Connection {
           await self?.cancelStreamSlotWaiter(id: waiterID)
         }
       }
+      // Returning normally means one stream slot was reserved for this task. Release and pass it
+      // onward if the task was cancelled, the connection drained, or the peer shrank the limit.
+      if Task.isCancelled {
+        releaseReservedStreamSlot()
+        throw CancellationError()
+      }
+      guard isUsable else {
+        releaseReservedStreamSlot()
+        throw ConnectionUnusableError(message: "Connection is closed or draining")
+      }
+      if streams.count + reservedStreamSlots <= peerMaxConcurrentStreams {
+        return
+      }
+      releaseReservedStreamSlot()
     }
+  }
+
+  private func releaseReservedStreamSlot() {
+    if reservedStreamSlots > 0 {
+      reservedStreamSlots -= 1
+    }
+    wakeNextStreamSlotWaiterIfAvailable()
   }
 
   private func cancelStreamSlotWaiter(id: UInt64) {
@@ -347,7 +434,10 @@ extension HTTP2Connection {
   }
 
   func wakeNextStreamSlotWaiterIfAvailable() {
-    while isUsable, streams.count < peerMaxConcurrentStreams, !streamSlotWaiters.isEmpty {
+    while isUsable,
+          streams.count + reservedStreamSlots < peerMaxConcurrentStreams,
+          !streamSlotWaiters.isEmpty {
+      reservedStreamSlots += 1
       let waiter = streamSlotWaiters.removeFirst()
       waiter.continuation.resume()
     }
@@ -369,12 +459,14 @@ extension HTTP2Connection {
   private func sendHeaderBlock(streamID: UInt32, block: Data, endStream: Bool) async throws {
     let maxChunk = max(16384, peerMaxFrameSize)
     var combined = Data(capacity: block.count + 9 * max(1, (block.count / maxChunk) + 1))
-    var offset = 0
+    var offset = block.startIndex
     var first = true
-    while offset < block.count || first {
-      let end = min(block.count, offset + maxChunk)
+    while offset < block.endIndex || first {
+      let remaining = block.distance(from: offset, to: block.endIndex)
+      let chunkLen = min(remaining, maxChunk)
+      let end = block.index(offset, offsetBy: chunkLen)
       let chunk = block[offset ..< end]
-      let isLast = (end == block.count)
+      let isLast = (end == block.endIndex)
       var flags: UInt8 = isLast ? H2Flag.endHeaders : 0
       if first, endStream { flags |= H2Flag.endStream }
       let frameType: H2FrameType = first ? .headers : .continuation
@@ -392,36 +484,51 @@ extension HTTP2Connection {
     try await rawSend(combined)
   }
 
-  private func sendData(streamID: UInt32, data: Data, endStream: Bool) async throws {
+  private func sendData(streamID: UInt32,
+                        data: Data,
+                        endStream: Bool,
+                        resetStreamOnPartialFailure: Bool) async throws {
     var offset = data.startIndex
-    while offset < data.endIndex {
-      try Task.checkCancellation()
-      guard !isClosed, let st = streams[streamID], !st.finished else {
-        throw TransportError.connectionClosed("Stream closed while sending DATA")
+    do {
+      while offset < data.endIndex {
+        try Task.checkCancellation()
+        guard !isClosed, let st = streams[streamID], !st.finished else {
+          throw TransportError.connectionClosed("Stream closed while sending DATA")
+        }
+        // FLOW CONTROL INVARIANT: Both connection and stream send windows must be positive before
+        // emitting a DATA frame; decrement both synchronously before `await rawSend` so reentrant
+        // writers cannot oversubscribe the peer's advertised flow-control window.
+        let availWindow = min(connSendWindow, st.sendWindow)
+        if availWindow <= 0 {
+          try await waitForSendWindow(streamID: streamID)
+          continue
+        }
+        let remaining = data.distance(from: offset, to: data.endIndex)
+        let chunkSize = min(remaining, min(peerMaxFrameSize, availWindow))
+        let nextOffset = data.index(offset, offsetBy: chunkSize)
+        let isLast = (nextOffset == data.endIndex)
+        connSendWindow -= chunkSize
+        streams[streamID]?.sendWindow -= chunkSize
+        if isLast, endStream {
+          streams[streamID]?.localHalfClosed = true
+        }
+        let flags: UInt8 = (isLast && endStream) ? H2Flag.endStream : 0
+        let frame = HTTP2FrameCodec.encodeFrame(
+          type: .data,
+          flags: flags,
+          streamID: streamID,
+          payload: Data(data[offset ..< nextOffset])
+        )
+        try await rawSend(frame)
+        offset = nextOffset
       }
-      // FLOW CONTROL INVARIANT: Both connection and stream send windows must be positive before
-      // emitting a DATA frame; decrement both synchronously before `await rawSend` so reentrant
-      // writers cannot oversubscribe the peer's advertised flow-control window.
-      let availWindow = min(connSendWindow, st.sendWindow)
-      if availWindow <= 0 {
-        try await waitForSendWindow(streamID: streamID)
-        continue
+    } catch {
+      // Once any bytes of a length-prefixed gRPC frame have been emitted on a bidi stream, abort
+      // the stream with RST_STREAM(CANCEL) so later sends cannot corrupt the peer's byte stream.
+      if resetStreamOnPartialFailure, offset > data.startIndex {
+        performCancelStream(streamID: streamID)
       }
-      let remaining = data.distance(from: offset, to: data.endIndex)
-      let chunkSize = min(remaining, min(peerMaxFrameSize, availWindow))
-      let nextOffset = data.index(offset, offsetBy: chunkSize)
-      let isLast = (nextOffset == data.endIndex)
-      connSendWindow -= chunkSize
-      streams[streamID]?.sendWindow -= chunkSize
-      let flags: UInt8 = (isLast && endStream) ? H2Flag.endStream : 0
-      let frame = HTTP2FrameCodec.encodeFrame(
-        type: .data,
-        flags: flags,
-        streamID: streamID,
-        payload: Data(data[offset ..< nextOffset])
-      )
-      try await rawSend(frame)
-      offset = nextOffset
+      throw error
     }
   }
 
@@ -555,9 +662,105 @@ extension HTTP2Connection {
     st.finished = true
     st.continuation.yield(.closed(status))
     st.continuation.finish()
-    if goawayReceived, streams.isEmpty {
+    if goawayReceived || streamIDsExhausted, streams.isEmpty {
       shutdown()
     }
+  }
+
+  /// Decodes and yields buffered gRPC frames; returns `true` if the stream failed and closed.
+  func deliverDecodedGRPCFrames(for streamID: UInt32, remoteEndStream: Bool) -> Bool {
+    while true {
+      let decodedOpt: (compressed: Bool, payload: Data)?
+      do {
+        decodedOpt = try streams[streamID]?.frameBuffer.decodeNext(
+          maxMessageBytes: configuration.maxInboundMessageBytes
+        )
+      } catch let TransportError.messageTooLarge(size, limit) {
+        failLocalStreamDecode(
+          streamID: streamID,
+          remoteEndStream: remoteEndStream,
+          status: GRPCStatus(
+            code: .resourceExhausted,
+            message: "Inbound gRPC message size \(size) exceeded maxInboundMessageBytes (\(limit))"
+          )
+        )
+        return true
+      } catch let TransportError.protocolViolation(msg) {
+        failLocalStreamDecode(
+          streamID: streamID,
+          remoteEndStream: remoteEndStream,
+          status: GRPCStatus(code: .internal, message: msg)
+        )
+        return true
+      } catch {
+        failLocalStreamDecode(
+          streamID: streamID,
+          remoteEndStream: remoteEndStream,
+          status: GRPCStatus(code: .internal, message: "\(error)")
+        )
+        return true
+      }
+
+      guard let decoded = decodedOpt else {
+        return false
+      }
+
+      let payloadToYield: Data
+      if decoded.compressed {
+        let enc = streams[streamID]?.grpcEncoding
+        if enc == "gzip" {
+          do {
+            payloadToYield = try HTTP2FrameCodec.decompressGzip(
+              decoded.payload,
+              maxOutputBytes: configuration.maxInboundMessageBytes
+            )
+          } catch let status as GRPCStatus {
+            failLocalStreamDecode(
+              streamID: streamID,
+              remoteEndStream: remoteEndStream,
+              status: status
+            )
+            return true
+          } catch {
+            failLocalStreamDecode(
+              streamID: streamID,
+              remoteEndStream: remoteEndStream,
+              status: GRPCStatus(code: .internal, message: "\(error)")
+            )
+            return true
+          }
+        } else if let enc, !enc.isEmpty, enc != "identity" {
+          failLocalStreamDecode(
+            streamID: streamID,
+            remoteEndStream: remoteEndStream,
+            status: GRPCStatus(code: .unimplemented, message: "Unsupported grpc-encoding '\(enc)'")
+          )
+          return true
+        } else {
+          failLocalStreamDecode(
+            streamID: streamID,
+            remoteEndStream: remoteEndStream,
+            status: GRPCStatus(
+              code: .internal,
+              message: "Received gRPC compressed frame without matching grpc-encoding header"
+            )
+          )
+          return true
+        }
+      } else {
+        payloadToYield = decoded.payload
+      }
+      streams[streamID]?.continuation.yield(.message(payloadToYield))
+    }
+  }
+
+  private func failLocalStreamDecode(streamID: UInt32,
+                                     remoteEndStream: Bool,
+                                     status: GRPCStatus) {
+    if !remoteEndStream {
+      enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
+    }
+    finishStream(streamID: streamID, status: status, fromRemote: true)
   }
 
   func handleConnectionFailure(_ error: any Error) {

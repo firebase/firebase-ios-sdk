@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @import FirebaseCore;
 @import FirebaseFirestore;
 @import Foundation;
@@ -5,7 +19,8 @@
 #import <objc/runtime.h>
 
 /// Pure Objective-C consumer test importing ONLY `@import FirebaseFirestore;` (zero legacy
-/// `Firestore/Source/Public` header search paths) to verify `-Swift.h` + `FirebaseFirestoreObjCShim`.
+/// `Firestore/Source/Public` header search paths) to verify `-Swift.h` +
+/// `FirebaseFirestoreObjCShim`.
 @interface ObjCModuleImportTests : XCTestCase
 @end
 
@@ -20,14 +35,16 @@
   FIRFirestoreSettings *settings = [[FIRFirestoreSettings alloc] init];
   XCTAssertEqual(settings.dispatchQueue, dispatch_get_main_queue());
   XCTAssertTrue([FIRLoadBundleTask instancesRespondToSelector:@selector(addObserver:)]);
-  XCTAssertTrue([FIRLoadBundleTask instancesRespondToSelector:@selector(removeObserverWithHandle:)]);
+  XCTAssertTrue(
+      [FIRLoadBundleTask instancesRespondToSelector:@selector(removeObserverWithHandle:)]);
   XCTAssertTrue([FIRLoadBundleTask instancesRespondToSelector:@selector(removeAllObservers)]);
 }
 
 - (void)testMissingProjectIDExceptionDoesNotDeadlockRegistry {
   NSString *badAppName = [NSString stringWithFormat:@"bad-proj-%@", [[NSUUID UUID] UUIDString]];
-  FIROptions *badOptions = [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567890"
-                                                       GCMSenderID:@"123456789012"];
+  FIROptions *badOptions =
+      [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567890"
+                                  GCMSenderID:@"123456789012"];
   badOptions.APIKey = @"fake-key";
   badOptions.projectID = nil;
   [FIRApp configureWithName:badAppName options:badOptions];
@@ -44,8 +61,9 @@
 
   // Subsequent valid firestoreForApp: call MUST NOT deadlock `FSTFirestoreComponent` lock.
   NSString *goodAppName = [NSString stringWithFormat:@"good-proj-%@", [[NSUUID UUID] UUIDString]];
-  FIROptions *goodOptions = [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567891"
-                                                        GCMSenderID:@"123456789012"];
+  FIROptions *goodOptions =
+      [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567891"
+                                  GCMSenderID:@"123456789012"];
   goodOptions.APIKey = @"fake-key";
   goodOptions.projectID = @"demo-good-objc";
   [FIRApp configureWithName:goodAppName options:goodOptions];
@@ -54,9 +72,13 @@
   XCTAssertNotNil(db);
 
   XCTestExpectation *del1 = [self expectationWithDescription:@"delete badApp"];
-  [badApp deleteApp:^(BOOL success) { [del1 fulfill]; }];
+  [badApp deleteApp:^(BOOL success) {
+    [del1 fulfill];
+  }];
   XCTestExpectation *del2 = [self expectationWithDescription:@"delete goodApp"];
-  [goodApp deleteApp:^(BOOL success) { [del2 fulfill]; }];
+  [goodApp deleteApp:^(BOOL success) {
+    [del2 fulfill];
+  }];
   [self waitForExpectations:@[ del1, del2 ] timeout:5.0];
 }
 
@@ -73,7 +95,8 @@
   FIROptions *opts = [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567892"
                                                  GCMSenderID:@"123456789012"];
   opts.APIKey = @"fake-key";
-  opts.projectID = [NSString stringWithFormat:@"demo-objcmod-%@", [[NSUUID UUID] UUIDString].lowercaseString];
+  opts.projectID =
+      [NSString stringWithFormat:@"demo-objcmod-%@", [[NSUUID UUID] UUIDString].lowercaseString];
   [FIRApp configureWithName:appName options:opts];
   FIRApp *app = [FIRApp appNamed:appName];
   FIRFirestore *db = [FIRFirestore firestoreForApp:app];
@@ -84,7 +107,13 @@
 
   FIRDocumentReference *doc = [[db collectionWithPath:@"objc_types"] documentWithPath:@"t1"];
   XCTestExpectation *writeExp = [self expectationWithDescription:@"setData"];
-  [doc setData:@{@"bYes" : @YES, @"bNo" : @NO, @"iOne" : @(1), @"iZero" : @(0), @"nullVal" : [NSNull null]}
+  [doc setData:@{
+    @"bYes" : @YES,
+    @"bNo" : @NO,
+    @"iOne" : @(1),
+    @"iZero" : @(0),
+    @"nullVal" : [NSNull null]
+  }
       completion:^(NSError *error) {
         XCTAssertTrue([NSThread isMainThread], @"Default callback queue must be main thread");
         XCTAssertNil(error);
@@ -95,14 +124,19 @@
   XCTestExpectation *readExp = [self expectationWithDescription:@"getDocument"];
   [doc getDocumentWithSource:FIRFirestoreSourceServer
                   completion:^(FIRDocumentSnapshot *snap, NSError *error) {
-                    XCTAssertTrue([NSThread isMainThread], @"Default callback queue must be main thread");
+                    XCTAssertTrue([NSThread isMainThread],
+                                  @"Default callback queue must be main thread");
                     XCTAssertNil(error);
                     XCTAssertTrue(snap.exists);
                     NSDictionary<NSString *, id> *data = [snap data];
-                    XCTAssertEqual(CFGetTypeID((__bridge CFTypeRef)data[@"bYes"]), CFBooleanGetTypeID());
-                    XCTAssertEqual(CFGetTypeID((__bridge CFTypeRef)data[@"bNo"]), CFBooleanGetTypeID());
-                    XCTAssertNotEqual(CFGetTypeID((__bridge CFTypeRef)data[@"iOne"]), CFBooleanGetTypeID());
-                    XCTAssertNotEqual(CFGetTypeID((__bridge CFTypeRef)data[@"iZero"]), CFBooleanGetTypeID());
+                    XCTAssertEqual(CFGetTypeID((__bridge CFTypeRef)data[@"bYes"]),
+                                   CFBooleanGetTypeID());
+                    XCTAssertEqual(CFGetTypeID((__bridge CFTypeRef)data[@"bNo"]),
+                                   CFBooleanGetTypeID());
+                    XCTAssertNotEqual(CFGetTypeID((__bridge CFTypeRef)data[@"iOne"]),
+                                      CFBooleanGetTypeID());
+                    XCTAssertNotEqual(CFGetTypeID((__bridge CFTypeRef)data[@"iZero"]),
+                                      CFBooleanGetTypeID());
                     XCTAssertEqualObjects(data[@"iOne"], @(1));
                     XCTAssertEqualObjects(data[@"iZero"], @(0));
                     XCTAssertTrue([data[@"nullVal"] isKindOfClass:[NSNull class]]);
@@ -111,7 +145,9 @@
   [self waitForExpectations:@[ readExp ] timeout:10.0];
 
   XCTestExpectation *delExp = [self expectationWithDescription:@"delete app"];
-  [app deleteApp:^(BOOL success) { [delExp fulfill]; }];
+  [app deleteApp:^(BOOL success) {
+    [delExp fulfill];
+  }];
   [self waitForExpectations:@[ delExp ] timeout:5.0];
 }
 
@@ -120,9 +156,8 @@
 - (FIRApp *)configureTempAppWithPrefix:(NSString *)prefix {
   NSString *suffix = [[NSUUID UUID] UUIDString].lowercaseString;
   NSString *appName = [NSString stringWithFormat:@"%@-%@", prefix, suffix];
-  FIROptions *opts =
-      [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567893"
-                                  GCMSenderID:@"123456789012"];
+  FIROptions *opts = [[FIROptions alloc] initWithGoogleAppID:@"1:123456789012:ios:abcdef1234567893"
+                                                 GCMSenderID:@"123456789012"];
   opts.APIKey = @"fake-key";
   opts.projectID = [NSString stringWithFormat:@"demo-%@", suffix];
   [FIRApp configureWithName:appName options:opts];
@@ -145,15 +180,17 @@
 
 - (void)testP1_51_ObjCSurfaceSelectorsAndProtocols {
   // 1. Shipping ObjC property aliases (`fromCache`, `pendingWrites`, `empty`).
-  BOOL hasFromCache = class_getProperty([FIRSnapshotMetadata class], "fromCache") != NULL ||
-                      [FIRSnapshotMetadata instancesRespondToSelector:NSSelectorFromString(@"fromCache")];
+  BOOL hasFromCache =
+      class_getProperty([FIRSnapshotMetadata class], "fromCache") != NULL ||
+      [FIRSnapshotMetadata instancesRespondToSelector:NSSelectorFromString(@"fromCache")];
   BOOL hasPendingWrites =
       class_getProperty([FIRSnapshotMetadata class], "pendingWrites") != NULL ||
       [FIRSnapshotMetadata instancesRespondToSelector:NSSelectorFromString(@"pendingWrites")];
   BOOL hasEmpty = class_getProperty([FIRQuerySnapshot class], "empty") != NULL ||
                   [FIRQuerySnapshot instancesRespondToSelector:NSSelectorFromString(@"empty")];
 
-  XCTAssertTrue(hasFromCache, @"FIRSnapshotMetadata must expose Objective-C `fromCache` property (P1-51)");
+  XCTAssertTrue(hasFromCache,
+                @"FIRSnapshotMetadata must expose Objective-C `fromCache` property (P1-51)");
   XCTAssertTrue(hasPendingWrites,
                 @"FIRSnapshotMetadata must expose Objective-C `pendingWrites` property (P1-51)");
   XCTAssertTrue(hasEmpty, @"FIRQuerySnapshot must expose Objective-C `empty` property (P1-51)");
@@ -220,16 +257,20 @@
 
   XCTAssertNotNil(snap1);
   XCTAssertNotNil(snap2);
-  XCTAssertEqualObjects(snap1, snap2, @"FIRQuerySnapshot must implement value-based isEqual: (P1-51)");
-  XCTAssertEqual(snap1.hash, snap2.hash, @"Equal FIRQuerySnapshot instances must share hash (P1-51)");
+  XCTAssertEqualObjects(snap1, snap2,
+                        @"FIRQuerySnapshot must implement value-based isEqual: (P1-51)");
+  XCTAssertEqual(snap1.hash, snap2.hash,
+                 @"Equal FIRQuerySnapshot instances must share hash (P1-51)");
 
   XCTAssertGreaterThan(snap1.documentChanges.count, 0u);
   XCTAssertGreaterThan(snap2.documentChanges.count, 0u);
   if (snap1.documentChanges.count > 0 && snap2.documentChanges.count > 0) {
     FIRDocumentChange *dc1 = snap1.documentChanges.firstObject;
     FIRDocumentChange *dc2 = snap2.documentChanges.firstObject;
-    XCTAssertEqualObjects(dc1, dc2, @"FIRDocumentChange must implement value-based isEqual: (P1-51)");
-    XCTAssertEqual(dc1.hash, dc2.hash, @"Equal FIRDocumentChange instances must share hash (P1-51)");
+    XCTAssertEqualObjects(dc1, dc2,
+                          @"FIRDocumentChange must implement value-based isEqual: (P1-51)");
+    XCTAssertEqual(dc1.hash, dc2.hash,
+                   @"Equal FIRDocumentChange instances must share hash (P1-51)");
   }
 
   XCTestExpectation *termExp = [self expectationWithDescription:@"terminate p151"];
@@ -241,13 +282,18 @@
 }
 
 - (void)testP0_27_ObjCExceptionInListenerDoesNotDeadlockRemoval {
-  // Exercise listener registration, snapshot delivery, and off-thread removal within a bounded 2s
-  // window without throwing an uncaught NSException onto libdispatch (which aborts xctest on HEAD).
+  // Exercise listener registration, snapshot delivery, off-thread removal, and re-entrant removal
+  // within bounded 2s windows. Throwing an uncaught NSException out of a GCD-dispatched listener
+  // block aborts xctest inside libdispatch (`_dispatch_client_callout`), so direct in-process
+  // `ListenerTokenBox` exception unwinding is covered in Swift by
+  // `FacadeAndCodableAuditTests.testP0_27_ListenerTokenBoxObjCExceptionDoesNotDeadlockRemoval`,
+  // while this test verifies real ObjC removal lifecycles and the exact `@try/@finally` call site.
   FIRApp *app = [self configureTempAppWithPrefix:@"objc-p027-listen"];
   FIRFirestore *db = [FIRFirestore firestoreForApp:app];
   FIRFirestoreSettings *settings = [[FIRFirestoreSettings alloc] init];
   settings.persistenceEnabled = NO;
-  settings.dispatchQueue = dispatch_queue_create("com.google.firestore.p027.listener", DISPATCH_QUEUE_SERIAL);
+  settings.dispatchQueue =
+      dispatch_queue_create("com.google.firestore.p027.listener", DISPATCH_QUEUE_SERIAL);
   db.settings = settings;
 
   XCTestExpectation *offlineExp = [self expectationWithDescription:@"disableNetwork listener"];
@@ -263,13 +309,15 @@
   dispatch_semaphore_t receivedSem = dispatch_semaphore_create(0);
   id<FIRListenerRegistration> reg =
       [doc addSnapshotListener:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+        XCTAssertNil(error);
         if (snapshot.exists) {
           dispatch_semaphore_signal(receivedSem);
         }
       }];
 
-  XCTAssertEqual(dispatch_semaphore_wait(receivedSem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
-                 0, @"Expected local snapshot callback within 2 seconds");
+  XCTAssertEqual(
+      dispatch_semaphore_wait(receivedSem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)), 0,
+      @"Expected local snapshot callback within 2 seconds");
 
   dispatch_group_t removeGroup = dispatch_group_create();
   dispatch_group_enter(removeGroup);
@@ -277,12 +325,34 @@
     [reg remove];
     dispatch_group_leave(removeGroup);
   });
-  XCTAssertEqual(dispatch_group_wait(removeGroup, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
-                 0, @"ListenerRegistration.remove() timed out");
+  XCTAssertEqual(
+      dispatch_group_wait(removeGroup, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)), 0,
+      @"ListenerRegistration.remove() timed out");
 
-  // Process-safe P0-27 verification: ListenerTokenBox.invokeIfActive must release callbackLock
-  // through an Objective-C @try/@finally helper (or avoid holding callbackLock via Swift `defer`,
-  // which Objective-C NSException unwinding skips and permanently deadlocks `remove()`).
+  // Also verify re-entrant removal from inside an ObjC snapshot listener callback does not
+  // deadlock `callbackLock`.
+  dispatch_semaphore_t reentrantReadySem = dispatch_semaphore_create(0);
+  dispatch_semaphore_t reentrantRemovedSem = dispatch_semaphore_create(0);
+  __block id<FIRListenerRegistration> reentrantReg = nil;
+  reentrantReg = [doc addSnapshotListener:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+    XCTAssertNil(error);
+    if (snapshot.exists) {
+      XCTAssertEqual(dispatch_semaphore_wait(reentrantReadySem,
+                                             dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
+                     0, @"Timed out waiting for re-entrant registration handle");
+      [reentrantReg remove];
+      dispatch_semaphore_signal(reentrantRemovedSem);
+    }
+  }];
+  dispatch_semaphore_signal(reentrantReadySem);
+  XCTAssertEqual(
+      dispatch_semaphore_wait(reentrantRemovedSem,
+                              dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
+      0, @"Re-entrant ListenerRegistration.remove() inside callback timed out (P0-27 / P1-52)");
+
+  // Non-vacuous P0-27 / P1-52 call-site verification: `ListenerTokenBox.invokeIfActive` must
+  // unlock `callbackLock` via an Objective-C `@try/@finally` or `@try/@catch` trampoline (never
+  // via Swift `defer`, which Objective-C `NSException` unwinding skips).
   NSString *docRefPath = [[self swiftRewriteRootPath]
       stringByAppendingPathComponent:@"Sources/FirebaseFirestore/DocumentReference.swift"];
   NSError *readErr = nil;
@@ -291,13 +361,31 @@
                                                         error:&readErr];
   XCTAssertNil(readErr, @"Failed to read DocumentReference.swift: %@", readErr);
   NSRange invokeRange = [docRefSource rangeOfString:@"func invokeIfActive"];
+  XCTAssertNotEqual(
+      invokeRange.location, (NSUInteger)NSNotFound,
+      @"DocumentReference.swift must define ListenerTokenBox.invokeIfActive (P0-27 / P1-52)");
   if (invokeRange.location != NSNotFound) {
-    NSUInteger sliceLen = MIN((NSUInteger)400, docRefSource.length - invokeRange.location);
-    NSString *invokeSnippet = [docRefSource substringWithRange:NSMakeRange(invokeRange.location, sliceLen)];
-    BOOL usesUnsafeSwiftDefer = [invokeSnippet containsString:@"defer { callbackLock.unlock() }"];
+    NSUInteger searchStart = NSMaxRange(invokeRange);
+    NSRange tailRange = NSMakeRange(searchStart, docRefSource.length - searchStart);
+    NSRange nextFuncRange = [docRefSource rangeOfString:@"\n  func " options:0 range:tailRange];
+    NSUInteger endLoc =
+        (nextFuncRange.location != NSNotFound) ? nextFuncRange.location : docRefSource.length;
+    NSString *invokeBody = [docRefSource
+        substringWithRange:NSMakeRange(invokeRange.location, endLoc - invokeRange.location)];
     XCTAssertFalse(
-        usesUnsafeSwiftDefer,
-        @"ListenerTokenBox.invokeIfActive must not rely on Swift `defer { callbackLock.unlock() }` across ObjC callbacks because NSException unwinding bypasses Swift defer and deadlocks remove() (P0-27)");
+        [invokeBody containsString:@"defer"],
+        @"ListenerTokenBox.invokeIfActive must not use Swift `defer` for callbackLock.unlock() "
+        @"because NSException unwinding bypasses Swift defer (P0-27 / P1-52)");
+    BOOL usesObjCExceptionGuard = [invokeBody containsString:@"_FSTInvokeWithObjCFinally"] ||
+                                  [invokeBody containsString:@"_FSTInvokeCatchingObjCException"];
+    XCTAssertTrue(
+        usesObjCExceptionGuard,
+        @"ListenerTokenBox.invokeIfActive must wrap ObjC listener execution with an Objective-C "
+        @"@try/@finally or @try/@catch helper (P0-27 / P1-52)");
+    XCTAssertTrue(
+        [invokeBody containsString:@"callbackLock.unlock()"],
+        @"ListenerTokenBox.invokeIfActive must release callbackLock inside its ObjC finally block "
+        @"(P0-27 / P1-52)");
   }
 
   XCTestExpectation *termExp = [self expectationWithDescription:@"terminate p027 listen"];
@@ -309,9 +397,9 @@
 }
 
 - (void)testP0_27_ObjCExceptionInTransactionDoesNotHang {
-  // Exercise a bounded transaction callback returning an NSError without throwing an uncaught
-  // NSException on transactionWorkerQueue (which aborts xctest with SIGABRT on unmodified HEAD;
-  // full subprocess crash verification is covered by AuditCrashProbe `run-transaction-objc-exception`).
+  // Real behavioral Objective-C verification (P0-27 / P1-52): throw an actual NSException from
+  // inside `runTransactionWithBlock:completion:`, verify completion is invoked with an error
+  // (no indefinite hang or process abort), and verify subsequent Firestore operations still work.
   FIRApp *app = [self configureTempAppWithPrefix:@"objc-p027-tx"];
   FIRFirestore *db = [FIRFirestore firestoreForApp:app];
   FIRFirestoreSettings *settings = [[FIRFirestoreSettings alloc] init];
@@ -325,66 +413,78 @@
     XCTAssertNil(error);
     [offlineExp fulfill];
   }];
-  [self waitForExpectations:@[ offlineExp ] timeout:2.0];
+  [self waitForExpectations:@[ offlineExp ] timeout:5.0];
 
-  FIRTransactionOptions *opts = [[FIRTransactionOptions alloc] init];
-  opts.maxAttempts = 1;
   dispatch_group_t txGroup = dispatch_group_create();
   dispatch_group_enter(txGroup);
+  __block BOOL blockExecuted = NO;
+  __block id txResult = nil;
   __block NSError *txError = nil;
-  [db runTransactionWithOptions:opts
-                          block:^id(FIRTransaction *transaction, NSError **errorPointer) {
-                            (void)transaction;
-                            if (errorPointer) {
-                              *errorPointer = [NSError errorWithDomain:@"P027Test" code:42 userInfo:nil];
-                            }
-                            return nil;
-                          }
-                     completion:^(id result, NSError *error) {
-                       (void)result;
-                       txError = error;
-                       dispatch_group_leave(txGroup);
-                     }];
-  XCTAssertEqual(dispatch_group_wait(txGroup, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
-                 0, @"runTransactionWithOptions:block:completion: must not hang (P0-27)");
-  XCTAssertNotNil(txError);
-
-  // Process-safe P0-27 verification: FirestoreFacade+Operations.swift must wrap ObjC transaction
-  // block execution with an Objective-C @try/@catch or @try/@finally trampoline from
-  // FirebaseFirestoreObjCShim so NSException unwinding cannot skip `cont.resume` or abort GCD.
-  NSString *opsPath = [[self swiftRewriteRootPath]
-      stringByAppendingPathComponent:@"Sources/FirebaseFirestore/FirestoreFacade+Operations.swift"];
-  NSError *readErr = nil;
-  NSString *opsSource = [NSString stringWithContentsOfFile:opsPath
-                                                  encoding:NSUTF8StringEncoding
-                                                     error:&readErr];
-  XCTAssertNil(readErr, @"Failed to read FirestoreFacade+Operations.swift: %@", readErr);
-
-  NSString *shimDir = [[self swiftRewriteRootPath]
-      stringByAppendingPathComponent:@"Sources/FirebaseFirestoreObjCShim"];
-  NSArray<NSString *> *shimFiles = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:shimDir error:nil];
-  BOOL shimHasObjCTry = NO;
-  for (NSString *file in shimFiles) {
-    if ([file hasSuffix:@".m"] || [file hasSuffix:@".mm"]) {
-      NSString *contents = [NSString stringWithContentsOfFile:[shimDir stringByAppendingPathComponent:file]
-                                                     encoding:NSUTF8StringEncoding
-                                                        error:nil];
-      if ([contents containsString:@"@try"]) {
-        shimHasObjCTry = YES;
-        break;
+  [db
+      runTransactionWithBlock:^id(FIRTransaction *transaction, NSError **errorPointer) {
+        (void)transaction;
+        (void)errorPointer;
+        blockExecuted = YES;
+        @throw [NSException exceptionWithName:@"TestUserException" reason:@"boom" userInfo:nil];
       }
-    }
-  }
-  BOOL unguardedWorkerBlock = [opsSource containsString:@"let value = box.value(tx, &err)"] && !shimHasObjCTry;
-  XCTAssertFalse(
-      unguardedWorkerBlock,
-      @"Firestore.runTransaction must invoke ObjC updateBlock through an Objective-C @try/@catch or @try/@finally helper so NSException unwinding cannot leak CheckedContinuation or abort GCD (P0-27)");
+      completion:^(id result, NSError *error) {
+        txResult = result;
+        txError = error;
+        dispatch_group_leave(txGroup);
+      }];
+  XCTAssertEqual(
+      dispatch_group_wait(txGroup, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0,
+      @"runTransactionWithBlock:completion: must invoke completion instead of hanging when "
+      @"updateBlock throws NSException (P0-27 / P1-52)");
+  XCTAssertTrue(blockExecuted, @"Transaction updateBlock must have executed");
+  XCTAssertNil(txResult, @"Throwing transaction must not return a non-nil result");
+  XCTAssertNotNil(txError, @"Throwing transaction must complete with an error (P0-27 / P1-52)");
+  XCTAssertEqualObjects(txError.domain, FIRFirestoreErrorDomain);
+  XCTAssertEqual(txError.code, FIRFirestoreErrorCodeInvalidArgument);
+  XCTAssertTrue([txError.localizedDescription containsString:@"boom"],
+                @"Expected exception reason in error description; got: %@",
+                txError.localizedDescription);
+
+  // Verify subsequent transactions and document operations still work without deadlock.
+  dispatch_group_t recoveryTxGroup = dispatch_group_create();
+  dispatch_group_enter(recoveryTxGroup);
+  __block id recoveryResult = nil;
+  __block NSError *recoveryError = nil;
+  [db
+      runTransactionWithBlock:^id(FIRTransaction *transaction, NSError **errorPointer) {
+        (void)transaction;
+        (void)errorPointer;
+        return @"recovered";
+      }
+      completion:^(id result, NSError *error) {
+        recoveryResult = result;
+        recoveryError = error;
+        dispatch_group_leave(recoveryTxGroup);
+      }];
+  XCTAssertEqual(
+      dispatch_group_wait(recoveryTxGroup, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0,
+      @"Subsequent runTransaction after NSException must not deadlock (P0-27 / P1-52)");
+  XCTAssertNil(recoveryError);
+  XCTAssertEqualObjects(recoveryResult, @"recovered");
+
+  FIRDocumentReference *doc = [[db collectionWithPath:@"p027_tx_after"] documentWithPath:@"d1"];
+  [doc setData:@{@"afterTxException" : @YES} completion:nil];
+  XCTestExpectation *readAfterExp =
+      [self expectationWithDescription:@"cache read after throwing transaction"];
+  [doc getDocumentWithSource:FIRFirestoreSourceCache
+                  completion:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+                    XCTAssertNil(error);
+                    XCTAssertTrue(snapshot.exists);
+                    XCTAssertEqualObjects(snapshot[@"afterTxException"], @YES);
+                    [readAfterExp fulfill];
+                  }];
+  [self waitForExpectations:@[ readAfterExp ] timeout:5.0];
 
   XCTestExpectation *termExp = [self expectationWithDescription:@"terminate p027 tx"];
   [db terminateWithCompletion:^(NSError *error) {
     [termExp fulfill];
   }];
-  [self waitForExpectations:@[ termExp ] timeout:2.0];
+  [self waitForExpectations:@[ termExp ] timeout:5.0];
   [self deleteTempApp:app];
 }
 
@@ -405,9 +505,9 @@
   } @catch (NSException *ex) {
     caughtUseEmulatorNil = [ex.name isEqualToString:@"FIRInvalidArgumentException"];
   }
-  XCTAssertTrue(
-      caughtUseEmulatorNil,
-      @"useEmulatorWithHost:nil must raise FIRInvalidArgumentException instead of silently accepting empty host (P2-38 / P1-48)");
+  XCTAssertTrue(caughtUseEmulatorNil,
+                @"useEmulatorWithHost:nil must raise FIRInvalidArgumentException instead of "
+                @"silently accepting empty host (P2-38 / P1-48)");
 
   BOOL caughtDocNil = NO;
   @try {
@@ -415,7 +515,8 @@
   } @catch (NSException *ex) {
     caughtDocNil = [ex.name isEqualToString:@"FIRInvalidArgumentException"];
   }
-  XCTAssertTrue(caughtDocNil, @"documentWithPath:nil must raise FIRInvalidArgumentException (P2-38)");
+  XCTAssertTrue(caughtDocNil,
+                @"documentWithPath:nil must raise FIRInvalidArgumentException (P2-38)");
 
   BOOL caughtColNil = NO;
   @try {
@@ -423,7 +524,8 @@
   } @catch (NSException *ex) {
     caughtColNil = [ex.name isEqualToString:@"FIRInvalidArgumentException"];
   }
-  XCTAssertTrue(caughtColNil, @"collectionWithPath:nil must raise FIRInvalidArgumentException (P2-38)");
+  XCTAssertTrue(caughtColNil,
+                @"collectionWithPath:nil must raise FIRInvalidArgumentException (P2-38)");
 
   XCTestExpectation *offlineExp = [self expectationWithDescription:@"disableNetwork p238"];
   [db disableNetworkWithCompletion:^(NSError *error) {
@@ -439,9 +541,8 @@
   } @catch (NSException *ex) {
     caughtAddDocNil = [ex.name isEqualToString:@"FIRInvalidArgumentException"];
   }
-  XCTAssertTrue(
-      caughtAddDocNil,
-      @"addDocumentWithData:nil must raise FIRInvalidArgumentException instead of writing an empty document (P2-38)");
+  XCTAssertTrue(caughtAddDocNil, @"addDocumentWithData:nil must raise FIRInvalidArgumentException "
+                                 @"instead of writing an empty document (P2-38)");
 
   BOOL caughtLoadBundleNil = NO;
   @try {
@@ -449,9 +550,8 @@
   } @catch (NSException *ex) {
     caughtLoadBundleNil = [ex.name isEqualToString:@"FIRInvalidArgumentException"];
   }
-  XCTAssertTrue(
-      caughtLoadBundleNil,
-      @"loadBundle:nil must raise FIRInvalidArgumentException instead of silently bridging empty Data (P2-38)");
+  XCTAssertTrue(caughtLoadBundleNil, @"loadBundle:nil must raise FIRInvalidArgumentException "
+                                     @"instead of silently bridging empty Data (P2-38)");
 
   XCTestExpectation *termExp = [self expectationWithDescription:@"terminate p238"];
   [db terminateWithCompletion:^(NSError *error) {
@@ -459,6 +559,143 @@
   }];
   [self waitForExpectations:@[ termExp ] timeout:2.0];
   [self deleteTempApp:app];
+}
+
+#pragma mark - Pass 2 Audit Regression Tests (P1-34, P1-40)
+
+- (void)testPass2_P1_34_PublicObjCModuleDoesNotLeakInternalShimHelpers {
+  NSString *includeDir = [[self swiftRewriteRootPath]
+      stringByAppendingPathComponent:@"Sources/FirebaseFirestoreObjCShim/include"];
+  NSString *errorsHeaderPath = [includeDir stringByAppendingPathComponent:@"FIRFirestoreErrors.h"];
+
+  NSError *readErr = nil;
+  NSString *errorsHeader = [NSString stringWithContentsOfFile:errorsHeaderPath
+                                                     encoding:NSUTF8StringEncoding
+                                                        error:&readErr];
+  XCTAssertNil(readErr, @"Failed to read public FIRFirestoreErrors.h: %@", readErr);
+  XCTAssertNotNil(errorsHeader);
+
+  // Confirm the genuine public ABI declarations remain in FIRFirestoreErrors.h.
+  XCTAssertTrue([errorsHeader containsString:@"FIRFirestoreErrorDomain"]);
+  XCTAssertTrue([errorsHeader containsString:@"kFIRFirestoreCacheSizeUnlimited"]);
+  XCTAssertTrue([errorsHeader containsString:@"FIRFirestoreErrorCode"]);
+
+  // Inspect all public headers in `FirebaseFirestoreObjCShim/include` exported via
+  // `@_exported import FirebaseFirestoreObjCShim` and assert internal runtime trampolines and
+  // method swizzlers are absent from the public module surface.
+  NSError *dirErr = nil;
+  NSArray<NSString *> *entries =
+      [[NSFileManager defaultManager] contentsOfDirectoryAtPath:includeDir error:&dirErr];
+  XCTAssertNil(dirErr, @"Failed to list FirebaseFirestoreObjCShim/include: %@", dirErr);
+  NSArray<NSString *> *leakedHelpers = @[
+    @"_FSTInvokeWithObjCFinally",
+    @"_FSTInvokeCatchingObjCException",
+    @"_FSTInstallSettingsNilGuards",
+  ];
+  for (NSString *entry in entries) {
+    if (![entry hasSuffix:@".h"]) {
+      continue;
+    }
+    NSString *headerPath = [includeDir stringByAppendingPathComponent:entry];
+    NSError *headerErr = nil;
+    NSString *headerSource = [NSString stringWithContentsOfFile:headerPath
+                                                       encoding:NSUTF8StringEncoding
+                                                          error:&headerErr];
+    XCTAssertNil(headerErr, @"Failed to read public header %@: %@", entry, headerErr);
+    for (NSString *symbol in leakedHelpers) {
+      XCTAssertFalse([headerSource containsString:symbol],
+                     @"Public header %@ exported by `@import FirebaseFirestore;` must not leak "
+                     @"internal ObjC shim helper %@ (P1-34 / TB-03 / FC-16)",
+                     entry, symbol);
+    }
+  }
+}
+
+- (void)testPass2_P1_40_SetDataMergeFieldsAcceptsNullableObjCTypeEncoding {
+  // Verify runtime selector availability and ObjC object parameter encoding (`@`) on
+  // `FIRDocumentReference`. Do not invoke `setData:mergeFields:nil` in-process here because
+  // unfixed code traps with SIGTRAP inside Swift's nonnull NSArray bridge thunk.
+  Method setMergeFields =
+      class_getInstanceMethod([FIRDocumentReference class], @selector(setData:mergeFields:));
+  XCTAssertTrue(setMergeFields != NULL,
+                @"FIRDocumentReference must implement setData:mergeFields:");
+  if (setMergeFields != NULL) {
+    XCTAssertEqual(method_getNumberOfArguments(setMergeFields), 4u);
+    char argEncoding[32] = {0};
+    method_getArgumentType(setMergeFields, 3, argEncoding, sizeof(argEncoding));
+    XCTAssertEqual(argEncoding[0], '@');
+  }
+
+  Method setMergeFieldsCompletion = class_getInstanceMethod(
+      [FIRDocumentReference class], @selector(setData:mergeFields:completion:));
+  XCTAssertTrue(setMergeFieldsCompletion != NULL,
+                @"FIRDocumentReference must implement setData:mergeFields:completion:");
+  if (setMergeFieldsCompletion != NULL) {
+    XCTAssertEqual(method_getNumberOfArguments(setMergeFieldsCompletion), 5u);
+    char argEncoding[32] = {0};
+    method_getArgumentType(setMergeFieldsCompletion, 3, argEncoding, sizeof(argEncoding));
+    XCTAssertEqual(argEncoding[0], '@');
+  }
+
+  // Verify both Objective-C bridge wrappers in `DocumentReference.swift` accept nullable `Any?`
+  // (`id _Nullable`) for `mergeFields` rather than nonnull `[Any]` (`NSArray * _Nonnull`).
+  NSString *docRefPath = [[self swiftRewriteRootPath]
+      stringByAppendingPathComponent:@"Sources/FirebaseFirestore/DocumentReference.swift"];
+  NSError *readErr = nil;
+  NSString *docRefSource = [NSString stringWithContentsOfFile:docRefPath
+                                                     encoding:NSUTF8StringEncoding
+                                                        error:&readErr];
+  XCTAssertNil(readErr, @"Failed to read DocumentReference.swift: %@", readErr);
+
+  NSError *nullableRegexErr = nil;
+  NSRegularExpression *nullableMergeFieldsRegex =
+      [NSRegularExpression regularExpressionWithPattern:@"mergeFields[^:]*:\\s*Any\\?"
+                                                options:0
+                                                  error:&nullableRegexErr];
+  XCTAssertNil(nullableRegexErr);
+
+  NSError *nonnullArrayRegexErr = nil;
+  NSRegularExpression *nonnullArrayMergeFieldsRegex =
+      [NSRegularExpression regularExpressionWithPattern:@"mergeFields[^:]*:\\s*\\[Any\\]\\s*[,)]"
+                                                options:0
+                                                  error:&nonnullArrayRegexErr];
+  XCTAssertNil(nonnullArrayRegexErr);
+
+  NSArray<NSString *> *objcSelectors = @[
+    @"@objc(setData:mergeFields:)",
+    @"@objc(setData:mergeFields:completion:)",
+  ];
+  for (NSString *attr in objcSelectors) {
+    NSRange attrRange = [docRefSource rangeOfString:attr];
+    XCTAssertNotEqual(attrRange.location, (NSUInteger)NSNotFound,
+                      @"DocumentReference.swift must declare %@ (P1-40 / FR-06)", attr);
+    if (attrRange.location == NSNotFound) {
+      continue;
+    }
+    NSRange tailRange = NSMakeRange(attrRange.location, docRefSource.length - attrRange.location);
+    NSRange braceRange = [docRefSource rangeOfString:@"{" options:0 range:tailRange];
+    XCTAssertNotEqual(braceRange.location, (NSUInteger)NSNotFound,
+                      @"Failed to locate signature closing brace for %@", attr);
+    if (braceRange.location == NSNotFound) {
+      continue;
+    }
+    NSString *signature =
+        [docRefSource substringWithRange:NSMakeRange(attrRange.location,
+                                                     braceRange.location - attrRange.location)];
+    NSRange sigFullRange = NSMakeRange(0, signature.length);
+    XCTAssertNotNil([nullableMergeFieldsRegex firstMatchInString:signature
+                                                         options:0
+                                                           range:sigFullRange],
+                    @"%@ must accept nullable `Any?` (`id _Nullable`) for mergeFields instead of "
+                    @"nonnull `[Any]`; found:\n%@ (P1-40 / FR-06)",
+                    attr, signature);
+    XCTAssertNil([nonnullArrayMergeFieldsRegex firstMatchInString:signature
+                                                          options:0
+                                                            range:sigFullRange],
+                 @"%@ must not type mergeFields as nonnull `[Any]` which SIGTRAPs on nil from "
+                 @"Objective-C; found:\n%@ (P1-40 / FR-06)",
+                 attr, signature);
+  }
 }
 
 @end

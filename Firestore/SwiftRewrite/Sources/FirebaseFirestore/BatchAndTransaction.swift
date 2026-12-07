@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -65,11 +79,16 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:)
-  public func _objcSetData(_ rawData: Any?, forDocument document: DocumentReference) -> WriteBatch {
-    guard let data = rawData as? [String: Any] else {
+  public func _objcSetData(_ rawData: NSDictionary?,
+                           forDocument document: DocumentReference) -> WriteBatch {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document)
@@ -98,13 +117,17 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:merge:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:merge:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            forDocument document: DocumentReference,
                            merge: Bool) -> WriteBatch {
-    guard let data = rawData as? [String: Any] else {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, merge: merge)
@@ -134,14 +157,25 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:mergeFields:)` validating `rawData` and
+  /// `rawMergeFields`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:mergeFields:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            forDocument document: DocumentReference,
-                           mergeFields: [Any]) -> WriteBatch {
-    guard let data = rawData as? [String: Any] else {
+                           mergeFields rawMergeFields: Any?) -> WriteBatch {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    guard let rawMergeFields else {
+      return setData(data, forDocument: document, merge: true)
+    }
+    guard let mergeFields = rawMergeFields as? [Any] else {
+      throwInvalidArgument("mergeFields must be an NSArray.")
     }
     return setData(data, forDocument: document, mergeFields: mergeFields)
   }
@@ -165,12 +199,16 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `updateData(_:forDocument:)` validating `rawFields`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(updateData:forDocument:)
-  public func _objcUpdateData(_ rawFields: Any?,
+  public func _objcUpdateData(_ rawFields: NSDictionary?,
                               forDocument document: DocumentReference) -> WriteBatch {
-    guard let fields = rawFields as? [AnyHashable: Any] else {
+    guard let dict = rawFields,
+          dict.isKind(of: NSDictionary.self),
+          let fields = dict as? [AnyHashable: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return updateData(fields, forDocument: document)
@@ -209,9 +247,9 @@ public final class WriteBatch: NSObject, @unchecked Sendable {
         description: "The client has already been terminated."
       )
     }
-    let engine = try firestore.ensureEngine()
-    if batchMutations.isEmpty { return }
     do {
+      let engine = try firestore.ensureEngine()
+      if batchMutations.isEmpty { return }
       try await engine.writeAndWait(batchMutations)
     } catch {
       throw FirestoreErrorMapper.map(error)
@@ -345,11 +383,18 @@ public final class Transaction: NSObject, @unchecked Sendable {
 
   private let lock = NSLock()
   private var pendingOps: [PendingOp] = []
+  private var finalized = false
 
   init(firestore: Firestore, context: TransactionContext) {
     self.firestore = firestore
     self.context = context
     super.init()
+  }
+
+  func markFinalized() {
+    lock.lock()
+    finalized = true
+    lock.unlock()
   }
 
   func validateDocument(_ document: DocumentReference) {
@@ -445,12 +490,16 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            forDocument document: DocumentReference) -> Transaction {
-    guard let data = rawData as? [String: Any] else {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document)
@@ -472,13 +521,17 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:merge:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:merge:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            forDocument document: DocumentReference,
                            merge: Bool) -> Transaction {
-    guard let data = rawData as? [String: Any] else {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return setData(data, forDocument: document, merge: merge)
@@ -501,14 +554,25 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `setData(_:forDocument:mergeFields:)` validating `rawData` and
+  /// `rawMergeFields`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(setData:forDocument:mergeFields:)
-  public func _objcSetData(_ rawData: Any?,
+  public func _objcSetData(_ rawData: NSDictionary?,
                            forDocument document: DocumentReference,
-                           mergeFields: [Any]) -> Transaction {
-    guard let data = rawData as? [String: Any] else {
+                           mergeFields rawMergeFields: Any?) -> Transaction {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
+    }
+    guard let rawMergeFields else {
+      return setData(data, forDocument: document, merge: true)
+    }
+    guard let mergeFields = rawMergeFields as? [Any] else {
+      throwInvalidArgument("mergeFields must be an NSArray.")
     }
     return setData(data, forDocument: document, mergeFields: mergeFields)
   }
@@ -528,12 +592,16 @@ public final class Transaction: NSObject, @unchecked Sendable {
     return self
   }
 
+  /// Objective-C bridge for `updateData(_:forDocument:)` validating `rawFields`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(updateData:forDocument:)
-  public func _objcUpdateData(_ rawFields: Any?,
+  public func _objcUpdateData(_ rawFields: NSDictionary?,
                               forDocument document: DocumentReference) -> Transaction {
-    guard let fields = rawFields as? [AnyHashable: Any] else {
+    guard let dict = rawFields,
+          dict.isKind(of: NSDictionary.self),
+          let fields = dict as? [AnyHashable: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return updateData(fields, forDocument: document)
@@ -556,6 +624,14 @@ public final class Transaction: NSObject, @unchecked Sendable {
   }
 
   private func recordOp(_ build: () throws -> PendingOp) {
+    lock.lock()
+    let isFinalized = finalized
+    lock.unlock()
+    if isFinalized {
+      throwIllegalState(
+        "A transaction object cannot be used after its update callback has been invoked."
+      )
+    }
     let op: PendingOp
     do {
       op = try build()
@@ -563,8 +639,14 @@ public final class Transaction: NSObject, @unchecked Sendable {
       throwInvalidArgument(error.localizedDescription)
     }
     lock.lock()
-    defer { lock.unlock() }
+    if finalized {
+      lock.unlock()
+      throwIllegalState(
+        "A transaction object cannot be used after its update callback has been invoked."
+      )
+    }
     pendingOps.append(op)
+    lock.unlock()
   }
 
   func flushPendingOps() async throws {

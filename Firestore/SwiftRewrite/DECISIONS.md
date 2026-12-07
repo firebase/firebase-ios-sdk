@@ -33,15 +33,15 @@ Use `PRAGMA locking_mode = NORMAL` so SQLite releases file locks at the end of e
 ## ADR-02: Corporate / Enterprise Proxy Support via iOS 17+ / macOS 14+ `ProxyConfiguration`
 
 - **Status:** Approved (manual real-proxy verification required before GA)
-- **Files:** `Sources/FirestoreTransport/HTTP2Connection.swift`, `Sources/FirestoreTransport/ProxySupport.swift`
+- **Files:** `Sources/FirestoreTransport/HTTP2Connection.swift`
 
 ### Context
 
-Unlike `URLSession`, Apple's lower-level `Network.framework` (`NWConnection`) does not automatically apply system HTTP proxies or evaluate Proxy Auto-Config (PAC) JavaScript scripts. Apple introduced `ProxyConfiguration(httpCONNECTProxy:)` on `NWParameters.PrivacyContext` starting in **iOS 17 / macOS 14 / tvOS 17 / visionOS 1**, while this package's minimum deployment target is **iOS 15 / macOS 11 / tvOS 15**.
+Unlike `URLSession`, Apple's lower-level `Network.framework` (`NWConnection`) does not automatically apply system HTTP proxies or evaluate Proxy Auto-Config (PAC) JavaScript scripts. Apple introduced `ProxyConfiguration(httpCONNECTProxy:)` and `ProxyConfiguration(socksv5Proxy:)` on `NWParameters.PrivacyContext` starting in **iOS 17 / macCatalyst 17 / macOS 14 / tvOS 17 / visionOS 1**, while this package's minimum deployment targets are **iOS 15 / macCatalyst 15 / macOS 11 / tvOS 15 / visionOS 1**.
 
 ### Decision
 
-Read system proxy settings via `CFNetworkCopySystemProxySettings()` and configure `ProxyConfiguration(httpCONNECTProxy:)` on iOS 17+ / macOS 14+ / tvOS 17+ / visionOS 1+, honoring loopback exclusions (`127.0.0.1`, `::1`, `localhost`, `*.local`), `ExcludeSimpleHostnames`, and `ExceptionsList`.
+Read system proxy settings via `CFNetworkCopySystemProxySettings()` and resolve per-URL proxies via `CFNetworkCopyProxiesForURL(...)`, configuring `ProxyConfiguration(httpCONNECTProxy:)` or `ProxyConfiguration(socksv5Proxy:)` (including credentials when present) on iOS 17+ / macCatalyst 17+ / macOS 14+ / tvOS 17+ / visionOS 1+ while honoring loopback exclusions (`127.0.0.0/8`, `::1`, `localhost`, `*.local`), `ExcludeSimpleHostnames`, and `ExceptionsList`.
 
 ### Known Gaps & Follow-Ups
 
@@ -99,5 +99,28 @@ Add explicit `import XCTest` statements to the 8 shipping test files under `Fire
 
 1. **Strict `namedQuery.readTime` in Firestore Bundles (`Sources/FirestoreCore/Bundle/Bundle.swift`):** `BundleReader.decodeNamedQuery` strictly requires a valid `readTime` timestamp (matching C++ `bundle_serializer.cc:345`) rather than silently defaulting an omitted `readTime` to epoch zero.
 2. **Enterprise-Only `CodableIntegrationTests.testBlob` (`Firestore/Swift/Tests/Integration/CodableIntegrationTests.swift`):** Added `XCTSkipIf(FSTIntegrationTestCase.backendEdition() == .standard, ...)` with an inline explanatory note. Testing `Blob(bsonBinary: ..., subtype: 128)` encodes a reserved `{"__binary__": ...}` sentinel map field that only Firestore Enterprise accepts; Standard edition rejects reserved `__*__` fields with `INVALID_ARGUMENT`, matching `testDecimal128`, `testBsonObjectId`, and `testBsonTimestamp` in the same suite.
-3. **`Example/Tally` Sample App (`Example/Tally/Tally.xcodeproj`):** Repointed the sample app's local SwiftPM dependency from standalone `Firestore/SwiftRewrite` (`../..`) to the root `firebase-ios-sdk` package (`../../../..`), linking both `FirebaseCore` and `FirebaseFirestore` so the sample exercises real shipping `FirebaseApp.configure(options:)` + `Firestore.firestore()` APIs.
-4. **Formatting Gate (`Tests/AuditRegressionTests/ComplianceContractsAndAPIProbeTests.swift`):** `testP3_01_SwiftFormatLintPasses` verifies `swiftformat --lint` locally (skipping gracefully if `swiftformat` is not installed). Once merged to `main`, remove it from `XCTest` and rely on the repository's existing CI style job (`scripts/style.sh`).
+3. **Formatting Gate (`Tests/AuditRegressionTests/ComplianceContractsAndAPIProbeTests.swift`):** `testP3_01_SwiftFormatLintPasses` verifies `swiftformat --lint` locally (skipping gracefully if `swiftformat` is not installed). Once merged to `main`, remove it from `XCTest` and rely on the repository's existing CI style job (`scripts/style.sh`).
+4. **Standalone `!canImport(FirebaseCore)` `Timestamp(date:)` Clamping (`Sources/FirebaseFirestore/FirestoreValueTypes.swift`):** Shipping builds (`canImport(FirebaseCore)`) use `FirebaseCore.Timestamp` directly, which raises an Objective-C `Invalid timestamp` exception on out-of-range or `NaN` dates. Standalone SwiftPM builds without `FirebaseCore` clamp non-finite and out-of-range `Timestamp(date:)` inputs to Firestore's valid `[0001-01-01, 9999-12-31]` range so `Int64(Double)` conversions cannot trap the process.
+5. **Codable Strategy Enum Type Identity (`Sources/FirebaseFirestore/FirestoreEncoder.swift`, `Sources/FirebaseFirestore/FirestoreDecoder.swift`):** `Firestore.Encoder` and `Firestore.Decoder` define self-contained strategy enums (`DateEncodingStrategy`, `KeyEncodingStrategy`, `DataEncodingStrategy`, and decoding counterparts) rather than typealiasing `FirebaseSharedSwift.FirebaseDataEncoder` / `FirebaseDataDecoder`. Under Swift 6 strict concurrency, `KeyEncodingStrategy.custom` and `KeyDecodingStrategy.custom` require `@Sendable` closures; callers sharing strategy helper functions across `FirebaseDataEncoder` and `Firestore.Encoder` should construct the Firestore-scoped enum values directly.
+
+---
+
+## ADR-06: Push-Based `AsyncStream` and Eager HTTP/2 `WINDOW_UPDATE` Replenishment (`P2-08`)
+
+- **Status:** Approved trade-off
+- **Files:** `Sources/FirestoreTransport/HTTP2Connection+FrameHandling.swift`, `Sources/FirestoreTransport/HTTP2Connection+Streams.swift`
+
+### Context
+
+`TransportBidiStream` and `TransportServerStream` expose `AsyncStream<TransportEvent>` created via `AsyncStream.makeStream()`. When `HTTP2Connection` receives HTTP/2 `DATA` frames, it replenishes both connection-level and stream-level flow-control windows via `WINDOW_UPDATE` once consumed bytes cross a 32 KiB threshold, rather than withholding stream-level `WINDOW_UPDATE` credits until the consumer reads from `AsyncStream` (strict consumer-driven receive backpressure).
+
+### Decision
+
+Retain push-based `AsyncStream.makeStream()` with eager connection- and stream-level `WINDOW_UPDATE` replenishment instead of coupling HTTP/2 stream receive credits to `AsyncStream` consumption.
+
+### Trade-Offs & Rationale
+
+1. **Single gRPC message exceeds initial stream window (`17 MiB > 4 MiB`):** `HTTP2TransportConfiguration.defaultMaxMessageBytes` is 17 MiB, while `SETTINGS_INITIAL_WINDOW_SIZE` is 4 MiB. Withholding stream-level `WINDOW_UPDATE` until the consumer receives a decoded `.message` would deadlock any gRPC message larger than 4 MiB unless partial-message bytes are still replenished eagerly or the initial receive window is expanded above 17 MiB.
+2. **Bidirectional stream deadlock risk:** On full-duplex Watch and Write streams (or test endpoints that echo bidirectionally), withholding stream `WINDOW_UPDATE` while `FirestoreClient`'s serial actor is occupied inside SQLite persistence or write-pipeline work risks a bidirectional HTTP/2 flow-control deadlock if the peer stops reading client frames until its response bytes drain.
+3. **Stream lifecycle and concurrency invariants:** Push-based `AsyncStream.makeStream()` decouples closed streams from `HTTP2Connection.streams` immediately (freeing `SETTINGS_MAX_CONCURRENT_STREAMS` slots and allowing GOAWAY or exhausted-stream-ID shutdown before the consumer finishes draining buffered events) while preserving `onTermination(.cancelled)` when a consumer exits `for await` early. Pull-based `AsyncStream(unfolding:)` would lose early-break cancellation hooks and add per-message actor hops across high-throughput bursts.
+4. **Bounded memory in practice:** Inbound payloads remain bounded by `maxInboundMessageBytes` (17 MiB), `maxHeaderListBytes` (1 MiB), `WriteStream.maxPendingWrites` (10), and dedicated continuous reader tasks on `FirestoreClient`. If future non-Firestore consumers need unbounded streaming with slow readers, add an explicit opt-in pull-credit stream API rather than changing Watch/Write defaults.

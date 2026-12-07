@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -55,8 +69,23 @@ public extension DocumentReference {
                              mergeFields: [Any],
                              encoder: Firestore.Encoder = Firestore.Encoder(),
                              completion: ((Error?) -> Void)? = nil) throws {
-    let encoded = try encoder.encode(value)
-    setData(encoded, mergeFields: mergeFields, completion: completion)
+    let parsed = try encoder.encodeToParsedData(
+      value,
+      databaseID: firestore.databaseID,
+      allowDelete: true,
+      collectMask: true,
+      mergeFields: mergeFields
+    )
+    enqueueMutation(
+      .patch(
+        key: key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      ),
+      completion: completion
+    )
   }
 
   /// Reads the document referred to by this `DocumentReference` and decodes its contents as `type`,
@@ -66,6 +95,7 @@ public extension DocumentReference {
                                  decoder: Firestore.Decoder = .init(),
                                  source: FirestoreSource = .default,
                                  completion: @escaping (Result<T, Error>) -> Void) {
+    let decoderOptions = decoder.snapshotOptions()
     getDocument(source: source) { snapshot, error in
       guard let snapshot else {
         completion(
@@ -77,7 +107,7 @@ public extension DocumentReference {
         return
       }
       let result = Result {
-        try snapshot.data(as: T.self, with: serverTimestampBehavior, decoder: decoder)
+        try snapshot.data(as: T.self, with: serverTimestampBehavior, options: decoderOptions)
       }
       completion(result)
     }
@@ -89,8 +119,9 @@ public extension DocumentReference {
                                  with serverTimestampBehavior: ServerTimestampBehavior = .none,
                                  decoder: Firestore.Decoder = .init(),
                                  source: FirestoreSource = .default) async throws -> T {
+    let decoderOptions = decoder.snapshotOptions()
     let snap = try await getDocument(source: source)
-    return try snap.data(as: type, with: serverTimestampBehavior, decoder: decoder)
+    return try snap.data(as: type, with: serverTimestampBehavior, options: decoderOptions)
   }
 }
 
@@ -114,18 +145,31 @@ public extension DocumentSnapshot {
   func data<T: Decodable>(as type: T.Type,
                           with serverTimestampBehavior: ServerTimestampBehavior = .none,
                           decoder: Firestore.Decoder = Firestore.Decoder()) throws -> T {
+    try data(
+      as: type,
+      with: serverTimestampBehavior,
+      options: decoder.snapshotOptions()
+    )
+  }
+}
+
+extension DocumentSnapshot {
+  func data<T: Decodable>(as type: T.Type,
+                          with serverTimestampBehavior: ServerTimestampBehavior,
+                          options: _FirestoreDecoderOptions) throws -> T {
     let rootValue: FirestoreValue =
       if let doc = document, doc.isFoundDocument {
         .map(doc.data.fields)
       } else {
         .null
       }
-    return try decoder.decode(
+    return try Firestore.Decoder.decode(
       type,
       fromValue: rootValue,
       firestore: firestore,
       documentReference: reference,
-      serverTimestampBehavior: serverTimestampBehavior
+      serverTimestampBehavior: serverTimestampBehavior,
+      options: options
     )
   }
 }
@@ -187,8 +231,24 @@ public extension WriteBatch {
                              mergeFields: [Any],
                              encoder: Firestore.Encoder = Firestore
                                .Encoder()) throws -> WriteBatch {
-    let encoded = try encoder.encode(value)
-    return setData(encoded, forDocument: doc, mergeFields: mergeFields)
+    validateDocument(doc)
+    let parsed = try encoder.encodeToParsedData(
+      value,
+      databaseID: firestore.databaseID,
+      allowDelete: true,
+      collectMask: true,
+      mergeFields: mergeFields
+    )
+    appendParsedMutation(
+      .patch(
+        key: doc.key,
+        data: parsed.data,
+        mask: parsed.fieldMask ?? [],
+        precondition: .none,
+        transforms: parsed.transforms
+      )
+    )
+    return self
   }
 }
 
@@ -250,7 +310,20 @@ public extension Transaction {
                              mergeFields: [Any],
                              encoder: Firestore.Encoder = Firestore
                                .Encoder()) throws -> Transaction {
-    let encoded = try encoder.encode(value)
-    return setData(encoded, forDocument: doc, mergeFields: mergeFields)
+    validateDocument(doc)
+    let parsed = try encoder.encodeToParsedData(
+      value,
+      databaseID: firestore.databaseID,
+      allowDelete: true,
+      collectMask: true,
+      mergeFields: mergeFields
+    )
+    recordSet(
+      key: doc.key,
+      data: parsed.data,
+      mergeMask: parsed.fieldMask ?? [],
+      transforms: parsed.transforms
+    )
+    return self
   }
 }

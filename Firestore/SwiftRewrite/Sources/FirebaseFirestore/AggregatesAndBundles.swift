@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -114,28 +128,28 @@ public final class AggregateQuery: NSObject, @unchecked Sendable {
 
   /// Executes this aggregate query asynchronously against `source`.
   public func getAggregation(source: AggregateSource) async throws -> AggregateQuerySnapshot {
-    try await aggregation(source: source)
-  }
-
-  /// Executes this aggregate query asynchronously against `source` (defaulting to `.server`).
-  public func aggregation(source: AggregateSource = .server) async throws
-    -> AggregateQuerySnapshot {
     await query.firestore.drainPendingOperations()
     return try await runAggregationDirect(source: source)
+  }
+
+  func aggregation(source: AggregateSource = .server) async throws
+    -> AggregateQuerySnapshot {
+    try await getAggregation(source: source)
   }
 
   private func runAggregationDirect(source: AggregateSource) async throws
     -> AggregateQuerySnapshot {
     _ = source
-    let engine = try query.firestore.ensureEngine()
-    var coreFields: [FirestoreCore.AggregateField] = []
-    var aliasByKind: [AggregateField.Kind: String] = [:]
-    for (idx, field) in aggregateFields.enumerated() {
-      let alias = "field_\(idx)"
-      aliasByKind[field.kind] = alias
-      coreFields.append(field.toCoreField(alias: alias))
-    }
     do {
+      let engine = try query.firestore.ensureEngine()
+      var coreFields: [FirestoreCore.AggregateField] = []
+      var aliasByKind: [AggregateField.Kind: String] = [:]
+      for field in aggregateFields {
+        if aliasByKind[field.kind] != nil { continue }
+        let alias = "field_\(coreFields.count)"
+        aliasByKind[field.kind] = alias
+        coreFields.append(field.toCoreField(alias: alias))
+      }
       let coreSnap = try await engine.runAggregationQuery(
         query.coreQuery,
         aggregates: coreFields
@@ -376,6 +390,9 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   private var nextHandle: LoadBundleObserverHandle = 1
   private var observers: [ObserverRecord] = []
   private var completionRecord: CompletionRecord?
+  private var removedHandles: Set<LoadBundleObserverHandle> = []
+  private var removedAllThroughHandle: LoadBundleObserverHandle = 0
+  private var completionCancelled = false
   private var lastProgress: LoadBundleTaskProgress?
   private var finalProgress: LoadBundleTaskProgress?
 
@@ -416,6 +433,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
     return handle
   }
 
+  /// Objective-C bridge for `addObserver(_:)` validating a non-nil observer block.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(addObserver:)
@@ -431,6 +449,7 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   @objc(removeObserverWithHandle:)
   public func removeObserverWith(handle: LoadBundleObserverHandle) {
     lock.lock()
+    removedHandles.insert(handle)
     for idx in observers.indices where observers[idx].handle == handle {
       observers[idx].cancelled = true
       observers.remove(at: idx)
@@ -443,6 +462,8 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   @objc(removeAllObservers)
   public func removeAllObservers() {
     lock.lock()
+    removedAllThroughHandle = max(removedAllThroughHandle, nextHandle - 1)
+    completionCancelled = true
     for rec in observers {
       rec.cancelled = true
     }
@@ -518,12 +539,17 @@ public final class LoadBundleTask: NSObject, @unchecked Sendable {
   private func isObserverActive(_ record: ObserverRecord) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return !record.cancelled
+    if record.cancelled
+      || record.handle <= removedAllThroughHandle
+      || removedHandles.contains(record.handle) {
+      return false
+    }
+    return true
   }
 
   private func isCompletionActive(_ record: CompletionRecord) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return !record.cancelled
+    return !record.cancelled && !completionCancelled
   }
 }

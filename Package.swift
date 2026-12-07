@@ -1512,7 +1512,14 @@ func firebaseFirestoreTestingSupportTarget() -> Target {
   if shouldUseSwiftFirestore {
     return .target(
       name: "FirebaseFirestoreTestingSupport",
-      dependencies: ["FirebaseFirestore"],
+      dependencies: [
+        .target(
+          name: "FirebaseFirestore",
+          condition: firestoreTraitDependencyCondition(
+            platforms: [.iOS, .tvOS, .macOS, .visionOS, .macCatalyst]
+          )
+        ),
+      ],
       path: "FirebaseTestingSupport/Firestore/SwiftSources",
       swiftSettings: [
         .swiftLanguageMode(.v6),
@@ -1614,11 +1621,18 @@ func firestoreTargets() -> [Target] {
         publicHeadersPath: "include"
       ),
       .target(
+        name: "FirebaseFirestoreObjCInternal",
+        dependencies: [],
+        path: "Firestore/SwiftRewrite/Sources/FirebaseFirestoreObjCInternal",
+        publicHeadersPath: "include"
+      ),
+      .target(
         name: "FirebaseFirestore",
         dependencies: [
           "FirestoreCore",
           "FirestoreTransport",
           "FirebaseFirestoreObjCShim",
+          "FirebaseFirestoreObjCInternal",
           "FirebaseCore",
           "FirebaseCoreExtension",
           "FirebaseAuthInterop",
@@ -1687,7 +1701,6 @@ func firestoreTargets() -> [Target] {
           "Swift/Tests/TestHelper",
           "Swift/Tests/Unit",
           "SwiftRewrite/DECISIONS.md",
-          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",
@@ -1756,7 +1769,6 @@ func firestoreTargets() -> [Target] {
           "Swift/Tests/TestHelper",
           "Swift/Tests/Unit",
           "SwiftRewrite/DECISIONS.md",
-          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",
@@ -1858,7 +1870,6 @@ func firestoreTargets() -> [Target] {
           "Source",
           "Swift",
           "SwiftRewrite/DECISIONS.md",
-          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",

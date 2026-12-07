@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import CoreFoundation
 internal import FirestoreCore
 import Foundation
@@ -27,33 +41,72 @@ enum UserDataConverter {
   }
 
   static func parseDottedFieldPath(_ raw: String) throws -> FirestoreCore.FieldPath {
-    if raw.isEmpty || raw.hasPrefix(".") || raw.hasSuffix(".") || raw.contains("..") {
+    let dot = UInt8(ascii: ".")
+    let bytes = raw.utf8
+    if bytes.isEmpty || bytes.first == dot || bytes.last == dot {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
         description: "Invalid field path (\(raw)). Paths must not be empty, begin with '.', end with '.', or contain '..'"
       )
     }
+    var prevWasDot = false
+    for byte in bytes {
+      if byte == dot {
+        if prevWasDot {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid field path (\(raw)). Paths must not be empty, begin with '.', end with '.', or contain '..'"
+          )
+        }
+        prevWasDot = true
+      } else {
+        prevWasDot = false
+      }
+    }
     if FirestoreCompare.utf8Equal(raw, "__name__") { return .keyFieldPath }
-    let badChars = CharacterSet(charactersIn: "~*/[]")
-    if raw.rangeOfCharacter(from: badChars) != nil {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: "Invalid field path (\(raw)). Paths must not contain '~', '*', '/', '[', or ']'"
-      )
+    for byte in bytes {
+      switch byte {
+      case UInt8(ascii: "~"), UInt8(ascii: "*"), UInt8(ascii: "/"),
+           UInt8(ascii: "["), UInt8(ascii: "]"):
+        throw FirestoreErrorCode.invalidArgument.makeNSError(
+          description: "Invalid field path (\(raw)). Paths must not contain '~', '*', '/', '[', or ']'"
+        )
+      default:
+        break
+      }
     }
     return FirestoreCore.FieldPath(
-      raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+      raw.unicodeScalars.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     )
+  }
+
+  private struct ParseOptions {
+    let allowDelete: Bool
+    var isNestedInUpdate: Bool = false
+    var inQuery: Bool = false
+    var allowReservedFields: Bool = false
+    let collectMask: Bool
+    let databaseID: DatabaseID
+
+    func forArrayElement() -> ParseOptions {
+      ParseOptions(
+        allowDelete: false,
+        isNestedInUpdate: isNestedInUpdate,
+        inQuery: inQuery,
+        allowReservedFields: allowReservedFields,
+        collectMask: false,
+        databaseID: databaseID
+      )
+    }
   }
 
   static func parseSetData(_ input: [String: Any],
                            databaseID: DatabaseID) throws -> ParsedSetData {
     var transforms: [FieldTransform] = []
     var mask = Set<FirestoreCore.FieldPath>()
+    let options = ParseOptions(allowDelete: false, collectMask: false, databaseID: databaseID)
     let mapVal = try parseMap(
       input,
       path: [],
-      allowDelete: false,
-      collectMask: false,
-      databaseID: databaseID,
+      options: options,
       depth: 0,
       mask: &mask,
       transforms: &transforms
@@ -66,12 +119,11 @@ enum UserDataConverter {
                              databaseID: DatabaseID) throws -> ParsedSetData {
     var transforms: [FieldTransform] = []
     var collectedMask = Set<FirestoreCore.FieldPath>()
+    let options = ParseOptions(allowDelete: true, collectMask: true, databaseID: databaseID)
     let mapVal = try parseMap(
       input,
       path: [],
-      allowDelete: true,
-      collectMask: true,
-      databaseID: databaseID,
+      options: options,
       depth: 0,
       mask: &collectedMask,
       transforms: &transforms
@@ -88,11 +140,10 @@ enum UserDataConverter {
     )
   }
 
-  private static func applyExplicitMergeFields(_ mergeFields: [Any],
-                                               fullObject: ObjectValue,
-                                               collectedMask: Set<FirestoreCore.FieldPath>,
-                                               transforms: [FieldTransform]) throws
-    -> ParsedSetData {
+  static func applyExplicitMergeFields(_ mergeFields: [Any],
+                                       fullObject: ObjectValue,
+                                       collectedMask: Set<FirestoreCore.FieldPath>,
+                                       transforms: [FieldTransform]) throws -> ParsedSetData {
     var explicitMask = Set<FirestoreCore.FieldPath>()
     for rawField in mergeFields {
       let fp: FirestoreCore.FieldPath
@@ -117,12 +168,22 @@ enum UserDataConverter {
         filteredMask.insert(fp)
       } else if collectedMask.contains(fp) {
         filteredMask.insert(fp)
-      } else if transforms.contains(where: { $0.fieldPath == fp }) {
-        // Transform sentinel at fp (no mask entry needed unless also value).
       } else {
-        throw FirestoreErrorCode.invalidArgument.makeNSError(
-          description: "Field '\(fp.serverFormatString)' is specified in your field mask but missing from your input data."
-        )
+        let matchingDeletes = collectedMask.filter {
+          isUTF8Prefix(fp.segments, of: $0.segments)
+        }
+        let hasMatchingTransform = transforms.contains {
+          isUTF8Prefix(fp.segments, of: $0.fieldPath.segments)
+        }
+        if !matchingDeletes.isEmpty || hasMatchingTransform {
+          for delPath in matchingDeletes {
+            filteredMask.insert(delPath)
+          }
+        } else {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Field '\(fp.serverFormatString)' is specified in your field mask but missing from your input data."
+          )
+        }
       }
     }
     let filteredTransforms = transforms.filter { tf in
@@ -151,7 +212,11 @@ enum UserDataConverter {
         description: "Invalid data. Document fields must not be empty (found in field \(fullPath))"
       )
     }
-    if !allowReserved, name.hasPrefix("__"), name.hasSuffix("__") {
+    let utf8 = name.utf8
+    let isReserved = utf8.count >= 2
+      && utf8.prefix(2).elementsEqual("__".utf8)
+      && utf8.suffix(2).elementsEqual("__".utf8)
+    if !allowReserved, isReserved {
       let fullPath: String =
         if let path, !path.isEmpty {
           FirestoreCore.FieldPath(path).serverFormatString
@@ -219,15 +284,17 @@ enum UserDataConverter {
         )
       } else {
         var nestedMask = Set<FirestoreCore.FieldPath>()
+        let options = ParseOptions(
+          allowDelete: false,
+          isNestedInUpdate: true,
+          collectMask: false,
+          databaseID: databaseID
+        )
         if let parsed = try parseDataValue(
           entry.value,
           path: fp.segments,
-          allowDelete: false,
-          isNestedInUpdate: true,
-          inQuery: false,
-          collectMask: false,
+          options: options,
           isDirectArrayElement: false,
-          databaseID: databaseID,
           depth: 0,
           mask: &nestedMask,
           transforms: &transforms
@@ -240,38 +307,54 @@ enum UserDataConverter {
     return (obj, mask, transforms)
   }
 
+  enum ParsedFieldValueSentinel {
+    case delete
+    case transform(FieldTransformOperation)
+  }
+
+  static func parseFieldValueSentinelKind(_ fv: FieldValue,
+                                          databaseID: DatabaseID) throws
+    -> ParsedFieldValueSentinel {
+    switch fv.kind {
+    case .delete:
+      return .delete
+    case .serverTimestamp:
+      return .transform(.serverTimestamp)
+    case let .doubleIncrement(d):
+      return .transform(.increment(.double(d)))
+    case let .integerIncrement(i):
+      return .transform(.increment(.integer(i)))
+    case let .doubleMinimum(d):
+      return .transform(.minimum(.double(d)))
+    case let .integerMinimum(i):
+      return .transform(.minimum(.integer(i)))
+    case let .doubleMaximum(d):
+      return .transform(.maximum(.double(d)))
+    case let .integerMaximum(i):
+      return .transform(.maximum(.integer(i)))
+    case let .arrayUnion(elems):
+      let vals = try elems.map {
+        try parseArrayTransformElement($0.value, databaseID: databaseID)
+      }
+      return .transform(.arrayUnion(vals))
+    case let .arrayRemove(elems):
+      let vals = try elems.map {
+        try parseArrayTransformElement($0.value, databaseID: databaseID)
+      }
+      return .transform(.arrayRemove(vals))
+    }
+  }
+
   private static func parseTopLevelUpdateFieldValue(_ fv: FieldValue,
                                                     fieldPath fp: FirestoreCore.FieldPath,
                                                     databaseID: DatabaseID,
                                                     mask: inout Set<FirestoreCore.FieldPath>,
                                                     transforms: inout [FieldTransform]) throws {
-    switch fv.kind {
+    switch try parseFieldValueSentinelKind(fv, databaseID: databaseID) {
     case .delete:
       mask.insert(fp)
-    case .serverTimestamp:
-      transforms.append(FieldTransform(fieldPath: fp, operation: .serverTimestamp))
-    case let .doubleIncrement(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.double(d))))
-    case let .integerIncrement(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.integer(i))))
-    case let .doubleMinimum(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.double(d))))
-    case let .integerMinimum(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.integer(i))))
-    case let .doubleMaximum(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.double(d))))
-    case let .integerMaximum(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.integer(i))))
-    case let .arrayUnion(elems):
-      let vals = try elems.map {
-        try parseArrayTransformElement($0.value, databaseID: databaseID)
-      }
-      transforms.append(FieldTransform(fieldPath: fp, operation: .arrayUnion(vals)))
-    case let .arrayRemove(elems):
-      let vals = try elems.map {
-        try parseArrayTransformElement($0.value, databaseID: databaseID)
-      }
-      transforms.append(FieldTransform(fieldPath: fp, operation: .arrayRemove(vals)))
+    case let .transform(op):
+      transforms.append(FieldTransform(fieldPath: fp, operation: op))
     }
   }
 
@@ -279,16 +362,18 @@ enum UserDataConverter {
                                          databaseID: DatabaseID) throws -> FirestoreValue {
     var mask = Set<FirestoreCore.FieldPath>()
     var transforms: [FieldTransform] = []
+    let options = ParseOptions(
+      allowDelete: false,
+      allowReservedFields: true,
+      collectMask: false,
+      databaseID: databaseID
+    )
     guard
       let val = try parseDataValue(
         raw,
         path: nil,
-        allowDelete: false,
-        isNestedInUpdate: false,
-        inQuery: false,
-        collectMask: false,
+        options: options,
         isDirectArrayElement: true,
-        databaseID: databaseID,
         depth: 0,
         mask: &mask,
         transforms: &transforms
@@ -306,16 +391,19 @@ enum UserDataConverter {
                               allowArrays: Bool = true) throws -> FirestoreValue {
     var mask = Set<FirestoreCore.FieldPath>()
     var transforms: [FieldTransform] = []
+    let options = ParseOptions(
+      allowDelete: false,
+      inQuery: true,
+      allowReservedFields: true,
+      collectMask: false,
+      databaseID: databaseID
+    )
     guard
       let val = try parseDataValue(
         raw,
         path: allowArrays ? [] : nil,
-        allowDelete: false,
-        isNestedInUpdate: false,
-        inQuery: true,
-        collectMask: false,
+        options: options,
         isDirectArrayElement: !allowArrays,
-        databaseID: databaseID,
         depth: 0,
         mask: &mask,
         transforms: &transforms
@@ -385,7 +473,22 @@ enum UserDataConverter {
         )
       }
       if isCollectionGroup {
-        let rp = try ResourcePath.parse(str)
+        let rp: ResourcePath
+        do {
+          rp = try ResourcePath.parse(str)
+        } catch let PathError.invalidResourcePath(message) {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid query. \(message)"
+          )
+        } catch let PathError.invalidFieldPath(message) {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid query. \(message)"
+          )
+        } catch {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Invalid query. Invalid document path '\(str)'."
+          )
+        }
         guard rp.segments.count % 2 == 0, !rp.segments.isEmpty else {
           if forOrderByBound {
             throw FirestoreErrorCode.invalidArgument.makeNSError(
@@ -401,7 +504,7 @@ enum UserDataConverter {
           key: DocumentKey(path: rp)
         ))
       }
-      if str.contains("/") {
+      if str.utf8.contains(UInt8(ascii: "/")) {
         if forOrderByBound {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
             description: "Invalid query. When querying a collection and ordering by document ID, you must pass a plain document ID, but '\(str)' contains a slash."
@@ -424,16 +527,13 @@ enum UserDataConverter {
     )
   }
 
-  static func parseMap(_ dict: [String: Any],
-                       path: [String]?,
-                       allowDelete: Bool,
-                       isNestedInUpdate: Bool = false,
-                       inQuery: Bool = false,
-                       collectMask: Bool,
-                       databaseID: DatabaseID,
-                       depth: Int,
-                       mask: inout Set<FirestoreCore.FieldPath>,
-                       transforms: inout [FieldTransform]) throws -> [RawUTF8Key: FirestoreValue] {
+  private static func parseMap(_ dict: [String: Any],
+                               path: [String]?,
+                               options: ParseOptions,
+                               depth: Int,
+                               mask: inout Set<FirestoreCore.FieldPath>,
+                               transforms: inout [FieldTransform]) throws
+    -> [RawUTF8Key: FirestoreValue] {
     guard depth <= maxNestingDepth else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
         description: withFieldSuffix(
@@ -442,7 +542,7 @@ enum UserDataConverter {
         )
       )
     }
-    if dict.isEmpty, collectMask, let path, !path.isEmpty {
+    if dict.isEmpty, options.collectMask, let path, !path.isEmpty {
       mask.insert(FirestoreCore.FieldPath(path))
       return [:]
     }
@@ -450,16 +550,12 @@ enum UserDataConverter {
     out.reserveCapacity(dict.count)
     for (k, v) in dict {
       let childPath = path.map { $0 + [k] }
-      try validateFieldName(k, path: childPath ?? [k], allowReserved: inQuery)
+      try validateFieldName(k, path: childPath ?? [k], allowReserved: options.allowReservedFields)
       if let parsed = try parseDataValue(
         v,
         path: childPath,
-        allowDelete: allowDelete,
-        isNestedInUpdate: isNestedInUpdate,
-        inQuery: inQuery,
-        collectMask: collectMask,
+        options: options,
         isDirectArrayElement: false,
-        databaseID: databaseID,
         depth: depth + 1,
         mask: &mask,
         transforms: &transforms
@@ -470,17 +566,13 @@ enum UserDataConverter {
     return out
   }
 
-  static func parseDataValue(_ raw: Any,
-                             path: [String]?,
-                             allowDelete: Bool,
-                             isNestedInUpdate: Bool = false,
-                             inQuery: Bool = false,
-                             collectMask: Bool,
-                             isDirectArrayElement: Bool,
-                             databaseID: DatabaseID,
-                             depth: Int,
-                             mask: inout Set<FirestoreCore.FieldPath>,
-                             transforms: inout [FieldTransform]) throws -> FirestoreValue? {
+  private static func parseNSDictionary(_ nsDict: NSDictionary,
+                                        path: [String]?,
+                                        options: ParseOptions,
+                                        depth: Int,
+                                        mask: inout Set<FirestoreCore.FieldPath>,
+                                        transforms: inout [FieldTransform]) throws
+    -> [RawUTF8Key: FirestoreValue] {
     guard depth <= maxNestingDepth else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
         description: withFieldSuffix(
@@ -489,45 +581,102 @@ enum UserDataConverter {
         )
       )
     }
+    if nsDict.count == 0, options.collectMask, let path, !path.isEmpty {
+      mask.insert(FirestoreCore.FieldPath(path))
+      return [:]
+    }
+    var out: [RawUTF8Key: FirestoreValue] = [:]
+    out.reserveCapacity(nsDict.count)
+    let enumerator = nsDict.keyEnumerator()
+    while let rawKey = enumerator.nextObject() {
+      guard let k = rawKey as? String else {
+        throw FirestoreErrorCode.invalidArgument.makeNSError(
+          description: withFieldSuffix("Dictionary keys must be strings.", path: path)
+        )
+      }
+      guard let v = nsDict.object(forKey: rawKey) else {
+        continue
+      }
+      let childPath = path.map { $0 + [k] }
+      try validateFieldName(k, path: childPath ?? [k], allowReserved: options.allowReservedFields)
+      if let parsed = try parseDataValue(
+        v,
+        path: childPath,
+        options: options,
+        isDirectArrayElement: false,
+        depth: depth + 1,
+        mask: &mask,
+        transforms: &transforms
+      ) {
+        out[RawUTF8Key(k)] = parsed
+      }
+    }
+    return out
+  }
+
+  private static func parseDataValue(_ raw: Any,
+                                     path: [String]?,
+                                     options: ParseOptions,
+                                     isDirectArrayElement: Bool,
+                                     depth: Int,
+                                     mask: inout Set<FirestoreCore.FieldPath>,
+                                     transforms: inout [FieldTransform]) throws -> FirestoreValue? {
+    guard depth <= maxNestingDepth else {
+      throw FirestoreErrorCode.invalidArgument.makeNSError(
+        description: withFieldSuffix(
+          "Invalid data. Nested data exceeded maximum depth of \(maxNestingDepth).",
+          path: path
+        )
+      )
+    }
+    if let opt = raw as? any _OptionalMarker {
+      guard let unwrapped = opt._unwrappedOptional else {
+        if options.collectMask, let path, !path.isEmpty {
+          mask.insert(FirestoreCore.FieldPath(path))
+        }
+        return .null
+      }
+      return try parseDataValue(
+        unwrapped,
+        path: path,
+        options: options,
+        isDirectArrayElement: isDirectArrayElement,
+        depth: depth,
+        mask: &mask,
+        transforms: &transforms
+      )
+    }
     if let fv = raw as? FieldValue {
       try parseFieldValueSentinel(
         fv,
         path: path,
-        allowDelete: allowDelete,
-        isNestedInUpdate: isNestedInUpdate,
-        inQuery: inQuery,
-        databaseID: databaseID,
+        options: options,
         mask: &mask,
         transforms: &transforms
       )
       return nil
     }
-
-    if let scalar = try parseScalarDataValue(raw, path: path, databaseID: databaseID) {
-      if collectMask, let path, !path.isEmpty {
+    if let scalar = try parseScalarDataValue(raw, path: path, databaseID: options.databaseID) {
+      if options.collectMask, let path, !path.isEmpty {
         mask.insert(FirestoreCore.FieldPath(path))
       }
       return scalar
     }
-
     if let arr = raw as? [Any] {
       guard !isDirectArrayElement else {
         throw FirestoreErrorCode.invalidArgument.makeNSError(
           description: "Nested arrays are not supported"
         )
       }
+      let elemOptions = options.forArrayElement()
       var parsedElems: [FirestoreValue] = []
       parsedElems.reserveCapacity(arr.count)
       for elem in arr {
         if let v = try parseDataValue(
           elem,
           path: nil,
-          allowDelete: false,
-          isNestedInUpdate: isNestedInUpdate,
-          inQuery: inQuery,
-          collectMask: false,
+          options: elemOptions,
           isDirectArrayElement: true,
-          databaseID: databaseID,
           depth: depth + 1,
           mask: &mask,
           transforms: &transforms
@@ -535,54 +684,33 @@ enum UserDataConverter {
           parsedElems.append(v)
         }
       }
-      if collectMask, let path, !path.isEmpty {
+      if options.collectMask, let path, !path.isEmpty {
         mask.insert(FirestoreCore.FieldPath(path))
       }
       return .array(parsedElems)
     }
-
-    if let dict = raw as? [String: Any] {
-      let nested = try parseMap(
-        dict,
+    if type(of: raw) is NSDictionary.Type, let nsDict = raw as? NSDictionary {
+      let nested = try parseNSDictionary(
+        nsDict,
         path: path,
-        allowDelete: allowDelete,
-        isNestedInUpdate: isNestedInUpdate,
-        inQuery: inQuery,
-        collectMask: collectMask,
-        databaseID: databaseID,
-        depth: depth + 1,
+        options: options,
+        depth: depth,
         mask: &mask,
         transforms: &transforms
       )
       return .map(nested)
     }
-
-    // Support Optional<Any> holding nil when passed via Swift dictionary literals.
-    let mirror = Mirror(reflecting: raw)
-    if mirror.displayStyle == .optional {
-      if mirror.children.isEmpty {
-        if collectMask, let path, !path.isEmpty {
-          mask.insert(FirestoreCore.FieldPath(path))
-        }
-        return .null
-      }
-      if let unwrapped = mirror.children.first?.value {
-        return try parseDataValue(
-          unwrapped,
-          path: path,
-          allowDelete: allowDelete,
-          isNestedInUpdate: isNestedInUpdate,
-          inQuery: inQuery,
-          collectMask: collectMask,
-          isDirectArrayElement: isDirectArrayElement,
-          databaseID: databaseID,
-          depth: depth + 1,
-          mask: &mask,
-          transforms: &transforms
-        )
-      }
+    if let dict = raw as? [String: Any] {
+      let nested = try parseMap(
+        dict,
+        path: path,
+        options: options,
+        depth: depth,
+        mask: &mask,
+        transforms: &transforms
+      )
+      return .map(nested)
     }
-
     throw FirestoreErrorCode.invalidArgument.makeNSError(
       description: withFieldSuffix("Unsupported type: \(type(of: raw))", path: path)
     )
@@ -590,13 +718,10 @@ enum UserDataConverter {
 
   private static func parseFieldValueSentinel(_ fv: FieldValue,
                                               path: [String]?,
-                                              allowDelete: Bool,
-                                              isNestedInUpdate: Bool,
-                                              inQuery: Bool,
-                                              databaseID: DatabaseID,
+                                              options: ParseOptions,
                                               mask: inout Set<FirestoreCore.FieldPath>,
                                               transforms: inout [FieldTransform]) throws {
-    if inQuery {
+    if options.inQuery {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
         description: withFieldSuffix(
           "\(fv.methodName) can only be used with updateData() and setData()",
@@ -610,10 +735,10 @@ enum UserDataConverter {
       )
     }
     let fp = FirestoreCore.FieldPath(path)
-    switch fv.kind {
+    switch try parseFieldValueSentinelKind(fv, databaseID: options.databaseID) {
     case .delete:
-      guard allowDelete else {
-        if isNestedInUpdate {
+      guard options.allowDelete else {
+        if options.isNestedInUpdate {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
             description: withFieldSuffix(
               "FieldValue.delete() can only appear at the top level of your update data",
@@ -629,30 +754,8 @@ enum UserDataConverter {
         )
       }
       mask.insert(fp)
-    case .serverTimestamp:
-      transforms.append(FieldTransform(fieldPath: fp, operation: .serverTimestamp))
-    case let .doubleIncrement(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.double(d))))
-    case let .integerIncrement(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.integer(i))))
-    case let .doubleMinimum(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.double(d))))
-    case let .integerMinimum(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.integer(i))))
-    case let .doubleMaximum(d):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.double(d))))
-    case let .integerMaximum(i):
-      transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.integer(i))))
-    case let .arrayUnion(elems):
-      let vals = try elems.map {
-        try parseArrayTransformElement($0.value, databaseID: databaseID)
-      }
-      transforms.append(FieldTransform(fieldPath: fp, operation: .arrayUnion(vals)))
-    case let .arrayRemove(elems):
-      let vals = try elems.map {
-        try parseArrayTransformElement($0.value, databaseID: databaseID)
-      }
-      transforms.append(FieldTransform(fieldPath: fp, operation: .arrayRemove(vals)))
+    case let .transform(op):
+      transforms.append(FieldTransform(fieldPath: fp, operation: op))
     }
   }
 }

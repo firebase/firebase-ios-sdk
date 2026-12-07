@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 @testable import FirestoreCore
 import FirestoreTestSupport
@@ -51,7 +65,9 @@ private actor CancelGateTransport: FirestoreTransport {
       enteredCancel = true
       let waiters = entryWaiters
       entryWaiters.removeAll()
-      for w in waiters { w.resume() }
+      for w in waiters {
+        w.resume()
+      }
       if released { return }
       await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         if released {
@@ -77,10 +93,14 @@ private actor CancelGateTransport: FirestoreTransport {
       released = true
       let entries = entryWaiters
       entryWaiters.removeAll()
-      for w in entries { w.resume() }
+      for w in entries {
+        w.resume()
+      }
       let releases = releaseWaiters
       releaseWaiters.removeAll()
-      for w in releases { w.resume() }
+      for w in releases {
+        w.resume()
+      }
     }
   }
 
@@ -93,8 +113,8 @@ private actor CancelGateTransport: FirestoreTransport {
     init(gate: GateState) {
       self.gate = gate
       let (stream, cont) = AsyncStream<TransportEvent>.makeStream()
-      self.incoming = stream
-      self.continuation = cont
+      incoming = stream
+      continuation = cont
     }
 
     func send(_ payload: Data) async throws {}
@@ -119,23 +139,24 @@ private actor CancelGateTransport: FirestoreTransport {
     await gate.release()
   }
 
-  func openBidiStream(path: String, metadata: GRPCMetadata) async throws -> any TransportBidiStream {
+  func openBidiStream(path: String,
+                      metadata: GRPCMetadata) async throws -> any TransportBidiStream {
     GatedBidiStream(gate: gate)
   }
 
-  func openServerStream(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> any TransportServerStream {
+  func openServerStream(path: String,
+                        request: Data,
+                        metadata: GRPCMetadata) async throws -> any TransportServerStream {
     throw TransportError.unimplemented("CancelGateTransport.openServerStream unused")
   }
 
-  func unaryCall(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> (response: Data, headers: GRPCMetadata, trailers: GRPCMetadata) {
+  func unaryCall(path: String,
+                 request: Data,
+                 metadata: GRPCMetadata) async throws -> (
+    response: Data,
+    headers: GRPCMetadata,
+    trailers: GRPCMetadata
+  ) {
     throw TransportError.unimplemented("CancelGateTransport.unaryCall unused")
   }
 
@@ -215,22 +236,20 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     return dir
   }
 
-  private func makeSQLiteLocalStore(
-    fileURL: URL? = nil,
-    user: User = User(uid: "userA")
-  ) throws -> (store: LocalStore, sqlite: SQLitePersistence) {
+  private func makeSQLiteLocalStore(fileURL: URL? = nil,
+                                    user: User = User(uid: "userA")) throws
+    -> (store: LocalStore, sqlite: SQLitePersistence) {
     let sqlite = try SQLitePersistence(fileURL: fileURL)
     let store = LocalStore(persistence: sqlite, initialUser: user, databaseID: testDatabaseID)
     return (store, sqlite)
   }
 
-  private func makeFoundDoc(
-    _ canonicalPath: String,
-    fields: [String: FirestoreValue],
-    versionSeconds: Int64,
-    readTimeSeconds: Int64? = nil,
-    syncState: MutableDocument.DocumentSyncState = .synced
-  ) -> MutableDocument {
+  private func makeFoundDoc(_ canonicalPath: String,
+                            fields: [String: FirestoreValue],
+                            versionSeconds: Int64,
+                            readTimeSeconds: Int64? = nil,
+                            syncState: MutableDocument
+                              .DocumentSyncState = .synced) -> MutableDocument {
     let ver = FirestoreCore.Timestamp(seconds: versionSeconds, nanoseconds: 0)
     let rt = FirestoreCore.Timestamp(seconds: readTimeSeconds ?? versionSeconds, nanoseconds: 0)
     return MutableDocument(
@@ -243,13 +262,11 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
   }
 
-  private static func encodeWatchTargetChange(
-    type: WatchTargetChangeType,
-    targetIDs: [Int32] = [],
-    resumeToken: Data = Data(),
-    readTime: SnapshotVersion = .zero,
-    serializer: FirestoreSerializer
-  ) -> Data {
+  private static func encodeWatchTargetChange(type: WatchTargetChangeType,
+                                              targetIDs: [Int32] = [],
+                                              resumeToken: Data = Data(),
+                                              readTime: SnapshotVersion = .zero,
+                                              serializer: FirestoreSerializer) -> Data {
     var outer = ProtobufWriter()
     outer.writeMessage(fieldNumber: 2) { tc in
       tc.writeEnum(fieldNumber: 1, rawValue: type.rawValue)
@@ -268,13 +285,11 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     return outer.data
   }
 
-  private static func encodeWatchDocumentChange(
-    key: DocumentKey,
-    fields: [String: FirestoreValue],
-    updateTime: SnapshotVersion,
-    targetIDs: [Int32],
-    serializer: FirestoreSerializer
-  ) throws -> Data {
+  private static func encodeWatchDocumentChange(key: DocumentKey,
+                                                fields: [String: FirestoreValue],
+                                                updateTime: SnapshotVersion,
+                                                targetIDs: [Int32],
+                                                serializer: FirestoreSerializer) throws -> Data {
     var outer = ProtobufWriter()
     try outer.writeMessage(fieldNumber: 3) { dc in
       try dc.writeMessage(fieldNumber: 1) { docW in
@@ -297,7 +312,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     var docs: [MutableDocument] = []
-    for i in 1...10 {
+    for i in 1 ... 10 {
       docs.append(
         makeFoundDoc(
           "items/doc_\(i)",
@@ -306,7 +321,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         )
       )
     }
-    try store.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0)
+    )
 
     // Add a composite index without running backfillIndexes().
     try store.addCompositeIndex(
@@ -339,7 +357,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     var docs: [MutableDocument] = []
-    for i in 1...5 {
+    for i in 1 ... 5 {
       docs.append(
         makeFoundDoc(
           "items/doc_\(i)",
@@ -348,7 +366,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         )
       )
     }
-    try store.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0)
+    )
     try store.addCompositeIndex(
       FieldIndex(
         collectionGroup: "items",
@@ -367,7 +388,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     XCTAssertEqual(try store.executeQuery(query).count, 5)
 
-    // Switch to userB, who has no index_entries rows yet, and verify cached remote docs remain visible.
+    // Switch to userB, who has no index_entries rows yet, and verify cached remote docs remain
+    // visible.
     try store.handleUserChange(User(uid: "userB"))
     let resultsBeforeLocalWrite = try store.executeQuery(query)
     XCTAssertEqual(
@@ -384,7 +406,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           data: ObjectValue(stringKeyed: ["cat": .string("books"), "score": .integer(100)]),
           precondition: .none,
           transforms: []
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 210, nanoseconds: 0)
     )
@@ -399,7 +421,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     let t1 = FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
     var initialDocs: [MutableDocument] = []
-    for i in 1...5 {
+    for i in 1 ... 5 {
       initialDocs.append(
         makeFoundDoc(
           "items/doc_\(i)",
@@ -421,7 +443,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     _ = try store.backfillIndexes()
 
-    // Insert a newer remote document at T2 > T1 directly into remote_documents bypassing index backfill.
+    // Insert a newer remote document at T2 > T1 directly into remote_documents bypassing index
+    // backfill.
     let t2 = FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0)
     let newerDoc = makeFoundDoc(
       "items/doc_t2",
@@ -457,7 +480,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     let sqlite = try SQLitePersistence(fileURL: dbURL)
     defer { sqlite.close() }
-    let localSer = LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+    let localSer =
+      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
     let cache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
 
     // Double precision beyond %g's 6 significant digits.
@@ -495,7 +519,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           FirestoreCore.FieldPath(["loc"]),
           .equal,
           .geoPoint(FirestoreCore.GeoPoint(latitude: 37.1234561, longitude: -122.1234561))
-        )
+        ),
       ]
     ).toTarget()
     let tGeo2 = FirestoreCore.Query(
@@ -505,7 +529,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           FirestoreCore.FieldPath(["loc"]),
           .equal,
           .geoPoint(FirestoreCore.GeoPoint(latitude: 37.1234562, longitude: -122.1234561))
-        )
+        ),
       ]
     ).toTarget()
     XCTAssertNotEqual(
@@ -552,7 +576,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
       }
     }
-    let localSer = LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+    let localSer =
+      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
 
     var sqlID1: Int32 = 0
     var sqlID2: Int32 = 0
@@ -582,7 +607,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   }
 
   func testP0_16_sqliteTargetCacheResolvesCanonicalIDCollisionsByExactTargetEquality() throws {
-    // `.integer(1)` and `.string("1")` produce the same canonicalID string `"items|f:code==1|ob:__name__asc"`.
+    // `.integer(1)` and `.string("1")` produce the same canonicalID string
+    // `"items|f:code==1|ob:__name__asc"`.
     let tInt = FirestoreCore.Query(
       path: ResourcePath(["items"]),
       filters: [.field(FirestoreCore.FieldPath(["code"]), .equal, .integer(1))]
@@ -599,7 +625,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
       }
     }
-    let localSer = LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+    let localSer =
+      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
 
     do {
       let sqlite = try SQLitePersistence(fileURL: dbURL)
@@ -640,7 +667,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     let key = DocumentKey(canonical: "c/d1")
-    // Batch 1 creates c/d1 locally (absent remotely); Batch 2 patches c/d1 with precondition exists(true).
+    // Batch 1 creates c/d1 locally (absent remotely); Batch 2 patches c/d1 with precondition
+    // exists(true).
     let b1 = try store.writeLocally(
       [
         .set(
@@ -648,7 +676,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           data: ObjectValue(stringKeyed: ["a": .integer(1)]),
           precondition: .none,
           transforms: []
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
     )
@@ -660,12 +688,13 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           mask: [FirestoreCore.FieldPath(["b"])],
           precondition: .exists(true),
           transforms: []
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 11, nanoseconds: 0)
     )
 
-    // Rejecting Batch 1 leaves only Batch 2 (whose exists(true) precondition fails on the absent remote doc),
+    // Rejecting Batch 1 leaves only Batch 2 (whose exists(true) precondition fails on the absent
+    // remote doc),
     // so the collapsed overlay recalculates to nil and must be removed from document_overlays.
     try store.rejectBatch(batchID: b1)
 
@@ -704,7 +733,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           mask: [FirestoreCore.FieldPath(["b"])],
           precondition: .exists(true),
           transforms: []
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 15, nanoseconds: 0)
     )
@@ -736,10 +765,13 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let (sqlStore, sqlite) = try makeSQLiteLocalStore()
     defer { sqlite.close() }
 
-    let docs = (1...10).map {
+    let docs = (1 ... 10).map {
       makeFoundDoc("items/d\($0)", fields: ["v": .integer(Int64($0))], versionSeconds: Int64($0))
     }
-    try sqlStore.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0))
+    try sqlStore.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
+    )
     let tid = try sqlStore.backend.targetCache.allocateTargetID()
     let target = FirestoreCore.Query(path: ResourcePath(["items"])).toTarget()
     try sqlStore.backend.targetCache.addTargetData(
@@ -758,7 +790,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     // Verify Memory LocalStore also respects FirestoreCacheSizeUnlimited (-1).
     let memStore = LocalStore(memoryEagerGC: false, initialUser: User(uid: "u1"))
-    try memStore.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0))
+    try memStore.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
+    )
     let memRemoved = try memStore.triggerLruGC(targetByteSize: FirestoreCacheSizeUnlimited)
     XCTAssertEqual(
       memRemoved,
@@ -775,7 +810,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     // Case 1: Modern PersistentCacheSettings(sizeBytes:).
     let customPersistentBytes: Int64 = 2_345_678
     let settings1 = FirestoreSettings()
-    settings1.cacheSettings = PersistentCacheSettings(sizeBytes: NSNumber(value: customPersistentBytes))
+    settings1
+      .cacheSettings = PersistentCacheSettings(sizeBytes: NSNumber(value: customPersistentBytes))
     settings1.persistenceDirectoryURL = tmpDir
     let fs1 = FirebaseFirestore.Firestore(
       projectID: "p0-18-a",
@@ -828,7 +864,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let payload = String(repeating: "A", count: 2048)
     var targets: [Target] = []
     var docs: [MutableDocument] = []
-    for i in 1...20 {
+    for i in 1 ... 20 {
       let key = DocumentKey(canonical: "col_\(i)/doc_\(i)")
       docs.append(
         makeFoundDoc(
@@ -840,7 +876,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       let target = FirestoreCore.Query(path: ResourcePath(["col_\(i)"])).toTarget()
       targets.append(target)
     }
-    try store.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
+    )
 
     for (idx, target) in targets.enumerated() {
       let tid = try store.backend.targetCache.allocateTargetID()
@@ -891,7 +930,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           mask: [FirestoreCore.FieldPath(["patched"])],
           precondition: .exists(true),
           transforms: []
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
@@ -923,14 +962,17 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let (store, sqlite) = try makeSQLiteLocalStore(fileURL: dbURL)
     defer { sqlite.close() }
 
-    let docs = (1...5).map {
+    let docs = (1 ... 5).map {
       makeFoundDoc(
         "items/d\($0)",
         fields: ["cat": .string("books"), "score": .integer(Int64($0))],
         versionSeconds: Int64($0)
       )
     }
-    try store.applyRemoteDocuments(docs, snapshotVersion: FirestoreCore.Timestamp(seconds: 50, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      docs,
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 50, nanoseconds: 0)
+    )
     try store.addCompositeIndex(
       FieldIndex(
         collectionGroup: "items",
@@ -980,14 +1022,17 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           mask: [],
           precondition: .exists(true),
           transforms: [
-            FieldTransform(fieldPath: FirestoreCore.FieldPath(["count"]), operation: .increment(.integer(1)))
+            FieldTransform(
+              fieldPath: FirestoreCore.FieldPath(["count"]),
+              operation: .increment(.integer(1))
+            ),
           ]
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
 
-    let batch1 = try XCTUnwrap(try store.mutationQueue.lookupMutationBatch(b1))
+    let batch1 = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(b1))
     XCTAssertEqual(
       batch1.baseMutations.count,
       1,
@@ -999,7 +1044,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         .exists(true),
         "Computed base mutation must carry precondition .exists(true)"
       )
-      if case .patch(_, let data, let mask, _, _) = base {
+      if case let .patch(_, data, mask, _, _) = base {
         XCTAssertTrue(mask.contains(FirestoreCore.FieldPath(["count"])))
         XCTAssertEqual(data.value(for: FirestoreCore.FieldPath(["count"])), .integer(0))
       } else {
@@ -1007,7 +1052,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       }
     }
 
-    // Part 2: Pending patch with increment on existing doc must not resurrect the doc if Watch deletes it.
+    // Part 2: Pending patch with increment on existing doc must not resurrect the doc if Watch
+    // deletes it.
     let keyDel = DocumentKey(canonical: "c/deleted_counter")
     try store.applyRemoteDocuments(
       [makeFoundDoc("c/deleted_counter", fields: ["count": .integer(10)], versionSeconds: 10)],
@@ -1021,13 +1067,16 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           mask: [],
           precondition: .exists(true),
           transforms: [
-            FieldTransform(fieldPath: FirestoreCore.FieldPath(["count"]), operation: .increment(.integer(5)))
+            FieldTransform(
+              fieldPath: FirestoreCore.FieldPath(["count"]),
+              operation: .increment(.integer(5))
+            ),
           ]
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 25, nanoseconds: 0)
     )
-    let batch2 = try XCTUnwrap(try store.mutationQueue.lookupMutationBatch(b2))
+    let batch2 = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(b2))
     XCTAssertEqual(batch2.baseMutations.first?.precondition, .exists(true))
 
     let vDel = FirestoreCore.Timestamp(seconds: 30, nanoseconds: 0)
@@ -1058,20 +1107,23 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
           data: ObjectValue(stringKeyed: ["label": .string("updated")]),
           precondition: .none,
           transforms: [
-            FieldTransform(fieldPath: FirestoreCore.FieldPath(["count"]), operation: .increment(.integer(1)))
+            FieldTransform(
+              fieldPath: FirestoreCore.FieldPath(["count"]),
+              operation: .increment(.integer(1))
+            ),
           ]
-        )
+        ),
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
 
-    let batch = try XCTUnwrap(try store.mutationQueue.lookupMutationBatch(batchID))
+    let batch = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(batchID))
     XCTAssertEqual(
       batch.baseMutations.count,
       1,
       ".set mutation containing an .increment transform must compute a base mutation"
     )
-    if case .patch(_, let data, _, let precondition, _) = batch.baseMutations.first {
+    if case let .patch(_, data, _, precondition, _) = batch.baseMutations.first {
       XCTAssertEqual(precondition, .exists(true))
       XCTAssertEqual(data.value(for: FirestoreCore.FieldPath(["count"])), .integer(10))
     } else {
@@ -1091,7 +1143,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         previousValue: .integer(5)
       )
     )
-    let transform = FieldTransform(fieldPath: FirestoreCore.FieldPath(["ts"]), operation: .serverTimestamp)
+    let transform = FieldTransform(
+      fieldPath: FirestoreCore.FieldPath(["ts"]),
+      operation: .serverTimestamp
+    )
     let applied = transform.applyToLocalView(previousValue: doubleWrapped, localWriteTime: t2)
 
     XCTAssertEqual(
@@ -1115,7 +1170,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0),
       data: ObjectValue([RawUTF8Key(""): .string("hello")])
     )
-    try store.applyRemoteDocuments([doc], snapshotVersion: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      [doc],
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
+    )
 
     let query = FirestoreCore.Query(
       path: ResourcePath(["c"]),
@@ -1169,7 +1227,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     try sqlite.execute("DROP TRIGGER fail_mq_ins;")
 
-    // After transient ensureQueueRow failure clears, setLastStreamToken must still create the queue row.
+    // After transient ensureQueueRow failure clears, setLastStreamToken must still create the queue
+    // row.
     try queue.setLastStreamToken(Data([0x02]))
     XCTAssertEqual(
       try sqlite.querySingleString("SELECT COUNT(*) FROM mutation_queues WHERE uid = 'u1';"),
@@ -1210,7 +1269,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     try sqlite.execute("DROP TRIGGER fail_mq_upd;")
 
-    // 4. Trigger error on mutations DELETE during removeMutationBatch; tracking state must stay pending.
+    // 4. Trigger error on mutations DELETE during removeMutationBatch; tracking state must stay
+    // pending.
     try sqlite.execute(
       "CREATE TRIGGER fail_mut_del BEFORE DELETE ON mutations BEGIN SELECT RAISE(ABORT, 'injected_io_error'); END;"
     )
@@ -1260,7 +1320,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     try indexManager.addFieldIndex(
       FieldIndex(
         collectionGroup: "items",
-        segments: [FieldIndexSegment(fieldPath: FirestoreCore.FieldPath(["score"]), kind: .ascending)]
+        segments: [FieldIndexSegment(
+          fieldPath: FirestoreCore.FieldPath(["score"]),
+          kind: .ascending
+        )]
       )
     )
     let doc = makeFoundDoc("items/d1", fields: ["score": .integer(42)], versionSeconds: 10)
@@ -1289,7 +1352,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   func testP1_37_sqliteTargetCacheInvalidatesInMemoryStateAfterRollback() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
-    let localSer = LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+    let localSer =
+      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
     let targetCache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
 
     let initialSnapVer = FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
@@ -1385,7 +1449,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
       }
     }
-    let localSer = LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+    let localSer =
+      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
 
     // Session 1: persist 5 targets.
     do {
@@ -1393,7 +1458,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       defer { sqlite.close() }
       let cache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
       try sqlite.runTransaction("seed-5") {
-        for i in 1...5 {
+        for i in 1 ... 5 {
           let tid = try cache.allocateTargetID()
           let seq = try cache.nextSequenceNumber()
           let target = FirestoreCore.Query(path: ResourcePath(["col_\(i)"])).toTarget()
@@ -1403,7 +1468,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       XCTAssertEqual(try sqlite.querySingleString("SELECT target_count FROM target_globals;"), "5")
     }
 
-    // Session 2: reopen fresh and add 1 new target; target_count must advance to 6 rather than resetting to 1.
+    // Session 2: reopen fresh and add 1 new target; target_count must advance to 6 rather than
+    // resetting to 1.
     do {
       let reopened = try SQLitePersistence(fileURL: dbURL)
       defer { reopened.close() }
@@ -1501,7 +1567,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     XCTAssertEqual(try overlayCache.getOverlay(for: keyA)?.mutation, mutA)
     XCTAssertEqual(try overlayCache.getOverlay(for: keyB)?.mutation, mutB)
 
-    let inCollection = try overlayCache.getOverlays(inCollection: ResourcePath(["c"]), sinceBatchID: -1)
+    let inCollection = try overlayCache.getOverlays(
+      inCollection: ResourcePath(["c"]),
+      sinceBatchID: -1
+    )
     XCTAssertEqual(inCollection.count, 2)
     XCTAssertEqual(inCollection[keyA]?.mutation, mutA)
     XCTAssertEqual(inCollection[keyB]?.mutation, mutB)
@@ -1534,12 +1603,14 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     let q1 = NamedQuery(
       name: "q\u{00}1",
-      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c1"])).toTarget()),
+      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c1"]))
+        .toTarget()),
       readTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
     )
     let q2 = NamedQuery(
       name: "q\u{00}2",
-      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c2"])).toTarget()),
+      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c2"]))
+        .toTarget()),
       readTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
 
@@ -1571,21 +1642,43 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       _ = try mq1.addMutationBatch(
         localWriteTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0),
         baseMutations: [],
-        mutations: [.set(key: DocumentKey(canonical: "c/u1"), data: ObjectValue(), precondition: .none, transforms: [])]
+        mutations: [.set(
+          key: DocumentKey(canonical: "c/u1"),
+          data: ObjectValue(),
+          precondition: .none,
+          transforms: []
+        )]
       )
       _ = try mq2.addMutationBatch(
         localWriteTime: FirestoreCore.Timestamp(seconds: 11, nanoseconds: 0),
         baseMutations: [],
-        mutations: [.set(key: DocumentKey(canonical: "c/u2"), data: ObjectValue(), precondition: .none, transforms: [])]
+        mutations: [.set(
+          key: DocumentKey(canonical: "c/u2"),
+          data: ObjectValue(),
+          precondition: .none,
+          transforms: []
+        )]
       )
-      XCTAssertEqual(try sqlite.querySingleString("SELECT COUNT(DISTINCT uid) FROM mutations;"), "2")
-      XCTAssertEqual(Set(try mq1.allMutationBatches().flatMap(\.keys)), [DocumentKey(canonical: "c/u1")])
-      XCTAssertEqual(Set(try mq2.allMutationBatches().flatMap(\.keys)), [DocumentKey(canonical: "c/u2")])
+      XCTAssertEqual(
+        try sqlite.querySingleString("SELECT COUNT(DISTINCT uid) FROM mutations;"),
+        "2"
+      )
+      XCTAssertEqual(
+        try Set(mq1.allMutationBatches().flatMap(\.keys)),
+        [DocumentKey(canonical: "c/u1")]
+      )
+      XCTAssertEqual(
+        try Set(mq2.allMutationBatches().flatMap(\.keys)),
+        [DocumentKey(canonical: "c/u2")]
+      )
 
       let targetCache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
       try targetCache.addTargetData(TargetData(target: t1, targetID: 2, sequenceNumber: 1))
       try targetCache.addTargetData(TargetData(target: t2, targetID: 4, sequenceNumber: 2))
-      XCTAssertEqual(try sqlite.querySingleString("SELECT COUNT(DISTINCT canonical_id) FROM targets;"), "2")
+      XCTAssertEqual(
+        try sqlite.querySingleString("SELECT COUNT(DISTINCT canonical_id) FROM targets;"),
+        "2"
+      )
     }
 
     // Reopen cold to verify round-trip reads do not truncate embedded NUL bytes either.
@@ -1617,11 +1710,19 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     // Create a fresh SQLite database and hold an active BEGIN EXCLUSIVE lock on connection 1.
     var rawConn1: OpaquePointer?
     XCTAssertEqual(
-      sqlite3_open_v2(dbURL.path, &rawConn1, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil),
+      sqlite3_open_v2(
+        dbURL.path,
+        &rawConn1,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+        nil
+      ),
       SQLITE_OK
     )
     let conn1 = try XCTUnwrap(rawConn1)
-    XCTAssertEqual(sqlite3_exec(conn1, "BEGIN EXCLUSIVE; CREATE TABLE probe (x INT);", nil, nil, nil), SQLITE_OK)
+    XCTAssertEqual(
+      sqlite3_exec(conn1, "BEGIN EXCLUSIVE; CREATE TABLE probe (x INT);", nil, nil, nil),
+      SQLITE_OK
+    )
 
     // Schedule connection 1 to commit and close after 150ms.
     let conn1Addr = UInt(bitPattern: conn1)
@@ -1659,7 +1760,9 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     await releaseTask.value
     if let openError {
-      XCTFail("SQLitePersistence failed to wait on busy_timeout while lock was held for 150ms: \(openError)")
+      XCTFail(
+        "SQLitePersistence failed to wait on busy_timeout while lock was held for 150ms: \(openError)"
+      )
     }
     XCTAssertTrue(openedSuccessfully)
   }
@@ -1684,7 +1787,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     let tmpDir = try makeTempDir(prefix: "p1-40-locking-normal")
     defer { try? FileManager.default.removeItem(at: tmpDir) }
-    let persistence = try SQLitePersistence(fileURL: tmpDir.appendingPathComponent("normal.sqlite3"))
+    let persistence = try SQLitePersistence(fileURL: tmpDir
+      .appendingPathComponent("normal.sqlite3"))
     defer { persistence.close() }
     XCTAssertEqual(
       try persistence.querySingleString("PRAGMA locking_mode;")?.lowercased(),
@@ -1697,8 +1801,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     if source.contains("SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION") {
       let checksExistingProtection =
         source.contains("fileProtection")
-        || source.contains("FileProtectionType")
-        || source.contains("NSFileProtectionComplete")
+          || source.contains("FileProtectionType")
+          || source.contains("NSFileProtectionComplete")
       XCTAssertTrue(
         checksExistingProtection,
         "SQLitePersistence must check existing file or directory fileProtection so NSFileProtectionComplete is never downgraded"
@@ -1727,7 +1831,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let engine = try db.ensureEngine()
     let dbURL = try XCTUnwrap(db._resolvedPersistenceFileURL)
 
-    // Write a document and open a watch listener so the SQLite file exists and terminate() suspends in closeStreams().
+    // Write a document and open a watch listener so the SQLite file exists and terminate() suspends
+    // in closeStreams().
     try await engine.applyRemoteDocuments(
       [makeFoundDoc("c/d1", fields: ["a": .integer(1)], versionSeconds: 10)],
       snapshotVersion: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
@@ -1740,11 +1845,17 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     }
 
     // Pause terminate() inside watchStream.cancel(), strictly before localStore.close() executes.
-    try await withAuditTimeout(seconds: 2.0, description: "wait for terminate() to enter closeStreams()") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "wait for terminate() to enter closeStreams()"
+    ) {
       await gateTransport.waitForCancelEntry()
     }
     let sqliteStillOpen = await engine.auditIsSQLiteOpen()
-    XCTAssertTrue(sqliteStillOpen, "Expected SQLite handle to still be open while closeStreams() is paused")
+    XCTAssertTrue(
+      sqliteStillOpen,
+      "Expected SQLite handle to still be open while closeStreams() is paused"
+    )
 
     // Concurrently call clearPersistence() while terminate() still holds SQLite open.
     let clearTask = Task<Bool, Never> {
@@ -1761,7 +1872,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     // Always release the transport gate so terminate() finishes cleanly without hanging.
     await gateTransport.release()
-    try await withAuditTimeout(seconds: 2.0, description: "complete terminate() after releasing gate") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "complete terminate() after releasing gate"
+    ) {
       try await terminateTask.value
     }
     let clearThrew: Bool = try await withAuditTimeout(
@@ -1775,7 +1889,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       fileStillPresentWhileOpen,
       "clearPersistence() must not unlink SQLite files while terminate() still has the SQLite handle open"
     )
-    // If clearPersistence() rejected with failedPrecondition while terminating, clearing after terminate() must now succeed.
+    // If clearPersistence() rejected with failedPrecondition while terminating, clearing after
+    // terminate() must now succeed.
     if clearThrew {
       try await db.clearPersistence()
     }
@@ -1831,13 +1946,15 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         data: ObjectValue(stringKeyed: ["a": .integer(1)]),
         precondition: .none,
         transforms: []
-      )
+      ),
     ])
-    let maybeWriteStream = await transport.latestStream(forPath: "/google.firestore.v1.Firestore/Write")
+    let maybeWriteStream = await transport
+      .latestStream(forPath: "/google.firestore.v1.Firestore/Write")
     let writeStream = try XCTUnwrap(maybeWriteStream)
     let tokenBeforeAck = try await client.auditLastStreamToken()
 
-    // Force acknowledgeBatchReturningChanges's transaction to roll back via a remote_documents trigger.
+    // Force acknowledgeBatchReturningChanges's transaction to roll back via a remote_documents
+    // trigger.
     try await client.auditExecuteSQL(
       "CREATE TRIGGER fail_ack_remote BEFORE INSERT ON remote_documents BEGIN SELECT RAISE(ABORT, 'injected_ack_rollback'); END;"
     )
@@ -1857,7 +1974,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     }
 
     let respBytes = respWriter.data
-    try await withAuditTimeout(seconds: 2.0, description: "process WriteResponse under rolled-back ack tx") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "process WriteResponse under rolled-back ack tx"
+    ) {
       await writeStream.pushAndWaitProcessed(.message(respBytes))
     }
     try await client.auditExecuteSQL("DROP TRIGGER fail_ack_remote;")
@@ -1866,7 +1986,11 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let tokenAfterRollback = try await client.auditLastStreamToken()
     await client.terminate()
 
-    XCTAssertEqual(ackedAfterRollback, -1, "Expected batch acknowledgement transaction to have rolled back")
+    XCTAssertEqual(
+      ackedAfterRollback,
+      -1,
+      "Expected batch acknowledgement transaction to have rolled back"
+    )
     XCTAssertEqual(
       tokenAfterRollback,
       tokenBeforeAck,
@@ -1880,7 +2004,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let (store, sqlite) = try makeSQLiteLocalStore()
     defer { sqlite.close() }
 
-    // 1. Non-existent bundled document (.noDocument) must not be pinned on the bundle umbrella target.
+    // 1. Non-existent bundled document (.noDocument) must not be pinned on the bundle umbrella
+    // target.
     let foundDoc = makeFoundDoc("items/found", fields: ["v": .integer(1)], versionSeconds: 50)
     let missingDoc = MutableDocument(
       key: DocumentKey(canonical: "items/missing"),
@@ -1891,7 +2016,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     try store.applyBundledDocuments([foundDoc, missingDoc], bundleID: "bundle-tombstone")
 
     let umbrellaTarget = Target(path: ResourcePath(["__bundle__", "docs", "bundle-tombstone"]))
-    let umbrellaTD = try XCTUnwrap(try store.backend.targetCache.targetData(for: umbrellaTarget))
+    let umbrellaTD = try XCTUnwrap(store.backend.targetCache.targetData(for: umbrellaTarget))
     let pinnedKeys = try store.backend.targetCache.matchingKeys(forTargetID: umbrellaTD.targetID)
     XCTAssertTrue(pinnedKeys.contains(foundDoc.key))
     XCTAssertFalse(
@@ -1907,7 +2032,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTimeSeconds: 100,
       syncState: .synced
     )
-    try store.applyRemoteDocuments([existingDoc], snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0))
+    try store.applyRemoteDocuments(
+      [existingDoc],
+      snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
+    )
 
     let equalVersionBundleDoc = makeFoundDoc(
       "items/same_ver",
@@ -1939,7 +2067,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let initialActiveSnapVer = await client.auditActiveTargetSnapshotVersion(for: query.toTarget())
     XCTAssertEqual(initialActiveSnapVer, .zero)
 
-    // Construct a minimal length-prefixed JSON bundle containing a namedQuery matching `query` at readTime = 500s.
+    // Construct a minimal length-prefixed JSON bundle containing a namedQuery matching `query` at
+    // readTime = 500s.
     let namedQueryElem =
       #"{"namedQuery":{"name":"items-named","readTime":"1970-01-01T00:08:20Z","bundledQuery":{"parent":"projects/audit-project/databases/(default)/documents","limitType":"FIRST","structuredQuery":{"from":[{"collectionId":"items"}]}}}}"#
     let namedQueryFramed = "\(namedQueryElem.utf8.count)\(namedQueryElem)"
@@ -2025,7 +2154,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     try cache.add(doc, readTime: .zero)
 
-    let inCollection = try cache.getDocumentsInCollection(ResourcePath(["items"]), sinceReadTime: .zero)
+    let inCollection = try cache.getDocumentsInCollection(
+      ResourcePath(["items"]),
+      sinceReadTime: .zero
+    )
     XCTAssertEqual(
       inCollection[key]?.isFoundDocument,
       true,
@@ -2050,13 +2182,22 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let docNFC = makeFoundDoc("\(nfc)/d1", fields: ["form": .string("nfc")], versionSeconds: 10)
     try memRemote.add(docNFD, readTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0))
     try memRemote.add(docNFC, readTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0))
-    XCTAssertEqual(try memRemote.getDocumentsInCollection(ResourcePath([nfd]), sinceReadTime: .zero).count, 1)
-    XCTAssertEqual(try memRemote.getDocumentsInCollection(ResourcePath([nfc]), sinceReadTime: .zero).count, 1)
+    XCTAssertEqual(
+      try memRemote.getDocumentsInCollection(ResourcePath([nfd]), sinceReadTime: .zero).count,
+      1
+    )
+    XCTAssertEqual(
+      try memRemote.getDocumentsInCollection(ResourcePath([nfc]), sinceReadTime: .zero).count,
+      1
+    )
 
     let memPersistence = MemoryPersistence(eagerGC: false)
     let memQ1 = memPersistence.mutationQueue(for: User(uid: nfd))
     let memQ2 = memPersistence.mutationQueue(for: User(uid: nfc))
-    XCTAssertFalse(memQ1 === memQ2, "MemoryPersistence must not collapse NFD and NFC user mutation queues")
+    XCTAssertFalse(
+      memQ1 === memQ2,
+      "MemoryPersistence must not collapse NFD and NFC user mutation queues"
+    )
 
     // 2. SQLiteIndexManager.indexesByGroupCache.
     let sqlite = try SQLitePersistence(fileURL: nil)
@@ -2088,12 +2229,14 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let bundleCache = SQLiteBundleCache(sqlite: sqlite, localSerializer: localSer)
     let nqNFD = NamedQuery(
       name: nfd,
-      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c1"])).toTarget()),
+      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c1"]))
+        .toTarget()),
       readTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
     )
     let nqNFC = NamedQuery(
       name: nfc,
-      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c2"])).toTarget()),
+      bundledQuery: BundledQuery(target: FirestoreCore.Query(path: ResourcePath(["c2"]))
+        .toTarget()),
       readTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
     try bundleCache.saveNamedQuery(nqNFD)
@@ -2117,7 +2260,12 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     _ = try sqlQ_NFC.addMutationBatch(
       localWriteTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0),
       baseMutations: [],
-      mutations: [.set(key: DocumentKey(canonical: "c/d1"), data: ObjectValue(), precondition: .none, transforms: [])]
+      mutations: [.set(
+        key: DocumentKey(canonical: "c/d1"),
+        data: ObjectValue(),
+        precondition: .none,
+        transforms: []
+      )]
     )
     XCTAssertFalse(
       try sqlite.hasPendingMutations(forUID: nfd),
@@ -2133,8 +2281,14 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     let limboFreeVer = FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
-    let d1 = makeFoundDoc("items/d1", fields: ["score": .integer(10)], versionSeconds: 100, readTimeSeconds: 100)
-    // d2 sits at the limit-2 edge with version == limboFreeVer and syncState == .hasCommittedMutations,
+    let d1 = makeFoundDoc(
+      "items/d1",
+      fields: ["score": .integer(10)],
+      versionSeconds: 100,
+      readTimeSeconds: 100
+    )
+    // d2 sits at the limit-2 edge with version == limboFreeVer and syncState ==
+    // .hasCommittedMutations,
     // after its score increased from 12 to 25 (placing it behind cached d3 at score 15).
     let d2 = makeFoundDoc(
       "items/d2",
@@ -2143,12 +2297,21 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTimeSeconds: 100,
       syncState: .hasCommittedMutations
     )
-    // d3 exists in cache at an older readTime (< 100) so a delta scan since T=100 cannot discover it.
-    let d3 = makeFoundDoc("items/d3", fields: ["score": .integer(15)], versionSeconds: 90, readTimeSeconds: 90)
+    // d3 exists in cache at an older readTime (< 100) so a delta scan since T=100 cannot discover
+    // it.
+    let d3 = makeFoundDoc(
+      "items/d3",
+      fields: ["score": .integer(15)],
+      versionSeconds: 90,
+      readTimeSeconds: 90
+    )
 
     try store.backend.remoteDocumentCache.add(d1, readTime: limboFreeVer)
     try store.backend.remoteDocumentCache.add(d2, readTime: limboFreeVer)
-    try store.backend.remoteDocumentCache.add(d3, readTime: FirestoreCore.Timestamp(seconds: 90, nanoseconds: 0))
+    try store.backend.remoteDocumentCache.add(
+      d3,
+      readTime: FirestoreCore.Timestamp(seconds: 90, nanoseconds: 0)
+    )
 
     let query = FirestoreCore.Query(
       path: ResourcePath(["items"]),
@@ -2197,10 +2360,12 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     _ = try await client.listen(to: query)
     let maybeTID = await client.auditTargetID(for: query.toTarget())
     let tid = try XCTUnwrap(maybeTID)
-    let maybeWatchStream = await transport.latestStream(forPath: "/google.firestore.v1.Firestore/Listen")
+    let maybeWatchStream = await transport
+      .latestStream(forPath: "/google.firestore.v1.Firestore/Listen")
     let watchStream = try XCTUnwrap(maybeWatchStream)
 
-    // Snapshot 1 at T=1000 transitions the target to synced and persists lastLimboFreeSnapshotVersion = 1000.
+    // Snapshot 1 at T=1000 transitions the target to synced and persists
+    // lastLimboFreeSnapshotVersion = 1000.
     let t1000 = FirestoreCore.Timestamp(seconds: 1000, nanoseconds: 0)
     let addMsg = Self.encodeWatchTargetChange(type: .add, targetIDs: [tid], serializer: serializer)
     let currentMsg = Self.encodeWatchTargetChange(
@@ -2215,12 +2380,16 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTime: t1000,
       serializer: serializer
     )
-    try await withAuditTimeout(seconds: 2.0, description: "deliver initial Watch snapshot at T=1000") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "deliver initial Watch snapshot at T=1000"
+    ) {
       await watchStream.pushAndWaitProcessed(.message(addMsg))
       await watchStream.pushAndWaitProcessed(.message(currentMsg))
       await watchStream.pushAndWaitProcessed(.message(snap1Msg))
     }
-    let activeLimboFreeAfterSnap1 = await client.auditActiveTargetLastLimboFreeVersion(for: query.toTarget())
+    let activeLimboFreeAfterSnap1 = await client
+      .auditActiveTargetLastLimboFreeVersion(for: query.toTarget())
     XCTAssertEqual(activeLimboFreeAfterSnap1, t1000)
 
     // Snapshot 2 at T=1010 (within the 300s persistence throttle window) advances active in-memory
@@ -2240,19 +2409,28 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTime: t1010,
       serializer: serializer
     )
-    try await withAuditTimeout(seconds: 2.0, description: "deliver second Watch snapshot at T=1010") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "deliver second Watch snapshot at T=1010"
+    ) {
       await watchStream.pushAndWaitProcessed(.message(docMsg))
       await watchStream.pushAndWaitProcessed(.message(snap2Msg))
     }
-    let activeLimboFreeAfterSnap2 = await client.auditActiveTargetLastLimboFreeVersion(for: query.toTarget())
+    let activeLimboFreeAfterSnap2 = await client
+      .auditActiveTargetLastLimboFreeVersion(for: query.toTarget())
     let persistedLimboFreeAfterSnap2 = try await client.auditPersistedTargetLastLimboFreeVersion(
       for: query.toTarget()
     )
     XCTAssertEqual(activeLimboFreeAfterSnap2, t1010)
     XCTAssertEqual(persistedLimboFreeAfterSnap2, t1000)
 
-    // Place a probe document at readTime T=1005 (strictly between stale persisted 1000 and active 1010).
-    let probeDoc = makeFoundDoc("items/probe_between", fields: ["k": .integer(1)], versionSeconds: 1005)
+    // Place a probe document at readTime T=1005 (strictly between stale persisted 1000 and active
+    // 1010).
+    let probeDoc = makeFoundDoc(
+      "items/probe_between",
+      fields: ["k": .integer(1)],
+      versionSeconds: 1005
+    )
     try await client.auditInsertRemoteDocumentDirectly(
       probeDoc,
       readTime: FirestoreCore.Timestamp(seconds: 1005, nanoseconds: 0)
@@ -2279,7 +2457,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     // Corrupt the 4-byte little-endian uncompressed-length header downward from 512 to 10 bytes.
     var truncatedHeaderLen = UInt32(10).littleEndian
     let headerBytes = withUnsafeBytes(of: &truncatedHeaderLen) { Data($0) }
-    compressed.replaceSubrange(1..<5, with: headerBytes)
+    compressed.replaceSubrange(1 ..< 5, with: headerBytes)
 
     XCTAssertThrowsError(
       try LocalBlobCompression.decompressDataIfNeeded(compressed),
@@ -2294,14 +2472,20 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     XCTAssertThrowsError(
-      try sqlStore.writeLocally([], writeTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)),
+      try sqlStore.writeLocally(
+        [],
+        writeTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
+      ),
       "LocalStore.writeLocally must reject an empty mutations array in SQLite mode"
     )
     XCTAssertTrue(try sqlStore.mutationQueue.allMutationBatches().isEmpty)
 
     let memStore = LocalStore(memoryEagerGC: false, initialUser: User(uid: "u1"))
     XCTAssertThrowsError(
-      try memStore.writeLocally([], writeTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)),
+      try memStore.writeLocally(
+        [],
+        writeTime: FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
+      ),
       "LocalStore.writeLocally must reject an empty mutations array in memory mode"
     )
     XCTAssertTrue(try memStore.mutationQueue.allMutationBatches().isEmpty)
@@ -2377,12 +2561,12 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     defer { sqlite.close() }
 
     let namedQueriesDDL = try XCTUnwrap(
-      try sqlite.querySingleString(
+      sqlite.querySingleString(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'named_queries';"
       )
     )
     let globalsDDL = try XCTUnwrap(
-      try sqlite.querySingleString(
+      sqlite.querySingleString(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'globals';"
       )
     )
@@ -2403,7 +2587,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     let t100 = FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
     let t200 = FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0)
-    let liveDocs = (1...20).map {
+    let liveDocs = (1 ... 20).map {
       makeFoundDoc(
         "items/d\($0)",
         fields: ["cat": .string("books"), "score": .integer(Int64($0))],
@@ -2424,7 +2608,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       trace.record(sql)
     }
 
-    // 1. Verify delta collection and collection-group scans filter document_type = 1 and skip tombstones.
+    // 1. Verify delta collection and collection-group scans filter document_type = 1 and skip
+    // tombstones.
     let colDelta = try store.backend.remoteDocumentCache.getDocumentsInCollection(
       ResourcePath(["items"]),
       sinceReadTime: t100
@@ -2478,7 +2663,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       limit: 3
     )
     let matchedKeys = try XCTUnwrap(
-      try store.backend.documentsMatchingIndex(for: limitedQuery.toTarget(), user: store.currentUser)
+      store.backend.documentsMatchingIndex(for: limitedQuery.toTarget(), user: store.currentUser)
     )
     let indexSelectSQL = trace.snapshot().first { $0.contains("FROM index_entries") }
     XCTAssertTrue(
@@ -2493,17 +2678,18 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   func testP3_12_memoryMutationQueueDoesNotRetainRemovedBatches() throws {
     let queue = MemoryMutationQueue()
     var added: [MutationBatch] = []
-    for i in 1...50 {
+    for i in 1 ... 50 {
       let batch = try queue.addMutationBatch(
         localWriteTime: FirestoreCore.Timestamp(seconds: Int64(i), nanoseconds: 0),
         baseMutations: [],
         mutations: [
           .set(
             key: DocumentKey(canonical: "c/d\(i)"),
-            data: ObjectValue(stringKeyed: ["payload": .string(String(repeating: "x", count: 1024))]),
+            data: ObjectValue(stringKeyed: ["payload": .string(String(repeating: "x",
+                                                                      count: 1024))]),
             precondition: .none,
             transforms: []
-          )
+          ),
         ]
       )
       added.append(batch)
@@ -2552,7 +2738,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       defer { persistence.close() }
       try persistence.setGlobal(name: "k", value: Data([1, 2, 3]))
 
-      XCTAssertEqual(try dbURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+      XCTAssertEqual(
+        try dbURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup,
+        true
+      )
       XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path))
       XCTAssertEqual(
         try walURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup,
@@ -2560,7 +2749,10 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         "Directly instantiated SQLitePersistence must exclude its -wal file from iCloud backup"
       )
       if FileManager.default.fileExists(atPath: shmURL.path) {
-        XCTAssertEqual(try shmURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(
+          try shmURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup,
+          true
+        )
       }
     }
 

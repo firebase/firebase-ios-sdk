@@ -1,9 +1,24 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreCore
 import FirestoreTransport
 import Foundation
 import XCTest
 
-/// Cross-SDK Protobuf Wire-Diff Oracle against shipping C++ `firebase::firestore::remote::Serializer`
+/// Cross-SDK Protobuf Wire-Diff Oracle against shipping C++
+/// `firebase::firestore::remote::Serializer`
 /// (`Fixtures/serializer_goldens.json`) + mandatory GFE gRPC metadata header checks.
 /// Uses zero external `SwiftProtobuf` dependency, comparing decoded wire structures directly via
 /// `ProtobufReader` and `FirestoreSerializer`.
@@ -14,6 +29,7 @@ final class SerializerWireDiffTests: XCTestCase {
       let proto: String
       let hex: String
     }
+
     let database: String
     let cases: [CaseItem]
   }
@@ -34,10 +50,10 @@ final class SerializerWireDiffTests: XCTestCase {
 
     static func < (lhs: WireValue, rhs: WireValue) -> Bool {
       switch (lhs, rhs) {
-      case (.varint(let a), .varint(let b)): return a < b
-      case (.fixed64(let a), .fixed64(let b)): return a < b
-      case (.fixed32(let a), .fixed32(let b)): return a < b
-      case (.bytes(let a), .bytes(let b)): return a.lexicographicallyPrecedes(b)
+      case let (.varint(a), .varint(b)): return a < b
+      case let (.fixed64(a), .fixed64(b)): return a < b
+      case let (.fixed32(a), .fixed32(b)): return a < b
+      case let (.bytes(a), .bytes(b)): return a.lexicographicallyPrecedes(b)
       default: return lhs.rank < rhs.rank
       }
     }
@@ -68,13 +84,13 @@ final class SerializerWireDiffTests: XCTestCase {
     while let (fn, wt) = try r.nextTag() {
       switch wt {
       case .varint:
-        out.append(WireField(fieldNumber: fn, value: .varint(try r.readVarint())))
+        try out.append(WireField(fieldNumber: fn, value: .varint(r.readVarint())))
       case .fixed64:
-        out.append(WireField(fieldNumber: fn, value: .fixed64(try r.readFixed64())))
+        try out.append(WireField(fieldNumber: fn, value: .fixed64(r.readFixed64())))
       case .fixed32:
-        out.append(WireField(fieldNumber: fn, value: .fixed32(try r.readFixed32())))
+        try out.append(WireField(fieldNumber: fn, value: .fixed32(r.readFixed32())))
       case .lengthDelimited:
-        out.append(WireField(fieldNumber: fn, value: .bytes(try r.readBytes())))
+        try out.append(WireField(fieldNumber: fn, value: .bytes(r.readBytes())))
       default:
         try r.skip(wireType: wt)
       }
@@ -84,7 +100,8 @@ final class SerializerWireDiffTests: XCTestCase {
 
   /// Canonicalizes a protobuf payload by recursively sorting map entries or sibling fields where
   /// map iteration order differs, normalizing NaN bit patterns to canonical quiet NaN.
-  private static func canonicalizeMessage(_ data: Data, sortTopLevel: Bool = true) throws -> [WireField] {
+  private static func canonicalizeMessage(_ data: Data,
+                                          sortTopLevel: Bool = true) throws -> [WireField] {
     let raw = try parseWireFields(data)
     return sortTopLevel ? raw.sorted() : raw
   }
@@ -99,13 +116,13 @@ final class SerializerWireDiffTests: XCTestCase {
     )
 
     for item in goldens.cases {
-      let bytes = Data(try DiffOracleCodec.decodeHex(item.hex))
+      let bytes = try Data(DiffOracleCodec.decodeHex(item.hex))
       XCTAssertFalse(bytes.isEmpty, "Empty golden bytes for \(item.name)")
       switch item.proto {
       case "google.firestore.v1.Document":
         let doc = try serializer.decodeDocumentBytes(bytes)
         XCTAssertEqual(doc.key, DocumentKey(canonical: "coll/doc_all_types"))
-        if case .vector(let vec) = doc.data.fields[RawUTF8Key("vec")] {
+        if case let .vector(vec) = doc.data.fields[RawUTF8Key("vec")] {
           XCTAssertFalse(vec.values.isEmpty)
         } else {
           XCTFail("Expected decoded vector field 'vec' in doc_all_types")
@@ -116,7 +133,7 @@ final class SerializerWireDiffTests: XCTestCase {
       case "google.firestore.v1.Target":
         let fields = try Self.parseWireFields(bytes)
         let targetIDField = fields.first(where: { $0.fieldNumber == 5 })
-        guard case .varint(let tid) = targetIDField?.value else {
+        guard case let .varint(tid) = targetIDField?.value else {
           return XCTFail("Missing target_id in \(item.name)")
         }
         XCTAssertGreaterThan(tid, 0)
@@ -131,8 +148,14 @@ final class SerializerWireDiffTests: XCTestCase {
       appCheckToken: "tok_appcheck",
       gmpAppID: "1:123:ios:abc"
     )
-    XCTAssertEqual(md.firstValue(for: "google-cloud-resource-prefix"), "projects/test-project/databases/(default)")
-    XCTAssertEqual(md.firstValue(for: "x-goog-request-params"), "projects/test-project/databases/(default)")
+    XCTAssertEqual(
+      md.firstValue(for: "google-cloud-resource-prefix"),
+      "projects/test-project/databases/(default)"
+    )
+    XCTAssertEqual(
+      md.firstValue(for: "x-goog-request-params"),
+      "projects/test-project/databases/(default)"
+    )
     XCTAssertEqual(md.firstValue(for: "authorization"), "Bearer tok_auth")
     XCTAssertEqual(md.firstValue(for: "x-firebase-appcheck"), "tok_appcheck")
     XCTAssertEqual(md.firstValue(for: "x-firebase-gmpid"), "1:123:ios:abc")
@@ -147,23 +170,28 @@ final class SerializerWireDiffTests: XCTestCase {
     let byName = Dictionary(uniqueKeysWithValues: goldens.cases.map { ($0.name, $0) })
 
     // 1. All-12-types Document round-trip parity with C++ Serializer::EncodeDocument
-    let docGoldBytes = Data(try DiffOracleCodec.decodeHex(try XCTUnwrap(byName["doc_all_types"]?.hex)))
+    let docGoldBytes = try Data(DiffOracleCodec
+      .decodeHex(XCTUnwrap(byName["doc_all_types"]?.hex)))
     let decodedGoldDoc = try serializer.decodeDocumentBytes(docGoldBytes)
-    let reencodedDocBytes = try serializer.encodeDocumentBytes(key: decodedGoldDoc.key, data: decodedGoldDoc.data)
+    let reencodedDocBytes = try serializer.encodeDocumentBytes(
+      key: decodedGoldDoc.key,
+      data: decodedGoldDoc.data
+    )
     let roundTrippedDoc = try serializer.decodeDocumentBytes(reencodedDocBytes)
     XCTAssertEqual(roundTrippedDoc.key, decodedGoldDoc.key)
     XCTAssertEqual(roundTrippedDoc.data.fields.count, decodedGoldDoc.data.fields.count)
     for (k, expectedVal) in decodedGoldDoc.data.fields {
       let actualVal = try XCTUnwrap(roundTrippedDoc.data.fields[k], "Missing field \(k.rawValue)")
-      if case .double(let ed) = expectedVal, ed.isNaN {
-        guard case .double(let ad) = actualVal, ad.isNaN else {
+      if case let .double(ed) = expectedVal, ed.isNaN {
+        guard case let .double(ad) = actualVal, ad.isNaN else {
           return XCTFail("Expected NaN for field \(k.rawValue)")
         }
       } else {
         XCTAssertEqual(actualVal, expectedVal, "Value mismatch for field \(k.rawValue)")
       }
     }
-    // Verify wire field counts match C++ golden (1 name + N map entries, skipping any update_time if absent)
+    // Verify wire field counts match C++ golden (1 name + N map entries, skipping any update_time
+    // if absent)
     let goldDocWire = try Self.parseWireFields(docGoldBytes)
     let actualDocWire = try Self.parseWireFields(reencodedDocBytes)
     XCTAssertEqual(
@@ -177,7 +205,8 @@ final class SerializerWireDiffTests: XCTestCase {
       "Document.fields entry count mismatch"
     )
 
-    // 2. All 5 Write goldens (Set+Exists(false)+ServerTS, Patch+Backtick+Transforms, EmptyMask, Delete, Verify)
+    // 2. All 5 Write goldens (Set+Exists(false)+ServerTS, Patch+Backtick+Transforms, EmptyMask,
+    // Delete, Verify)
     for writeName in [
       "write_set_exists_false_server_ts",
       "write_patch_backtick_transforms",
@@ -185,7 +214,8 @@ final class SerializerWireDiffTests: XCTestCase {
       "write_delete_exists_true",
       "write_verify_update_time",
     ] {
-      let writeGoldBytes = Data(try DiffOracleCodec.decodeHex(try XCTUnwrap(byName[writeName]?.hex)))
+      let writeGoldBytes = try Data(DiffOracleCodec
+        .decodeHex(XCTUnwrap(byName[writeName]?.hex)))
       let decodedMut = try serializer.decodeMutationBytes(writeGoldBytes)
       let reencodedWriteBytes = try serializer.encodeMutationBytes(decodedMut)
       let decodedAgain = try serializer.decodeMutationBytes(reencodedWriteBytes)
@@ -194,14 +224,23 @@ final class SerializerWireDiffTests: XCTestCase {
       // Verify exact wire field equivalence (sorted top-level tags + field values)
       let goldFields = try Self.canonicalizeMessage(writeGoldBytes)
       let actualFields = try Self.canonicalizeMessage(reencodedWriteBytes)
-      XCTAssertEqual(actualFields.map(\.fieldNumber), goldFields.map(\.fieldNumber), "Write wire tags mismatch for \(writeName)")
+      XCTAssertEqual(
+        actualFields.map(\.fieldNumber),
+        goldFields.map(\.fieldNumber),
+        "Write wire tags mismatch for \(writeName)"
+      )
       for (a, g) in zip(actualFields, goldFields) {
         if a.fieldNumber == 1 || a.fieldNumber == 3 {
-          // Document / DocumentMask may have map or mask field order differences across C++/Swift; verify sub-entries
-          if case .bytes(let ab) = a.value, case .bytes(let gb) = g.value {
+          // Document / DocumentMask may have map or mask field order differences across C++/Swift;
+          // verify sub-entries
+          if case let .bytes(ab) = a.value, case let .bytes(gb) = g.value {
             let aSub = try Self.canonicalizeMessage(ab)
             let gSub = try Self.canonicalizeMessage(gb)
-            XCTAssertEqual(aSub, gSub, "Submessage wire mismatch for \(writeName) field \(a.fieldNumber)")
+            XCTAssertEqual(
+              aSub,
+              gSub,
+              "Submessage wire mismatch for \(writeName) field \(a.fieldNumber)"
+            )
           } else {
             XCTFail("Expected length-delimited submessage for field \(a.fieldNumber)")
           }
@@ -211,9 +250,11 @@ final class SerializerWireDiffTests: XCTestCase {
       }
     }
 
-    // 3. Target golden 1 (UnaryFilter IS_NULL/IS_NAN/IS_NOT_NULL/IS_NOT_NAN + expectedCount with resumeToken)
-    let target1GoldBytes = Data(
-      try DiffOracleCodec.decodeHex(try XCTUnwrap(byName["target_unary_filters_with_resume_token"]?.hex))
+    // 3. Target golden 1 (UnaryFilter IS_NULL/IS_NAN/IS_NOT_NULL/IS_NOT_NAN + expectedCount with
+    // resumeToken)
+    let target1GoldBytes = try Data(
+      DiffOracleCodec
+        .decodeHex(XCTUnwrap(byName["target_unary_filters_with_resume_token"]?.hex))
     )
     let q1 = Query(
       path: ResourcePath(["coll"]),
@@ -233,9 +274,11 @@ final class SerializerWireDiffTests: XCTestCase {
       "Target 1 wire mismatch against C++ golden"
     )
 
-    // 4. Target golden 2 (CollectionGroup + Composite OR + LimitToLast + Bound + empty resume_token omits expectedCount!)
-    let target2GoldBytes = Data(
-      try DiffOracleCodec.decodeHex(try XCTUnwrap(byName["target_cgroup_or_limit_to_last_no_resume"]?.hex))
+    // 4. Target golden 2 (CollectionGroup + Composite OR + LimitToLast + Bound + empty resume_token
+    // omits expectedCount!)
+    let target2GoldBytes = try Data(
+      DiffOracleCodec
+        .decodeHex(XCTUnwrap(byName["target_cgroup_or_limit_to_last_no_resume"]?.hex))
     )
     let q2 = Query(
       path: ResourcePath([]),
@@ -244,7 +287,7 @@ final class SerializerWireDiffTests: XCTestCase {
         .or([
           .field(FieldPath(["cat"]), .equal, .string("g1")),
           .field(FieldPath(["num"]), .greaterThan, .integer(10)),
-        ])
+        ]),
       ],
       orderBy: [OrderBy(field: FieldPath(["num"]), direction: .descending)],
       limit: 3,

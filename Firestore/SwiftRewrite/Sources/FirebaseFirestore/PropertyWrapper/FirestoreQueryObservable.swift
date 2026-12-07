@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #if canImport(SwiftUI) && canImport(FirebaseCore)
   import Foundation
   import SwiftUI
@@ -79,8 +93,8 @@
         guard let self else { return }
         if let error {
           self.animated {
-            self.items = makeFailure(error)
             self.projectError(error)
+            self.items = makeFailure(error)
           }
           return
         }
@@ -149,9 +163,16 @@
       }
 
       let registration = query.addSnapshotListener { [weak self] querySnapshot, error in
-        Task { @MainActor [weak self] in
+        let deliver: @MainActor @Sendable () -> Void = {
           guard let self, self.listenerGeneration == generation else { return }
           self.snapshotHandler?(querySnapshot, error)
+        }
+        if Thread.isMainThread {
+          MainActor.assumeIsolated(deliver)
+        } else {
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated(deliver)
+          }
         }
       }
       listenerBox.replace(with: registration)

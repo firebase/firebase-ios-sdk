@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/leveldb_bundle_cache.{h,cc}
 //   Android: firebase-firestore/.../local/SQLiteBundleCache.java
@@ -39,7 +53,7 @@ final class SQLiteBundleCache: BundleCache {
     FROM bundles WHERE bundle_id = ?1;
     """
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, bundleID)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, bundleID)
       if try sqlite.stepRow(stmt) {
         let sec = sqlite3_column_int64(stmt, 0)
         let nanos = sqlite3_column_int(stmt, 1)
@@ -59,7 +73,6 @@ final class SQLiteBundleCache: BundleCache {
   }
 
   func saveBundleMetadata(_ metadata: BundleMetadata) throws {
-    guard sqlite.rawDB != nil else { return }
     let sql = """
     INSERT INTO bundles
       (bundle_id, create_time_seconds, create_time_nanos,
@@ -73,12 +86,12 @@ final class SQLiteBundleCache: BundleCache {
       total_bytes = excluded.total_bytes;
     """
     try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, metadata.bundleID)
-      sqlite3_bind_int64(stmt, 2, metadata.createTime.seconds)
-      sqlite3_bind_int(stmt, 3, metadata.createTime.nanoseconds)
-      sqlite3_bind_int(stmt, 4, metadata.schemaVersion)
-      sqlite3_bind_int(stmt, 5, metadata.totalDocuments)
-      sqlite3_bind_int64(stmt, 6, metadata.totalBytes)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, metadata.bundleID)
+      try SQLitePersistence.bindInt64(stmt, index: 2, metadata.createTime.seconds)
+      try SQLitePersistence.bindInt(stmt, index: 3, metadata.createTime.nanoseconds)
+      try SQLitePersistence.bindInt(stmt, index: 4, metadata.schemaVersion)
+      try SQLitePersistence.bindInt(stmt, index: 5, metadata.totalDocuments)
+      try SQLitePersistence.bindInt64(stmt, index: 6, metadata.totalBytes)
       try sqlite.stepDone(stmt)
     }
   }
@@ -93,11 +106,11 @@ final class SQLiteBundleCache: BundleCache {
     FROM named_queries WHERE name = ?1;
     """
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, name)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, name)
       if try sqlite.stepRow(stmt) {
         let sec = sqlite3_column_int64(stmt, 0)
         let nanos = sqlite3_column_int(stmt, 1)
-        if let blob = SQLitePersistence.columnBlob(stmt, index: 2), !blob.isEmpty {
+        if let blob = try SQLitePersistence.columnBlob(stmt, index: 2), !blob.isEmpty {
           let bundled = try localSerializer.decodeBundledQuery(blob)
           let named = NamedQuery(
             name: name,
@@ -113,7 +126,6 @@ final class SQLiteBundleCache: BundleCache {
   }
 
   func saveNamedQuery(_ query: NamedQuery) throws {
-    guard sqlite.rawDB != nil else { return }
     syncCacheWithRollbackGeneration()
     let protoBytes = try localSerializer.encodeBundledQuery(query.bundledQuery)
     let sql = """
@@ -125,9 +137,9 @@ final class SQLiteBundleCache: BundleCache {
       bundled_query_proto = excluded.bundled_query_proto;
     """
     try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, query.name)
-      sqlite3_bind_int64(stmt, 2, query.readTime.seconds)
-      sqlite3_bind_int(stmt, 3, query.readTime.nanoseconds)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, query.name)
+      try SQLitePersistence.bindInt64(stmt, index: 2, query.readTime.seconds)
+      try SQLitePersistence.bindInt(stmt, index: 3, query.readTime.nanoseconds)
       try SQLitePersistence.withStaticBlob(stmt, index: 4, protoBytes) {
         try sqlite.stepDone(stmt)
       }

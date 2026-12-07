@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/query.{h,cc}, order_by.{h,cc}, bound.{h,cc}
 //   Android: firebase-firestore/.../core/Query.java, OrderBy.java, Bound.java
@@ -62,8 +76,8 @@ public struct Bound: Sendable, Equatable {
     position.map(\.canonicalDescription).joined(separator: ",")
   }
 
-  private func compareToDocument(_ orderBys: [OrderBy], _ doc: MutableDocument) -> FirestoreCompare
-    .Result {
+  private func compareToDocument(_ orderBys: [OrderBy],
+                                 _ doc: MutableDocument) -> FirestoreCompare.Result? {
     for i in 0 ..< min(position.count, orderBys.count) {
       let ob = orderBys[i]
       let boundVal = position[i]
@@ -78,7 +92,7 @@ public struct Bound: Sendable, Equatable {
         }
       } else {
         guard let docVal = doc.data.value(for: ob.field) else {
-          return .descending
+          return nil
         }
         cmp = FirestoreValue.compare(boundVal, docVal)
       }
@@ -93,18 +107,18 @@ public struct Bound: Sendable, Equatable {
   }
 
   public func sortsBeforeDocument(_ orderBys: [OrderBy], _ doc: MutableDocument) -> Bool {
-    let cmp = compareToDocument(orderBys, doc)
+    guard let cmp = compareToDocument(orderBys, doc) else { return false }
     return inclusive ? (cmp == .ascending || cmp == .same) : (cmp == .ascending)
   }
 
   public func sortsAfterDocument(_ orderBys: [OrderBy], _ doc: MutableDocument) -> Bool {
-    let cmp = compareToDocument(orderBys, doc)
+    guard let cmp = compareToDocument(orderBys, doc) else { return false }
     return inclusive ? (cmp == .descending || cmp == .same) : (cmp == .descending)
   }
 }
 
-public struct Query: Sendable, Equatable {
-  public enum LimitType: String, Sendable, Equatable {
+public struct Query: Sendable, Equatable, Hashable {
+  public enum LimitType: String, Sendable, Equatable, Hashable {
     case first
     case last
   }
@@ -148,6 +162,12 @@ public struct Query: Sendable, Equatable {
     let lhsLimitType: LimitType = lhs.limit == nil ? .first : lhs.limitType
     let rhsLimitType: LimitType = rhs.limit == nil ? .first : rhs.limitType
     return lhsLimitType == rhsLimitType && lhs.toTarget() == rhs.toTarget()
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    let effectiveLimitType: LimitType = limit == nil ? .first : limitType
+    hasher.combine(effectiveLimitType)
+    hasher.combine(toTarget())
   }
 
   /// Mirrors `Query::CalculateNormalizedOrderBys` (`query.cc:96-132`), cached once at `init`.

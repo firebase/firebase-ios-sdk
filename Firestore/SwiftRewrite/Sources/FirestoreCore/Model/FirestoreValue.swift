@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/model/value_util.{h,cc}, object_value.{h,cc}
 //   Android: firebase-firestore/.../model/Values.java, ObjectValue.java
@@ -213,10 +227,17 @@ public enum FirestoreValue: Sendable, Equatable {
 
   private static func compareBytes(_ a: Data, _ b: Data) -> FirestoreCompare.Result {
     let count = min(a.count, b.count)
-    for i in 0 ..< count {
-      let x = a[a.index(a.startIndex, offsetBy: i)]
-      let y = b[b.index(b.startIndex, offsetBy: i)]
-      if x != y { return x < y ? .ascending : .descending }
+    if count > 0 {
+      // SAFETY: Both `withUnsafeBytes` buffers stay valid for at least `count` bytes in scope.
+      let cmp: Int32 = a.withUnsafeBytes { aBuf in
+        b.withUnsafeBytes { bBuf in
+          guard let aBase = aBuf.baseAddress, let bBase = bBuf.baseAddress else { return 0 }
+          return memcmp(aBase, bBase, count)
+        }
+      }
+      if cmp != 0 {
+        return cmp < 0 ? .ascending : .descending
+      }
     }
     return a.count < b.count ? .ascending : (a.count > b.count ? .descending : .same)
   }

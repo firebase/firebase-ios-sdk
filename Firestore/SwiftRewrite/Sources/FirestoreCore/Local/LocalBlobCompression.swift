@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   Swift-native optimization: transparent LZ4 BLOB compression for `remote_documents.contents`
 //   using Apple's built-in `Compression` framework (zero external SPM dependencies).
@@ -32,8 +46,11 @@ enum LocalBlobCompression {
 
     var out = Data(count: headerSize + maxCompressedPayload)
     let compressedSize: Int = raw.withUnsafeBytes { srcRaw in
+      // SAFETY: `rawCount > minCompressBytes` ensures `raw` is non-empty and valid for this call.
       guard let srcPtr = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
       return out.withUnsafeMutableBytes { dstRaw in
+        // SAFETY: `out` has `headerSize + maxCompressedPayload` bytes, so `dstBase + headerSize`
+        // points to `maxCompressedPayload` writable bytes for `compression_encode_buffer`.
         guard let dstBase = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self)
         else { return 0 }
         return compression_encode_buffer(
@@ -52,6 +69,7 @@ enum LocalBlobCompression {
     }
 
     out.withUnsafeMutableBytes { dstRaw in
+      // SAFETY: `out.count >= headerSize` (5 bytes), so byte 0 and bytes `1..<5` are writable.
       guard let dstBase = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
       dstBase[0] = lz4MagicByte
       var leLen = UInt32(rawCount).littleEndian
@@ -76,10 +94,11 @@ enum LocalBlobCompression {
     }
     // SAFETY: `buf.count >= headerSize + 1` guarantees bytes `1..<5` are readable.
     let rawLen = UnsafeRawPointer(base + 1).loadUnaligned(as: UInt32.self)
-    let uncompressedLen = Int(UInt32(littleEndian: rawLen))
-    guard uncompressedLen > 0 && uncompressedLen <= maxDecompressedBytes else {
-      throw ProtobufWireError.invalidLength(uncompressedLen)
+    let uncompressedUInt32 = UInt32(littleEndian: rawLen)
+    guard uncompressedUInt32 > 0, uncompressedUInt32 <= UInt32(maxDecompressedBytes) else {
+      throw ProtobufWireError.invalidLength(Int(clamping: uncompressedUInt32))
     }
+    let uncompressedLen = Int(uncompressedUInt32)
 
     // Allocate one extra sentinel byte so `compression_decode_buffer` returns
     // `uncompressedLen + 1` (instead of truncating silently to `uncompressedLen`) whenever
@@ -130,10 +149,11 @@ enum LocalBlobCompression {
     }
     // SAFETY: `buf.count >= headerSize + 1` guarantees bytes `1..<5` are readable.
     let rawLen = UnsafeRawPointer(base + 1).loadUnaligned(as: UInt32.self)
-    let uncompressedLen = Int(UInt32(littleEndian: rawLen))
-    guard uncompressedLen > 0, uncompressedLen <= maxDecompressedBytes else {
-      throw ProtobufWireError.invalidLength(uncompressedLen)
+    let uncompressedUInt32 = UInt32(littleEndian: rawLen)
+    guard uncompressedUInt32 > 0, uncompressedUInt32 <= UInt32(maxDecompressedBytes) else {
+      throw ProtobufWireError.invalidLength(Int(clamping: uncompressedUInt32))
     }
+    let uncompressedLen = Int(uncompressedUInt32)
 
     let targetLen = min(maxBytes, uncompressedLen)
     scratch.removeAll(keepingCapacity: true)
@@ -147,14 +167,25 @@ enum LocalBlobCompression {
 
       var litLen = Int(token >> 4)
       if litLen == 15 {
+        var terminated = false
         while pos < end {
           let extra = Int(base[pos])
           pos += 1
-          litLen &+= extra
-          if extra != 255 { break }
+          let remaining = end - pos
+          if litLen > remaining || extra > remaining - litLen {
+            return (true, false)
+          }
+          litLen += extra
+          if extra != 255 {
+            terminated = true
+            break
+          }
+        }
+        guard terminated else {
+          return (true, false)
         }
       }
-      guard litLen >= 0, pos + litLen <= end else {
+      guard litLen <= end - pos else {
         return (true, false)
       }
       let copyLit = min(litLen, targetLen - scratch.count)
@@ -176,16 +207,26 @@ enum LocalBlobCompression {
         return (true, false)
       }
 
+      let needed = targetLen - scratch.count
       var matchLen = Int(token & 0x0F) + 4
       if (token & 0x0F) == 15 {
+        var terminated = false
         while pos < end {
           let extra = Int(base[pos])
           pos += 1
-          matchLen &+= extra
-          if extra != 255 { break }
+          if matchLen < needed {
+            matchLen = min(needed, matchLen + extra)
+          }
+          if extra != 255 {
+            terminated = true
+            break
+          }
+        }
+        guard terminated else {
+          return (true, false)
         }
       }
-      let copyMatch = min(matchLen, targetLen - scratch.count)
+      let copyMatch = min(matchLen, needed)
       for _ in 0 ..< copyMatch {
         scratch.append(scratch[scratch.count - offset])
       }
@@ -202,11 +243,11 @@ enum LocalBlobCompression {
     }
     // SAFETY: `buf.count >= headerSize + 1` guarantees bytes `1..<5` are readable.
     let rawLen = UnsafeRawPointer(base + 1).loadUnaligned(as: UInt32.self)
-    let len = Int(UInt32(littleEndian: rawLen))
-    guard len > 0 && len <= maxDecompressedBytes else {
+    let uncompressedUInt32 = UInt32(littleEndian: rawLen)
+    guard uncompressedUInt32 > 0, uncompressedUInt32 <= UInt32(maxDecompressedBytes) else {
       return buf.count
     }
-    return len
+    return Int(uncompressedUInt32)
   }
 
   /// Transparently decompresses an `0x01`-prefixed LZ4 `Data` payload, or returns `data` unchanged

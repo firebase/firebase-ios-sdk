@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -18,8 +32,7 @@ public protocol MemoryGarbageCollectorSettings: NSObjectProtocol {}
 @objc(FIRPersistentCacheSettings)
 public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopying,
   @unchecked Sendable {
-  /// The approximate cache size threshold in bytes, or `FirestoreCacheSizeUnlimited`.
-  @objc public let sizeBytes: NSNumber
+  @objc let sizeBytes: NSNumber
 
   /// Creates persistent cache settings using the default 100 MB cache size threshold.
   @objc override public init() {
@@ -84,8 +97,7 @@ public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSetting
 @objc(FIRMemoryLRUGCSettings)
 public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings, NSCopying,
   @unchecked Sendable {
-  /// The approximate cache size threshold in bytes, or `FirestoreCacheSizeUnlimited`.
-  @objc public let sizeBytes: NSNumber
+  @objc let sizeBytes: NSNumber
 
   /// Creates LRU memory garbage collector settings using the default 100 MB threshold.
   @objc override public init() {
@@ -161,8 +173,6 @@ public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying,
 @objc(FIRPersistentCacheIndexManager)
 public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
   private weak var firestore: Firestore?
-  private let lock = NSLock()
-  private var autoCreationEnabled = false
 
   init(firestore: Firestore) {
     self.firestore = firestore
@@ -179,9 +189,6 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
   /// Enables local index auto-creation for queries executed against persistent cache.
   @objc public func enableIndexAutoCreation() {
     let fs = requireActiveClient()
-    lock.lock()
-    autoCreationEnabled = true
-    lock.unlock()
     fs.enqueueOperation {
       if let engine = try? fs.ensureEngine() {
         try? await engine.setIndexAutoCreationEnabled(true)
@@ -192,9 +199,6 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
   /// Disables local index auto-creation for queries executed against persistent cache.
   @objc public func disableIndexAutoCreation() {
     let fs = requireActiveClient()
-    lock.lock()
-    autoCreationEnabled = false
-    lock.unlock()
     fs.enqueueOperation {
       if let engine = try? fs.ensureEngine() {
         try? await engine.setIndexAutoCreationEnabled(false)
@@ -218,7 +222,9 @@ public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
 /// Configures the data source for snapshot listeners (`default` or `cache`).
 @objc(FIRListenSource)
 public enum ListenSource: UInt, Sendable, Equatable {
+  /// Synchronizes snapshot events with both the Firestore server and local cache.
   case `default` = 0
+  /// Delivers snapshot events exclusively from the local cache without opening a server stream.
   case cache = 1
 
   var coreSource: FirestoreCore.ListenSource {

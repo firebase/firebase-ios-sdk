@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/leveldb_mutation_queue.{h,cc}
 //   Android: firebase-firestore/.../local/SQLiteMutationQueue.java
@@ -42,13 +56,12 @@ final class SQLiteMutationQueue: MutationQueue {
   private func ensureQueueRow() throws {
     syncCacheWithRollbackGeneration()
     if queueRowEnsured { return }
-    guard sqlite.rawDB != nil else { return }
     let sql = """
     INSERT OR IGNORE INTO mutation_queues (uid, last_acknowledged_batch_id, last_stream_token)
     VALUES (?1, -1, X'');
     """
     try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
       try sqlite.stepDone(stmt)
     }
     queueRowEnsured = true
@@ -65,13 +78,12 @@ final class SQLiteMutationQueue: MutationQueue {
       baseMutations: baseMutations,
       mutations: mutations
     )
-    guard sqlite.rawDB != nil else { return batch }
 
     let blob = try localSerializer.encodeMutationBatch(batch)
     let sql = "INSERT INTO mutations (uid, batch_id, mutations) VALUES (?1, ?2, ?3);"
     try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
-      sqlite3_bind_int(stmt, 2, batchID)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindInt(stmt, index: 2, batchID)
       try SQLitePersistence.withStaticBlob(stmt, index: 3, blob) {
         try sqlite.stepDone(stmt)
       }
@@ -80,11 +92,11 @@ final class SQLiteMutationQueue: MutationQueue {
     let dmSQL =
       "INSERT OR IGNORE INTO document_mutations (uid, path, batch_id) VALUES (?1, ?2, ?3);"
     try sqlite.withPreparedStatement(dmSQL) { dmStmt in
-      SQLitePersistence.bindUTF8(dmStmt, index: 1, uid)
-      sqlite3_bind_int(dmStmt, 3, batchID)
+      try SQLitePersistence.bindUTF8(dmStmt, index: 1, uid)
+      try SQLitePersistence.bindInt(dmStmt, index: 3, batchID)
       for key in batch.keys {
         let enc = EncodedPath.encode(key.path)
-        SQLitePersistence.bindUTF8(dmStmt, index: 2, enc)
+        try SQLitePersistence.bindUTF8(dmStmt, index: 2, enc)
         try sqlite.stepDone(dmStmt)
         sqlite3_reset(dmStmt)
       }
@@ -97,8 +109,8 @@ final class SQLiteMutationQueue: MutationQueue {
     guard sqlite.rawDB != nil, try hasPendingMutations() else { return nil }
     let sql = "SELECT mutations FROM mutations WHERE uid = ?1 AND batch_id = ?2;"
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
-      sqlite3_bind_int(stmt, 2, batchID)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindInt(stmt, index: 2, batchID)
       if try sqlite.stepRow(stmt) {
         return try decodeBatch(stmt: stmt, col: 0)
       }
@@ -118,9 +130,9 @@ final class SQLiteMutationQueue: MutationQueue {
     WHERE uid = ?1 AND batch_id > ?2 ORDER BY batch_id ASC LIMIT ?3;
     """
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
-      sqlite3_bind_int(stmt, 2, batchID)
-      sqlite3_bind_int(stmt, 3, sqlLimit)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindInt(stmt, index: 2, batchID)
+      try SQLitePersistence.bindInt(stmt, index: 3, sqlLimit)
       var out: [MutationBatch] = []
       out.reserveCapacity(min(limit, 64))
       try sqlite.stepRows(stmt) {
@@ -134,7 +146,7 @@ final class SQLiteMutationQueue: MutationQueue {
     guard sqlite.rawDB != nil, try hasPendingMutations() else { return nil }
     let sql = "SELECT MAX(batch_id) FROM mutations WHERE uid = ?1;"
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
       if try sqlite.stepRow(stmt), sqlite3_column_type(stmt, 0) != SQLITE_NULL {
         return sqlite3_column_int(stmt, 0)
       }
@@ -147,7 +159,7 @@ final class SQLiteMutationQueue: MutationQueue {
     let sql =
       "SELECT mutations FROM mutations WHERE uid = ?1 AND batch_id > -1 ORDER BY batch_id ASC;"
     return try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
       var out: [MutationBatch] = []
       try sqlite.stepRows(stmt) {
         if let b = try decodeBatch(stmt: stmt, col: 0) { out.append(b) }
@@ -171,10 +183,10 @@ final class SQLiteMutationQueue: MutationQueue {
         "SELECT batch_id FROM document_mutations WHERE uid = ?1 AND path IN (\(placeholders));"
       let shouldCache = slice.count <= 16 || slice.count == chunkSize
       try sqlite.withPreparedStatement(sql, cache: shouldCache) { stmt in
-        SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+        try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
         for (offset, key) in slice.enumerated() {
           let enc = EncodedPath.encode(key.path)
-          SQLitePersistence.bindUTF8(stmt, index: Int32(offset + 2), enc)
+          try SQLitePersistence.bindUTF8(stmt, index: Int32(offset + 2), enc)
         }
         try sqlite.stepRows(stmt) {
           batchIDs.insert(sqlite3_column_int(stmt, 0))
@@ -202,9 +214,9 @@ final class SQLiteMutationQueue: MutationQueue {
       """
       let shouldCache = slice.count <= 16 || slice.count == chunkSize
       try sqlite.withPreparedStatement(sql, cache: shouldCache) { stmt in
-        SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+        try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
         for (offset, id) in slice.enumerated() {
-          sqlite3_bind_int(stmt, Int32(offset + 2), id)
+          try SQLitePersistence.bindInt(stmt, index: Int32(offset + 2), id)
         }
         try sqlite.stepRows(stmt) {
           if let b = try decodeBatch(stmt: stmt, col: 0) { out.append(b) }
@@ -216,22 +228,28 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   func removeMutationBatch(_ batch: MutationBatch) throws {
-    guard let db = sqlite.rawDB else { return }
+    guard let db = sqlite.rawDB else {
+      throw SQLiteError.prepareFailed(
+        code: SQLITE_MISUSE,
+        message: "Database closed",
+        sql: "DELETE FROM mutations WHERE uid = ?1 AND batch_id = ?2;"
+      )
+    }
     let sql = "DELETE FROM mutations WHERE uid = ?1 AND batch_id = ?2;"
     let deleted: Int = try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
-      sqlite3_bind_int(stmt, 2, batch.batchID)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindInt(stmt, index: 2, batch.batchID)
       try sqlite.stepDone(stmt)
       return Int(sqlite3_changes(db))
     }
 
     let dmSQL = "DELETE FROM document_mutations WHERE uid = ?1 AND path = ?2 AND batch_id = ?3;"
     try sqlite.withPreparedStatement(dmSQL) { dmStmt in
-      SQLitePersistence.bindUTF8(dmStmt, index: 1, uid)
-      sqlite3_bind_int(dmStmt, 3, batch.batchID)
+      try SQLitePersistence.bindUTF8(dmStmt, index: 1, uid)
+      try SQLitePersistence.bindInt(dmStmt, index: 3, batch.batchID)
       for key in batch.keys {
         let enc = EncodedPath.encode(key.path)
-        SQLitePersistence.bindUTF8(dmStmt, index: 2, enc)
+        try SQLitePersistence.bindUTF8(dmStmt, index: 2, enc)
         try sqlite.stepDone(dmStmt)
         sqlite3_reset(dmStmt)
       }
@@ -247,7 +265,7 @@ final class SQLiteMutationQueue: MutationQueue {
     guard sqlite.rawDB != nil else { return -1 }
     let sql = "SELECT last_acknowledged_batch_id FROM mutation_queues WHERE uid = ?1;"
     let ackID: Int32 = try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
       if try sqlite.stepRow(stmt) {
         return sqlite3_column_int(stmt, 0)
       }
@@ -259,15 +277,14 @@ final class SQLiteMutationQueue: MutationQueue {
 
   func acknowledgeBatch(_ batch: MutationBatch, streamToken: Data) throws {
     try ensureQueueRow()
-    guard sqlite.rawDB != nil else { return }
     let sql = """
     UPDATE mutation_queues
-    SET last_acknowledged_batch_id = ?1, last_stream_token = ?2
+    SET last_acknowledged_batch_id = MAX(last_acknowledged_batch_id, ?1), last_stream_token = ?2
     WHERE uid = ?3;
     """
     try sqlite.withPreparedStatement(sql) { stmt in
-      sqlite3_bind_int(stmt, 1, batch.batchID)
-      SQLitePersistence.bindUTF8(stmt, index: 3, uid)
+      try SQLitePersistence.bindInt(stmt, index: 1, batch.batchID)
+      try SQLitePersistence.bindUTF8(stmt, index: 3, uid)
       try SQLitePersistence.withStaticBlob(stmt, index: 2, streamToken) {
         try sqlite.stepDone(stmt)
       }
@@ -284,8 +301,8 @@ final class SQLiteMutationQueue: MutationQueue {
     guard sqlite.rawDB != nil else { return Data() }
     let sql = "SELECT last_stream_token FROM mutation_queues WHERE uid = ?1;"
     let token: Data = try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, uid)
-      if try sqlite.stepRow(stmt), let blob = SQLitePersistence.columnBlob(stmt, index: 0) {
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      if try sqlite.stepRow(stmt), let blob = try SQLitePersistence.columnBlob(stmt, index: 0) {
         return blob
       }
       return Data()
@@ -296,10 +313,9 @@ final class SQLiteMutationQueue: MutationQueue {
 
   func setLastStreamToken(_ token: Data) throws {
     try ensureQueueRow()
-    guard sqlite.rawDB != nil else { return }
     let sql = "UPDATE mutation_queues SET last_stream_token = ?1 WHERE uid = ?2;"
     try sqlite.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 2, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 2, uid)
       try SQLitePersistence.withStaticBlob(stmt, index: 1, token) {
         try sqlite.stepDone(stmt)
       }
@@ -308,7 +324,7 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   private func decodeBatch(stmt: OpaquePointer, col: Int32) throws -> MutationBatch? {
-    guard let blob = SQLitePersistence.columnBlob(stmt, index: col), !blob.isEmpty else {
+    guard let blob = try SQLitePersistence.columnBlob(stmt, index: col), !blob.isEmpty else {
       return nil
     }
     return try localSerializer.decodeMutationBatch(blob)

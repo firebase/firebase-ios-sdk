@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/bundle/bundle_serializer.{h,cc}, timestamp_internal.{h,cc}
 //   Android: firebase-firestore/.../bundle/BundleSerializer.java
@@ -64,6 +78,22 @@ extension BundleReader {
     }
   }
 
+  private func parseResourcePath(_ raw: String) throws -> ResourcePath {
+    do {
+      return try ResourcePath.parse(raw)
+    } catch {
+      throw BundleError.invalidFormat("Invalid resource path '\(raw)': \(error)")
+    }
+  }
+
+  private func parseServerFieldPath(_ raw: String) throws -> FieldPath {
+    do {
+      return try FieldPath.parseServerFormat(raw)
+    } catch {
+      throw BundleError.invalidFormat("Invalid field path '\(raw)': \(error)")
+    }
+  }
+
   private func decodeParentPath(_ parentStr: String) throws -> ResourcePath {
     let root = serializer.documentsRootName
     if FirestoreCompare.utf8Equal(parentStr, root) {
@@ -80,7 +110,7 @@ extension BundleReader {
     }
     let relSlice = parentBytes.dropFirst(prefixBytes.count)
     let relStr = String(decoding: relSlice, as: UTF8.self)
-    return try ResourcePath.parse(relStr)
+    return try parseResourcePath(relStr)
   }
 
   private func decodeFromClause(_ rawFrom: Any?,
@@ -134,7 +164,7 @@ extension BundleReader {
       else {
         throw BundleError.invalidFormat("structuredQuery.orderBy entry missing field.fieldPath")
       }
-      let fp = try FieldPath.parseServerFormat(fpStr)
+      let fp = try parseServerFieldPath(fpStr)
       let dir: OrderBy.Direction
       if let rawDir = o["direction"] {
         guard let dirStr = rawDir as? String else {
@@ -208,8 +238,14 @@ extension BundleReader {
       else {
         throw BundleError.invalidFormat("Invalid compositeFilter op")
       }
-      guard let rawFilters = cf["filters"] as? [Any] else {
-        throw BundleError.invalidFormat("compositeFilter.filters must be an array")
+      let rawFilters: [Any]
+      if let presentFilters = cf["filters"] {
+        guard let arr = presentFilters as? [Any] else {
+          throw BundleError.invalidFormat("compositeFilter.filters must be an array")
+        }
+        rawFilters = arr
+      } else {
+        rawFilters = []
       }
       var sub: [Filter] = []
       sub.reserveCapacity(rawFilters.count)
@@ -229,7 +265,7 @@ extension BundleReader {
       else {
         throw BundleError.invalidFormat("Invalid unaryFilter")
       }
-      let fp = try FieldPath.parseServerFormat(fpStr)
+      let fp = try parseServerFieldPath(fpStr)
       switch opStr {
       case "IS_NULL": return .field(fp, .equal, .null)
       case "IS_NOT_NULL": return .field(fp, .notEqual, .null)
@@ -247,7 +283,7 @@ extension BundleReader {
       else {
         throw BundleError.invalidFormat("Invalid fieldFilter")
       }
-      let fp = try FieldPath.parseServerFormat(fpStr)
+      let fp = try parseServerFieldPath(fpStr)
       let op = try parseRESTOp(opStr)
       let val = try decodeRESTValue(valDict)
       return .field(fp, op, val)
@@ -329,9 +365,24 @@ extension BundleReader {
 
   private func decodeBase64Bytes(_ b64: String) throws -> Data {
     if b64.isEmpty { return Data() }
-    var normalized = b64
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
+    var normalized = String()
+    normalized.reserveCapacity(b64.utf8.count)
+    for byte in b64.utf8 {
+      switch byte {
+      case 0x20, 0x09, 0x0A, 0x0D:
+        continue
+      case 0x2D:
+        normalized.append("+")
+      case 0x5F:
+        normalized.append("/")
+      default:
+        guard byte < 0x80 else {
+          throw BundleError.invalidFormat("Invalid base64 data in bytesValue")
+        }
+        normalized.append(Character(UnicodeScalar(byte)))
+      }
+    }
+    if normalized.isEmpty { return Data() }
     let rem = normalized.utf8.count % 4
     if rem == 1 {
       throw BundleError.invalidFormat("Invalid base64 length in bytesValue")
@@ -348,7 +399,7 @@ extension BundleReader {
   }
 
   private func decodeRESTReference(_ ref: String) throws -> FirestoreValue {
-    let path = try ResourcePath.parse(ref)
+    let path = try parseResourcePath(ref)
     let parts = path.segments
     guard parts.count >= 7,
           (parts.count - 5) % 2 == 0,
@@ -390,6 +441,12 @@ extension BundleReader {
     } else {
       lng = 0.0
     }
+    guard lat.isFinite, (-90.0 ... 90.0).contains(lat) else {
+      throw BundleError.invalidFormat("geoPointValue.latitude out of range [-90, 90]: \(lat)")
+    }
+    guard lng.isFinite, (-180.0 ... 180.0).contains(lng) else {
+      throw BundleError.invalidFormat("geoPointValue.longitude out of range [-180, 180]: \(lng)")
+    }
     return .geoPoint(GeoPoint(latitude: lat, longitude: lng))
   }
 
@@ -429,22 +486,24 @@ extension BundleReader {
         fields[RawUTF8Key(ks)] = try decodeRESTValue(vd)
       }
     }
-    if case let .string(typeStr) = fields[RawUTF8Key("__type__")],
-       typeStr == "__vector__" {
-      guard case let .array(vecElems) = fields[RawUTF8Key("value")] else {
-        throw BundleError.invalidFormat("Vector mapValue must have array value field")
-      }
+    if fields.count == 2,
+       case let .string(typeStr) = fields[RawUTF8Key("__type__")],
+       FirestoreCompare.utf8Equal(typeStr, "__vector__"),
+       case let .array(vecElems) = fields[RawUTF8Key("value")] {
       var doubles: [Double] = []
       doubles.reserveCapacity(vecElems.count)
+      var allNumeric = true
       for elem in vecElems {
         switch elem {
         case let .double(d): doubles.append(d)
         case let .integer(i): doubles.append(Double(i))
-        default:
-          throw BundleError.invalidFormat("Vector value element must be numeric")
+        default: allNumeric = false
         }
+        if !allNumeric { break }
       }
-      return .vector(VectorValue(doubles))
+      if allNumeric {
+        return .vector(VectorValue(doubles))
+      }
     }
     return .map(fields)
   }
@@ -465,10 +524,18 @@ extension BundleReader {
     guard let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else {
       return nil
     }
+    if let dec = num as? NSDecimalNumber {
+      var d = dec.decimalValue
+      guard !d.isNaN else { return nil }
+      var rounded = Decimal()
+      NSDecimalRound(&rounded, &d, 0, .plain)
+      guard rounded == d else { return nil }
+      return Int64(dec.stringValue)
+    }
     if CFNumberIsFloatType(num) {
       let d = num.doubleValue
       guard d.isFinite, d.rounded(.towardZero) == d,
-            d >= -9_223_372_036_854_775_808.0, d < 9_223_372_036_854_775_808.0
+            abs(d) < 9_007_199_254_740_992.0
       else {
         return nil
       }

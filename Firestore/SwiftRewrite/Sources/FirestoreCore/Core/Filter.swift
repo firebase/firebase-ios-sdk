@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/filter.{h,cc}, field_filter.{h,cc}, composite_filter.{h,cc}
 //   Android: firebase-firestore/.../core/Filter.java, FieldFilter.java, CompositeFilter.java
@@ -49,16 +63,13 @@ public indirect enum Filter: Sendable, Equatable {
     }
   }
 
-  /// Returns `true` when this filter is a field filter or an `AND` whose descendants are all
-  /// field filters or flat conjunctions, matching `CompositeFilter::IsFlatConjunction`
-  /// (`composite_filter.cc:97-115`).
+  /// Returns `true` when this filter is an `AND` composite whose direct children are all field
+  /// filters (rejecting nested `.and` or `.or` composites), matching
+  /// `CompositeFilter::IsFlatConjunction` (`composite_filter.cc:97-115`).
   public var isFlatConjunction: Bool {
-    switch self {
-    case .field:
-      return true
-    case let .and(sub):
-      return sub.allSatisfy(\.isFlatConjunction)
-    case .or:
+    guard case let .and(sub) = self else { return false }
+    return sub.allSatisfy {
+      if case .field = $0 { return true }
       return false
     }
   }

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_stream.{h,cc} (via gRPC C core hpack_parser)
 //   Android: firebase-firestore/.../remote/FirestoreChannel.java (via OkHttp HPACK)
@@ -7,6 +21,7 @@
 
 import Foundation
 
+/// Error thrown when decoding a malformed or oversized RFC 7541 HPACK header block.
 public enum HPACKError: Error, Sendable, Equatable {
   case truncatedInput
   case invalidIndex(Int)
@@ -28,18 +43,22 @@ public struct HPACKDecoder: Sendable {
     let size: Int
   }
 
+  /// Maximum dynamic table size in octets negotiated with the peer.
   public let maxDynamicTableSize: Int
+  /// Maximum decoded header list size in octets accepted for a single header block.
   public let maxHeaderListBytes: Int
   private var currentMaxDynamicTableSize: Int
   private var dynamicTable: [DynamicEntry] = []
   private var dynamicTableBytes: Int = 0
 
+  /// Creates an HPACK decoder with the given dynamic table and decoded header list caps.
   public init(maxDynamicTableSize: Int = 4096, maxHeaderListBytes: Int = 1024 * 1024) {
     self.maxDynamicTableSize = max(0, maxDynamicTableSize)
     currentMaxDynamicTableSize = self.maxDynamicTableSize
     self.maxHeaderListBytes = max(0, maxHeaderListBytes)
   }
 
+  /// Decodes a complete HPACK header block fragment, updating dynamic table state in place.
   public mutating func decodeHeaderBlock(_ block: Data) throws -> [(name: String, value: String)] {
     try block.withUnsafeBytes { rawBuffer in
       try decodeHeaderBlock(bytes: rawBuffer)

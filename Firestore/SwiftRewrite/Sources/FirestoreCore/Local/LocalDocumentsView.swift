@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/local_documents_view.{h,cc}
 //   Android: firebase-firestore/.../local/LocalDocumentsView.java
@@ -73,15 +87,114 @@ final class LocalDocumentsView {
   func getDocumentsMatchingQuery(_ query: Query,
                                  sinceReadTime: SnapshotVersion = .zero) throws
     -> [DocumentKey: MutableDocument] {
+    var unusedCount = 0
+    return try getDocumentsMatchingQuery(
+      query,
+      sinceReadTime: sinceReadTime,
+      scannedRowCount: &unusedCount
+    )
+  }
+
+  /// Returns matching local documents for `query` restricted to documents strictly newer than
+  /// `sinceReadTime`, recording the total number of scanned remote/overlay rows in
+  /// `scannedRowCount` (counting rows before `WireFieldPredicate` rejection for index
+  /// auto-creation heuristics).
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 sinceReadTime: SnapshotVersion,
+                                 scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument] {
     if query.isDocumentQuery {
       let key = DocumentKey(path: query.path)
       let doc = try getDocument(key)
+      scannedRowCount += 1
       return doc.isFoundDocument ? [key: doc] : [:]
     } else if let cg = query.collectionGroup {
       let overlays = try overlayCache.getOverlays(inCollectionGroup: cg, sinceBatchID: -1)
       let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
+      let offset = IndexOffset(
+        readTime: sinceReadTime,
+        documentKey: DocumentKey(path: ResourcePath([])),
+        largestBatchID: -1
+      )
+      var docs: [DocumentKey: MutableDocument]
+      if sinceReadTime == .zero {
+        docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
+          cg,
+          sinceOffset: offset,
+          wirePredicate: wirePredicate,
+          scannedRowCount: &scannedRowCount
+        )
+      } else {
+        docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
+          cg,
+          sinceReadTime: sinceReadTime,
+          wirePredicate: nil
+        )
+        scannedRowCount += docs.count
+      }
+      if !overlays.isEmpty {
+        let beforeCount = docs.count
+        try populateMissingBaseDocuments(for: overlays, into: &docs)
+        applyOverlays(overlays, into: &docs)
+        scannedRowCount += max(0, docs.count - beforeCount)
+      }
+      return docs.filter { query.matches($0.value) }
+    } else {
+      let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
+      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
+      let offset = IndexOffset(
+        readTime: sinceReadTime,
+        documentKey: DocumentKey(path: ResourcePath([])),
+        largestBatchID: -1
+      )
+      var docs: [DocumentKey: MutableDocument]
+      if sinceReadTime == .zero {
+        docs = try remoteDocumentCache.getDocumentsInCollection(
+          query.path,
+          sinceOffset: offset,
+          wirePredicate: wirePredicate,
+          scannedRowCount: &scannedRowCount
+        )
+      } else {
+        docs = try remoteDocumentCache.getDocumentsInCollection(
+          query.path,
+          sinceReadTime: sinceReadTime,
+          wirePredicate: nil
+        )
+        scannedRowCount += docs.count
+      }
+      if !overlays.isEmpty {
+        let beforeCount = docs.count
+        try populateMissingBaseDocuments(for: overlays, into: &docs)
+        applyOverlays(overlays, into: &docs)
+        scannedRowCount += max(0, docs.count - beforeCount)
+      }
+      return docs.filter { query.matches($0.value) }
+    }
+  }
+
+  /// Returns matching local documents updated after a composite index's full `IndexOffset`
+  /// (`readTime` + `documentKey` tie-break + `largestBatchID`), mirroring C++
+  /// `LocalDocumentsView::GetDocumentsMatchingQuery(query, offset)`.
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 sinceOffset: IndexOffset) throws
+    -> [DocumentKey: MutableDocument] {
+    if query.isDocumentQuery {
+      let key = DocumentKey(path: query.path)
+      let doc = try getDocument(key)
+      return doc.isFoundDocument ? [key: doc] : [:]
+    }
+    var unusedCount = 0
+    if let cg = query.collectionGroup {
+      let overlays = try overlayCache.getOverlays(
+        inCollectionGroup: cg,
+        sinceBatchID: sinceOffset.largestBatchID
+      )
       var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
-        cg, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
+        cg,
+        sinceOffset: sinceOffset,
+        wirePredicate: nil,
+        scannedRowCount: &unusedCount
       )
       if !overlays.isEmpty {
         try populateMissingBaseDocuments(for: overlays, into: &docs)
@@ -89,10 +202,15 @@ final class LocalDocumentsView {
       }
       return docs.filter { query.matches($0.value) }
     } else {
-      let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
-      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
+      let overlays = try overlayCache.getOverlays(
+        inCollection: query.path,
+        sinceBatchID: sinceOffset.largestBatchID
+      )
       var docs = try remoteDocumentCache.getDocumentsInCollection(
-        query.path, sinceReadTime: sinceReadTime, wirePredicate: wirePredicate
+        query.path,
+        sinceOffset: sinceOffset,
+        wirePredicate: nil,
+        scannedRowCount: &unusedCount
       )
       if !overlays.isEmpty {
         try populateMissingBaseDocuments(for: overlays, into: &docs)
@@ -105,7 +223,8 @@ final class LocalDocumentsView {
   /// Ensures base remote documents are loaded for any overlaid key not returned by a delta
   /// `sinceReadTime` or wire-filtered query, so patch overlays apply onto the true base document.
   private func populateMissingBaseDocuments(for overlays: [DocumentKey: Overlay],
-                                            into docs: inout [DocumentKey: MutableDocument]) throws {
+                                            into docs: inout [DocumentKey: MutableDocument])
+    throws {
     var missingKeys: [DocumentKey] = []
     for (key, ov) in overlays where docs[key] == nil {
       if Self.skipsBaseDocumentRead(ov.mutation) {

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   Swift-native optimization: conservative wire-level pre-filter for cold SQLite collection scans.
 //   Evaluates top-level conjunctive field filters directly against raw `MaybeDocument` protobuf
@@ -13,11 +27,16 @@ import Foundation
 ///   active local overlay).
 /// - Returning `true` allows the row to proceed to full decode and exact `Query.matches(doc)`.
 public struct WireFieldPredicate: Sendable {
+  /// Single top-level field filter predicate compiled for raw UTF-8 wire matching.
   public struct Condition: Sendable {
+    /// UTF-8 bytes of the target top-level field name.
     public let keyUTF8: [UInt8]
+    /// Filter operator evaluated against the decoded field value.
     public let op: FilterOperator
+    /// Right-hand comparison value for `op`.
     public let rhs: FirestoreValue
 
+    /// Creates a wire predicate condition for `fieldName`, `op`, and `rhs`.
     public init(fieldName: String, op: FilterOperator, rhs: FirestoreValue) {
       keyUTF8 = Array(fieldName.utf8)
       self.op = op
@@ -25,8 +44,10 @@ public struct WireFieldPredicate: Sendable {
     }
   }
 
+  /// Conjunctive list of field conditions that must all match a candidate document.
   public let conditions: [Condition]
 
+  /// Creates a wire predicate evaluating all `conditions` conjunctively.
   public init(conditions: [Condition]) {
     self.conditions = conditions
   }
@@ -72,6 +93,8 @@ public struct WireFieldPredicate: Sendable {
     )
   }
 
+  /// Evaluates the predicate on raw `MaybeDocument` bytes while reusing caller-provided `scratch`
+  /// storage for any LZ4 decompression.
   // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
   public func mightMatch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
                          serializer: FirestoreSerializer,
@@ -162,7 +185,8 @@ public struct WireFieldPredicate: Sendable {
     }
   }
 
-  // SAFETY: `onEntry` receives a slice pointing into `doc`'s backing buffer valid during the callback.
+  // SAFETY: `onEntry` receives a slice pointing into `doc`'s backing buffer valid during the
+  // callback.
   private func scanDocumentFields(_ doc: inout UnsafeProtobufReader,
                                   serializer: FirestoreSerializer,
                                   onEntry: (UnsafeBufferPointer<UInt8>,
@@ -206,10 +230,14 @@ public struct WireFieldPredicate: Sendable {
         try entry.skip(wireType: wt)
       }
     }
-    return value ?? .null
+    guard let value else {
+      throw SerializerError.invalidProto("Map entry missing required value")
+    }
+    return value
   }
 
-  // SAFETY: `slice` is a valid byte span for this comparison and `memcmp` bounds length to `slice.count`.
+  // SAFETY: `slice` is a valid byte span for this comparison and `memcmp` bounds length to
+  // `slice.count`.
   @inline(__always)
   private func bytesEqual(_ slice: UnsafeBufferPointer<UInt8>, _ target: [UInt8]) -> Bool {
     guard slice.count == target.count else { return false }

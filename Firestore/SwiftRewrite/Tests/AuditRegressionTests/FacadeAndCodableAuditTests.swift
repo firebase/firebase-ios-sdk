@@ -1,7 +1,21 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 @testable import FirestoreCore
-@testable import FirestoreTransport
 import FirestoreTestSupport
+@testable import FirestoreTransport
 import Foundation
 import ObjectiveC
 import XCTest
@@ -24,7 +38,7 @@ private final class AuditLockedBox<Value>: @unchecked Sendable {
   private var storage: Value
 
   init(_ initial: Value) {
-    self.storage = initial
+    storage = initial
   }
 
   func get() -> Value {
@@ -46,7 +60,8 @@ private final class AuditLockedBox<Value>: @unchecked Sendable {
   }
 }
 
-/// One-shot async signal callable from synchronous callbacks and safely awaitable with a bounded timeout.
+/// One-shot async signal callable from synchronous callbacks and safely awaitable with a bounded
+/// timeout.
 private final class AuditAsyncSignal: @unchecked Sendable {
   private let lock = NSLock()
   private var signaled = false
@@ -126,7 +141,7 @@ private final class TransientUnavailableInputStream: InputStream, @unchecked Sen
   private var currentStatus: Stream.Status = .notOpen
 
   init(data: Data, chunkSize: Int = 16) {
-    self.payload = Array(data)
+    payload = Array(data)
     self.chunkSize = max(1, chunkSize)
     super.init(data: Data())
   }
@@ -165,7 +180,7 @@ private final class TransientUnavailableInputStream: InputStream, @unchecked Sen
     }
     let remaining = payload.count - offset
     let toCopy = min(len, min(chunkSize, remaining))
-    for i in 0..<toCopy {
+    for i in 0 ..< toCopy {
       buffer[i] = payload[offset + i]
     }
     offset += toCopy
@@ -175,10 +190,8 @@ private final class TransientUnavailableInputStream: InputStream, @unchecked Sen
     return toCopy
   }
 
-  override func getBuffer(
-    _ buffer: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
-    length len: UnsafeMutablePointer<Int>
-  ) -> Bool {
+  override func getBuffer(_ buffer: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
+                          length len: UnsafeMutablePointer<Int>) -> Bool {
     false
   }
 }
@@ -211,15 +224,36 @@ private enum UnsignedLongNSNumberFactory {
     let impDouble: @convention(c) (AnyObject, Selector) -> Double = { _, _ in
       Double(UInt64.max)
     }
-    class_addMethod(cls, #selector(getter: NSValue.objCType), unsafeBitCast(impType, to: IMP.self), "*@:")
-    class_addMethod(cls, #selector(getter: NSNumber.uint64Value), unsafeBitCast(impU64, to: IMP.self), "Q@:")
-    class_addMethod(cls, #selector(getter: NSNumber.int64Value), unsafeBitCast(impI64, to: IMP.self), "q@:")
-    class_addMethod(cls, #selector(getter: NSNumber.doubleValue), unsafeBitCast(impDouble, to: IMP.self), "d@:")
+    class_addMethod(
+      cls,
+      #selector(getter: NSValue.objCType),
+      unsafeBitCast(impType, to: IMP.self),
+      "*@:"
+    )
+    class_addMethod(
+      cls,
+      #selector(getter: NSNumber.uint64Value),
+      unsafeBitCast(impU64, to: IMP.self),
+      "Q@:"
+    )
+    class_addMethod(
+      cls,
+      #selector(getter: NSNumber.int64Value),
+      unsafeBitCast(impI64, to: IMP.self),
+      "q@:"
+    )
+    class_addMethod(
+      cls,
+      #selector(getter: NSNumber.doubleValue),
+      unsafeBitCast(impDouble, to: IMP.self),
+      "d@:"
+    )
     objc_registerClassPair(cls)
     return cls
   }()
 
   static func makeMaxValue() -> NSNumber {
+    // swiftformat:disable:next redundantInit
     (subclass as! NSNumber.Type).init()
   }
 }
@@ -230,11 +264,11 @@ private struct AuditDynamicCodingKey: CodingKey, Hashable {
 
   init(stringValue: String) {
     self.stringValue = stringValue
-    self.intValue = nil
+    intValue = nil
   }
 
   init?(intValue: Int) {
-    self.stringValue = String(intValue)
+    stringValue = String(intValue)
     self.intValue = intValue
   }
 }
@@ -257,12 +291,15 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     return dir
   }
 
-  private func makeMemoryFirestore(
-    projectID: String = "audit-project",
-    databaseID: String = "(default)",
-    dispatchQueue: DispatchQueue = DispatchQueue(label: "audit.firestore.callback.\(UUID().uuidString)"),
-    transport: AuditControllableTransport = AuditControllableTransport()
-  ) -> (Firestore, AuditControllableTransport) {
+  private func makeMemoryFirestore(projectID: String = "audit-project",
+                                   databaseID: String = "(default)",
+                                   dispatchQueue: DispatchQueue =
+                                     DispatchQueue(
+                                       label: "audit.firestore.callback.\(UUID().uuidString)"
+                                     ),
+                                   transport: AuditControllableTransport =
+                                     AuditControllableTransport(
+                                     )) -> (Firestore, AuditControllableTransport) {
     let settings = FirestoreSettings()
     settings.cacheSettings = MemoryCacheSettings()
     settings.dispatchQueue = dispatchQueue
@@ -275,14 +312,17 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     return (db, transport)
   }
 
-  private func makeSQLiteFirestore(
-    projectID: String = "audit-project",
-    databaseID: String = "(default)",
-    persistenceKey: String = "audit-app",
-    directory: URL,
-    dispatchQueue: DispatchQueue = DispatchQueue(label: "audit.firestore.sqlite.\(UUID().uuidString)"),
-    transport: AuditControllableTransport = AuditControllableTransport()
-  ) -> (Firestore, AuditControllableTransport) {
+  private func makeSQLiteFirestore(projectID: String = "audit-project",
+                                   databaseID: String = "(default)",
+                                   persistenceKey: String = "audit-app",
+                                   directory: URL,
+                                   dispatchQueue: DispatchQueue =
+                                     DispatchQueue(
+                                       label: "audit.firestore.sqlite.\(UUID().uuidString)"
+                                     ),
+                                   transport: AuditControllableTransport =
+                                     AuditControllableTransport(
+                                     )) -> (Firestore, AuditControllableTransport) {
     let settings = FirestoreSettings()
     settings.cacheSettings = PersistentCacheSettings()
     settings.persistenceDirectoryURL = directory
@@ -318,12 +358,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     return out
   }
 
-  private static func makeBundleData(
-    projectID: String,
-    bundleID: String,
-    docIDs: [String],
-    corruptAfterFirstDoc: Bool = false
-  ) -> Data {
+  private static func makeBundleData(projectID: String,
+                                     bundleID: String,
+                                     docIDs: [String],
+                                     corruptAfterFirstDoc: Bool = false) -> Data {
     var body = Data()
     for (idx, docID) in docIDs.enumerated() {
       let name = "projects/\(projectID)/databases/(default)/documents/items/\(docID)"
@@ -346,12 +384,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     return full
   }
 
-  private func assertRejectsInvalidArgumentOrError(
-    _ description: String,
-    file: StaticString = #filePath,
-    line: UInt = #line,
-    _ block: @escaping () throws -> Void
-  ) {
+  private func assertRejectsInvalidArgumentOrError(_ description: String,
+                                                   file: StaticString = #filePath,
+                                                   line: UInt = #line,
+                                                   _ block: @escaping () throws -> Void) {
     var swiftError: (any Error)?
     let objcException = catchObjCException {
       do {
@@ -411,7 +447,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       hasEngine(db),
       "ListenerRegistration.remove() after terminate() must not resurrect FirestoreEngine"
     )
-    // If SQLite was reopened by a resurrected engine, clearPersistence() fails with failedPrecondition.
+    // If SQLite was reopened by a resurrected engine, clearPersistence() fails with
+    // failedPrecondition.
     try await withAuditTimeout(seconds: 2.0, description: "P0-23 clearPersistence after remove") {
       try await db.clearPersistence()
     }
@@ -431,7 +468,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
     XCTAssertFalse(hasEngine(db))
 
-    let setRejected: Bool = try await withAuditTimeout(seconds: 2.0, description: "P0-23 post-terminate setData") {
+    let setRejected: Bool = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P0-23 post-terminate setData"
+    ) {
       do {
         try await ref.setData(["k": "v"])
         return false
@@ -442,7 +482,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertTrue(setRejected, "Post-terminate setData() must fail")
     XCTAssertFalse(hasEngine(db), "Post-terminate setData() must not resurrect _engine")
 
-    let getRejected: Bool = try await withAuditTimeout(seconds: 2.0, description: "P0-23 post-terminate getDocument") {
+    let getRejected: Bool = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P0-23 post-terminate getDocument"
+    ) {
       do {
         _ = try await ref.getDocument(source: .cache)
         return false
@@ -465,7 +508,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       }
     }
     XCTAssertTrue(waitRejected, "Post-terminate waitForPendingWrites() must fail")
-    XCTAssertFalse(hasEngine(db), "Post-terminate waitForPendingWrites() must not resurrect _engine")
+    XCTAssertFalse(
+      hasEngine(db),
+      "Post-terminate waitForPendingWrites() must not resurrect _engine"
+    )
 
     _ = catchObjCException {
       _ = ref.addSnapshotListener { _, _ in }
@@ -616,7 +662,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     )
     XCTAssertTrue(
       tsParsed.transforms.contains {
-        $0.fieldPath == FirestoreCore.FieldPath(["meta", "updatedAt"]) && $0.operation == .serverTimestamp
+        $0.fieldPath == FirestoreCore.FieldPath(["meta", "updatedAt"]) && $0
+          .operation == .serverTimestamp
       },
       "Expected serverTimestamp transform at meta.updatedAt"
     )
@@ -642,7 +689,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         "version": 3,
         "obsolete": "remove-me",
         "hits": 10,
-      ]
+      ],
     ], completion: nil)
     try ref.setData(from: DocCombinedPatch(meta: DeleteAndIncrementMeta()), merge: true)
     await db.drainPendingOperations()
@@ -653,7 +700,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertEqual((snap.get("meta.version") as? NSNumber)?.int64Value, 3)
     XCTAssertNil(snap.get("meta.obsolete"))
     XCTAssertEqual((snap.get("meta.hits") as? NSNumber)?.int64Value, 15)
-    XCTAssertNotNil(snap.get("meta.updatedAt", serverTimestampBehavior: .estimate) as? FirebaseFirestore.Timestamp)
+    XCTAssertNotNil(snap
+      .get("meta.updatedAt", serverTimestampBehavior: .estimate) as? FirebaseFirestore.Timestamp)
     try await db.terminate()
   }
 
@@ -669,7 +717,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       ("serverTimestamp in array map", ["arr": [["ts": FieldValue.serverTimestamp()]]]),
       ("increment in array map", ["arr": [["inc": FieldValue.increment(Int64(1))]]]),
       ("arrayUnion in array map", ["arr": [["u": FieldValue.arrayUnion([1])]]]),
-      ("deeply nested serverTimestamp in array map", ["arr": [["nested": ["ts": FieldValue.serverTimestamp()]]]]),
+      (
+        "deeply nested serverTimestamp in array map",
+        ["arr": [["nested": ["ts": FieldValue.serverTimestamp()]]]]
+      ),
     ]
     for (label, payload) in setPayloads {
       XCTAssertThrowsError(
@@ -727,10 +778,12 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       allowDelete: false,
       collectMask: false
     )
-    if case .double(let d)? = parsed.data.value(for: FirestoreCore.FieldPath(["amount"])) {
+    if case let .double(d)? = parsed.data.value(for: FirestoreCore.FieldPath(["amount"])) {
       XCTAssertEqual(d, 12.34, accuracy: 1e-9)
     } else {
-      XCTFail("Expected .double(12.34) for Decimal in encodeToParsedData, got \(String(describing: parsed.data.value(for: FirestoreCore.FieldPath(["amount"]))))")
+      XCTFail(
+        "Expected .double(12.34) for Decimal in encodeToParsedData, got \(String(describing: parsed.data.value(for: FirestoreCore.FieldPath(["amount"]))))"
+      )
     }
 
     let decoder = Firestore.Decoder()
@@ -765,7 +818,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
   func testP0_31_BlobSliceCompareAndEquality() {
     assertCrashProbeExitsCleanly("blob-slice-compare")
 
-    let slice = Data([0, 1, 2, 3])[1..<3]
+    let slice = Data([0, 1, 2, 3])[1 ..< 3]
     let lhs = Blob(bytes: slice)
     let rhs = Blob(bytes: Data([1, 2]))
     XCTAssertEqual(lhs, rhs)
@@ -817,7 +870,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertEqual(try stringEncoder.encode(DoubleBox(v: .nan))["v"] as? String, "NaN")
     XCTAssertEqual(try stringEncoder.encode(FloatBox(v: .nan))["v"] as? String, "NaN")
 
-    // (c) .throw decoding strategy must reject raw NaN/Infinity; .convertFromString must decode tokens.
+    // (c) .throw decoding strategy must reject raw NaN/Infinity; .convertFromString must decode
+    // tokens.
     let throwingDecoder = Firestore.Decoder()
     throwingDecoder.nonConformingFloatDecodingStrategy = .throw
     for raw in [Double.nan, Double.infinity, -Double.infinity] {
@@ -841,10 +895,13 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertEqual(try stringDecoder.decode(FloatBox.self, from: ["v": "+INF"]).v, .infinity)
     XCTAssertTrue(try stringDecoder.decode(FloatBox.self, from: ["v": "NaN"]).v.isNaN)
 
-    // (d) Decoding Double(1e300) into Float must throw DecodingError.dataCorrupted rather than overflow.
+    // (d) Decoding Double(1e300) into Float must throw DecodingError.dataCorrupted rather than
+    // overflow.
     do {
       let overflowed = try throwingDecoder.decode(FloatBox.self, from: ["v": 1e300])
-      XCTFail("Expected DecodingError.dataCorrupted when decoding 1e300 as Float, got \(overflowed.v)")
+      XCTFail(
+        "Expected DecodingError.dataCorrupted when decoding 1e300 as Float, got \(overflowed.v)"
+      )
     } catch DecodingError.dataCorrupted {
       // Expected.
     }
@@ -869,11 +926,16 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       metadata: SnapshotMetadata.shared(hasPendingWrites: false, isFromCache: true)
     )
     let optionalDirect = try missingSnap.data(as: SimpleModel?.self)
-    XCTAssertNil(optionalDirect, "DocumentSnapshot.data(as: Model?.self) on a missing document must return nil")
+    XCTAssertNil(
+      optionalDirect,
+      "DocumentSnapshot.data(as: Model?.self) on a missing document must return nil"
+    )
 
     do {
       _ = try missingSnap.data(as: SimpleModel.self)
-      XCTFail("DocumentSnapshot.data(as: Model.self) on a missing document must throw DecodingError.valueNotFound")
+      XCTFail(
+        "DocumentSnapshot.data(as: Model.self) on a missing document must throw DecodingError.valueNotFound"
+      )
     } catch DecodingError.valueNotFound {
       // Expected.
     }
@@ -887,11 +949,16 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     )
 
     let optionalFetched = try await ref.getDocument(as: SimpleModel?.self, source: .cache)
-    XCTAssertNil(optionalFetched, "DocumentReference.getDocument(as: Model?.self) on a missing document must return nil")
+    XCTAssertNil(
+      optionalFetched,
+      "DocumentReference.getDocument(as: Model?.self) on a missing document must return nil"
+    )
 
     do {
       _ = try await ref.getDocument(as: SimpleModel.self, source: .cache)
-      XCTFail("DocumentReference.getDocument(as: Model.self) on a missing document must throw DecodingError.valueNotFound")
+      XCTFail(
+        "DocumentReference.getDocument(as: Model.self) on a missing document must throw DecodingError.valueNotFound"
+      )
     } catch DecodingError.valueNotFound {
       // Expected.
     }
@@ -906,9 +973,12 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertTrue(cbCompleted)
     if let outcome = cbResult.get() {
       switch outcome {
-      case .success(let value):
-        XCTAssertNil(value, "Callback getDocument(as: Model?.self) on a missing document must return .success(nil)")
-      case .failure(let error):
+      case let .success(value):
+        XCTAssertNil(
+          value,
+          "Callback getDocument(as: Model?.self) on a missing document must return .success(nil)"
+        )
+      case let .failure(error):
         XCTFail("Callback getDocument(as: Model?.self) on a missing document threw \(error)")
       }
     }
@@ -966,13 +1036,17 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     _ = try db.ensureEngine()
     let ref = db.collection("order").document("d1")
 
-    // Stall operationQueue briefly so callback setData(["v": 1]) is genuinely queued when async setData(["v": 2]) begins.
+    // Stall operationQueue briefly so callback setData(["v": 1]) is genuinely queued when async
+    // setData(["v": 2]) begins.
     db.enqueueOperation {
       try? await Task.sleep(nanoseconds: 120_000_000)
     }
     ref.setData(["v": 1], completion: nil)
 
-    let finalValue: Int64? = try await withAuditTimeout(seconds: 2.0, description: "P1-44 async setData ordering") {
+    let finalValue: Int64? = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P1-44 async setData ordering"
+    ) {
       try await ref.setData(["v": 2])
       await db.drainPendingOperations()
       try await db.waitForPendingWrites()
@@ -997,7 +1071,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
     dbSQLite.terminate(completion: nil)
 
-    try await withAuditTimeout(seconds: 2.0, description: "P1-44 clearPersistence after queued terminate") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P1-44 clearPersistence after queued terminate"
+    ) {
       try await dbSQLite.clearPersistence()
     }
   }
@@ -1045,7 +1122,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let ref = db.collection("items").document("d1")
     let query = db.collection("items")
 
-    // (a) Callback getDocument and getDocuments must raise FIRIllegalStateException or fail promptly without hanging.
+    // (a) Callback getDocument and getDocuments must raise FIRIllegalStateException or fail
+    // promptly without hanging.
     let docSignal = AuditAsyncSignal()
     let docErr = AuditLockedBox<(any Error)?>(nil)
     let docEx = catchObjCException {
@@ -1098,7 +1176,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     } else {
       let didComplete = await batchSignal.wait(timeoutSeconds: 0.5)
       XCTAssertTrue(didComplete)
-      XCTAssertNotNil(batchErr.get(), "Empty WriteBatch.commit(completion:) on a terminated client must fail")
+      XCTAssertNotNil(
+        batchErr.get(),
+        "Empty WriteBatch.commit(completion:) on a terminated client must fail"
+      )
     }
 
     let asyncBatchRejected: Bool = try await withAuditTimeout(
@@ -1112,9 +1193,13 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         return true
       }
     }
-    XCTAssertTrue(asyncBatchRejected, "Async empty WriteBatch.commit() on a terminated client must throw")
+    XCTAssertTrue(
+      asyncBatchRejected,
+      "Async empty WriteBatch.commit() on a terminated client must throw"
+    )
 
-    // (c) getQuery(named:) on a terminated client must raise FIRIllegalStateException rather than returning nil.
+    // (c) getQuery(named:) on a terminated client must raise FIRIllegalStateException rather than
+    // returning nil.
     let getQueryEx = catchObjCException {
       db.getQuery(named: "q") { _ in }
     }
@@ -1146,7 +1231,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       )
     }
 
-    // (b) cacheSizeBytes < 1 MiB (and != FirestoreCacheSizeUnlimited) must raise FIRInvalidArgumentException.
+    // (b) cacheSizeBytes < 1 MiB (and != FirestoreCacheSizeUnlimited) must raise
+    // FIRInvalidArgumentException.
     let badCacheSettings = FirestoreSettings()
     for invalidSize: Int64 in [512, 0, -2] {
       let cacheEx = catchObjCException {
@@ -1159,7 +1245,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       )
     }
     let validCacheSettings = FirestoreSettings()
-    XCTAssertNil(catchObjCException { validCacheSettings.cacheSizeBytes = FirestoreCacheSizeUnlimited })
+    XCTAssertNil(catchObjCException {
+      validCacheSettings.cacheSizeBytes = FirestoreCacheSizeUnlimited
+    })
     XCTAssertNil(catchObjCException { validCacheSettings.cacheSizeBytes = 1_048_576 })
 
     // (c) useEmulator must reject empty host and out-of-range ports.
@@ -1193,11 +1281,24 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       "Database IDs 'a:b' and 'a_b' must not collide onto the same persistence file URL"
     )
 
-    let customRoot = FileManager.default.temporaryDirectory.appendingPathComponent("p1-49-root", isDirectory: true)
+    let customRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "p1-49-root",
+      isDirectory: true
+    )
     let customSettings = FirestoreSettings()
     customSettings.persistenceDirectoryURL = customRoot
-    let dbCustom1 = Firestore(projectID: "c", databaseID: "d", persistenceKey: "a_b", settings: customSettings)
-    let dbCustom2 = Firestore(projectID: "b_c", databaseID: "d", persistenceKey: "a", settings: customSettings)
+    let dbCustom1 = Firestore(
+      projectID: "c",
+      databaseID: "d",
+      persistenceKey: "a_b",
+      settings: customSettings
+    )
+    let dbCustom2 = Firestore(
+      projectID: "b_c",
+      databaseID: "d",
+      persistenceKey: "a",
+      settings: customSettings
+    )
     XCTAssertNotEqual(
       dbCustom1.resolvePersistenceFileURLLocked().standardizedFileURL,
       dbCustom2.resolvePersistenceFileURLLocked().standardizedFileURL,
@@ -1209,9 +1310,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     let dbSafe = Firestore(projectID: "proj-boundary", databaseID: "normal")
     let projectRoot = dbSafe.resolvePersistenceFileURLLocked()
-      .deletingLastPathComponent()  // sqlite_beta
-      .deletingLastPathComponent()  // normal
-      .deletingLastPathComponent()  // proj-boundary
+      .deletingLastPathComponent() // sqlite_beta
+      .deletingLastPathComponent() // normal
+      .deletingLastPathComponent() // proj-boundary
       .standardizedFileURL
 
     for maliciousDB in ["..", "../escape", "."] {
@@ -1244,39 +1345,40 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
 
     let json1 = """
-      {
-        "indexes": [
-          {
-            "collectionGroup": "items",
-            "queryScope": "COLLECTION",
-            "fields": [
-              {"fieldPath": "a", "order": "ASCENDING"},
-              {"fieldPath": "b", "order": "DESCENDING"}
-            ]
-          }
-        ]
-      }
-      """
+    {
+      "indexes": [
+        {
+          "collectionGroup": "items",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {"fieldPath": "a", "order": "ASCENDING"},
+            {"fieldPath": "b", "order": "DESCENDING"}
+          ]
+        }
+      ]
+    }
+    """
     let err1 = try await applyIndexJSON(json1)
     XCTAssertNil(err1)
     let engine = try db.ensureEngine()
     let itemsAfter1 = try await engine.auditFieldIndexes(for: "items")
     XCTAssertEqual(itemsAfter1.count, 1)
 
-    // (a) Second setIndexConfiguration with different JSON must OVERRIDE, removing prior 'items' index.
+    // (a) Second setIndexConfiguration with different JSON must OVERRIDE, removing prior 'items'
+    // index.
     let json2 = """
-      {
-        "indexes": [
-          {
-            "collectionGroup": "orders",
-            "queryScope": "COLLECTION",
-            "fields": [
-              {"fieldPath": "total", "order": "DESCENDING"}
-            ]
-          }
-        ]
-      }
-      """
+    {
+      "indexes": [
+        {
+          "collectionGroup": "orders",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {"fieldPath": "total", "order": "DESCENDING"}
+          ]
+        }
+      ]
+    }
+    """
     let err2 = try await applyIndexJSON(json2)
     XCTAssertNil(err2)
     let itemsAfter2 = try await engine.auditFieldIndexes(for: "items")
@@ -1287,7 +1389,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     )
     XCTAssertEqual(ordersAfter2.count, 1)
 
-    // (b) persistentCacheIndexManager.deleteAllIndexes() must actually delete configured SQLite indexes.
+    // (b) persistentCacheIndexManager.deleteAllIndexes() must actually delete configured SQLite
+    // indexes.
     let manager = try XCTUnwrap(db.persistentCacheIndexManager)
     manager.deleteAllIndexes()
     await db.drainPendingOperations()
@@ -1299,28 +1402,32 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     // (c) Backtick-quoted server-format fieldPath in index JSON must parse as a single segment.
     let backtickJSON = """
-      {
-        "indexes": [
-          {
-            "collectionGroup": "escaped",
-            "queryScope": "COLLECTION",
-            "fields": [
-              {"fieldPath": "`a.b`", "order": "ASCENDING"},
-              {"fieldPath": "`x*y`", "order": "DESCENDING"}
-            ]
-          }
-        ]
-      }
-      """
+    {
+      "indexes": [
+        {
+          "collectionGroup": "escaped",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {"fieldPath": "`a.b`", "order": "ASCENDING"},
+            {"fieldPath": "`x*y`", "order": "DESCENDING"}
+          ]
+        }
+      ]
+    }
+    """
     let errBacktick = try await applyIndexJSON(backtickJSON)
     XCTAssertNil(errBacktick, "Backtick-quoted field paths in index JSON must parse cleanly")
     let escapedIndexes = try await engine.auditFieldIndexes(for: "escaped")
     XCTAssertEqual(escapedIndexes.count, 1)
-    XCTAssertEqual(escapedIndexes.first?.segments.first?.fieldPath, FirestoreCore.FieldPath(["a.b"]))
+    XCTAssertEqual(
+      escapedIndexes.first?.segments.first?.fieldPath,
+      FirestoreCore.FieldPath(["a.b"])
+    )
     XCTAssertEqual(escapedIndexes.first?.segments.last?.fieldPath, FirestoreCore.FieldPath(["x*y"]))
     try await db.terminate()
 
-    // (c) With MemoryCacheSettings (persistent cache disabled), setIndexConfiguration must be a clean no-op.
+    // (c) With MemoryCacheSettings (persistent cache disabled), setIndexConfiguration must be a
+    // clean no-op.
     let (memDB, _) = makeMemoryFirestore()
     let memErr: (any Error)? = try await withAuditTimeout(
       seconds: 2.0,
@@ -1332,7 +1439,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         }
       }
     }
-    XCTAssertNil(memErr, "setIndexConfiguration must succeed as a no-op when persistent cache is disabled")
+    XCTAssertNil(
+      memErr,
+      "setIndexConfiguration must succeed as a no-op when persistent cache is disabled"
+    )
     try await memDB.terminate()
   }
 
@@ -1349,7 +1459,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       seconds: 2.0,
       description: "P1-51 listener without metadata changes"
     ) {
-      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<QuerySnapshot, any Error>) in
+      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<
+        QuerySnapshot,
+        any Error
+      >) in
         let resumed = AuditLockedBox<Bool>(false)
         let regBox = AuditLockedBox<(any ListenerRegistration)?>(nil)
         let reg = col.addSnapshotListener(includeMetadataChanges: false) { snap, err in
@@ -1440,6 +1553,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
   }
 
   func testP1_51_SnapshotsAsyncSequenceIsLazyAndDoesNotLeakListeners() async throws {
+    guard #available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *) else {
+      throw XCTSkip("Snapshots AsyncSequence requires macOS 15.0 / iOS 18.0+")
+    }
     let (db, _) = makeMemoryFirestore()
     try await db.disableNetwork()
     let engine = try db.ensureEngine()
@@ -1455,7 +1571,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       "Creating .snapshots without iterating must be lazy and attach 0 listeners (active=\(eagerCount))"
     )
 
-    // Dropping uniterated sequences must also leave 0 leaked listeners (no continuation/registration retain cycle).
+    // Dropping uniterated sequences must also leave 0 leaked listeners (no
+    // continuation/registration retain cycle).
     docSeq = nil
     querySeq = nil
     _ = (docSeq, querySeq)
@@ -1489,7 +1606,11 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         builtQuery = builder()
       }
       if let ex {
-        XCTAssertEqual(ex.domain, "FIRInvalidArgumentException", "\(label) raised unexpected exception \(ex.domain)")
+        XCTAssertEqual(
+          ex.domain,
+          "FIRInvalidArgumentException",
+          "\(label) raised unexpected exception \(ex.domain)"
+        )
       } else if let q = builtQuery {
         if let rawLimit = q.coreQuery.limit {
           XCTAssertLessThanOrEqual(
@@ -1512,7 +1633,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     do {
       _ = try await invalidQuery.getDocuments(source: .cache)
-      XCTFail("Async getDocuments() on limit(toLast:) without order(by:) must fail with invalidArgument")
+      XCTFail(
+        "Async getDocuments() on limit(toLast:) without order(by:) must fail with invalidArgument"
+      )
     } catch {
       let nsErr = error as NSError
       XCTAssertEqual(nsErr.domain, FirestoreErrorDomain)
@@ -1632,7 +1755,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     )
     let stream = TransientUnavailableInputStream(data: bundleBytes, chunkSize: 16)
 
-    let progress = try await withAuditTimeout(seconds: 2.0, description: "P1-53 loadBundle(InputStream)") {
+    let progress = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P1-53 loadBundle(InputStream)"
+    ) {
       try await db.loadBundle(stream)
     }
     XCTAssertEqual(progress.state, .success)
@@ -1686,7 +1812,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let orderTask = db.loadBundle(orderBundle) { _, _ in
       doneSignal.signal()
     }
-    for idx in 0..<12 {
+    for idx in 0 ..< 12 {
       orderTask.addObserver { progress in
         if progress.state == .success {
           observedOrder.mutate { $0.append(idx) }
@@ -1700,7 +1826,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
     XCTAssertEqual(
       observedOrder.get(),
-      Array(0..<12),
+      Array(0 ..< 12),
       "LoadBundleTask observers must be notified in registration order"
     )
 
@@ -1788,7 +1914,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertEqual((encodedSnake["_leading_cap"] as? NSNumber)?.intValue, 1)
     XCTAssertEqual((encodedSnake["_leading"] as? NSNumber)?.intValue, 2)
 
-    // (c) decoder.keyDecodingStrategy = .convertFromSnakeCase underscores, uppercase segment 0, and allKeys.
+    // (c) decoder.keyDecodingStrategy = .convertFromSnakeCase underscores, uppercase segment 0, and
+    // allKeys.
     struct SnakeDecModel: Decodable, Equatable {
       let _leadingKey_: Int
       let upperCase: Int
@@ -1798,7 +1925,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       let keys: [String]
       init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: AuditDynamicCodingKey.self)
-        self.keys = c.allKeys.map(\.stringValue).sorted()
+        keys = c.allKeys.map(\.stringValue).sorted()
       }
     }
     let snakeDec = Firestore.Decoder()
@@ -1819,11 +1946,17 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let encodedDict = try snakeEnc.encode(DictHolder(myMap: ["myKey": 1]))
     let innerMap = try XCTUnwrap(encodedDict["my_map"] as? [String: Any])
     XCTAssertEqual((innerMap["myKey"] as? NSNumber)?.intValue, 1)
-    XCTAssertNil(innerMap["my_key"], "Dictionary<String, Int> keys must not be snake-cased on encode")
+    XCTAssertNil(
+      innerMap["my_key"],
+      "Dictionary<String, Int> keys must not be snake-cased on encode"
+    )
 
     let decodedDict = try snakeDec.decode(DictHolder.self, from: ["my_map": ["my_key": 7]])
     XCTAssertEqual(decodedDict.myMap["my_key"], 7)
-    XCTAssertNil(decodedDict.myMap["myKey"], "Dictionary<String, Int> keys must not be camel-cased on decode")
+    XCTAssertNil(
+      decodedDict.myMap["myKey"],
+      "Dictionary<String, Int> keys must not be camel-cased on decode"
+    )
 
     // (e) superEncoder() / superDecoder() must apply key conversion to "super".
     struct SuperPayload: Codable, Equatable {
@@ -1838,7 +1971,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let sd = try c.superDecoder()
-        self.inner = try SuperPayload(from: sd)
+        inner = try SuperPayload(from: sd)
       }
 
       func encode(to encoder: any Encoder) throws {
@@ -1878,7 +2011,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let ref = db.collection("items").document("d1")
     let nowTS = FirestoreCore.Timestamp(seconds: 1000, nanoseconds: 0)
     let obj = ObjectValue([
-      RawUTF8Key("status"): .serverTimestamp(localWriteTime: nowTS, previousValue: .string("draft")),
+      RawUTF8Key("status"): .serverTimestamp(localWriteTime: nowTS,
+                                             previousValue: .string("draft")),
       RawUTF8Key("count"): .serverTimestamp(localWriteTime: nowTS, previousValue: .integer(7)),
     ])
     let doc = MutableDocument(key: ref.key, state: .found, data: obj)
@@ -1903,8 +2037,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         var u = try c.nestedUnkeyedContainer(forKey: .items)
         let wrongType = try? u.decode(Int.self)
         XCTAssertNil(wrongType)
-        self.first = try u.decode(String.self)
-        self.second = try u.decode(Int.self)
+        first = try u.decode(String.self)
+        second = try u.decode(Int.self)
       }
     }
     struct EmptyUnkeyedDecodeNilProbe: Decodable {
@@ -1916,9 +2050,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         var u = try c.nestedUnkeyedContainer(forKey: .items)
         do {
           _ = try u.decodeNil()
-          self.threwValueNotFound = false
+          threwValueNotFound = false
         } catch DecodingError.valueNotFound {
-          self.threwValueNotFound = true
+          threwValueNotFound = true
         }
       }
     }
@@ -1927,13 +2061,17 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertEqual(probed.first, "hello")
     XCTAssertEqual(probed.second, 42)
 
-    let emptyNilProbe = try decoder.decode(EmptyUnkeyedDecodeNilProbe.self, from: ["items": [Any]()])
+    let emptyNilProbe = try decoder.decode(
+      EmptyUnkeyedDecodeNilProbe.self,
+      from: ["items": [Any]()]
+    )
     XCTAssertTrue(
       emptyNilProbe.threwValueNotFound,
       "UnkeyedDecodingContainer.decodeNil() at isAtEnd must throw DecodingError.valueNotFound"
     )
 
-    // (c) Calling nestedContainer(keyedBy:forKey:) twice for the same key must merge rather than overwrite.
+    // (c) Calling nestedContainer(keyedBy:forKey:) twice for the same key must merge rather than
+    // overwrite.
     struct RepeatedNestedModel: Encodable {
       enum Outer: String, CodingKey { case nested, list }
       enum Inner: String, CodingKey { case a, b }
@@ -1979,7 +2117,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       "Encoding a cross-database DocumentReference via setData(from:) must throw"
     )
 
-    // (b) WriteBatch and Transaction setData(from:forDocument:) must reject cross-database documents.
+    // (b) WriteBatch and Transaction setData(from:forDocument:) must reject cross-database
+    // documents.
     struct SimpleDoc: Encodable {
       let v: Int
     }
@@ -2096,7 +2235,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
   func testP1_57_FirestoreQueryObservableIsolatesPublishedMutationsToMainThread() throws {
     let sourceURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestore/PropertyWrapper/FirestoreQueryObservable.swift")
+      .appendingPathComponent(
+        "Sources/FirebaseFirestore/PropertyWrapper/FirestoreQueryObservable.swift"
+      )
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
     let hasMainActorClass =
@@ -2120,7 +2261,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     // (a) Blob(bytes:) must convert to .bytes in UserDataConverter and Firestore.Encoder/Decoder.
     let dbID = DatabaseID(projectID: "audit-project")
     let rawBytes = Data([1, 2, 3, 4])
-    let parsedBlob = try UserDataConverter.parseSetData(["b": Blob(bytes: rawBytes)], databaseID: dbID)
+    let parsedBlob = try UserDataConverter.parseSetData(
+      ["b": Blob(bytes: rawBytes)],
+      databaseID: dbID
+    )
     XCTAssertEqual(parsedBlob.data.value(for: FirestoreCore.FieldPath(["b"])), .bytes(rawBytes))
 
     struct BlobModel: Codable, Equatable {
@@ -2142,7 +2286,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let decodedBlob = try decoder.decode(BlobModel.self, from: ["b": rawBytes])
     XCTAssertEqual(decodedBlob.b, Blob(bytes: rawBytes))
 
-    // (b) MinKey / MaxKey JSON Codable round-trip must use explicit marker keys and reject empty {}.
+    // (b) MinKey / MaxKey JSON Codable round-trip must use explicit marker keys and reject empty
+    // {}.
     let jsonEncoder = JSONEncoder()
     let jsonDecoder = JSONDecoder()
 
@@ -2173,7 +2318,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     )
     let bigA = Decimal128Value("1e200")
     let bigB = Decimal128Value("10e199")
-    XCTAssertTrue(bigA.isEqual(bigB), "1e200 and 10e199 must compare equal in IEEE 754-2008 Decimal128")
+    XCTAssertTrue(
+      bigA.isEqual(bigB),
+      "1e200 and 10e199 must compare equal in IEEE 754-2008 Decimal128"
+    )
     XCTAssertEqual(bigA.hash, bigB.hash, "Equal Decimal128Values must produce identical hashes")
 
     let zeroExp = Decimal128Value("0e500")
@@ -2257,7 +2405,11 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     for (label, invoke) in factories {
       let settings = FirestoreSettings()
       settings.cacheSettings = PersistentCacheSettings()
-      let db = Firestore(projectID: "p2-37-\(label)", settings: settings, transport: AuditControllableTransport())
+      let db = Firestore(
+        projectID: "p2-37-\(label)",
+        settings: settings,
+        transport: AuditControllableTransport()
+      )
       invoke(db)
 
       let newSettings = FirestoreSettings()
@@ -2276,7 +2428,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
   // MARK: - P2-38: Error mapping, settings equality, and CollectionReference != Query
 
   func testP2_38_ErrorMapperSettingsEqualityAndCollectionQueryDistinctness() {
-    // (a) FirestoreErrorMapper must map all internal FirestoreCore errors into FirestoreErrorDomain.
+    // (a) FirestoreErrorMapper must map all internal FirestoreCore errors into
+    // FirestoreErrorDomain.
     let internalErrors: [(String, any Error)] = [
       ("SQLiteError", SQLiteError.stepFailed(code: 13, message: "database or disk is full")),
       ("ProtobufWireError", ProtobufWireError.truncated),
@@ -2292,18 +2445,25 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       )
     }
 
-    // (b) FirestoreSettings.isEqual and hash must distinguish dispatchQueue, persistenceDirectoryURL, and cacheSettings.
+    // (b) FirestoreSettings.isEqual and hash must distinguish dispatchQueue,
+    // persistenceDirectoryURL, and cacheSettings.
     let s1 = FirestoreSettings()
     let s2 = FirestoreSettings()
     s1.dispatchQueue = DispatchQueue(label: "audit.p2-38.q1")
     s2.dispatchQueue = DispatchQueue(label: "audit.p2-38.q2")
-    XCTAssertFalse(s1.isEqual(s2), "FirestoreSettings with different dispatchQueues must not be equal")
+    XCTAssertFalse(
+      s1.isEqual(s2),
+      "FirestoreSettings with different dispatchQueues must not be equal"
+    )
 
     let d1 = FirestoreSettings()
     let d2 = FirestoreSettings()
     d1.persistenceDirectoryURL = URL(fileURLWithPath: "/tmp/audit-dir-a")
     d2.persistenceDirectoryURL = URL(fileURLWithPath: "/tmp/audit-dir-b")
-    XCTAssertFalse(d1.isEqual(d2), "FirestoreSettings with different persistenceDirectoryURLs must not be equal")
+    XCTAssertFalse(
+      d1.isEqual(d2),
+      "FirestoreSettings with different persistenceDirectoryURLs must not be equal"
+    )
 
     let c1 = FirestoreSettings()
     let c2 = FirestoreSettings()
@@ -2321,8 +2481,14 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       coreQuery: FirestoreCore.Query(path: ResourcePath(["c"]))
     )
     XCTAssertFalse(col.isEqual(limited))
-    XCTAssertFalse(col.isEqual(plainQuery), "CollectionReference must not compare equal to plain Query")
-    XCTAssertFalse(plainQuery.isEqual(col), "Plain Query must not compare equal to CollectionReference")
+    XCTAssertFalse(
+      col.isEqual(plainQuery),
+      "CollectionReference must not compare equal to plain Query"
+    )
+    XCTAssertFalse(
+      plainQuery.isEqual(col),
+      "Plain Query must not compare equal to CollectionReference"
+    )
   }
 
   // MARK: - P2-39: Firestore.Decoder contract parity
@@ -2350,16 +2516,20 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         do {
           _ = try c.decodeNil(forKey: .absent)
-          self.threwKeyNotFound = false
+          threwKeyNotFound = false
         } catch DecodingError.keyNotFound {
-          self.threwKeyNotFound = true
+          threwKeyNotFound = true
         }
       }
     }
     let nilProbe = try decoder.decode(DecodeNilMissingProbe.self, from: [String: Any]())
-    XCTAssertTrue(nilProbe.threwKeyNotFound, "decodeNil(forKey:) on missing key must throw DecodingError.keyNotFound")
+    XCTAssertTrue(
+      nilProbe.threwKeyNotFound,
+      "decodeNil(forKey:) on missing key must throw DecodingError.keyNotFound"
+    )
 
-    // (c) superDecoder(forKey:) on a missing key must return a .null-backed decoder without throwing immediately.
+    // (c) superDecoder(forKey:) on a missing key must return a .null-backed decoder without
+    // throwing immediately.
     struct SuperDecoderMissingProbe: Decodable {
       let superWasNull: Bool
       enum CodingKeys: String, CodingKey { case missingSuper }
@@ -2367,7 +2537,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let sd = try c.superDecoder(forKey: .missingSuper)
-        self.superWasNull = try sd.singleValueContainer().decodeNil()
+        superWasNull = try sd.singleValueContainer().decodeNil()
       }
     }
     let superProbe = try decoder.decode(SuperDecoderMissingProbe.self, from: [String: Any]())
@@ -2384,7 +2554,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       // Expected.
     }
 
-    // (e) Decoding invalid URL string or non-exact Double (1.5) into Int must throw DecodingError.dataCorrupted.
+    // (e) Decoding invalid URL string or non-exact Double (1.5) into Int must throw
+    // DecodingError.dataCorrupted.
     struct URLHolder: Decodable {
       let u: URL
     }
@@ -2452,10 +2623,11 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       "parseMergeData must compare mergeFields using raw UTF-8 equality so NFC mask does not match NFD key"
     )
 
-    // Overlapping updateData dotted prefixes must either be rejected or produce a deterministic structure.
+    // Overlapping updateData dotted prefixes must either be rejected or produce a deterministic
+    // structure.
     var hasBOutcomes: Set<Bool> = []
     var threwCount = 0
-    for i in 0..<24 {
+    for i in 0 ..< 24 {
       let key = "prefix_\(i)"
       let input: [AnyHashable: Any] = [key: ["x": 1], "\(key).b": 2]
       do {
@@ -2506,18 +2678,27 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     // Standalone Timestamp(date:) must truncate nanoseconds toward zero matching FIRTimestamp.m.
     // Foundation.Date stores Double seconds since 2001-01-01 (1 ULP ≈ 119.209ns near epoch 1970),
     // so these exact Date instances carry 953.674ns, 0.0ns, 953.674ns, and 123_456_835.746ns;
-    // truncating produces 953 / 0 / 953 / 123_456_835 whereas the old .rounded() bug gave 954 / 1 / 954 / 123_456_836.
+    // truncating produces 953 / 0 / 953 / 123_456_835 whereas the old .rounded() bug gave 954 / 1 /
+    // 954 / 123_456_836.
     let ts1 = FirebaseFirestore.Timestamp(date: Date(timeIntervalSince1970: 1.0000009))
     XCTAssertEqual(ts1.seconds, 1)
     XCTAssertEqual(ts1.nanoseconds, 953)
 
     let ts2 = FirebaseFirestore.Timestamp(date: Date(timeIntervalSince1970: 1.0000000009))
     XCTAssertEqual(ts2.seconds, 1)
-    XCTAssertEqual(ts2.nanoseconds, 0, "Timestamp(date:) must truncate fractional ns to 0 instead of rounding up")
+    XCTAssertEqual(
+      ts2.nanoseconds,
+      0,
+      "Timestamp(date:) must truncate fractional ns to 0 instead of rounding up"
+    )
 
     let ts3 = FirebaseFirestore.Timestamp(date: Date(timeIntervalSince1970: 0.0000009999))
     XCTAssertEqual(ts3.seconds, 0)
-    XCTAssertEqual(ts3.nanoseconds, 953, "Timestamp(date:) must truncate 953.674ns to 953 instead of rounding to 954")
+    XCTAssertEqual(
+      ts3.nanoseconds,
+      953,
+      "Timestamp(date:) must truncate 953.674ns to 953 instead of rounding to 954"
+    )
 
     let ts4 = FirebaseFirestore.Timestamp(date: Date(timeIntervalSince1970: 1.1234567899))
     XCTAssertEqual(ts4.seconds, 1)
@@ -2527,7 +2708,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
   // MARK: - P2-41: Encoder codingPath preservation and empty .custom strategies
 
   func testP2_41_EncoderCodingPathAndEmptyCustomStrategies() throws {
-    // (a) .convertToSnakeCase must preserve original Swift CodingKey in error codingPath and child encoder codingPath.
+    // (a) .convertToSnakeCase must preserve original Swift CodingKey in error codingPath and child
+    // encoder codingPath.
     struct InnerOverflow: Encodable {
       let tooLarge: UInt64
     }
@@ -2539,7 +2721,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     do {
       _ = try snakeEnc.encode(OuterCamel(myNestedBox: InnerOverflow(tooLarge: UInt64.max)))
       XCTFail("Expected EncodingError.invalidValue for UInt64.max")
-    } catch EncodingError.invalidValue(_, let context) {
+    } catch let EncodingError.invalidValue(_, context) {
       XCTAssertEqual(
         context.codingPath.map(\.stringValue),
         ["myNestedBox", "tooLarge"],
@@ -2562,7 +2744,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     _ = try snakeEnc.encode(OuterObserver(myNestedBox: PathObserver(box: observedPath)))
     XCTAssertEqual(observedPath.get(), ["myNestedBox"])
 
-    // (b) .custom date/data encoding closures that write nothing must emit {} rather than omitting fields.
+    // (b) .custom date/data encoding closures that write nothing must emit {} rather than omitting
+    // fields.
     struct DateAndDataDoc: Encodable {
       let createdAt: Date
       let payload: Data
@@ -2571,7 +2754,10 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     emptyCustomEnc.dateEncodingStrategy = .custom { _, _ in }
     emptyCustomEnc.dataEncodingStrategy = .custom { _, _ in }
 
-    let encoded = try emptyCustomEnc.encode(DateAndDataDoc(createdAt: Date(timeIntervalSince1970: 1), payload: Data([1, 2])))
+    let encoded = try emptyCustomEnc.encode(DateAndDataDoc(
+      createdAt: Date(timeIntervalSince1970: 1),
+      payload: Data([1, 2])
+    ))
     let dateMap = try XCTUnwrap(
       encoded["createdAt"] as? [String: Any],
       "Empty custom DateEncodingStrategy closure must emit {} rather than omitting the field"

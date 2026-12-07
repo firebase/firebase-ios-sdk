@@ -1,6 +1,21 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+internal import FirebaseFirestoreObjCInternal
 internal import FirestoreCore
 internal import FirestoreTransport
-@_exported import Foundation
+import Foundation
 
 public extension Firestore {
   // MARK: Batches & Transactions
@@ -16,13 +31,15 @@ public extension Firestore {
   func runTransaction<T: Sendable>(withOptions options: TransactionOptions? = nil,
                                    _ updateBlock: @escaping @Sendable (Transaction) async throws
                                      -> T) async throws -> T {
-    await drainPendingOperations()
-    let engine = try ensureEngine()
     let maxAttempts = options?.maxAttempts ?? 5
+    await drainPendingOperations()
     do {
+      let engine = try ensureEngine()
       return try await engine.runTransaction(maxAttempts: maxAttempts) { ctx in
         let tx = Transaction(firestore: self, context: ctx)
+        defer { tx.markFinalized() }
         let result = try await updateBlock(tx)
+        tx.markFinalized()
         try await tx.flushPendingOps()
         return result
       }
@@ -36,15 +53,16 @@ public extension Firestore {
   func runTransaction(withOptions options: TransactionOptions? = nil,
                       _ updateBlock: @escaping (Transaction, NSErrorPointer)
                         -> sending Any?) async throws -> sending Any? {
+    let maxAttempts = options?.maxAttempts ?? 5
     await drainPendingOperations()
     let box = UncheckedSendableBox(value: updateBlock)
-    let engine = try ensureEngine()
-    let maxAttempts = options?.maxAttempts ?? 5
     do {
+      let engine = try ensureEngine()
       let resultBox: UncheckedSendableBox<Any>? = try await engine.runTransaction(
         maxAttempts: maxAttempts
       ) { ctx in
         let tx = Transaction(firestore: self, context: ctx)
+        defer { tx.markFinalized() }
         let (result, userError): (UncheckedSendableBox<Any>?, NSError?) =
           await withCheckedContinuation { cont in
             self.transactionWorkerQueue.async {
@@ -66,6 +84,7 @@ public extension Firestore {
               }
             }
           }
+        tx.markFinalized()
         if let userError {
           throw userError
         }
@@ -111,6 +130,7 @@ public extension Firestore {
           maxAttempts: maxAttempts
         ) { ctx in
           let tx = Transaction(firestore: selfRef, context: ctx)
+          defer { tx.markFinalized() }
           let (result, userError): (UncheckedSendableBox<Any>?, NSError?) =
             await withCheckedContinuation { cont in
               selfRef.transactionWorkerQueue.async {
@@ -132,6 +152,7 @@ public extension Firestore {
                 }
               }
             }
+          tx.markFinalized()
           if let userError {
             throw userError
           }
@@ -150,6 +171,7 @@ public extension Firestore {
     }
   }
 
+  /// Objective-C bridge for `runTransaction(_:completion:)` validating non-nil callbacks.
   @available(swift, obsoleted: 1.0)
   @objc(runTransactionWithBlock:completion:)
   func _objcRunTransaction(_ updateBlock: ((Transaction, NSErrorPointer) -> Any?)?,
@@ -163,6 +185,7 @@ public extension Firestore {
     runTransaction(withOptions: nil, block: updateBlock, completion: completion)
   }
 
+  /// Objective-C bridge for `runTransaction(withOptions:block:completion:)` validating callbacks.
   @available(swift, obsoleted: 1.0)
   @objc(runTransactionWithOptions:block:completion:)
   func _objcRunTransaction(withOptions options: TransactionOptions?,
@@ -206,6 +229,7 @@ public extension Firestore {
     return task
   }
 
+  /// Objective-C bridge for `loadBundle(_:)` validating non-nil `bundleData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(loadBundle:)
@@ -216,6 +240,7 @@ public extension Firestore {
     return loadBundle(bundleData, completion: nil)
   }
 
+  /// Objective-C bridge for `loadBundle(_:completion:)` validating non-nil `bundleData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(loadBundle:completion:)
@@ -238,24 +263,16 @@ public extension Firestore {
   func loadBundle(_ bundleStream: InputStream,
                   completion: ((LoadBundleTaskProgress?, Error?) -> Void)?) -> LoadBundleTask {
     verifyNotTerminated()
-    markStarted()
     let task = LoadBundleTask(firestore: self, completion: completion)
     let selfRef = self
     let streamBox = UncheckedSendableBox(value: bundleStream)
-    DispatchQueue.global(qos: .userInitiated).async {
+    enqueueOperation {
       do {
-        let data = try Self.readAllStreamBytes(from: streamBox.value)
-        selfRef.enqueueOperation {
-          do {
-            let progress = try await selfRef.loadBundleDirect(data) { coreProg in
-              task.updateProgress(LoadBundleTaskProgress(coreProg))
-            }
-            task.complete(progress: progress)
-          } catch {
-            let mapped = FirestoreErrorMapper.map(error)
-            task.fail(error: mapped)
-          }
+        let data = try await Self.readAllStreamBytesAsync(from: streamBox.value)
+        let progress = try await selfRef.loadBundleDirect(data) { coreProg in
+          task.updateProgress(LoadBundleTaskProgress(coreProg))
         }
+        task.complete(progress: progress)
       } catch {
         let mapped = FirestoreErrorMapper.map(error)
         task.fail(error: mapped)
@@ -264,6 +281,7 @@ public extension Firestore {
     return task
   }
 
+  /// Objective-C bridge for `loadBundle(_:)` validating non-nil `bundleStream`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(loadBundleStream:)
@@ -274,6 +292,7 @@ public extension Firestore {
     return loadBundle(bundleStream, completion: nil)
   }
 
+  /// Objective-C bridge for `loadBundle(_:completion:)` validating non-nil `bundleStream`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(loadBundleStream:completion:)
@@ -299,8 +318,8 @@ public extension Firestore {
     if bundleData.isEmpty {
       throw FirestoreErrorCode.unknown.makeNSError(description: "Bundle data cannot be empty.")
     }
-    let engine = try ensureEngine()
     do {
+      let engine = try ensureEngine()
       let progress = try await engine.loadBundle(bundleData, onProgress: onProgress)
       return LoadBundleTaskProgress(progress)
     } catch {
@@ -366,7 +385,9 @@ public extension Firestore {
 
   /// Reads a named `Query` from local bundle storage, returning `nil` if not found.
   func getQuery(named name: String) async -> Query? {
+    verifyNotTerminated()
     await drainPendingOperations()
+    verifyNotTerminated()
     guard let engine = try? ensureEngine(),
           let coreQuery = try? await engine.namedQuery(named: name)
     else {
@@ -404,8 +425,8 @@ public extension Firestore {
   }
 
   private func enableNetworkDirect() async throws {
-    let engine = try ensureEngine()
     do {
+      let engine = try ensureEngine()
       try await engine.enableNetwork()
     } catch {
       throw FirestoreErrorMapper.map(error)
@@ -444,8 +465,8 @@ public extension Firestore {
   }
 
   private func disableNetworkDirect() async throws {
-    let engine = try ensureEngine(startOnCreate: false)
     do {
+      let engine = try ensureEngine(startOnCreate: false)
       try await engine.disableNetwork()
       startEngineIfNeeded(engine)
     } catch {
@@ -481,9 +502,9 @@ public extension Firestore {
   /// Waits until all currently pending writes for the active user have been acknowledged.
   func waitForPendingWrites() async throws {
     await drainPendingOperations()
-    let engine = try ensureEngine()
-    await awaitStartupIfNeeded()
     do {
+      let engine = try ensureEngine()
+      await awaitStartupIfNeeded()
       try await engine.waitForPendingWrites()
     } catch {
       throw FirestoreErrorMapper.map(error)
@@ -527,49 +548,67 @@ public extension Firestore {
   }
 
   private func terminateDirect() async throws {
-    let (terminationTask, ownsTermination, onTerminate, detachObservers, startTask): (
-      Task<Void, Never>?, Bool, (@Sendable (String) -> Void)?, (@Sendable () -> Void)?,
+    let (onTerminate, detachObservers, startTask, userSyncTask): (
+      (@Sendable (String) -> Void)?,
+      (@Sendable () -> Void)?,
+      Task<Void, Never>?,
       Task<Void, Never>?
     ) = lock.withLock {
+      _started = true
       _terminated = true
       let e = _engine
       _engine = nil
-      let termTask: Task<Void, Never>?
-      let owns: Bool
       if let e {
+        _ = registerTerminationTaskLocked(for: e)
+      } else if _initializingEngine || !_pendingTerminationTasks.isEmpty {
         _terminating = true
-        let newTask = Task {
-          await e.terminate()
-        }
-        _terminationTask = newTask
-        termTask = newTask
-        owns = true
+        _lifecycleState = .terminating
       } else {
-        termTask = _terminationTask
-        owns = false
+        _terminating = false
+        _terminationTask = nil
+        _lifecycleState = .terminated
       }
       let task = _startTask
       _startTask = nil
+      let syncTask = _userSyncTask
+      _userSyncTask = nil
       let cb = _onTerminate
       _onTerminate = nil
       let detach = _detachExternalObservers
       _detachExternalObservers = nil
-      return (termTask, owns, cb, detach, task)
+      return (cb, detach, task, syncTask)
     }
-    defer {
-      if ownsTermination {
-        lock.withLock {
+    startTask?.cancel()
+    userSyncTask?.cancel()
+    detachObservers?()
+    onTerminate?(databaseID.databaseID)
+
+    while true {
+      await waitForInFlightInitializationIfNeeded()
+      let pendingTasks: [Task<Void, Never>] = lock.withLock {
+        Array(_pendingTerminationTasks.values)
+      }
+      if pendingTasks.isEmpty {
+        let stillBusy: Bool = lock.withLock {
+          if _initializingEngine || !_pendingTerminationTasks.isEmpty {
+            return true
+          }
           _terminating = false
           _terminationTask = nil
+          _lifecycleState = .terminated
+          return false
+        }
+        if !stillBusy {
+          break
+        }
+      } else {
+        for task in pendingTasks {
+          await task.value
         }
       }
     }
-    startTask?.cancel()
-    detachObservers?()
-    onTerminate?(databaseID.databaseID)
-    if let terminationTask {
-      await terminationTask.value
-    }
+    FirestoreLogger
+      .debug("Terminated Firestore for \(databaseID.projectID)/\(databaseID.databaseID).")
   }
 
   /// Terminates this `Firestore` instance and invokes `completion` when finished.
@@ -601,7 +640,12 @@ public extension Firestore {
   func clearPersistence() async throws {
     await drainPendingOperations()
     let fileURL: URL? = try lock.withLock {
-      if _engine != nil || _terminating {
+      if _engine != nil
+        || _terminating
+        || _initializingEngine
+        || _clearingPersistence
+        || !_pendingTerminationTasks.isEmpty
+        || (_started && !_terminated) {
         throw FirestoreErrorCode.failedPrecondition.makeNSError(
           description:
           "Persistence cannot be cleared while the client is running. Call terminate() first."
@@ -662,18 +706,20 @@ public extension Firestore {
   /// Attaches a listener for snapshots-in-sync events across all active snapshot listeners.
   @discardableResult
   @objc(addSnapshotsInSyncListener:)
-  func addSnapshotsInSyncListener(_ listener: @escaping @Sendable () -> Void)
-    -> any ListenerRegistration {
+  func addSnapshotsInSyncListener(_ listener: @escaping () -> Void) -> any ListenerRegistration {
     verifyNotTerminated()
     let fs = self
     let box = ListenerTokenBox()
+    let listenerBox = UncheckedSendableBox(value: listener)
     fs.enqueueOperation {
-      if box.isRemoved { return }
+      if box.isRemoved || fs.isTerminated { return }
       if let engine = try? fs.ensureEngine(),
          let token = try? await engine.addSnapshotsInSyncListener({
+           if fs.isTerminated { return }
            fs.dispatchUserCallback {
+             if fs.isTerminated { return }
              box.invokeIfActive {
-               listener()
+               listenerBox.value()
              }
            }
          }) {
@@ -682,7 +728,7 @@ public extension Firestore {
         }
       }
     }
-    return TokenListenerRegistration {
+    return TokenListenerRegistration(box: box) {
       if let token = box.markRemoved() {
         fs.enqueueOperation {
           if let engine = fs.existingEngineIfActive() {

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/local_store.{h,cc}
 //   Android: firebase-firestore/.../local/LocalStore.java
@@ -124,6 +138,86 @@ public final class LocalStore {
     return false
   }
 
+  /// Runs `block` inside an atomic persistence write transaction (or nested savepoint).
+  public func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    try backend.runTransaction(label, block)
+  }
+
+  /// Shared document-change population helper mirroring `LocalStore::PopulateDocumentChanges`
+  /// (`local_store.cc:726-781`), enforcing version monotonicity, removing `.noDocument(.zero)`
+  /// entries, and recording LRU sentinel sequence numbers for stored documents.
+  private func populateDocumentChanges(_ documents: [MutableDocument],
+                                       snapshotVersion: SnapshotVersion,
+                                       useDocumentReadTimeFallback: Bool) throws -> (
+    changedKeys: Set<DocumentKey>,
+    existenceStateChanged: Set<DocumentKey>,
+    syntheticRemoved: [DocumentKey: MutableDocument],
+    appliedDocs: [DocumentKey: MutableDocument]
+  ) {
+    let keys = Array(Set(documents.map(\.key)))
+    var existingDocs = try backend.remoteDocumentCache.getAllMetadata(keys)
+    var changedKeys: Set<DocumentKey> = []
+    changedKeys.reserveCapacity(documents.count)
+    var existenceStateChanged: Set<DocumentKey> = []
+    var syntheticRemoved: [DocumentKey: MutableDocument] = [:]
+    var appliedDocs: [DocumentKey: MutableDocument] = [:]
+    appliedDocs.reserveCapacity(documents.count)
+    var storedKeys: [DocumentKey] = []
+    storedKeys.reserveCapacity(documents.count)
+    var removedZeroKeys: [DocumentKey] = []
+
+    for doc in documents {
+      let validExisting = existingDocs[doc.key].flatMap { $0.state != .invalid ? $0 : nil }
+      let existingFound = validExisting?.isFoundDocument ?? false
+      if doc.isFoundDocument != existingFound {
+        existenceStateChanged.insert(doc.key)
+      }
+      if doc.state == .noDocument, doc.version == .zero {
+        try backend.remoteDocumentCache.removeAll([doc.key])
+        existingDocs.removeValue(forKey: doc.key)
+        changedKeys.insert(doc.key)
+        syntheticRemoved[doc.key] = doc
+        appliedDocs[doc.key] = MutableDocument(key: doc.key, state: .invalid)
+        removedZeroKeys.append(doc.key)
+      } else {
+        let shouldUpdate: Bool
+        if let existing = validExisting {
+          let existingPending = existing.hasLocalMutations || existing.hasCommittedMutations
+          shouldUpdate =
+            doc.version > existing.version
+              || (doc.version == existing.version && existingPending)
+        } else {
+          shouldUpdate = true
+        }
+        if shouldUpdate {
+          let readTime: SnapshotVersion
+          if snapshotVersion != .zero {
+            readTime = snapshotVersion
+          } else if useDocumentReadTimeFallback {
+            readTime = doc.readTime != .zero ? doc.readTime : doc.version
+          } else {
+            readTime = doc.readTime
+          }
+          try backend.remoteDocumentCache.add(doc, readTime: readTime)
+          changedKeys.insert(doc.key)
+          storedKeys.append(doc.key)
+          var stored = doc
+          stored.readTime = readTime
+          existingDocs[doc.key] = stored
+          appliedDocs[doc.key] = stored
+        }
+      }
+    }
+
+    if !removedZeroKeys.isEmpty {
+      try backend.removeDocumentSentinels(for: removedZeroKeys)
+    }
+    if !storedKeys.isEmpty {
+      try backend.touchDocumentKeys(storedKeys)
+    }
+    return (changedKeys, existenceStateChanged, syntheticRemoved, appliedDocs)
+  }
+
   /// Applies remote document updates with `local_store.cc:726-781` (`PopulateDocumentChanges`)
   /// version-monotonicity guards, returning the resulting local view for all touched keys.
   @discardableResult
@@ -131,48 +225,12 @@ public final class LocalStore {
                                    snapshotVersion: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("applyRemoteDocuments") {
-      let keys = documents.map(\.key)
-      var existingDocs = try backend.remoteDocumentCache.getAllMetadata(keys)
-      var changedKeys: Set<DocumentKey> = []
-      changedKeys.reserveCapacity(documents.count)
-      var existenceStateChanged: Set<DocumentKey> = []
-      var syntheticRemoved: [DocumentKey: MutableDocument] = [:]
-      var appliedDocs: [DocumentKey: MutableDocument] = [:]
-      appliedDocs.reserveCapacity(documents.count)
-
-      for doc in documents {
-        let validExisting = existingDocs[doc.key].flatMap { $0.state != .invalid ? $0 : nil }
-        let existingFound = validExisting?.isFoundDocument ?? false
-        if doc.isFoundDocument != existingFound {
-          existenceStateChanged.insert(doc.key)
-        }
-        if doc.state == .noDocument, doc.version == .zero {
-          try backend.remoteDocumentCache.removeAll([doc.key])
-          existingDocs.removeValue(forKey: doc.key)
-          changedKeys.insert(doc.key)
-          syntheticRemoved[doc.key] = doc
-          appliedDocs[doc.key] = MutableDocument(key: doc.key, state: .invalid)
-        } else {
-          let shouldUpdate: Bool
-          if let existing = validExisting {
-            let existingPending = existing.hasLocalMutations || existing.hasCommittedMutations
-            shouldUpdate =
-              doc.version > existing.version
-                || (doc.version == existing.version && existingPending)
-          } else {
-            shouldUpdate = true
-          }
-          if shouldUpdate {
-            let readTime = (snapshotVersion != .zero) ? snapshotVersion : doc.readTime
-            try backend.remoteDocumentCache.add(doc, readTime: readTime)
-            changedKeys.insert(doc.key)
-            var stored = doc
-            stored.readTime = readTime
-            existingDocs[doc.key] = stored
-            appliedDocs[doc.key] = stored
-          }
-        }
-      }
+      let (changedKeys, existenceStateChanged, syntheticRemoved, appliedDocs) =
+        try populateDocumentChanges(
+          documents,
+          snapshotVersion: snapshotVersion,
+          useDocumentReadTimeFallback: false
+        )
 
       if snapshotVersion != .zero,
          try snapshotVersion > (backend.targetCache.lastRemoteSnapshotVersion()) {
@@ -196,7 +254,7 @@ public final class LocalStore {
         result[k] = synth
       }
       if documents.count >= 100 {
-        persistence?.scheduleTruncateCheckpointAfterCommit()
+        persistence?.schedulePassiveCheckpointAfterCommit()
       }
       return result
     }
@@ -236,8 +294,9 @@ public final class LocalStore {
       if !updated.isEmpty {
         try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
       }
+      try backend.touchDocumentKeys(Array(keys))
       if mutations.count >= 100 {
-        persistence?.scheduleTruncateCheckpointAfterCommit()
+        persistence?.schedulePassiveCheckpointAfterCommit()
       }
       return (batch.batchID, updated)
     }
@@ -436,11 +495,12 @@ public final class LocalStore {
         )
       } else {
         updated = updatedRemote
-        persistence?.scheduleTruncateCheckpointIfWALExceeds(bytes: 256 * 1024)
+        persistence?.schedulePassiveCheckpointIfWALExceeds(bytes: 256 * 1024)
       }
       if !updated.isEmpty {
         try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
       }
+      try backend.touchDocumentKeys(Array(keys))
       if case let .memory(eagerGC) = persistenceMode, eagerGC {
         try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
       }
@@ -467,6 +527,7 @@ public final class LocalStore {
       if !updated.isEmpty {
         try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
       }
+      try backend.touchDocumentKeys(Array(keys))
       if case let .memory(eagerGC) = persistenceMode, eagerGC {
         try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
       }
@@ -500,7 +561,8 @@ public final class LocalStore {
   public func executeQuery(_ query: Query,
                            usePreviousResults: Bool = true,
                            activeTargetData: TargetData? = nil) throws -> [MutableDocument] {
-    try backend.runReadTransaction("executeQuery") {
+    var autoCreateTarget: Target?
+    let results: [MutableDocument] = try backend.runReadTransaction("executeQuery") {
       var lastLimboFreeVersion: SnapshotVersion = .zero
       var remoteKeys: Set<DocumentKey> = []
       if usePreviousResults {
@@ -520,9 +582,14 @@ public final class LocalStore {
         lastLimboFreeSnapshotVersion: lastLimboFreeVersion,
         remoteKeys: remoteKeys,
         localDocuments: localDocuments,
-        user: currentUser
+        user: currentUser,
+        autoCreateTarget: &autoCreateTarget
       )
     }
+    if let target = autoCreateTarget {
+      try backend.createTargetIndexes(for: target)
+    }
+    return results
   }
 
   /// Returns the canonical target identifier string for `query`.
@@ -547,6 +614,7 @@ public final class LocalStore {
 
   /// Controls whether local persistent cache index auto-creation is enabled.
   public func setIndexAutoCreationEnabled(_ enabled: Bool) {
+    queryEngine.indexAutoCreationEnabled = enabled
     backend.setIndexAutoCreationEnabled(enabled)
   }
 
@@ -556,19 +624,24 @@ public final class LocalStore {
   }
 
   /// Runs LRU garbage collection with an explicit `targetByteSize` threshold (`-1` is a no-op).
-  public func triggerLruGC(targetByteSize: Int64, activeTargets: Set<Int32> = []) throws -> Int {
+  public func triggerLruGC(targetByteSize: Int64,
+                           activeTargets: Set<Int32> = [],
+                           pinnedDocumentKeys: Set<DocumentKey> = []) throws -> Int {
     try lruGarbageCollector.collect(
       targetByteSize: targetByteSize,
       activeTargets: activeTargets,
+      pinnedDocumentKeys: pinnedDocumentKeys,
       mutationQueue: mutationQueue
     )
   }
 
   /// Runs scheduled LRU garbage collection using this store's configured `lruParams`.
-  public func triggerScheduledLruGC(activeTargets: Set<Int32> = []) throws -> Int {
+  public func triggerScheduledLruGC(activeTargets: Set<Int32> = [],
+                                    pinnedDocumentKeys: Set<DocumentKey> = []) throws -> Int {
     try lruGarbageCollector.collect(
       params: lruParams,
       activeTargets: activeTargets,
+      pinnedDocumentKeys: pinnedDocumentKeys,
       mutationQueue: mutationQueue
     )
   }
@@ -599,12 +672,22 @@ public final class LocalStore {
                                     bundleID: String) throws -> [DocumentKey: MutableDocument] {
     try backend.runTransaction("applyBundledDocuments") {
       let umbrellaTarget = Target(path: ResourcePath(["__bundle__", "docs", bundleID]))
+      let seq = try backend.targetCache.nextSequenceNumber()
       let umbrellaTD: TargetData
       if let existing = try backend.targetCache.targetData(for: umbrellaTarget) {
-        umbrellaTD = existing
+        let refreshed = TargetData(
+          target: existing.target,
+          targetID: existing.targetID,
+          sequenceNumber: seq,
+          snapshotVersion: existing.snapshotVersion,
+          lastLimboFreeSnapshotVersion: existing.lastLimboFreeSnapshotVersion,
+          resumeToken: existing.resumeToken,
+          expectedCount: existing.expectedCount
+        )
+        try backend.targetCache.updateTargetData(refreshed)
+        umbrellaTD = refreshed
       } else {
         let tid = try backend.targetCache.allocateTargetID()
-        let seq = try backend.targetCache.nextSequenceNumber()
         let created = TargetData(target: umbrellaTarget, targetID: tid, sequenceNumber: seq)
         try backend.targetCache.addTargetData(created)
         umbrellaTD = created
@@ -616,34 +699,11 @@ public final class LocalStore {
         try backend.targetCache.addMatchingKeys(foundKeys, forTargetID: umbrellaTD.targetID)
       }
 
-      let allKeys = Array(Set(documents.map(\.key)))
-      var existingDocs = try backend.remoteDocumentCache.getAllMetadata(allKeys)
-      var changedKeys: Set<DocumentKey> = []
-      var existenceStateChanged: Set<DocumentKey> = []
-      for doc in documents {
-        let validExisting = existingDocs[doc.key].flatMap { $0.state != .invalid ? $0 : nil }
-        let existingFound = validExisting?.isFoundDocument ?? false
-        if doc.isFoundDocument != existingFound {
-          existenceStateChanged.insert(doc.key)
-        }
-        let shouldUpdate: Bool
-        if let existing = validExisting {
-          let existingPending = existing.hasLocalMutations || existing.hasCommittedMutations
-          shouldUpdate =
-            doc.version > existing.version
-              || (doc.version == existing.version && existingPending)
-        } else {
-          shouldUpdate = true
-        }
-        if shouldUpdate {
-          let rt = doc.readTime != .zero ? doc.readTime : doc.version
-          try backend.remoteDocumentCache.add(doc, readTime: rt)
-          var stored = doc
-          stored.readTime = rt
-          existingDocs[doc.key] = stored
-          changedKeys.insert(doc.key)
-        }
-      }
+      let (changedKeys, existenceStateChanged, _, _) = try populateDocumentChanges(
+        documents,
+        snapshotVersion: .zero,
+        useDocumentReadTimeFallback: true
+      )
       let updated = try localDocuments.getLocalViewOfDocuments(
         changedKeys: changedKeys,
         existenceStateChanged: existenceStateChanged
@@ -666,22 +726,39 @@ public final class LocalStore {
                                          matchingKeys: Set<DocumentKey>) throws -> TargetData {
     try backend.runTransaction("saveNamedQuery") {
       let target = namedQuery.bundledQuery.target
+      let seq = try backend.targetCache.nextSequenceNumber()
       var resolved: TargetData
       if let cached = try backend.targetCache.targetData(for: target) {
-        resolved = cached
+        resolved = TargetData(
+          target: cached.target,
+          targetID: cached.targetID,
+          sequenceNumber: seq,
+          snapshotVersion: cached.snapshotVersion,
+          lastLimboFreeSnapshotVersion: cached.lastLimboFreeSnapshotVersion,
+          resumeToken: cached.resumeToken,
+          expectedCount: cached.expectedCount
+        )
+        if namedQuery.readTime > resolved.snapshotVersion {
+          resolved.resumeToken = Data()
+          resolved.snapshotVersion = namedQuery.readTime
+          try backend.targetCache.updateTargetData(resolved)
+          try backend.targetCache.removeMatchingKeys(forTargetID: resolved.targetID)
+          try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: resolved.targetID)
+        } else {
+          try backend.targetCache.updateTargetData(resolved)
+        }
       } else {
         let tid = try backend.targetCache.allocateTargetID()
-        let seq = try backend.targetCache.nextSequenceNumber()
-        let created = TargetData(target: target, targetID: tid, sequenceNumber: seq)
+        var created = TargetData(target: target, targetID: tid, sequenceNumber: seq)
+        if namedQuery.readTime > created.snapshotVersion {
+          created.resumeToken = Data()
+          created.snapshotVersion = namedQuery.readTime
+        }
         try backend.targetCache.addTargetData(created)
+        if namedQuery.readTime > .zero && !matchingKeys.isEmpty {
+          try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: created.targetID)
+        }
         resolved = created
-      }
-      if namedQuery.readTime > resolved.snapshotVersion {
-        resolved.resumeToken = Data()
-        resolved.snapshotVersion = namedQuery.readTime
-        try backend.targetCache.updateTargetData(resolved)
-        try backend.targetCache.removeMatchingKeys(forTargetID: resolved.targetID)
-        try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: resolved.targetID)
       }
       try backend.bundleCache.saveNamedQuery(namedQuery)
       return resolved

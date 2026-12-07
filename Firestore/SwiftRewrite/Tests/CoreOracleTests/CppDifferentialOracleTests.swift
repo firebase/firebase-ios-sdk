@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreCore
 import FirestoreTestSupport
 import FirestoreTransport
@@ -5,8 +19,10 @@ import Foundation
 import SQLite3
 import XCTest
 
-/// Differential oracle against shipping C++ `firebase-ios-sdk` (`LocalStore` + `QueryEngine` + `LevelDB`).
-/// Exercises the `FirestoreEngine` actor, audits actual executed SQL via `sqlite3_trace_v2`, verifies
+/// Differential oracle against shipping C++ `firebase-ios-sdk` (`LocalStore` + `QueryEngine` +
+/// `LevelDB`).
+/// Exercises the `FirestoreEngine` actor, audits actual executed SQL via `sqlite3_trace_v2`,
+/// verifies
 /// real SQLite table persistence via raw `libsqlite3`, and supports held-out `--seed=<u64>` runs.
 final class CppDifferentialOracleTests: XCTestCase {
   private struct ParsedWorkload {
@@ -28,7 +44,7 @@ final class CppDifferentialOracleTests: XCTestCase {
       let key = DocumentKey(canonical: docDict["key"] as? String ?? "")
       let verSec = (docDict["ver"] as? NSNumber)?.int64Value ?? 0
       let val = try DiffOracleCodec.decodeValue(docDict["fields"] as Any)
-      guard case .map(let fields) = val else {
+      guard case let .map(fields) = val else {
         throw NSError(domain: "CppDifferentialOracleTests", code: 2)
       }
       let ver = Timestamp(seconds: verSec, nanoseconds: 0)
@@ -55,11 +71,11 @@ final class CppDifferentialOracleTests: XCTestCase {
       var filters: [Filter] = []
       if let wheres = q["where"] as? [[Any]] {
         for clause in wheres {
-          filters.append(try parseFieldFilter(clause))
+          try filters.append(parseFieldFilter(clause))
         }
       }
       if let orClauses = q["or"] as? [[Any]] {
-        filters.append(.or(try orClauses.map { try parseFieldFilter($0) }))
+        try filters.append(.or(orClauses.map { try parseFieldFilter($0) }))
       }
 
       var orderBy: [OrderBy] = []
@@ -75,16 +91,28 @@ final class CppDifferentialOracleTests: XCTestCase {
 
       var startAt: Bound?
       if let rawStartAfter = q["startAfter"] as? [Any] {
-        startAt = Bound(position: try rawStartAfter.map { try DiffOracleCodec.decodeValue($0) }, inclusive: false)
+        startAt = try Bound(
+          position: rawStartAfter.map { try DiffOracleCodec.decodeValue($0) },
+          inclusive: false
+        )
       } else if let rawStartAt = q["startAt"] as? [Any] {
-        startAt = Bound(position: try rawStartAt.map { try DiffOracleCodec.decodeValue($0) }, inclusive: true)
+        startAt = try Bound(
+          position: rawStartAt.map { try DiffOracleCodec.decodeValue($0) },
+          inclusive: true
+        )
       }
 
       var endAt: Bound?
       if let rawEndAt = q["endAt"] as? [Any] {
-        endAt = Bound(position: try rawEndAt.map { try DiffOracleCodec.decodeValue($0) }, inclusive: true)
+        endAt = try Bound(
+          position: rawEndAt.map { try DiffOracleCodec.decodeValue($0) },
+          inclusive: true
+        )
       } else if let rawEndBefore = q["endBefore"] as? [Any] {
-        endAt = Bound(position: try rawEndBefore.map { try DiffOracleCodec.decodeValue($0) }, inclusive: false)
+        endAt = try Bound(
+          position: rawEndBefore.map { try DiffOracleCodec.decodeValue($0) },
+          inclusive: false
+        )
       }
 
       queries.append(
@@ -106,21 +134,27 @@ final class CppDifferentialOracleTests: XCTestCase {
 
     let steps = (root["steps"] as? [[String: Any]]) ?? []
     let expectedText = try String(contentsOf: expectedURL, encoding: .utf8)
-    let expectedLines = expectedText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-    return ParsedWorkload(seedDocs: seedDocs, queries: queries, steps: steps, expectedLines: expectedLines)
+    let expectedLines = expectedText.split(separator: "\n", omittingEmptySubsequences: true)
+      .map(String.init)
+    return ParsedWorkload(
+      seedDocs: seedDocs,
+      queries: queries,
+      steps: steps,
+      expectedLines: expectedLines
+    )
   }
 
   private func parseFieldFilter(_ clause: [Any]) throws -> Filter {
     guard clause.count == 3,
-      let fieldStr = clause[0] as? String,
-      let opStr = clause[1] as? String,
-      let op = FilterOperator(rawValue: opStr)
+          let fieldStr = clause[0] as? String,
+          let opStr = clause[1] as? String,
+          let op = FilterOperator(rawValue: opStr)
     else {
       throw NSError(domain: "CppDifferentialOracleTests", code: 3)
     }
     let rhs: FirestoreValue
     if let arr = clause[2] as? [Any] {
-      rhs = .array(try arr.map { try DiffOracleCodec.decodeValue($0) })
+      rhs = try .array(arr.map { try DiffOracleCodec.decodeValue($0) })
     } else {
       rhs = try DiffOracleCodec.decodeValue(clause[2])
     }
@@ -174,7 +208,13 @@ final class CppDifferentialOracleTests: XCTestCase {
           fields[RawUTF8Key(k)] = try DiffOracleCodec.decodeValue(v)
         }
         try await engine.writeLocally(
-          [.patch(key: key, data: ObjectValue(fields), mask: mask, precondition: .none, transforms: [])],
+          [.patch(
+            key: key,
+            data: ObjectValue(fields),
+            mask: mask,
+            precondition: .none,
+            transforms: []
+          )],
           writeTime: Timestamp(seconds: 1_700_000_250, nanoseconds: 0)
         )
       case "set_local":
@@ -200,7 +240,13 @@ final class CppDifferentialOracleTests: XCTestCase {
         let by = try DiffOracleCodec.decodeValue(step["by"] as Any)
         let transform = FieldTransform(fieldPath: field, operation: .increment(by))
         try await engine.writeLocally(
-          [.patch(key: key, data: ObjectValue(), mask: [], precondition: .none, transforms: [transform])],
+          [.patch(
+            key: key,
+            data: ObjectValue(),
+            mask: [],
+            precondition: .none,
+            transforms: [transform]
+          )],
           writeTime: Timestamp(seconds: 1_700_000_252, nanoseconds: 0)
         )
       case "array_union_local":
@@ -210,7 +256,13 @@ final class CppDifferentialOracleTests: XCTestCase {
         let elems = try rawElems.map { try DiffOracleCodec.decodeValue($0) }
         let transform = FieldTransform(fieldPath: field, operation: .arrayUnion(elems))
         try await engine.writeLocally(
-          [.patch(key: key, data: ObjectValue(), mask: [], precondition: .none, transforms: [transform])],
+          [.patch(
+            key: key,
+            data: ObjectValue(),
+            mask: [],
+            precondition: .none,
+            transforms: [transform]
+          )],
           writeTime: Timestamp(seconds: 1_700_000_253, nanoseconds: 0)
         )
       case "restart":
@@ -222,7 +274,10 @@ final class CppDifferentialOracleTests: XCTestCase {
           let db = try XCTUnwrap(rawDB)
           defer { sqlite3_close_v2(db) }
           var st: OpaquePointer?
-          XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil), SQLITE_OK)
+          XCTAssertEqual(
+            sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil),
+            SQLITE_OK
+          )
           XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
           XCTAssertGreaterThanOrEqual(sqlite3_column_int64(st, 0), Int64(workload.seedDocs.count))
           sqlite3_finalize(st)
@@ -267,7 +322,10 @@ final class CppDifferentialOracleTests: XCTestCase {
     // Verify at least one SELECT ran against SQLite and confirm via EXPLAIN QUERY PLAN
     // that every traced runtime query used an indexed SEARCH plan rather than a full-table SCAN.
     let executedSelects = tracedSelects.withLock { $0 }
-    XCTAssertFalse(executedSelects.isEmpty, "LocalStore executed zero SELECT statements against SQLite!")
+    XCTAssertFalse(
+      executedSelects.isEmpty,
+      "LocalStore executed zero SELECT statements against SQLite!"
+    )
 
     var explainDB: OpaquePointer?
     XCTAssertEqual(sqlite3_open_v2(dbURL.path, &explainDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
@@ -303,16 +361,15 @@ final class CppDifferentialOracleTests: XCTestCase {
       )
       let usesIndexLookup =
         joinedPlan.contains("USING INDEX")
-        || joinedPlan.contains("USING COVERING INDEX")
-        || joinedPlan.contains("USING PRIMARY KEY")
-        || joinedPlan.contains("USING INTEGER PRIMARY KEY")
+          || joinedPlan.contains("USING COVERING INDEX")
+          || joinedPlan.contains("USING PRIMARY KEY")
+          || joinedPlan.contains("USING INTEGER PRIMARY KEY")
       XCTAssertTrue(
         joinedPlan.contains("SEARCH ") && usesIndexLookup,
         "Traced query did not use an indexed SEARCH lookup (\(joinedPlan)): \(sql)"
       )
       if sql.contains("FROM remote_documents")
-        && (sql.contains("collection_path") || sql.contains("collection_group"))
-      {
+        && (sql.contains("collection_path") || sql.contains("collection_group")) {
         verifiedCollectionOrRangeQueries += 1
       }
     }
@@ -346,5 +403,4 @@ final class CppDifferentialOracleTests: XCTestCase {
     )
     try await replayWorkload(workload, initialUser: "alice")
   }
-
 }

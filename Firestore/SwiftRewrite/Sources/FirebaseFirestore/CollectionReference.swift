@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
@@ -50,6 +64,7 @@ public final class CollectionReference: Query, @unchecked Sendable {
     return DocumentReference(firestore: firestore, key: DocumentKey(path: combined))
   }
 
+  /// Objective-C bridge for `document(_:)` validating non-nil `documentPath`.
   @available(swift, obsoleted: 1.0)
   @objc(documentWithPath:)
   public func _objcDocument(_ documentPath: String?) -> DocumentReference {
@@ -59,22 +74,30 @@ public final class CollectionReference: Query, @unchecked Sendable {
     return document(documentPath)
   }
 
+  /// Objective-C bridge for `addDocument(data:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(addDocumentWithData:)
-  public func _objcAddDocument(_ rawData: Any?) -> DocumentReference {
-    guard let data = rawData as? [String: Any] else {
+  public func _objcAddDocument(_ rawData: NSDictionary?) -> DocumentReference {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return addDocument(data: data, completion: nil)
   }
 
+  /// Objective-C bridge for `addDocument(data:completion:)` validating `rawData`.
   @available(swift, obsoleted: 1.0)
   @discardableResult
   @objc(addDocumentWithData:completion:)
-  public func _objcAddDocument(_ rawData: Any?,
+  public func _objcAddDocument(_ rawData: NSDictionary?,
                                completion: ((Error?) -> Void)?) -> DocumentReference {
-    guard let data = rawData as? [String: Any] else {
+    guard let dict = rawData,
+          dict.isKind(of: NSDictionary.self),
+          let data = dict as? [String: Any]
+    else {
       throwInvalidArgument("Data to be written must be an NSDictionary.")
     }
     return addDocument(data: data, completion: completion)

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/leveldb_migrations.{h,cc}
 //   Android: firebase-firestore/.../local/SQLiteSchema.java
@@ -12,30 +26,30 @@ import SQLite3
 /// Versioned SQLite schema manager and incremental migration runner.
 public struct SQLiteSchema {
   /// Current schema version recorded in `PRAGMA user_version`.
-  public static let currentVersion: Int32 = 1
+  public static let currentVersion: Int32 = 2
 
   private let persistence: SQLitePersistence
 
+  /// Creates a schema manager bound to `persistence`.
   public init(persistence: SQLitePersistence) {
     self.persistence = persistence
   }
 
-  /// Reads `PRAGMA user_version` and runs any required schema migrations up to `currentVersion`.
+  /// Reads `PRAGMA user_version` and runs any required schema migrations up to `currentVersion`,
+  /// rejecting databases written by a newer unsupported schema version.
   public func runMigrations() throws {
     let existingVersion = try persistence.schemaVersion()
+    if existingVersion > Self.currentVersion {
+      throw SQLiteError.unsupportedSchemaVersion(
+        existing: existingVersion,
+        supported: Self.currentVersion
+      )
+    }
     if existingVersion < 1 {
       try migrateToVersion1()
-    } else if try !hasIndex(named: "idx_mutation_queues_ack_id") {
-      try ensureSecondaryIndexes()
     }
-  }
-
-  private func hasIndex(named name: String) throws -> Bool {
-    guard persistence.rawDB != nil else { return false }
-    let sql = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1 LIMIT 1;"
-    return try persistence.withPreparedStatement(sql) { stmt in
-      SQLitePersistence.bindUTF8(stmt, index: 1, name)
-      return try persistence.stepRow(stmt)
+    if existingVersion < 2 {
+      try migrateToVersion2()
     }
   }
 
@@ -46,15 +60,17 @@ public struct SQLiteSchema {
       try createBundleAndGlobalsTables()
       try ensureV1ColumnsIfUpgradingPreVersionedStore()
       try ensureTargetGlobalsSingletonRow()
-      try persistence.execute("PRAGMA user_version = \(Self.currentVersion);")
+      try persistence.execute("PRAGMA user_version = 1;")
     }
   }
 
-  private func ensureSecondaryIndexes() throws {
-    try persistence.runTransaction("ensureSecondaryIndexes") {
+  private func migrateToVersion2() throws {
+    try persistence.runTransaction("migrateToVersion2") {
       let ddl = """
       CREATE INDEX IF NOT EXISTS idx_remote_docs_group_live
-        ON remote_documents (collection_group, document_type, read_time_seconds, read_time_nanos, path);
+        ON remote_documents (
+          collection_group, document_type, read_time_seconds, read_time_nanos, path
+        );
       CREATE INDEX IF NOT EXISTS idx_document_mutations_path
         ON document_mutations (path);
       CREATE INDEX IF NOT EXISTS idx_mutations_batch_id
@@ -65,6 +81,7 @@ public struct SQLiteSchema {
         ON index_entries (document_key);
       """
       try persistence.execute(ddl)
+      try persistence.execute("PRAGMA user_version = 2;")
     }
   }
 
@@ -86,11 +103,15 @@ public struct SQLiteSchema {
     CREATE INDEX IF NOT EXISTS idx_remote_docs_collection
       ON remote_documents (collection_path, read_time_seconds, read_time_nanos, path);
     CREATE INDEX IF NOT EXISTS idx_remote_docs_collection_live
-      ON remote_documents (collection_path, document_type, read_time_seconds, read_time_nanos, path);
+      ON remote_documents (
+        collection_path, document_type, read_time_seconds, read_time_nanos, path
+      );
     CREATE INDEX IF NOT EXISTS idx_remote_docs_group
       ON remote_documents (collection_group, read_time_seconds, read_time_nanos, path);
     CREATE INDEX IF NOT EXISTS idx_remote_docs_group_live
-      ON remote_documents (collection_group, document_type, read_time_seconds, read_time_nanos, path);
+      ON remote_documents (
+        collection_group, document_type, read_time_seconds, read_time_nanos, path
+      );
 
     CREATE TABLE IF NOT EXISTS document_overlays (
       uid TEXT NOT NULL,
@@ -104,7 +125,9 @@ public struct SQLiteSchema {
     CREATE INDEX IF NOT EXISTS idx_overlays_collection
       ON document_overlays (uid, collection_path, largest_batch_id);
     CREATE INDEX IF NOT EXISTS idx_overlays_collection_group
-      ON document_overlays (uid, collection_group, largest_batch_id, collection_path, document_id);
+      ON document_overlays (
+        uid, collection_group, largest_batch_id, collection_path, document_id
+      );
     CREATE INDEX IF NOT EXISTS idx_overlays_batch
       ON document_overlays (uid, largest_batch_id);
 
@@ -133,13 +156,9 @@ public struct SQLiteSchema {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS idx_document_mutations_path
       ON document_mutations (path);
-
-    CREATE TABLE IF NOT EXISTS collection_parents (
-      collection_id TEXT NOT NULL,
-      parent TEXT NOT NULL,
-      PRIMARY KEY (collection_id, parent)
-    ) WITHOUT ROWID;
     """
+    // Note: Android's `collection_parents` table is intentionally omitted because Swift stores
+    // `collection_group` directly on `remote_documents` and `document_overlays`.
     try persistence.execute(ddl)
   }
 
@@ -245,12 +264,14 @@ public struct SQLiteSchema {
   private func ensureV1ColumnsIfUpgradingPreVersionedStore() throws {
     if try !tableHasColumn(table: "targets", column: "last_limbo_free_snapshot_version_seconds") {
       try persistence.execute(
-        "ALTER TABLE targets ADD COLUMN last_limbo_free_snapshot_version_seconds INTEGER NOT NULL DEFAULT 0;"
+        "ALTER TABLE targets ADD COLUMN "
+          + "last_limbo_free_snapshot_version_seconds INTEGER NOT NULL DEFAULT 0;"
       )
     }
     if try !tableHasColumn(table: "targets", column: "last_limbo_free_snapshot_version_nanos") {
       try persistence.execute(
-        "ALTER TABLE targets ADD COLUMN last_limbo_free_snapshot_version_nanos INTEGER NOT NULL DEFAULT 0;"
+        "ALTER TABLE targets ADD COLUMN "
+          + "last_limbo_free_snapshot_version_nanos INTEGER NOT NULL DEFAULT 0;"
       )
     }
     if try !tableHasColumn(table: "named_queries", column: "bundled_query_proto") {
@@ -289,7 +310,7 @@ public struct SQLiteSchema {
     defer { sqlite3_finalize(stmt) }
     var found = false
     try persistence.stepRows(stmt) {
-      if SQLitePersistence.columnUTF8(stmt, index: 1) == column {
+      if try SQLitePersistence.columnUTF8(stmt, index: 1) == column {
         found = true
       }
     }

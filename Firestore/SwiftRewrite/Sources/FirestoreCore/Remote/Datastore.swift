@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/datastore.{h,cc}, core/transaction_runner.{h,cc}
 //   Android: firebase-firestore/.../remote/Datastore.java, core/TransactionRunner.java
@@ -49,6 +63,14 @@ extension FirestoreClient {
       )
     }
     let md = try await fetchMetadataForRPC()
+    try Task.checkCancellation()
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get aggregate result because the client is offline."
+      )
+    }
     let reqBytes = try serializer.encodeRunAggregationQueryRequestBytes(
       query: query,
       aggregates: aggregates
@@ -64,10 +86,18 @@ extension FirestoreClient {
       await handleDatastoreCallStatus(status)
       throw status
     }
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
+    }
 
     var merged: [String: FirestoreValue] = [:]
     var finalStatus: GRPCStatus? = nil
     for await ev in stream.incoming {
+      if Task.isCancelled {
+        await stream.cancel()
+        throw CancellationError()
+      }
       switch ev {
       case .initialHeaders:
         break
@@ -88,6 +118,10 @@ extension FirestoreClient {
           throw status
         }
       }
+    }
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
     }
     guard let status = finalStatus else {
       throw GRPCStatus(
@@ -112,6 +146,14 @@ extension FirestoreClient {
       )
     }
     let md = try await fetchMetadataForRPC()
+    try Task.checkCancellation()
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to execute pipeline because the client is offline."
+      )
+    }
     let stream: any TransportServerStream
     do {
       stream = try await transport.openServerStream(path: path, request: requestBytes, metadata: md)
@@ -119,12 +161,20 @@ extension FirestoreClient {
       await handleDatastoreCallStatus(status)
       throw status
     }
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
+    }
 
     var allResults: [PipelineResult] = []
     var lastExecTime: SnapshotVersion? = nil
     var txID: Data? = nil
     var finalStatus: GRPCStatus? = nil
     for await ev in stream.incoming {
+      if Task.isCancelled {
+        await stream.cancel()
+        throw CancellationError()
+      }
       switch ev {
       case .initialHeaders:
         break
@@ -145,6 +195,10 @@ extension FirestoreClient {
           throw status
         }
       }
+    }
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
     }
     guard let status = finalStatus else {
       throw GRPCStatus(code: .unavailable, message: "Pipeline stream ended without closing status.")
@@ -168,9 +222,51 @@ extension FirestoreClient {
       || !DatastoreErrorClassifier.isPermanentError(code)
   }
 
+  private static func isRetryableTransportError(_ error: TransportError) -> Bool {
+    switch error {
+    case .connectionClosed, .tlsFailed:
+      return true
+    case .unimplemented, .protocolViolation, .headerListTooLarge, .messageTooLarge,
+         .alpnNegotiationFailed:
+      return false
+    }
+  }
+
+  private func sleepForTransactionRetry(nanoseconds: UInt64) async throws {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+    remoteState.nextTransactionRetrySleepID &+= 1
+    let sleepID = remoteState.nextTransactionRetrySleepID
+    let clock = self.clock
+    let sleepTask = Task<Void, any Error> {
+      try await clock.sleep(nanoseconds: nanoseconds)
+    }
+    remoteState.transactionRetrySleepTasks[sleepID] = sleepTask
+    defer {
+      remoteState.transactionRetrySleepTasks.removeValue(forKey: sleepID)
+      sleepTask.cancel()
+    }
+    do {
+      try await withTaskCancellationHandler {
+        try await sleepTask.value
+      } onCancel: {
+        sleepTask.cancel()
+      }
+    } catch is CancellationError {
+      if isTerminated {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+      throw CancellationError()
+    }
+  }
+
+  public typealias TransactionUpdateBlock<T: Sendable> =
+    @Sendable (TransactionContext) async throws -> T
+
   public func runTransaction<T: Sendable>(maxAttempts: Int = 5,
-                                          _ update: @escaping @Sendable (TransactionContext) async throws
-                                            -> T) async throws -> T {
+                                          _ update: @escaping TransactionUpdateBlock<T>)
+    async throws -> T {
     guard !isTerminated else {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
@@ -189,7 +285,7 @@ extension FirestoreClient {
 
       let delaySeconds = backoff.nextDelay(random: random, now: clock.now())
       if delaySeconds > 0, !skipTransactionRetryDelays {
-        try await clock.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+        try await sleepForTransactionRetry(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
       }
       try Task.checkCancellation()
       if isTerminated {
@@ -197,27 +293,27 @@ extension FirestoreClient {
       }
       backoff.markAttempt(now: clock.now())
 
-      let md = try await fetchMetadataForRPC()
-      let tx = TransactionContext(
-        databaseID: databaseID,
-        transport: xport,
-        metadata: md,
-        localLookup: { [weak self] keys in
-          do {
-            return try await Self.lookupForTransaction(
-              keys: keys,
-              metadata: md,
-              serializer: ser,
-              transport: xport,
-              rpcPath: batchGetPath
-            )
-          } catch let status as GRPCStatus {
-            await self?.handleDatastoreCallStatus(status)
-            throw status
-          }
-        }
-      )
       do {
+        let md = try await fetchMetadataForRPC()
+        let tx = TransactionContext(
+          databaseID: databaseID,
+          transport: xport,
+          metadata: md,
+          localLookup: { [weak self] keys in
+            do {
+              return try await Self.lookupForTransaction(
+                keys: keys,
+                metadata: md,
+                serializer: ser,
+                transport: xport,
+                rpcPath: batchGetPath
+              )
+            } catch let status as GRPCStatus {
+              await self?.handleDatastoreCallStatus(status)
+              throw status
+            }
+          }
+        )
         let value = try await update(tx)
         try Task.checkCancellation()
         if isTerminated {
@@ -239,6 +335,13 @@ extension FirestoreClient {
         lastError = status
         let retriable = Self.isRetryableTransactionStatus(status.code)
         if isTerminated || !retriable || attempt + 1 >= totalAttempts { throw status }
+      } catch let transportErr as TransportError {
+        if Task.isCancelled {
+          throw CancellationError()
+        }
+        lastError = transportErr
+        let retriable = Self.isRetryableTransportError(transportErr)
+        if isTerminated || !retriable || attempt + 1 >= totalAttempts { throw transportErr }
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -276,10 +379,18 @@ extension FirestoreClient {
       request: reqBytes,
       metadata: metadata
     )
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
+    }
     var foundByKey: [DocumentKey: MutableDocument] = [:]
     foundByKey.reserveCapacity(keys.count)
     var finalStatus: GRPCStatus?
     for await ev in stream.incoming {
+      if Task.isCancelled {
+        await stream.cancel()
+        throw CancellationError()
+      }
       switch ev {
       case .initialHeaders:
         break
@@ -299,6 +410,10 @@ extension FirestoreClient {
         }
       }
     }
+    if Task.isCancelled {
+      await stream.cancel()
+      throw CancellationError()
+    }
     guard let status = finalStatus else {
       throw GRPCStatus(
         code: .unavailable,
@@ -309,14 +424,21 @@ extension FirestoreClient {
       throw status
     }
     let uniqueKeys = Set(keys)
-    guard foundByKey.count >= uniqueKeys.count else {
+    guard uniqueKeys.allSatisfy({ foundByKey[$0] != nil }) else {
       throw GRPCStatus(
         code: .unavailable,
-        message: "BatchGetDocuments stream returned fewer documents than requested."
+        message: "BatchGetDocuments stream did not return all requested documents."
       )
     }
-    return keys
-      .map { foundByKey[$0] ?? MutableDocument(key: $0, state: .noDocument, version: .zero) }
+    return try keys.map { key in
+      guard let doc = foundByKey[key] else {
+        throw GRPCStatus(
+          code: .unavailable,
+          message: "BatchGetDocuments stream missing requested document."
+        )
+      }
+      return doc
+    }
   }
 }
 

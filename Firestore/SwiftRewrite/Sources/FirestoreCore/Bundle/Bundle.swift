@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/bundle/bundle_reader.{h,cc}, bundle_loader.{h,cc}
 //   Android: firebase-firestore/.../bundle/BundleReader.java, BundleLoader.java
@@ -152,7 +166,15 @@ public struct BundleReader: Sendable {
 
     while cursor < data.endIndex {
       let elemData = try readNextElementData(from: data, cursor: &cursor)
-      guard let obj = try JSONSerialization.jsonObject(with: elemData) as? NSDictionary else {
+      let jsonObject: Any
+      do {
+        jsonObject = try JSONSerialization.jsonObject(with: elemData)
+      } catch {
+        throw BundleError.invalidFormat(
+          "Invalid bundle element JSON: \(error.localizedDescription)"
+        )
+      }
+      guard let obj = jsonObject as? NSDictionary else {
         throw BundleError.invalidFormat("Bundle element is not a JSON object")
       }
       if let skipped = try applyBundleElement(
@@ -203,11 +225,14 @@ public struct BundleReader: Sendable {
     var documentsByKey: [DocumentKey: MutableDocument] = [:]
     var matchingKeysByQueryName: [String: Set<DocumentKey>] = [:]
 
-    mutating func storeDocument(_ doc: MutableDocument) {
-      if documentsByKey[doc.key] == nil {
+    @discardableResult
+    mutating func storeDocument(_ doc: MutableDocument) -> Bool {
+      let isNew = (documentsByKey[doc.key] == nil)
+      if isNew {
         documentOrder.append(doc.key)
       }
       documentsByKey[doc.key] = doc
+      return isNew
     }
   }
 
@@ -310,7 +335,7 @@ public struct BundleReader: Sendable {
       if dm.exists {
         state.pendingMeta = dm
       } else {
-        state.storeDocument(
+        let addedNew = state.storeDocument(
           MutableDocument(
             key: dm.key,
             state: .noDocument,
@@ -318,14 +343,16 @@ public struct BundleReader: Sendable {
             readTime: dm.readTime
           )
         )
-        emitDocProgress(
-          meta: meta,
-          metaEnd: metaEnd,
-          data: data,
-          cursor: cursor,
-          state: state,
-          onProgress: onProgress
-        )
+        if addedNew {
+          emitDocProgress(
+            meta: meta,
+            metaEnd: metaEnd,
+            data: data,
+            cursor: cursor,
+            state: state,
+            onProgress: onProgress
+          )
+        }
       }
       return nil
     }
@@ -346,15 +373,16 @@ public struct BundleReader: Sendable {
         )
       }
       doc.readTime = pending.readTime
-      state.storeDocument(doc)
-      emitDocProgress(
-        meta: meta,
-        metaEnd: metaEnd,
-        data: data,
-        cursor: cursor,
-        state: state,
-        onProgress: onProgress
-      )
+      if state.storeDocument(doc) {
+        emitDocProgress(
+          meta: meta,
+          metaEnd: metaEnd,
+          data: data,
+          cursor: cursor,
+          state: state,
+          onProgress: onProgress
+        )
+      }
       return nil
     }
 
@@ -385,14 +413,11 @@ public struct BundleReader: Sendable {
     guard let id = dict["id"] as? String, !id.isEmpty else {
       throw BundleError.invalidFormat("metadata.id missing")
     }
-    let version: Int32
-    if let rawVer = dict["version"] {
-      guard let v = parseStrictInt32(rawVer) else {
-        throw BundleError.invalidFormat("metadata.version must be an integer")
-      }
-      version = v
-    } else {
-      version = 1
+    guard let rawVer = dict["version"],
+          let version = parseStrictInt32(rawVer),
+          version >= 0
+    else {
+      throw BundleError.invalidFormat("metadata.version must be a non-negative integer")
     }
     let createTime = try parseTimestamp(dict["createTime"])
     let totalDocs: Int32
@@ -433,11 +458,19 @@ public struct BundleReader: Sendable {
     return NamedQuery(name: name, bundledQuery: bq, readTime: readTime)
   }
 
+  private func decodeDocumentKey(_ name: String) throws -> DocumentKey {
+    do {
+      return try serializer.decodeKey(name)
+    } catch {
+      throw BundleError.invalidFormat("Invalid bundled document name '\(name)': \(error)")
+    }
+  }
+
   private func decodeDocumentMetadata(_ dict: NSDictionary) throws -> BundledDocumentMetadata {
     guard let name = dict["name"] as? String else {
       throw BundleError.invalidFormat("documentMetadata.name missing")
     }
-    let key = try serializer.decodeKey(name)
+    let key = try decodeDocumentKey(name)
     let readTime = try parseTimestamp(dict["readTime"])
     let exists: Bool
     if let rawExists = dict["exists"] {
@@ -468,7 +501,7 @@ public struct BundleReader: Sendable {
     guard let name = dict["name"] as? String else {
       throw BundleError.invalidFormat("document.name missing")
     }
-    let key = try serializer.decodeKey(name)
+    let key = try decodeDocumentKey(name)
     let updateTime = try parseTimestamp(dict["updateTime"])
     var fields: [RawUTF8Key: FirestoreValue] = [:]
     if let rawFieldsObj = dict["fields"] {

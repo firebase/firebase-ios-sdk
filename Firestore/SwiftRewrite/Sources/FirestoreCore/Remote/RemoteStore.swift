@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/remote_store.{h,cc}
 //   Android: firebase-firestore/.../remote/RemoteStore.java
@@ -31,6 +45,31 @@ extension FirestoreClient {
       appCheckToken: appCheckTok,
       extraHeaders: metadataProvider?.metadataHeaders() ?? []
     )
+  }
+
+  /// Invalidates cached Auth and AppCheck tokens sequentially, returning `false` if termination,
+  /// user switches, or stream generation changes occur across either suspension point.
+  func invalidateTokensGuarded(expectedUserGen: Int,
+                               expectedWatchStreamGen: UInt64? = nil,
+                               expectedWriteStreamGen: UInt64? = nil,
+                               requireWatchStreamNil: Bool = false,
+                               requireWriteStreamNil: Bool = false) async -> Bool {
+    func isStillValid() -> Bool {
+      guard !isTerminated, expectedUserGen == userGeneration else { return false }
+      if let watchGen = expectedWatchStreamGen, remoteState.watchStreamGeneration != watchGen {
+        return false
+      }
+      if let writeGen = expectedWriteStreamGen, remoteState.writeStreamGeneration != writeGen {
+        return false
+      }
+      if requireWatchStreamNil, watchStream != nil { return false }
+      if requireWriteStreamNil, writeStream != nil { return false }
+      return true
+    }
+    await authProvider?.invalidateToken()
+    guard isStillValid() else { return false }
+    await appCheckProvider?.invalidateToken()
+    return isStillValid()
   }
 
   // MARK: - Online State 10-Second Timeout Timer
@@ -90,6 +129,12 @@ extension FirestoreClient {
     }
     installOnlineStateTrackerHookIfNeeded()
     networkEnabled = true
+    if watchStream == nil {
+      remoteState.watchStreamGeneration &+= 1
+    }
+    if writeStream == nil {
+      remoteState.writeStreamGeneration &+= 1
+    }
     cancelOnlineStateTimer()
     if let nextState = onlineStateTracker.updateState(.unknown) {
       broadcastOnlineState(nextState)
@@ -118,6 +163,7 @@ extension FirestoreClient {
     cancelWatchIdleTimer()
     cancelWriteIdleTimer()
     await closeStreams(countWriteStop: true, graceful: true)
+    guard !networkEnabled, !isTerminated else { return }
     if let nextState = onlineStateTracker.updateState(.offline) {
       broadcastOnlineState(nextState)
     }
@@ -127,15 +173,27 @@ extension FirestoreClient {
   /// transitions), mirroring `ConnectivityMonitor` callback handling in `RemoteStore`.
   public func handleNetworkReachabilityChange(isReachable: Bool) async {
     guard !isTerminated else { return }
+    remoteState.reachabilityGeneration &+= 1
+    let reachGen = remoteState.reachabilityGeneration
+    let gen = userGeneration
     if isReachable {
+      // Mirror `RemoteStore::RestartNetwork` (`remote_store.cc:590-597`): close existing streams
+      // before reopening so delayed `.closed(.unavailable)` events from a recycled network
+      // interface cannot race against the replacement streams.
+      await closeStreams(countWriteStop: false)
+      guard !isTerminated,
+            gen == userGeneration,
+            reachGen == remoteState.reachabilityGeneration
+      else {
+        return
+      }
       let now = clock.now()
       watchBackoff.reset(now: now)
       writeBackoff.reset(now: now)
-      watchReconnectTask?.cancel()
-      watchReconnectTask = nil
-      writeReconnectTask?.cancel()
-      writeReconnectTask = nil
       guard networkEnabled else { return }
+      if let nextState = onlineStateTracker.updateState(.unknown) {
+        broadcastOnlineState(nextState)
+      }
       let hasActiveTargets = !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty
       if transport.supportsAutoReconnect {
         if watchStream == nil, hasActiveTargets {
@@ -151,6 +209,13 @@ extension FirestoreClient {
       } else {
         if watchStream == nil, hasActiveTargets {
           try? await reopenActiveWatchTargets()
+          guard !isTerminated,
+                gen == userGeneration,
+                reachGen == remoteState.reachabilityGeneration,
+                networkEnabled
+          else {
+            return
+          }
         }
         if writeStream == nil {
           try? await fillWritePipeline()
@@ -158,20 +223,24 @@ extension FirestoreClient {
       }
     } else {
       await closeStreams(countWriteStop: false)
-      if networkEnabled, !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty {
-        if let nextState = onlineStateTracker.handleWatchStreamFailure() {
-          broadcastOnlineState(nextState)
-        }
-        if !onlineStateTracker.hasOnlineStateTimer {
-          cancelOnlineStateTimer()
-        }
+      guard !isTerminated,
+            gen == userGeneration,
+            reachGen == remoteState.reachabilityGeneration
+      else {
+        return
+      }
+      // OS reachability explicitly reported no network path; move directly to `.offline` so active
+      // views transition to cached state and reads do not strand in `.unknown`.
+      cancelOnlineStateTimer()
+      if let nextState = onlineStateTracker.updateState(.offline) {
+        broadcastOnlineState(nextState)
       }
     }
   }
 
   func broadcastOnlineState(_ next: OnlineState) {
     var emitted = false
-    for (cid, var qv) in queryViewsByCanonical {
+    for (query, var qv) in queryViewsByQuery {
       let res = qv.view.applyOnlineStateChange(next)
       if let snap = res.snapshot {
         for (tok, var reg) in qv.registrations {
@@ -183,7 +252,7 @@ extension FirestoreClient {
         if reg.onOnlineStateChanged(next) { emitted = true }
         qv.registrations[tok] = reg
       }
-      queryViewsByCanonical[cid] = qv
+      queryViewsByQuery[query] = qv
     }
     if emitted { notifySnapshotsInSync() }
   }
@@ -192,10 +261,10 @@ extension FirestoreClient {
     guard !isTerminated else {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-    let userChanged = (user != localStore.currentUser)
     // Increment generation counters before any `await` so in-flight stream opens, reader events,
     // and credential fetches from the prior user reject stale state immediately.
     userGeneration += 1
+    let myUserGen = userGeneration
     remoteState.watchStreamGeneration &+= 1
     remoteState.writeStreamGeneration &+= 1
     cancelOnlineStateTimer()
@@ -205,6 +274,20 @@ extension FirestoreClient {
     watchBackoff.reset(now: now)
     writeBackoff.reset(now: now)
 
+    // Close Watch and Write streams before switching users and emitting local doc changes so
+    // limbo targets for the new user can never be transmitted on the previous user's Watch stream.
+    await closeStreams(countWriteStop: false)
+    guard !isTerminated, myUserGen == userGeneration else { return }
+    while watchStream != nil || writeStream != nil {
+      await closeStreams(countWriteStop: false)
+      guard !isTerminated, myUserGen == userGeneration else { return }
+    }
+
+    if networkEnabled, let nextState = onlineStateTracker.updateState(.unknown) {
+      broadcastOnlineState(nextState)
+    }
+
+    let userChanged = (user != localStore.currentUser)
     if userChanged {
       let cancelledStatus = GRPCStatus(
         code: .cancelled,
@@ -226,9 +309,8 @@ extension FirestoreClient {
         await emitLocalDocChanges(updated)
       }
     }
-    await closeStreams(countWriteStop: false)
-    guard !isTerminated else { return }
-    inFlightBatchIDs.removeAll()
+    guard !isTerminated, myUserGen == userGeneration else { return }
+
     if networkEnabled {
       if transport.supportsAutoReconnect {
         Task { [weak self] in
@@ -239,7 +321,7 @@ extension FirestoreClient {
         }
       } else {
         try await reopenActiveWatchTargets()
-        guard !isTerminated else { return }
+        guard !isTerminated, myUserGen == userGeneration else { return }
         try await fillWritePipeline()
       }
     }
@@ -254,9 +336,13 @@ extension FirestoreClient {
         broadcastOnlineState(nextState)
       }
       if networkEnabled, watchStream == nil {
+        watchReconnectTask?.cancel()
+        watchReconnectTask = nil
         try await reopenActiveWatchTargets()
       }
       if networkEnabled, writeStream == nil {
+        writeReconnectTask?.cancel()
+        writeReconnectTask = nil
         try await fillWritePipeline()
       }
     case "online_state_timeout":
@@ -266,10 +352,14 @@ extension FirestoreClient {
       }
     case "listen_stream_connection_backoff":
       if networkEnabled, watchStream == nil {
+        watchReconnectTask?.cancel()
+        watchReconnectTask = nil
         try await reopenActiveWatchTargets()
       }
     case "write_stream_connection_backoff":
       if networkEnabled, writeStream == nil {
+        writeReconnectTask?.cancel()
+        writeReconnectTask = nil
         try await fillWritePipeline()
       }
     case "listen_stream_idle":
@@ -298,8 +388,21 @@ extension FirestoreClient {
       for (_, cont) in waiters {
         cont.resume(throwing: EngineError.failedPrecondition("Engine terminated"))
       }
+      let retrySleeps = remoteState.transactionRetrySleepTasks
+      remoteState.transactionRetrySleepTasks.removeAll(keepingCapacity: false)
+      for (_, task) in retrySleeps {
+        task.cancel()
+      }
     }
-    await closeWatchStream()
-    await closeWriteStream(countStop: countWriteStop, graceful: graceful)
+    let detachedWatch = detachWatchStream(cancelReader: true)
+    let detachedWrite = detachWriteStream(
+      countStop: countWriteStop,
+      cancelReader: true,
+      graceful: graceful
+    )
+    if let ws = detachedWatch.stream {
+      await ws.cancel()
+    }
+    await finishClosingWriteStream(detachedWrite)
   }
 }

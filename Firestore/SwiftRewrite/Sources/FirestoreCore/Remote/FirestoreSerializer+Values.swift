@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/serializer.{h,cc} (`EncodeValue`, `DecodeValue`, `DecodeDocument`)
 //   Android: firebase-firestore/.../remote/RemoteSerializer.java
@@ -382,10 +396,11 @@ public extension FirestoreSerializer {
     try writeMapFields(data.fields, fieldNumber: 2, to: &w)
   }
 
-  func readDocument(from r: inout ProtobufReader) throws -> MutableDocument {
+  func readDocument(from r: inout ProtobufReader,
+                    requireUpdateTime: Bool = false) throws -> MutableDocument {
     var name = ""
     var fields: [RawUTF8Key: FirestoreValue] = [:]
-    var updateTime: SnapshotVersion = .zero
+    var updateTime: SnapshotVersion?
     while let (fn, wt) = try r.nextTag() {
       switch fn {
       case 1: // name
@@ -405,11 +420,20 @@ public extension FirestoreSerializer {
       }
     }
     let key = try decodeKey(name)
+    let resolvedUpdateTime: SnapshotVersion
+    if requireUpdateTime {
+      guard let updateTime else {
+        throw SerializerError.invalidProto("Got a document response with no snapshot version")
+      }
+      resolvedUpdateTime = updateTime
+    } else {
+      resolvedUpdateTime = updateTime ?? .zero
+    }
     return MutableDocument(
       key: key,
       state: .found,
-      version: updateTime,
-      readTime: updateTime,
+      version: resolvedUpdateTime,
+      readTime: resolvedUpdateTime,
       data: ObjectValue(fields),
       syncState: .synced
     )

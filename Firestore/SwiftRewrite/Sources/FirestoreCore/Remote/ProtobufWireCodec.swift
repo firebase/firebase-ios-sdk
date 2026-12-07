@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/nanopb/reader.{h,cc}, writer.{h,cc}
 //   Android: protobuf-javalite (generated wire codec)
@@ -69,11 +83,13 @@ public struct ProtobufWriter: Sendable {
 
   public mutating func writeFixed64(_ value: UInt64) {
     var le = value.littleEndian
+    // SAFETY: `le` is a local `UInt64` value whose 8 bytes are copied synchronously.
     withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
   }
 
   public mutating func writeFixed32(_ value: UInt32) {
     var le = value.littleEndian
+    // SAFETY: `le` is a local `UInt32` value whose 4 bytes are copied synchronously.
     withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
   }
 
@@ -158,6 +174,8 @@ public struct ProtobufWriter: Sendable {
       (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     var v = UInt64(payloadLength)
     var varintLen = 0
+    // SAFETY: `varintBuf` is a 10-byte stack tuple; `varintLen` stays within `0 ..< 10` for any
+    // 64-bit unsigned length, and the pointer never escapes the closure.
     withUnsafeMutableBytes(of: &varintBuf) { raw in
       let ptr = raw.bindMemory(to: UInt8.self)
       while v >= 0x80 {
@@ -169,11 +187,10 @@ public struct ProtobufWriter: Sendable {
       varintLen &+= 1
       let extra = varintLen - 1
       bytes.append(contentsOf: repeatElement(UInt8(0), count: extra))
+      // SAFETY: `bytes` grew by `extra`, so `[payloadStart + extra, ...)` and `[lenPos, ...)`
+      // fit inside `buf`, and `varintBuf` holds `varintLen <= 10` bytes.
       bytes.withUnsafeMutableBufferPointer { buf in
         guard let base = buf.baseAddress, let src = ptr.baseAddress else { return }
-        // SAFETY: `bytes` was grown by `extra` bytes above, so `[payloadStart + extra, payloadStart + extra + payloadLength)`
-        // and `[lenPos, lenPos + varintLen)` lie within `buf`, and `varintBuf` holds `varintLen <=
-        // 10` valid bytes.
         memmove(base + payloadStart + extra, base + payloadStart, payloadLength)
         memcpy(base + lenPos, src, varintLen)
       }
@@ -414,6 +431,8 @@ public struct ProtobufReader: Sendable {
   public mutating func readString() throws -> String {
     let range = try readLengthDelimitedRange()
     if range.isEmpty { return "" }
+    // SAFETY: `range` is non-empty and bounds-checked against `cursor ..< end <= buffer.count`,
+    // so `[base + range.lowerBound, base + range.upperBound)` lies within `buffer`.
     return try buffer.withUnsafeBufferPointer { buf in
       guard let base = buf.baseAddress else { throw ProtobufWireError.truncated }
       return try FastUTF8.decodeValidString(base + range.lowerBound, count: range.count)

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Darwin
 @testable import FirebaseFirestore
 @testable import FirestoreCore
@@ -34,11 +48,9 @@ private final class AuditBox<Value>: @unchecked Sendable {
   }
 }
 
-private func waitUntilAsync(
-  timeoutSeconds: Double = 1.5,
-  pollMillis: UInt64 = 10,
-  predicate: @Sendable () -> Bool
-) async -> Bool {
+private func waitUntilAsync(timeoutSeconds: Double = 1.5,
+                            pollMillis: UInt64 = 10,
+                            predicate: @Sendable () -> Bool) async -> Bool {
   let deadline = Date().addingTimeInterval(timeoutSeconds)
   while Date() < deadline {
     if predicate() { return true }
@@ -88,7 +100,8 @@ private enum RawH2Wire {
     return out
   }
 
-  static func settingsFrame(_ entries: [(UInt16, UInt32)] = [], flags: UInt8 = 0, streamID: UInt32 = 0) -> Data {
+  static func settingsFrame(_ entries: [(UInt16, UInt32)] = [], flags: UInt8 = 0,
+                            streamID: UInt32 = 0) -> Data {
     var payload = Data(capacity: entries.count * 6)
     for (id, value) in entries {
       var beID = id.bigEndian
@@ -111,12 +124,10 @@ private enum RawH2Wire {
     return frame(type: typeRstStream, flags: 0, streamID: streamID, payload: payload)
   }
 
-  static func goawayFrame(
-    lastStreamID: UInt32,
-    errorCode: UInt32,
-    debug: String = "",
-    streamID: UInt32 = 0
-  ) -> Data {
+  static func goawayFrame(lastStreamID: UInt32,
+                          errorCode: UInt32,
+                          debug: String = "",
+                          streamID: UInt32 = 0) -> Data {
     var payload = Data(capacity: 8 + debug.utf8.count)
     var beLast = (lastStreamID & 0x7FFF_FFFF).bigEndian
     var beErr = errorCode.bigEndian
@@ -135,7 +146,8 @@ private enum RawH2Wire {
     return out
   }
 
-  static func appendHPACKInt(_ value: Int, prefixBits: Int, firstByteMask: UInt8, into out: inout Data) {
+  static func appendHPACKInt(_ value: Int, prefixBits: Int, firstByteMask: UInt8,
+                             into out: inout Data) {
     let maxPrefix = (1 << prefixBits) - 1
     if value < maxPrefix {
       out.append(firstByteMask | UInt8(value))
@@ -173,12 +185,10 @@ private enum RawH2Wire {
     return out
   }
 
-  static func unaryOKFrames(
-    streamID: UInt32,
-    payload: Data = Data("ok".utf8),
-    extraHeaders: [(String, String)] = []
-  ) -> Data {
-    var hdr = Data([0x88])  // :status 200
+  static func unaryOKFrames(streamID: UInt32,
+                            payload: Data = Data("ok".utf8),
+                            extraHeaders: [(String, String)] = []) -> Data {
+    var hdr = Data([0x88]) // :status 200
     hdr.append(hpackLiteral("content-type", "application/grpc"))
     for (k, v) in extraHeaders {
       hdr.append(hpackLiteral(k, v))
@@ -187,9 +197,24 @@ private enum RawH2Wire {
     trailers.append(hpackLiteral("grpc-status", "0"))
 
     var combined = Data()
-    combined.append(frame(type: typeHeaders, flags: flagEndHeaders, streamID: streamID, payload: hdr))
-    combined.append(frame(type: typeData, flags: 0, streamID: streamID, payload: grpcFrame(payload)))
-    combined.append(frame(type: typeHeaders, flags: flagEndHeaders | flagEndStream, streamID: streamID, payload: trailers))
+    combined.append(frame(
+      type: typeHeaders,
+      flags: flagEndHeaders,
+      streamID: streamID,
+      payload: hdr
+    ))
+    combined.append(frame(
+      type: typeData,
+      flags: 0,
+      streamID: streamID,
+      payload: grpcFrame(payload)
+    ))
+    combined.append(frame(
+      type: typeHeaders,
+      flags: flagEndHeaders | flagEndStream,
+      streamID: streamID,
+      payload: trailers
+    ))
     return combined
   }
 
@@ -206,7 +231,11 @@ private enum RawH2Wire {
       Int32(MemoryLayout<z_stream>.size)
     )
     guard initRC == Z_OK else {
-      throw NSError(domain: "RawH2Wire", code: Int(initRC), userInfo: [NSLocalizedDescriptionKey: "deflateInit2_ failed"])
+      throw NSError(
+        domain: "RawH2Wire",
+        code: Int(initRC),
+        userInfo: [NSLocalizedDescriptionKey: "deflateInit2_ failed"]
+      )
     }
     defer { deflateEnd(&z) }
 
@@ -224,7 +253,7 @@ private enum RawH2Wire {
         }
         let produced = chunk.count - Int(z.avail_out)
         if produced > 0 {
-          out.append(contentsOf: chunk[0..<produced])
+          out.append(contentsOf: chunk[0 ..< produced])
         }
         if stepRC == Z_STREAM_END || stepRC != Z_OK {
           return stepRC
@@ -232,7 +261,11 @@ private enum RawH2Wire {
       }
     }
     guard rc == Z_STREAM_END else {
-      throw NSError(domain: "RawH2Wire", code: Int(rc), userInfo: [NSLocalizedDescriptionKey: "deflate failed"])
+      throw NSError(
+        domain: "RawH2Wire",
+        code: Int(rc),
+        userInfo: [NSLocalizedDescriptionKey: "deflate failed"]
+      )
     }
     return out
   }
@@ -388,9 +421,9 @@ private final class RawH2Socket: @unchecked Sendable {
     let flags = hdr[4]
     let sid =
       ((UInt32(hdr[5]) << 24)
-        | (UInt32(hdr[6]) << 16)
-        | (UInt32(hdr[7]) << 8)
-        | UInt32(hdr[8])) & 0x7FFF_FFFF
+          | (UInt32(hdr[6]) << 16)
+          | (UInt32(hdr[7]) << 8)
+          | UInt32(hdr[8])) & 0x7FFF_FFFF
     guard let payload = readExact(length, timeoutSeconds: timeoutSeconds) else { return nil }
     return RawH2Frame(type: type, flags: flags, streamID: sid, payload: payload)
   }
@@ -416,12 +449,14 @@ private final class RawH2Socket: @unchecked Sendable {
   }
 
   @discardableResult
-  func sendUnaryOK(
-    streamID: UInt32,
-    payload: Data = Data("ok".utf8),
-    extraHeaders: [(String, String)] = []
-  ) -> Bool {
-    writeAll(RawH2Wire.unaryOKFrames(streamID: streamID, payload: payload, extraHeaders: extraHeaders))
+  func sendUnaryOK(streamID: UInt32,
+                   payload: Data = Data("ok".utf8),
+                   extraHeaders: [(String, String)] = []) -> Bool {
+    writeAll(RawH2Wire.unaryOKFrames(
+      streamID: streamID,
+      payload: payload,
+      extraHeaders: extraHeaders
+    ))
   }
 }
 
@@ -438,7 +473,11 @@ private final class InlineRawH2Server: @unchecked Sendable {
   private var _closedCount = 0
   private var activeSockets: [Int: RawH2Socket] = [:]
   private let acceptQueue = DispatchQueue(label: "audit.raw.h2.accept", qos: .userInitiated)
-  private let connQueue = DispatchQueue(label: "audit.raw.h2.conn", qos: .userInitiated, attributes: .concurrent)
+  private let connQueue = DispatchQueue(
+    label: "audit.raw.h2.conn",
+    qos: .userInitiated,
+    attributes: .concurrent
+  )
   private let group = DispatchGroup()
 
   var acceptedConnectionCount: Int {
@@ -459,16 +498,18 @@ private final class InlineRawH2Server: @unchecked Sendable {
     return _closedCount
   }
 
-  init(
-    ipv6: Bool = false,
-    receiveBufferSize: Int32? = nil,
-    handler: @escaping @Sendable (RawH2Socket) -> Void
-  ) throws {
-    self.isIPv6 = ipv6
+  init(ipv6: Bool = false,
+       receiveBufferSize: Int32? = nil,
+       handler: @escaping @Sendable (RawH2Socket) -> Void) throws {
+    isIPv6 = ipv6
     let family: Int32 = ipv6 ? AF_INET6 : AF_INET
     let fd = Darwin.socket(family, SOCK_STREAM, 0)
     guard fd >= 0 else {
-      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "socket() failed"])
+      throw NSError(
+        domain: NSPOSIXErrorDomain,
+        code: Int(errno),
+        userInfo: [NSLocalizedDescriptionKey: "socket() failed"]
+      )
     }
 
     var one: Int32 = 1
@@ -496,7 +537,11 @@ private final class InlineRawH2Server: @unchecked Sendable {
       guard bindOK == 0, Darwin.listen(fd, 64) == 0 else {
         let err = errno
         Darwin.close(fd)
-        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [NSLocalizedDescriptionKey: "IPv6 bind/listen failed"])
+        throw NSError(
+          domain: NSPOSIXErrorDomain,
+          code: Int(err),
+          userInfo: [NSLocalizedDescriptionKey: "IPv6 bind/listen failed"]
+        )
       }
       var bound = sockaddr_in6()
       var len = socklen_t(MemoryLayout<sockaddr_in6>.size)
@@ -508,7 +553,11 @@ private final class InlineRawH2Server: @unchecked Sendable {
       guard nameOK == 0 else {
         let err = errno
         Darwin.close(fd)
-        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [NSLocalizedDescriptionKey: "IPv6 getsockname failed"])
+        throw NSError(
+          domain: NSPOSIXErrorDomain,
+          code: Int(err),
+          userInfo: [NSLocalizedDescriptionKey: "IPv6 getsockname failed"]
+        )
       }
       boundPort = UInt16(bigEndian: bound.sin6_port)
     } else {
@@ -526,7 +575,11 @@ private final class InlineRawH2Server: @unchecked Sendable {
       guard bindOK == 0, Darwin.listen(fd, 64) == 0 else {
         let err = errno
         Darwin.close(fd)
-        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [NSLocalizedDescriptionKey: "IPv4 bind/listen failed"])
+        throw NSError(
+          domain: NSPOSIXErrorDomain,
+          code: Int(err),
+          userInfo: [NSLocalizedDescriptionKey: "IPv4 bind/listen failed"]
+        )
       }
       var bound = sockaddr_in()
       var len = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -538,13 +591,17 @@ private final class InlineRawH2Server: @unchecked Sendable {
       guard nameOK == 0 else {
         let err = errno
         Darwin.close(fd)
-        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [NSLocalizedDescriptionKey: "IPv4 getsockname failed"])
+        throw NSError(
+          domain: NSPOSIXErrorDomain,
+          code: Int(err),
+          userInfo: [NSLocalizedDescriptionKey: "IPv4 getsockname failed"]
+        )
       }
       boundPort = UInt16(bigEndian: bound.sin_port)
     }
 
-    self.listenFD = fd
-    self.port = boundPort
+    listenFD = fd
+    port = boundPort
 
     group.enter()
     acceptQueue.async { [weak self] in
@@ -580,7 +637,13 @@ private final class InlineRawH2Server: @unchecked Sendable {
           break
         }
         var noSigPipe: Int32 = 1
-        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(
+          clientFD,
+          SOL_SOCKET,
+          SO_NOSIGPIPE,
+          &noSigPipe,
+          socklen_t(MemoryLayout<Int32>.size)
+        )
         if var rcvBuf = receiveBufferSize {
           setsockopt(clientFD, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
         }
@@ -678,8 +741,7 @@ private func reflectedDrainingConnectionCount(_ transport: NWConnectionHTTP2Tran
     let subMirror = Mirror(reflecting: child.value)
     if subMirror.displayStyle == .collection
       || subMirror.displayStyle == .set
-      || subMirror.displayStyle == .dictionary
-    {
+      || subMirror.displayStyle == .dictionary {
       return subMirror.children.count
     }
   }
@@ -703,11 +765,11 @@ private func reflectedHasConnectivityMonitor(_ transport: NWConnectionHTTP2Trans
 
 // MARK: - Transport Audit Regression Suite
 
-/// Permanent audit regression suite covering `FirestoreTransport` findings (`P0-01` through `P3-10`).
+/// Permanent audit regression suite covering `FirestoreTransport` findings (`P0-01` through
+/// `P3-10`).
 /// Every test asserts the expected fixed behavior so it fails red on unmodified HEAD `f0d36b867`
 /// and passes green once the corresponding remediation lands.
 final class TransportAuditTests: XCTestCase {
-
   // MARK: - P0-01: ensureConnection() single-flight coalescing & shutdown() race
 
   func testP0_01_concurrentEnsureConnectionCoalescesSingleTCPConnection() async throws {
@@ -742,7 +804,7 @@ final class TransportAuditTests: XCTestCase {
     let streamCount = 10
     try await withAuditTimeout(seconds: 3.0, description: "P0-01 concurrent openBidiStream storm") {
       try await withThrowingTaskGroup(of: Void.self) { group in
-        for i in 0..<streamCount {
+        for i in 0 ..< streamCount {
           group.addTask {
             let stream = try await transport.openBidiStream(
               path: "/test.Service/Stream\(i)",
@@ -819,8 +881,9 @@ final class TransportAuditTests: XCTestCase {
     }
     XCTAssertEqual(server.acceptedConnectionCount, 0, "Transport must not dial after shutdown()")
 
-    // 2. Racing shutdown() concurrently with in-flight connect() must not leave any live socket behind.
-    for _ in 0..<5 {
+    // 2. Racing shutdown() concurrently with in-flight connect() must not leave any live socket
+    // behind.
+    for _ in 0 ..< 5 {
       let racingTransport = NWConnectionHTTP2Transport(
         configuration: HTTP2TransportConfiguration(
           host: "127.0.0.1",
@@ -830,9 +893,15 @@ final class TransportAuditTests: XCTestCase {
           enablePathMonitor: false
         )
       )
-      try await withAuditTimeout(seconds: 2.0, description: "P0-01 concurrent connect and shutdown race") {
+      try await withAuditTimeout(
+        seconds: 2.0,
+        description: "P0-01 concurrent connect and shutdown race"
+      ) {
         async let openResult: Void = {
-          _ = try? await racingTransport.openBidiStream(path: "/test/Race", metadata: GRPCMetadata())
+          _ = try? await racingTransport.openBidiStream(
+            path: "/test/Race",
+            metadata: GRPCMetadata()
+          )
         }()
         async let shutdownResult: Void = {
           await racingTransport.shutdown()
@@ -858,7 +927,7 @@ final class TransportAuditTests: XCTestCase {
 
     let server = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
-      sock.sendSettings([(0x5, 16_384)])
+      sock.sendSettings([(0x5, 16384)])
       var openHeaderStream: UInt32?
 
       while let frame = sock.readFrame() {
@@ -881,7 +950,12 @@ final class TransportAuditTests: XCTestCase {
           if (frame.flags & RawH2Wire.flagEndHeaders) == 0 {
             openHeaderStream = frame.streamID
             // Send a PING while the client is mid-header-block to exercise actor reentrancy.
-            sock.sendFrame(type: RawH2Wire.typePing, flags: 0, streamID: 0, payload: Data("PINGTEST".utf8))
+            sock.sendFrame(
+              type: RawH2Wire.typePing,
+              flags: 0,
+              streamID: 0,
+              payload: Data("PINGTEST".utf8)
+            )
           } else {
             completedHeaderBlocks.withLock { $0 += 1 }
             sock.sendUnaryOK(streamID: frame.streamID)
@@ -916,20 +990,27 @@ final class TransportAuditTests: XCTestCase {
       try await transport.ping(timeoutSeconds: 1.5)
     }
 
-    // Build ~64 KiB of valid lowercase ASCII metadata so each stream requires HEADERS + 3 CONTINUATIONs.
+    // Build ~64 KiB of valid lowercase ASCII metadata so each stream requires HEADERS + 3
+    // CONTINUATIONs.
     var mutableLargeMetadata = GRPCMetadata()
     let bigVal = String(repeating: "a", count: 8192)
-    for i in 0..<8 {
+    for i in 0 ..< 8 {
       mutableLargeMetadata.append(name: "x-pad-\(i)", value: bigVal)
     }
     let largeMetadata = mutableLargeMetadata
 
-    try await withAuditTimeout(seconds: 3.0, description: "P0-02 concurrent oversized HEADERS+CONTINUATION") {
+    try await withAuditTimeout(
+      seconds: 3.0,
+      description: "P0-02 concurrent oversized HEADERS+CONTINUATION"
+    ) {
       try await withThrowingTaskGroup(of: Void.self) { group in
-        for i in 0..<6 {
+        for i in 0 ..< 6 {
           let md = largeMetadata
           group.addTask {
-            let stream = try await transport.openBidiStream(path: "/test.Service/BigHdr\(i)", metadata: md)
+            let stream = try await transport.openBidiStream(
+              path: "/test.Service/BigHdr\(i)",
+              metadata: md
+            )
             for await ev in stream.incoming {
               if case .closed = ev { break }
             }
@@ -939,7 +1020,11 @@ final class TransportAuditTests: XCTestCase {
       }
     }
 
-    XCTAssertGreaterThan(observedContinuations.get(), 0, "Expected oversized headers to emit CONTINUATION frames")
+    XCTAssertGreaterThan(
+      observedContinuations.get(),
+      0,
+      "Expected oversized headers to emit CONTINUATION frames"
+    )
     XCTAssertEqual(
       violations.get(),
       [],
@@ -948,7 +1033,8 @@ final class TransportAuditTests: XCTestCase {
   }
 
   func testP0_02_concurrentSendAndHalfCloseSerializePerStreamFraming() async throws {
-    // Subcase A: Concurrent 40 KiB send() calls on one stream must not interleave gRPC payload chunks.
+    // Subcase A: Concurrent 40 KiB send() calls on one stream must not interleave gRPC payload
+    // chunks.
     let stream1Data = AuditBox<Data>(Data())
     let stream1Ended = AuditBox<Bool>(false)
     let dataAfterEndStream = AuditBox<Int>(0)
@@ -956,7 +1042,7 @@ final class TransportAuditTests: XCTestCase {
 
     let server = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
-      sock.sendSettings([(0x4, 16_384), (0x5, 16_384)])
+      sock.sendSettings([(0x4, 16384), (0x5, 16384)])
       var sawEndStreamForSID: Set<UInt32> = []
 
       while let frame = sock.readFrame() {
@@ -1038,11 +1124,19 @@ final class TransportAuditTests: XCTestCase {
       XCTFail("Concurrent sends on stream 1 interleaved bytes and corrupted gRPC framing: \(error)")
     }
     XCTAssertEqual(decodedMessages.count, 2, "Expected 2 intact gRPC messages on stream 1")
-    XCTAssertEqual(Set(decodedMessages), Set([msgA, msgB]), "Decoded messages must remain intact without chunk interleaving")
+    XCTAssertEqual(
+      Set(decodedMessages),
+      Set([msgA, msgB]),
+      "Decoded messages must remain intact without chunk interleaving"
+    )
 
-    // Subcase B: Concurrent send() + halfClose() and post-halfClose() send() must not emit DATA after END_STREAM.
+    // Subcase B: Concurrent send() + halfClose() and post-halfClose() send() must not emit DATA
+    // after END_STREAM.
     let bidi2 = try await withAuditTimeout(seconds: 2.0, description: "P0-02 open bidi stream 3") {
-      try await transport.openBidiStream(path: "/test.Service/BidiHalfClose", metadata: GRPCMetadata())
+      try await transport.openBidiStream(
+        path: "/test.Service/BidiHalfClose",
+        metadata: GRPCMetadata()
+      )
     }
     let msgC = Data(repeating: 0x43, count: 40 * 1024)
     try await withAuditTimeout(seconds: 3.0, description: "P0-02 concurrent send and halfClose") {
@@ -1063,7 +1157,10 @@ final class TransportAuditTests: XCTestCase {
     } catch {
       postHalfCloseThrew = true
     }
-    XCTAssertTrue(postHalfCloseThrew, "send() after halfClose() must throw rather than emitting DATA after END_STREAM")
+    XCTAssertTrue(
+      postHalfCloseThrew,
+      "send() after halfClose() must throw rather than emitting DATA after END_STREAM"
+    )
 
     // Flush with a PING so any illegal wire frames have arrived at the server before asserting.
     _ = try? await transport.ping(timeoutSeconds: 1.0)
@@ -1094,7 +1191,8 @@ final class TransportAuditTests: XCTestCase {
           sock.sendPingAck(frame.payload)
         case RawH2Wire.typeHeaders:
           if frame.streamID == 1 {
-            // Immediately reject stream 1 with PERMISSION_DENIED trailers-only while client stalls on >64 KiB upload.
+            // Immediately reject stream 1 with PERMISSION_DENIED trailers-only while client stalls
+            // on >64 KiB upload.
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
             hdr.append(RawH2Wire.hpackLiteral("grpc-status", "7"))
@@ -1124,7 +1222,8 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await transport.shutdown() } }
 
-    // Part A: unaryCall uploading 128 KiB (>64 KiB initial window) must wake and return PERMISSION_DENIED.
+    // Part A: unaryCall uploading 128 KiB (>64 KiB initial window) must wake and return
+    // PERMISSION_DENIED.
     let bigRequest = Data(repeating: 0xAA, count: 128 * 1024)
     do {
       _ = try await withAuditTimeout(
@@ -1139,15 +1238,23 @@ final class TransportAuditTests: XCTestCase {
       }
       XCTFail("Expected early PERMISSION_DENIED rejection to fail unaryCall")
     } catch let status as GRPCStatus {
-      XCTAssertEqual(status.code, .permissionDenied, "Authoritative early GRPCStatus must be preserved")
+      XCTAssertEqual(
+        status.code,
+        .permissionDenied,
+        "Authoritative early GRPCStatus must be preserved"
+      )
       XCTAssertEqual(status.message, "Denied early")
     } catch {
       XCTFail("Expected GRPCStatus(.permissionDenied), got \(error)")
     }
 
-    // Part B: local cancel() while bidi.send(>64 KiB) is parked in windowWaiters must wake send() cleanly.
+    // Part B: local cancel() while bidi.send(>64 KiB) is parked in windowWaiters must wake send()
+    // cleanly.
     let bidi = try await withAuditTimeout(seconds: 2.0, description: "P0-03 open bidi stream") {
-      try await transport.openBidiStream(path: "/test.Service/StalledSend", metadata: GRPCMetadata())
+      try await transport.openBidiStream(
+        path: "/test.Service/StalledSend",
+        metadata: GRPCMetadata()
+      )
     }
     let sendTask = Task {
       try await bidi.send(Data(repeating: 0xBB, count: 128 * 1024))
@@ -1182,10 +1289,20 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeHeaders:
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           // 16,385 bytes exceeds the client's advertised SETTINGS_MAX_FRAME_SIZE (16,384).
-          let oversizedGRPC = RawH2Wire.grpcFrame(Data(repeating: 0x5A, count: 16_380))
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: frame.streamID, payload: oversizedGRPC)
+          let oversizedGRPC = RawH2Wire.grpcFrame(Data(repeating: 0x5A, count: 16380))
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: oversizedGRPC
+          )
           let trailers = RawH2Wire.hpackLiteral("grpc-status", "0")
           sock.sendFrame(
             type: RawH2Wire.typeHeaders,
@@ -1214,7 +1331,11 @@ final class TransportAuditTests: XCTestCase {
 
     do {
       _ = try await withAuditTimeout(seconds: 2.0, description: "P0-04 oversized inbound frame") {
-        try await transport.unaryCall(path: "/test/Oversized", request: Data(), metadata: GRPCMetadata())
+        try await transport.unaryCall(
+          path: "/test/Oversized",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTFail("Client must reject inbound frames exceeding advertised MAX_FRAME_SIZE (16,384)")
     } catch is AuditTimeoutError {
@@ -1225,7 +1346,8 @@ final class TransportAuditTests: XCTestCase {
   }
 
   func testP0_04_rejectsNonSettingsServerPrefaceAndHTTP1Peer() async throws {
-    // Subcase 1: HTTP/1.1 peer sending plain HTTP response without closing socket must fail promptly.
+    // Subcase 1: HTTP/1.1 peer sending plain HTTP response without closing socket must fail
+    // promptly.
     let h1Server = try InlineRawH2Server { sock in
       _ = sock.writeAll(Data("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".utf8))
       _ = sock.waitForEOF(timeoutSeconds: 3.0)
@@ -1244,7 +1366,10 @@ final class TransportAuditTests: XCTestCase {
     defer { Task { await h1Transport.shutdown() } }
 
     do {
-      _ = try await withAuditTimeout(seconds: 2.0, description: "P0-04 HTTP/1.1 peer must fail promptly") {
+      _ = try await withAuditTimeout(
+        seconds: 2.0,
+        description: "P0-04 HTTP/1.1 peer must fail promptly"
+      ) {
         try await h1Transport.unaryCall(path: "/test/H1", request: Data(), metadata: GRPCMetadata())
       }
       XCTFail("Plain HTTP/1.1 server response must be rejected as missing HTTP/2 server preface")
@@ -1254,10 +1379,16 @@ final class TransportAuditTests: XCTestCase {
       // Expected protocol failure.
     }
 
-    // Subcase 2: Valid 8-byte PING frame sent BEFORE initial server SETTINGS must be rejected (RFC 9113 §3.4).
+    // Subcase 2: Valid 8-byte PING frame sent BEFORE initial server SETTINGS must be rejected (RFC
+    // 9113 §3.4).
     let pingFirstServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
-      sock.sendFrame(type: RawH2Wire.typePing, flags: 0, streamID: 0, payload: Data("PREFERR1".utf8))
+      sock.sendFrame(
+        type: RawH2Wire.typePing,
+        flags: 0,
+        streamID: 0,
+        payload: Data("PREFERR1".utf8)
+      )
       sock.sendSettings()
       while let frame = sock.readFrame() {
         if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
@@ -1283,9 +1414,15 @@ final class TransportAuditTests: XCTestCase {
 
     do {
       _ = try await withAuditTimeout(seconds: 2.0, description: "P0-04 non-SETTINGS first frame") {
-        try await pingFirstTransport.unaryCall(path: "/test/PingFirst", request: Data(), metadata: GRPCMetadata())
+        try await pingFirstTransport.unaryCall(
+          path: "/test/PingFirst",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
-      XCTFail("Server sending PING before initial SETTINGS frame must be rejected per RFC 9113 §3.4")
+      XCTFail(
+        "Server sending PING before initial SETTINGS frame must be rejected per RFC 9113 §3.4"
+      )
     } catch is AuditTimeoutError {
       XCTFail("Client timed out instead of rejecting non-SETTINGS first frame")
     } catch {
@@ -1297,7 +1434,12 @@ final class TransportAuditTests: XCTestCase {
     let cases: [(name: String, interleavedFrame: Data)] = [
       (
         "PING_between_HEADERS_and_CONTINUATION",
-        RawH2Wire.frame(type: RawH2Wire.typePing, flags: 0, streamID: 0, payload: Data("INTRLEAV".utf8))
+        RawH2Wire.frame(
+          type: RawH2Wire.typePing,
+          flags: 0,
+          streamID: 0,
+          payload: Data("INTRLEAV".utf8)
+        )
       ),
       (
         "unknown_extension_frame_between_HEADERS_and_CONTINUATION",
@@ -1313,8 +1455,14 @@ final class TransportAuditTests: XCTestCase {
           if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
             sock.sendSettingsAck()
           } else if frame.type == RawH2Wire.typeHeaders {
-            // Send HEADERS without END_HEADERS, interleave illegal frame, then finish CONTINUATION + DATA + trailers.
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: 0, streamID: frame.streamID, payload: Data([0x88]))
+            // Send HEADERS without END_HEADERS, interleave illegal frame, then finish CONTINUATION
+            // + DATA + trailers.
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: 0,
+              streamID: frame.streamID,
+              payload: Data([0x88])
+            )
             sock.writeAll(badFrame)
             let contPayload = RawH2Wire.hpackLiteral("content-type", "application/grpc")
             sock.sendFrame(
@@ -1354,9 +1502,15 @@ final class TransportAuditTests: XCTestCase {
 
       do {
         _ = try await withAuditTimeout(seconds: 2.0, description: "P0-04 \(name)") {
-          try await transport.unaryCall(path: "/test/\(name)", request: Data(), metadata: GRPCMetadata())
+          try await transport.unaryCall(
+            path: "/test/\(name)",
+            request: Data(),
+            metadata: GRPCMetadata()
+          )
         }
-        XCTFail("Case '\(name)' must fail connection instead of accepting interleaved frame during pendingHeaders")
+        XCTFail(
+          "Case '\(name)' must fail connection instead of accepting interleaved frame during pendingHeaders"
+        )
       } catch is AuditTimeoutError {
         XCTFail("Case '\(name)' timed out instead of rejecting interleaved frame")
       } catch {
@@ -1374,9 +1528,19 @@ final class TransportAuditTests: XCTestCase {
         if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
           sock.sendSettingsAck()
         } else if frame.type == RawH2Wire.typeHeaders {
-          var flood = RawH2Wire.frame(type: RawH2Wire.typeHeaders, flags: 0, streamID: frame.streamID, payload: Data([0x88]))
-          for _ in 0..<200 {
-            flood.append(RawH2Wire.frame(type: RawH2Wire.typeContinuation, flags: 0, streamID: frame.streamID, payload: Data()))
+          var flood = RawH2Wire.frame(
+            type: RawH2Wire.typeHeaders,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: Data([0x88])
+          )
+          for _ in 0 ..< 200 {
+            flood.append(RawH2Wire.frame(
+              type: RawH2Wire.typeContinuation,
+              flags: 0,
+              streamID: frame.streamID,
+              payload: Data()
+            ))
           }
           sock.writeAll(flood)
           _ = sock.waitForEOF(timeoutSeconds: 3.0)
@@ -1402,7 +1566,11 @@ final class TransportAuditTests: XCTestCase {
         seconds: 2.0,
         description: "P0-04 200-frame zero-byte CONTINUATION flood must abort without END_HEADERS"
       ) {
-        try await zeroFloodTransport.unaryCall(path: "/test/Flood", request: Data(), metadata: GRPCMetadata())
+        try await zeroFloodTransport.unaryCall(
+          path: "/test/Flood",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTFail("200-frame zero-byte CONTINUATION flood must fail immediately")
     } catch let timeout as AuditTimeoutError {
@@ -1411,7 +1579,8 @@ final class TransportAuditTests: XCTestCase {
       // Expected immediate flood abort.
     }
 
-    // Subcase 2: Header payload exceeding maxHeaderListBytes + 131_072 without END_HEADERS must abort immediately.
+    // Subcase 2: Header payload exceeding maxHeaderListBytes + 131_072 without END_HEADERS must
+    // abort immediately.
     let byteFloodServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
       sock.sendSettings()
@@ -1419,10 +1588,20 @@ final class TransportAuditTests: XCTestCase {
         if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
           sock.sendSettingsAck()
         } else if frame.type == RawH2Wire.typeHeaders {
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: 0, streamID: frame.streamID, payload: Data([0x88]))
-          let chunk = Data(repeating: 0x41, count: 16_384)
-          for _ in 0..<16 {
-            if !sock.sendFrame(type: RawH2Wire.typeContinuation, flags: 0, streamID: frame.streamID, payload: chunk) {
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: Data([0x88])
+          )
+          let chunk = Data(repeating: 0x41, count: 16384)
+          for _ in 0 ..< 16 {
+            if !sock.sendFrame(
+              type: RawH2Wire.typeContinuation,
+              flags: 0,
+              streamID: frame.streamID,
+              payload: chunk
+            ) {
               return
             }
           }
@@ -1450,11 +1629,17 @@ final class TransportAuditTests: XCTestCase {
         seconds: 2.0,
         description: "P0-04 exceededCap CONTINUATION must abort without waiting for END_HEADERS"
       ) {
-        try await byteFloodTransport.unaryCall(path: "/test/ByteFlood", request: Data(), metadata: GRPCMetadata())
+        try await byteFloodTransport.unaryCall(
+          path: "/test/ByteFlood",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTFail("Oversized CONTINUATION block without END_HEADERS must abort immediately")
     } catch let timeout as AuditTimeoutError {
-      XCTFail("Client hung waiting for END_HEADERS after exceeding maxHeaderListBytes cap: \(timeout)")
+      XCTFail(
+        "Client hung waiting for END_HEADERS after exceeding maxHeaderListBytes cap: \(timeout)"
+      )
     } catch {
       // Expected immediate abort.
     }
@@ -1483,10 +1668,14 @@ final class TransportAuditTests: XCTestCase {
     }
 
     // Seed baseline Wi-Fi snapshot (no transition emitted), then enqueue three distinct transitions
-    // while the first callback is stalled to verify strict FIFO delivery rather than unordered Tasks.
+    // while the first callback is stalled to verify strict FIFO delivery rather than unordered
+    // Tasks.
     await monitor.yieldSnapshotForTesting(.init(isSatisfied: true, interfaceRawSet: [1]))
     await monitor.yieldSnapshotForTesting(.init(isSatisfied: false, interfaceRawSet: []))
-    try await withAuditTimeout(seconds: 2.0, description: "P1-01 first transition entered callback") {
+    try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P1-01 first transition entered callback"
+    ) {
       for await _ in firstStartedStream {
         break
       }
@@ -1522,7 +1711,11 @@ final class TransportAuditTests: XCTestCase {
     await monitor.stop()
     await monitor.yieldSnapshotForTesting(.init(isSatisfied: false, interfaceRawSet: []))
     try await Task.sleep(nanoseconds: 50_000_000)
-    XCTAssertEqual(delivered.get().count, 3, "stop() must suppress all subsequent transition callbacks")
+    XCTAssertEqual(
+      delivered.get().count,
+      3,
+      "stop() must suppress all subsequent transition callbacks"
+    )
 
     // Verify dropping a running ConnectivityMonitor without calling stop() does not leak via a
     // retain cycle in consumerTask (weak reference must deallocate cleanly via deinit).
@@ -1537,13 +1730,17 @@ final class TransportAuditTests: XCTestCase {
     while weakMonitor != nil && Date() < deinitDeadline {
       try await Task.sleep(nanoseconds: 10_000_000)
     }
-    XCTAssertNil(weakMonitor, "ConnectivityMonitor must deallocate cleanly via deinit without leaking its consumer task")
+    XCTAssertNil(
+      weakMonitor,
+      "ConnectivityMonitor must deallocate cleanly via deinit without leaking its consumer task"
+    )
   }
 
   // MARK: - P1-02: Single-stream gRPC framing error isolation & RST_STREAM on local gzip failure
 
   func testP1_02_singleStreamGRPCFramingErrorIsolatesMultiplexedStreamsAndSendsRstStream() async throws {
-    // Subcase 1 & 2: messageTooLarge and invalid compression flag on stream 1 must not kill stream 3.
+    // Subcase 1 & 2: messageTooLarge and invalid compression flag on stream 1 must not kill stream
+    // 3.
     let faultCases: [(label: String, badData: Data, expectedCode: GRPCStatusCode)] = [
       (
         "messageTooLarge",
@@ -1573,15 +1770,20 @@ final class TransportAuditTests: XCTestCase {
           case RawH2Wire.typeRstStream where frame.payload.count == 4:
             let errCode =
               (UInt32(frame.payload[0]) << 24)
-              | (UInt32(frame.payload[1]) << 16)
-              | (UInt32(frame.payload[2]) << 8)
-              | UInt32(frame.payload[3])
+                | (UInt32(frame.payload[1]) << 16)
+                | (UInt32(frame.payload[2]) << 8)
+                | UInt32(frame.payload[3])
             rstFrames.withLock { $0.append((frame.streamID, errCode)) }
           case RawH2Wire.typeHeaders:
             openStreams.append(frame.streamID)
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: RawH2Wire.flagEndHeaders,
+              streamID: frame.streamID,
+              payload: hdr
+            )
             if openStreams.count == 2 {
               let sid1 = openStreams[0]
               let sid2 = openStreams[1]
@@ -1622,14 +1824,23 @@ final class TransportAuditTests: XCTestCase {
       defer { Task { await transport.shutdown() } }
 
       _ = try await transport.ping(timeoutSeconds: 1.5)
-      let s1 = try await transport.openBidiStream(path: "/test/\(label)-1", metadata: GRPCMetadata())
-      let s2 = try await transport.openBidiStream(path: "/test/\(label)-2", metadata: GRPCMetadata())
+      let s1 = try await transport.openBidiStream(
+        path: "/test/\(label)-1",
+        metadata: GRPCMetadata()
+      )
+      let s2 = try await transport.openBidiStream(
+        path: "/test/\(label)-2",
+        metadata: GRPCMetadata()
+      )
 
-      let (status1, msg2, status2) = try await withAuditTimeout(seconds: 2.5, description: "P1-02 \(label)") {
+      let (status1, msg2, status2) = try await withAuditTimeout(
+        seconds: 2.5,
+        description: "P1-02 \(label)"
+      ) {
         async let r1: GRPCStatus? = {
           var st: GRPCStatus?
           for await ev in s1.incoming {
-            if case .closed(let s) = ev { st = s }
+            if case let .closed(s) = ev { st = s }
           }
           return st
         }()
@@ -1637,8 +1848,8 @@ final class TransportAuditTests: XCTestCase {
           var msg: Data?
           var st: GRPCStatus?
           for await ev in s2.incoming {
-            if case .message(let d) = ev { msg = d }
-            if case .closed(let s) = ev { st = s }
+            if case let .message(d) = ev { msg = d }
+            if case let .closed(s) = ev { st = s }
           }
           return (msg, st)
         }()
@@ -1646,17 +1857,33 @@ final class TransportAuditTests: XCTestCase {
         return (st1, res2.0, res2.1)
       }
 
-      XCTAssertEqual(status1?.code, expectedCode, "Stream 1 (\(label)) must fail with \(expectedCode), got \(String(describing: status1))")
-      XCTAssertEqual(msg2, Data("stream2-alive".utf8), "Unrelated multiplexed stream 3 must still receive its message on \(label)")
-      XCTAssertEqual(status2?.code, .ok, "Unrelated multiplexed stream 3 must not be torn down by stream 1's \(label)")
+      XCTAssertEqual(
+        status1?.code,
+        expectedCode,
+        "Stream 1 (\(label)) must fail with \(expectedCode), got \(String(describing: status1))"
+      )
+      XCTAssertEqual(
+        msg2,
+        Data("stream2-alive".utf8),
+        "Unrelated multiplexed stream 3 must still receive its message on \(label)"
+      )
+      XCTAssertEqual(
+        status2?.code,
+        .ok,
+        "Unrelated multiplexed stream 3 must not be torn down by stream 1's \(label)"
+      )
 
       let sawRst = await waitUntilAsync(timeoutSeconds: 1.0) {
         rstFrames.get().contains(where: { $0.sid == 1 && $0.code == 0x8 })
       }
-      XCTAssertTrue(sawRst, "Local decode failure (\(label)) without END_STREAM must send RST_STREAM(CANCEL) for stream 1")
+      XCTAssertTrue(
+        sawRst,
+        "Local decode failure (\(label)) without END_STREAM must send RST_STREAM(CANCEL) for stream 1"
+      )
     }
 
-    // Subcase 3: Local gzip decompression failure without END_STREAM must send RST_STREAM(CANCEL) on the wire.
+    // Subcase 3: Local gzip decompression failure without END_STREAM must send RST_STREAM(CANCEL)
+    // on the wire.
     let gzipRstFrames = AuditBox<[(sid: UInt32, code: UInt32)]>([])
     let gzipServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
@@ -1668,18 +1895,28 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeRstStream where frame.payload.count == 4:
           let errCode =
             (UInt32(frame.payload[0]) << 24)
-            | (UInt32(frame.payload[1]) << 16)
-            | (UInt32(frame.payload[2]) << 8)
-            | UInt32(frame.payload[3])
+              | (UInt32(frame.payload[1]) << 16)
+              | (UInt32(frame.payload[2]) << 8)
+              | UInt32(frame.payload[3])
           gzipRstFrames.withLock { $0.append((frame.streamID, errCode)) }
         case RawH2Wire.typeHeaders:
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
           hdr.append(RawH2Wire.hpackLiteral("grpc-encoding", "gzip"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           // Corrupt gzip bytes without END_STREAM.
           let badGzip = RawH2Wire.grpcFrame(Data([0x1F, 0x8B, 0xFF, 0xFF]), compressed: true)
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: frame.streamID, payload: badGzip)
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: badGzip
+          )
         default:
           break
         }
@@ -1698,11 +1935,18 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await gzipTransport.shutdown() } }
 
-    let gzStream = try await gzipTransport.openServerStream(path: "/test/BadGzip", request: Data(), metadata: GRPCMetadata())
-    let gzStatus = try await withAuditTimeout(seconds: 2.0, description: "P1-02 corrupt gzip stream status") {
+    let gzStream = try await gzipTransport.openServerStream(
+      path: "/test/BadGzip",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
+    let gzStatus = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P1-02 corrupt gzip stream status"
+    ) {
       var st: GRPCStatus?
       for await ev in gzStream.incoming {
-        if case .closed(let s) = ev { st = s }
+        if case let .closed(s) = ev { st = s }
       }
       return st
     }
@@ -1735,8 +1979,18 @@ final class TransportAuditTests: XCTestCase {
           } else if frame.type == RawH2Wire.typeHeaders {
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
-            sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: frame.streamID, payload: truncatedBytes)
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: RawH2Wire.flagEndHeaders,
+              streamID: frame.streamID,
+              payload: hdr
+            )
+            sock.sendFrame(
+              type: RawH2Wire.typeData,
+              flags: 0,
+              streamID: frame.streamID,
+              payload: truncatedBytes
+            )
             sock.sendFrame(
               type: RawH2Wire.typeHeaders,
               flags: RawH2Wire.flagEndHeaders | RawH2Wire.flagEndStream,
@@ -1760,11 +2014,15 @@ final class TransportAuditTests: XCTestCase {
       )
       defer { Task { await transport.shutdown() } }
 
-      let stream = try await transport.openServerStream(path: "/test/\(name)", request: Data(), metadata: GRPCMetadata())
+      let stream = try await transport.openServerStream(
+        path: "/test/\(name)",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       let finalStatus = try await withAuditTimeout(seconds: 2.0, description: "P1-03 \(name)") {
         var st: GRPCStatus?
         for await ev in stream.incoming {
-          if case .closed(let s) = ev { st = s }
+          if case let .closed(s) = ev { st = s }
         }
         return st
       }
@@ -1790,15 +2048,20 @@ final class TransportAuditTests: XCTestCase {
       ),
       (
         "SETTINGS_on_nonzero_stream",
-        { sid in RawH2Wire.settingsFrame([(0x5, 16_384)], flags: 0, streamID: sid) }
+        { sid in RawH2Wire.settingsFrame([(0x5, 16384)], flags: 0, streamID: sid) }
       ),
       (
         "SETTINGS_payload_not_multiple_of_6",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typeSettings, flags: 0, streamID: 0, payload: Data([0, 1, 2, 3, 4])) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typeSettings,
+          flags: 0,
+          streamID: 0,
+          payload: Data([0, 1, 2, 3, 4])
+        ) }
       ),
       (
         "SETTINGS_ACK_with_nonempty_payload",
-        { _ in RawH2Wire.settingsFrame([(0x5, 16_384)], flags: RawH2Wire.flagAck, streamID: 0) }
+        { _ in RawH2Wire.settingsFrame([(0x5, 16384)], flags: RawH2Wire.flagAck, streamID: 0) }
       ),
       (
         "SETTINGS_ENABLE_PUSH_equal_2",
@@ -1818,7 +2081,12 @@ final class TransportAuditTests: XCTestCase {
       ),
       (
         "WINDOW_UPDATE_bad_payload_length",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typeWindowUpdate, flags: 0, streamID: 0, payload: Data([0, 1])) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typeWindowUpdate,
+          flags: 0,
+          streamID: 0,
+          payload: Data([0, 1])
+        ) }
       ),
       (
         "WINDOW_UPDATE_conn_overflow_2_31",
@@ -1833,7 +2101,8 @@ final class TransportAuditTests: XCTestCase {
     for (name, makeBadFrame) in invalidFrames {
       let server = try InlineRawH2Server { sock in
         guard sock.readClientPreface() else { return }
-        // Send a valid server preface first so this test isolates SETTINGS / WINDOW_UPDATE validation.
+        // Send a valid server preface first so this test isolates SETTINGS / WINDOW_UPDATE
+        // validation.
         sock.sendSettings()
         while let frame = sock.readFrame() {
           if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
@@ -1860,9 +2129,15 @@ final class TransportAuditTests: XCTestCase {
 
       do {
         _ = try await withAuditTimeout(seconds: 2.0, description: "P1-04 \(name)") {
-          try await transport.unaryCall(path: "/test/\(name)", request: Data(), metadata: GRPCMetadata())
+          try await transport.unaryCall(
+            path: "/test/\(name)",
+            request: Data(),
+            metadata: GRPCMetadata()
+          )
         }
-        XCTFail("RFC 9113 violation '\(name)' must fail the stream/connection rather than succeeding with .ok")
+        XCTFail(
+          "RFC 9113 violation '\(name)' must fail the stream/connection rather than succeeding with .ok"
+        )
       } catch is AuditTimeoutError {
         XCTFail("RFC 9113 violation '\(name)' timed out instead of failing cleanly")
       } catch {
@@ -1886,8 +2161,7 @@ final class TransportAuditTests: XCTestCase {
             sock.sendSettingsAck()
           } else if frame.type == RawH2Wire.typeHeaders {
             if let decoded = try? decoder.decodeHeaderBlock(frame.payload),
-              let auth = decoded.first(where: { $0.name == ":authority" })?.value
-            {
+               let auth = decoded.first(where: { $0.name == ":authority" })?.value {
               observedAuthorities.withLock { $0.append(auth) }
             }
             sock.sendUnaryOK(streamID: frame.streamID)
@@ -1915,7 +2189,10 @@ final class TransportAuditTests: XCTestCase {
       )
       defer { Task { await transport.shutdown() } }
 
-      let resp = try await withAuditTimeout(seconds: 2.0, description: "P1-05 IPv6 host '\(hostInput)'") {
+      let resp = try await withAuditTimeout(
+        seconds: 2.0,
+        description: "P1-05 IPv6 host '\(hostInput)'"
+      ) {
         try await transport.unaryCall(path: "/test/IPv6", request: Data(), metadata: GRPCMetadata())
       }
       XCTAssertEqual(resp.response, Data("ok".utf8))
@@ -1928,7 +2205,11 @@ final class TransportAuditTests: XCTestCase {
 
     // Facade host/port parsing and useEmulator IPv6 formatting.
     let parsedBracketed = Firestore.parseHostAndPort("[::1]:8080", defaultPort: 443)
-    XCTAssertEqual(parsedBracketed.0, "::1", "parseHostAndPort('[::1]:8080') must strip brackets for NWEndpoint.Host")
+    XCTAssertEqual(
+      parsedBracketed.0,
+      "::1",
+      "parseHostAndPort('[::1]:8080') must strip brackets for NWEndpoint.Host"
+    )
     XCTAssertEqual(parsedBracketed.1, 8080)
 
     let parsedBracketedNoPort = Firestore.parseHostAndPort("[::1]", defaultPort: 443)
@@ -1936,14 +2217,22 @@ final class TransportAuditTests: XCTestCase {
     XCTAssertEqual(parsedBracketedNoPort.1, 443)
 
     let parsedBare = Firestore.parseHostAndPort("::1", defaultPort: 443)
-    XCTAssertEqual(parsedBare.0, "::1", "parseHostAndPort('::1') must not split bare IPv6 into (':', 1)")
+    XCTAssertEqual(
+      parsedBare.0,
+      "::1",
+      "parseHostAndPort('::1') must not split bare IPv6 into (':', 1)"
+    )
     XCTAssertEqual(parsedBare.1, 443)
 
     let settings = FirestoreSettings()
     settings.cacheSettings = MemoryCacheSettings()
     let db = Firestore(projectID: "audit-ipv6", settings: settings)
     db.useEmulator(withHost: "::1", port: 8080)
-    XCTAssertEqual(db.settings.host, "[::1]:8080", "useEmulator with bare IPv6 host must bracket the IPv6 literal")
+    XCTAssertEqual(
+      db.settings.host,
+      "[::1]:8080",
+      "useEmulator with bare IPv6 host must bracket the IPv6 literal"
+    )
     let parsedEmulator = Firestore.parseHostAndPort(db.settings.host, defaultPort: 8080)
     XCTAssertEqual(parsedEmulator.0, "::1")
     XCTAssertEqual(parsedEmulator.1, 8080)
@@ -2033,8 +2322,18 @@ final class TransportAuditTests: XCTestCase {
         "missing_status_pseudo_header",
         { sock, sid in
           let hdr = RawH2Wire.hpackLiteral("content-type", "application/grpc")
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: sid, payload: hdr)
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: sid, payload: RawH2Wire.grpcFrame(Data("ok".utf8)))
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: sid,
+            payload: hdr
+          )
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: sid,
+            payload: RawH2Wire.grpcFrame(Data("ok".utf8))
+          )
           sock.sendFrame(
             type: RawH2Wire.typeHeaders,
             flags: RawH2Wire.flagEndHeaders | RawH2Wire.flagEndStream,
@@ -2048,8 +2347,18 @@ final class TransportAuditTests: XCTestCase {
         { sock, sid in
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: sid, payload: hdr)
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: sid, payload: RawH2Wire.grpcFrame(Data("ok".utf8)))
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: sid,
+            payload: hdr
+          )
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: sid,
+            payload: RawH2Wire.grpcFrame(Data("ok".utf8))
+          )
           // Trailing HEADERS missing END_STREAM (RFC 9113 §8.1 requires END_STREAM on trailers).
           sock.sendFrame(
             type: RawH2Wire.typeHeaders,
@@ -2090,7 +2399,11 @@ final class TransportAuditTests: XCTestCase {
 
       do {
         _ = try await withAuditTimeout(seconds: 2.0, description: "P1-06 inbound \(name)") {
-          try await transport.unaryCall(path: "/test/\(name)", request: Data(), metadata: GRPCMetadata())
+          try await transport.unaryCall(
+            path: "/test/\(name)",
+            request: Data(),
+            metadata: GRPCMetadata()
+          )
         }
         XCTFail("Invalid inbound header block (\(name)) must fail rather than succeeding with .ok")
       } catch is AuditTimeoutError {
@@ -2109,7 +2422,12 @@ final class TransportAuditTests: XCTestCase {
           sock.sendSettingsAck()
         } else if frame.type == RawH2Wire.typeHeaders {
           let h100 = RawH2Wire.hpackLiteral(":status", "100")
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: h100)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: h100
+          )
           sock.sendUnaryOK(streamID: frame.streamID, payload: Data("after-100".utf8))
           return
         }
@@ -2129,7 +2447,11 @@ final class TransportAuditTests: XCTestCase {
     defer { Task { await interimTransport.shutdown() } }
 
     let resp = try await withAuditTimeout(seconds: 2.0, description: "P1-06 interim 100 Continue") {
-      try await interimTransport.unaryCall(path: "/test/Interim100", request: Data(), metadata: GRPCMetadata())
+      try await interimTransport.unaryCall(
+        path: "/test/Interim100",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
     }
     XCTAssertEqual(resp.response, Data("after-100".utf8))
   }
@@ -2143,8 +2465,11 @@ final class TransportAuditTests: XCTestCase {
     var decoder = HPACKDecoder(maxDynamicTableSize: 80)
     var block = Data()
     block.append(RawH2Wire.hpackIncrementalRaw(name: "a", rawValue: Array("12345".utf8)))
-    block.append(RawH2Wire.hpackIncrementalRaw(name: "b", rawValue: [0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE]))
-    block.append(0x80 | 63)  // Indexed reference to Entry 1 at dynamic index 63.
+    block.append(RawH2Wire.hpackIncrementalRaw(
+      name: "b",
+      rawValue: [0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE]
+    ))
+    block.append(0x80 | 63) // Indexed reference to Entry 1 at dynamic index 63.
 
     let decoded = try decoder.decodeHeaderBlock(block)
     XCTAssertEqual(decoded.count, 3)
@@ -2166,14 +2491,19 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeRstStream where frame.payload.count == 4:
           let errCode =
             (UInt32(frame.payload[0]) << 24)
-            | (UInt32(frame.payload[1]) << 16)
-            | (UInt32(frame.payload[2]) << 8)
-            | UInt32(frame.payload[3])
+              | (UInt32(frame.payload[1]) << 16)
+              | (UInt32(frame.payload[2]) << 8)
+              | UInt32(frame.payload[3])
           rstFrames.withLock { $0.append((frame.streamID, errCode)) }
         case RawH2Wire.typeHeaders:
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           sock.sendFrame(
             type: RawH2Wire.typeData,
             flags: 0,
@@ -2200,9 +2530,13 @@ final class TransportAuditTests: XCTestCase {
 
     // Break out of iterating `incoming` and drop the stream reference without calling cancel().
     let gotMsg: Bool = try await {
-      let stream = try await transport.openServerStream(path: "/test/DropEarly", request: Data(), metadata: GRPCMetadata())
+      let stream = try await transport.openServerStream(
+        path: "/test/DropEarly",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       for await ev in stream.incoming {
-        if case .message(let d) = ev {
+        if case let .message(d) = ev {
           XCTAssertEqual(d, Data("first-msg".utf8))
           return true
         }
@@ -2243,7 +2577,10 @@ final class TransportAuditTests: XCTestCase {
     }
     try await Task.sleep(nanoseconds: 80_000_000)
     connectTask.cancel()
-    _ = try await withAuditTimeout(seconds: 1.0, description: "P1-07 Task cancellation during connect()") {
+    _ = try await withAuditTimeout(
+      seconds: 1.0,
+      description: "P1-07 Task cancellation during connect()"
+    ) {
       _ = await connectTask.result
     }
 
@@ -2275,11 +2612,15 @@ final class TransportAuditTests: XCTestCase {
     }
     try await Task.sleep(nanoseconds: 80_000_000)
     pingTask.cancel()
-    _ = try await withAuditTimeout(seconds: 1.0, description: "P1-07 Task cancellation during sendPing()") {
+    _ = try await withAuditTimeout(
+      seconds: 1.0,
+      description: "P1-07 Task cancellation during sendPing()"
+    ) {
       _ = await pingTask.result
     }
 
-    // 3. Cancelling a Task blocked in unaryCall() must throw cancellation and transmit RST_STREAM(CANCEL).
+    // 3. Cancelling a Task blocked in unaryCall() must throw cancellation and transmit
+    // RST_STREAM(CANCEL).
     let unaryRstFrames = AuditBox<[(sid: UInt32, code: UInt32)]>([])
     let unarySawHeaders = AuditBox<Bool>(false)
     let holdUnaryServer = try InlineRawH2Server { sock in
@@ -2294,9 +2635,9 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeRstStream where frame.payload.count == 4:
           let errCode =
             (UInt32(frame.payload[0]) << 24)
-            | (UInt32(frame.payload[1]) << 16)
-            | (UInt32(frame.payload[2]) << 8)
-            | UInt32(frame.payload[3])
+              | (UInt32(frame.payload[1]) << 16)
+              | (UInt32(frame.payload[2]) << 8)
+              | UInt32(frame.payload[3])
           unaryRstFrames.withLock { $0.append((frame.streamID, errCode)) }
         default:
           break
@@ -2317,7 +2658,11 @@ final class TransportAuditTests: XCTestCase {
     defer { Task { await unaryTransport.shutdown() } }
 
     let unaryTask = Task {
-      try await unaryTransport.unaryCall(path: "/test/HoldUnary", request: Data(), metadata: GRPCMetadata())
+      try await unaryTransport.unaryCall(
+        path: "/test/HoldUnary",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
     }
     let headersArrived = await waitUntilAsync(timeoutSeconds: 1.5) { unarySawHeaders.get() }
     XCTAssertTrue(headersArrived)
@@ -2370,13 +2715,19 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await winTransport.shutdown() } }
 
-    let bidi = try await winTransport.openBidiStream(path: "/test/WinCancel", metadata: GRPCMetadata())
+    let bidi = try await winTransport.openBidiStream(
+      path: "/test/WinCancel",
+      metadata: GRPCMetadata()
+    )
     let sendTask = Task {
       try await bidi.send(Data(repeating: 0xCC, count: 128 * 1024))
     }
     try await Task.sleep(nanoseconds: 100_000_000)
     sendTask.cancel()
-    _ = try await withAuditTimeout(seconds: 1.0, description: "P1-07 Task cancellation during windowWaiters") {
+    _ = try await withAuditTimeout(
+      seconds: 1.0,
+      description: "P1-07 Task cancellation during windowWaiters"
+    ) {
       _ = await sendTask.result
     }
   }
@@ -2399,7 +2750,11 @@ final class TransportAuditTests: XCTestCase {
     let source = try String(contentsOf: sourceURL, encoding: .utf8)
     let trimmedLines = source.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
 
-    for api in ["SecTrustSetPolicies(", "SecTrustSetAnchorCertificates(", "SecTrustSetAnchorCertificatesOnly("] {
+    for api in [
+      "SecTrustSetPolicies(",
+      "SecTrustSetAnchorCertificates(",
+      "SecTrustSetAnchorCertificatesOnly(",
+    ] {
       let hasUncheckedCall = trimmedLines.contains { $0.hasPrefix(api) }
       XCTAssertFalse(
         hasUncheckedCall,
@@ -2411,7 +2766,8 @@ final class TransportAuditTests: XCTestCase {
   // MARK: - P1-09: drainingConnections pruning & cancelStream shutdown on GOAWAY
 
   func testP1_09_drainingConnectionsPrunedAndCancelStreamShutsDownGoawayConnection() async throws {
-    // Subcase 1: cancelStream on the last active stream of a GOAWAY-draining connection must shut it down.
+    // Subcase 1: cancelStream on the last active stream of a GOAWAY-draining connection must shut
+    // it down.
     let sawGoawaySent = AuditBox<Bool>(false)
     let holdServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
@@ -2422,7 +2778,12 @@ final class TransportAuditTests: XCTestCase {
         } else if frame.type == RawH2Wire.typeHeaders {
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           sock.writeAll(RawH2Wire.goawayFrame(lastStreamID: frame.streamID, errorCode: 0))
           sawGoawaySent.set(true)
         }
@@ -2441,7 +2802,10 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await holdTransport.shutdown() } }
 
-    let drainingStream = try await holdTransport.openBidiStream(path: "/test/GoawayCancel", metadata: GRPCMetadata())
+    let drainingStream = try await holdTransport.openBidiStream(
+      path: "/test/GoawayCancel",
+      metadata: GRPCMetadata()
+    )
     let goawaySent = await waitUntilAsync(timeoutSeconds: 1.5) { sawGoawaySent.get() }
     XCTAssertTrue(goawaySent)
     try await Task.sleep(nanoseconds: 50_000_000)
@@ -2482,9 +2846,16 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await rotatingTransport.shutdown() } }
 
-    for i in 0..<6 {
-      let resp = try await withAuditTimeout(seconds: 2.0, description: "P1-09 GOAWAY rotation \(i)") {
-        try await rotatingTransport.unaryCall(path: "/test/Rotate\(i)", request: Data(), metadata: GRPCMetadata())
+    for i in 0 ..< 6 {
+      let resp = try await withAuditTimeout(
+        seconds: 2.0,
+        description: "P1-09 GOAWAY rotation \(i)"
+      ) {
+        try await rotatingTransport.unaryCall(
+          path: "/test/Rotate\(i)",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTAssertEqual(resp.response, Data("ok".utf8))
     }
@@ -2508,7 +2879,7 @@ final class TransportAuditTests: XCTestCase {
     // client's outbound TCP send buffer saturates while the server sends PING + DATA + trailers.
     let server = try InlineRawH2Server(receiveBufferSize: 4096) { sock in
       guard sock.readClientPreface() else { return }
-      sock.sendSettings([(0x4, 8 * 1024 * 1024), (0x5, 16_384)])
+      sock.sendSettings([(0x4, 8 * 1024 * 1024), (0x5, 16384)])
       sock.writeAll(RawH2Wire.windowUpdateFrame(streamID: 0, increment: 8 * 1024 * 1024))
 
       while let frame = sock.readFrame() {
@@ -2526,13 +2897,24 @@ final class TransportAuditTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.01)
       }
 
-      // Send initial headers, several server PINGs (which require PING ACK replies), a message, and trailers.
+      // Send initial headers, several server PINGs (which require PING ACK replies), a message, and
+      // trailers.
       var out = Data()
       var hdr = Data([0x88])
       hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-      out.append(RawH2Wire.frame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: 1, payload: hdr))
-      for i in 0..<4 {
-        out.append(RawH2Wire.frame(type: RawH2Wire.typePing, flags: 0, streamID: 0, payload: Data("BKPR000\(i)".utf8)))
+      out.append(RawH2Wire.frame(
+        type: RawH2Wire.typeHeaders,
+        flags: RawH2Wire.flagEndHeaders,
+        streamID: 1,
+        payload: hdr
+      ))
+      for i in 0 ..< 4 {
+        out.append(RawH2Wire.frame(
+          type: RawH2Wire.typePing,
+          flags: 0,
+          streamID: 0,
+          payload: Data("BKPR000\(i)".utf8)
+        ))
       }
       out.append(
         RawH2Wire.frame(
@@ -2565,13 +2947,16 @@ final class TransportAuditTests: XCTestCase {
       )
     )
 
-    let bidi = try await transport.openBidiStream(path: "/test/Backpressure", metadata: GRPCMetadata())
+    let bidi = try await transport.openBidiStream(
+      path: "/test/Backpressure",
+      metadata: GRPCMetadata()
+    )
     let headersArrived = await waitUntilAsync(timeoutSeconds: 1.5) { sawStreamHeaders.get() }
     XCTAssertTrue(headersArrived)
 
     let chunk64K = Data(repeating: 0x55, count: 64 * 1024)
     let uploadTask = Task {
-      for _ in 0..<64 {
+      for _ in 0 ..< 64 {
         if Task.isCancelled { break }
         do {
           try await bidi.send(chunk64K)
@@ -2596,8 +2981,8 @@ final class TransportAuditTests: XCTestCase {
       var msg: Data?
       var status: GRPCStatus?
       for await ev in bidi.incoming {
-        if case .message(let d) = ev { msg = d }
-        if case .closed(let s) = ev { status = s }
+        if case let .message(d) = ev { msg = d }
+        if case let .closed(s) = ev { status = s }
       }
       return (msg, status)
     }
@@ -2646,12 +3031,22 @@ final class TransportAuditTests: XCTestCase {
             // Keep stream 1 open on conn1 so conn1 stays alive (draining) when GOAWAY arrives.
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: RawH2Wire.flagEndHeaders,
+              streamID: frame.streamID,
+              payload: hdr
+            )
           } else if sock.connIndex >= 2 {
             conn2StreamOpened.set(true)
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: RawH2Wire.flagEndHeaders,
+              streamID: frame.streamID,
+              payload: hdr
+            )
           }
         case RawH2Wire.typeData:
           if sock.connIndex >= 2 {
@@ -2699,7 +3094,10 @@ final class TransportAuditTests: XCTestCase {
       XCTFail("Step 1 warm-up ping failed unexpectedly: \(error)")
       return
     }
-    let conn1HoldStream = try await transport.openBidiStream(path: "/test/HoldConn1", metadata: GRPCMetadata())
+    let conn1HoldStream = try await transport.openBidiStream(
+      path: "/test/HoldConn1",
+      metadata: GRPCMetadata()
+    )
     try await Task.sleep(nanoseconds: 30_000_000)
 
     // 2. Start willEnterForeground probe against connection #1 (which will time out after 0.35s).
@@ -2712,7 +3110,10 @@ final class TransportAuditTests: XCTestCase {
     //    while connection #1's foreground probe PING is still pending.
     sendGoawayOnConn1.set(true)
     try await Task.sleep(nanoseconds: 80_000_000)
-    let healthyStream = try await transport.openBidiStream(path: "/test/HealthyConn2", metadata: GRPCMetadata())
+    let healthyStream = try await transport.openBidiStream(
+      path: "/test/HealthyConn2",
+      metadata: GRPCMetadata()
+    )
     let openedOn2 = await waitUntilAsync(timeoutSeconds: 1.0) { conn2StreamOpened.get() }
     XCTAssertTrue(openedOn2, "Expected replacement stream to open on connection #2")
 
@@ -2731,13 +3132,17 @@ final class TransportAuditTests: XCTestCase {
         var msg: Data?
         var st: GRPCStatus?
         for await ev in healthyStream.incoming {
-          if case .message(let d) = ev { msg = d }
-          if case .closed(let s) = ev { st = s }
+          if case let .message(d) = ev { msg = d }
+          if case let .closed(s) = ev { st = s }
         }
         return (msg, st)
       }
       XCTAssertEqual(echoed, Data("still-healthy".utf8))
-      XCTAssertEqual(status?.code, .ok, "Stale willEnterForeground timeout on conn1 must not tear down healthy conn2")
+      XCTAssertEqual(
+        status?.code,
+        .ok,
+        "Stale willEnterForeground timeout on conn1 must not tear down healthy conn2"
+      )
     } catch {
       XCTFail("Stale willEnterForeground timeout on conn1 killed healthy conn2 stream: \(error)")
     }
@@ -2784,7 +3189,7 @@ final class TransportAuditTests: XCTestCase {
     let spuriousTransportErrors = AuditBox<[String]>([])
     try await withAuditTimeout(seconds: 4.0, description: "P2-01 GOAWAY stream-open TOCTOU burst") {
       try await withThrowingTaskGroup(of: Void.self) { group in
-        for i in 0..<24 {
+        for i in 0 ..< 24 {
           group.addTask {
             do {
               _ = try await transport.unaryCall(
@@ -2793,11 +3198,13 @@ final class TransportAuditTests: XCTestCase {
                 metadata: GRPCMetadata()
               )
             } catch let err as TransportError {
-              if case .connectionClosed(let msg) = err, msg.contains("draining") || msg.contains("closed") {
+              if case let .connectionClosed(msg) = err,
+                 msg.contains("draining") || msg.contains("closed") {
                 spuriousTransportErrors.withLock { $0.append("\(err)") }
               }
             } catch {
-              // GRPCStatus(.unavailable) from already-sent stream > lastStreamID is normal under GOAWAY.
+              // GRPCStatus(.unavailable) from already-sent stream > lastStreamID is normal under
+              // GOAWAY.
             }
           }
         }
@@ -2814,15 +3221,26 @@ final class TransportAuditTests: XCTestCase {
   // MARK: - P2-02: Per-frame RFC 9113 validation, RST_STREAM(0xc) & no wasted WINDOW_UPDATE
 
   func testP2_02_perFrameRFC9113ValidationAndRstInadequateSecurityAndNoWastedWindowUpdate() async throws {
-    // 1. Protocol violations on PING, RST_STREAM, GOAWAY, PUSH_PROMISE, DATA(0), HEADERS(0) must be rejected.
+    // 1. Protocol violations on PING, RST_STREAM, GOAWAY, PUSH_PROMISE, DATA(0), HEADERS(0) must be
+    // rejected.
     let invalidFrames: [(name: String, frame: @Sendable (UInt32) -> Data)] = [
       (
         "PING_nonzero_stream",
-        { sid in RawH2Wire.frame(type: RawH2Wire.typePing, flags: 0, streamID: sid, payload: Data("12345678".utf8)) }
+        { sid in RawH2Wire.frame(
+          type: RawH2Wire.typePing,
+          flags: 0,
+          streamID: sid,
+          payload: Data("12345678".utf8)
+        ) }
       ),
       (
         "PING_bad_length_4",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typePing, flags: 0, streamID: 0, payload: Data("1234".utf8)) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typePing,
+          flags: 0,
+          streamID: 0,
+          payload: Data("1234".utf8)
+        ) }
       ),
       (
         "RST_STREAM_stream_0",
@@ -2830,7 +3248,12 @@ final class TransportAuditTests: XCTestCase {
       ),
       (
         "RST_STREAM_bad_length_2",
-        { sid in RawH2Wire.frame(type: RawH2Wire.typeRstStream, flags: 0, streamID: sid, payload: Data([0x00, 0x08])) }
+        { sid in RawH2Wire.frame(
+          type: RawH2Wire.typeRstStream,
+          flags: 0,
+          streamID: sid,
+          payload: Data([0x00, 0x08])
+        ) }
       ),
       (
         "GOAWAY_nonzero_stream",
@@ -2838,22 +3261,42 @@ final class TransportAuditTests: XCTestCase {
       ),
       (
         "GOAWAY_short_payload_4",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typeGoaway, flags: 0, streamID: 0, payload: Data([0, 0, 0, 1])) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typeGoaway,
+          flags: 0,
+          streamID: 0,
+          payload: Data([0, 0, 0, 1])
+        ) }
       ),
       (
         "PUSH_PROMISE_when_enable_push_0",
         { sid in
           let pp = Data([0, 0, 0, 2, 0x82])
-          return RawH2Wire.frame(type: RawH2Wire.typePushPromise, flags: RawH2Wire.flagEndHeaders, streamID: sid, payload: pp)
+          return RawH2Wire.frame(
+            type: RawH2Wire.typePushPromise,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: sid,
+            payload: pp
+          )
         }
       ),
       (
         "DATA_stream_0",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typeData, flags: 0, streamID: 0, payload: Data("x".utf8)) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typeData,
+          flags: 0,
+          streamID: 0,
+          payload: Data("x".utf8)
+        ) }
       ),
       (
         "HEADERS_stream_0",
-        { _ in RawH2Wire.frame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: 0, payload: Data([0x88])) }
+        { _ in RawH2Wire.frame(
+          type: RawH2Wire.typeHeaders,
+          flags: RawH2Wire.flagEndHeaders,
+          streamID: 0,
+          payload: Data([0x88])
+        ) }
       ),
     ]
 
@@ -2886,7 +3329,11 @@ final class TransportAuditTests: XCTestCase {
 
       do {
         _ = try await withAuditTimeout(seconds: 2.0, description: "P2-02 \(name)") {
-          try await transport.unaryCall(path: "/test/\(name)", request: Data(), metadata: GRPCMetadata())
+          try await transport.unaryCall(
+            path: "/test/\(name)",
+            request: Data(),
+            metadata: GRPCMetadata()
+          )
         }
         XCTFail("Invalid frame '\(name)' must fail connection rather than succeeding with .ok")
       } catch is AuditTimeoutError {
@@ -2906,8 +3353,13 @@ final class TransportAuditTests: XCTestCase {
         } else if frame.type == RawH2Wire.typeHeaders {
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
-          sock.writeAll(RawH2Wire.rstStreamFrame(streamID: frame.streamID, errorCode: 0xc))
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
+          sock.writeAll(RawH2Wire.rstStreamFrame(streamID: frame.streamID, errorCode: 0xC))
           return
         }
       }
@@ -2927,7 +3379,11 @@ final class TransportAuditTests: XCTestCase {
 
     do {
       _ = try await withAuditTimeout(seconds: 2.0, description: "P2-02 RST_STREAM 0xc") {
-        try await rstTransport.unaryCall(path: "/test/InadequateSec", request: Data(), metadata: GRPCMetadata())
+        try await rstTransport.unaryCall(
+          path: "/test/InadequateSec",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTFail("RST_STREAM(INADEQUATE_SECURITY) must throw GRPCStatus(.permissionDenied)")
     } catch let st as GRPCStatus {
@@ -2954,16 +3410,31 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeHeaders:
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           // Total 34,000 bytes crosses 32,768 threshold on the final DATA(END_STREAM) frame.
-          let payload = RawH2Wire.grpcFrame(Data(repeating: 0x33, count: 33_995))
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: frame.streamID, payload: Data(payload[0..<16_000]))
-          sock.sendFrame(type: RawH2Wire.typeData, flags: 0, streamID: frame.streamID, payload: Data(payload[16_000..<32_000]))
+          let payload = RawH2Wire.grpcFrame(Data(repeating: 0x33, count: 33995))
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: Data(payload[0 ..< 16000])
+          )
+          sock.sendFrame(
+            type: RawH2Wire.typeData,
+            flags: 0,
+            streamID: frame.streamID,
+            payload: Data(payload[16000 ..< 32000])
+          )
           sock.sendFrame(
             type: RawH2Wire.typeData,
             flags: RawH2Wire.flagEndStream,
             streamID: frame.streamID,
-            payload: Data(payload[32_000..<34_000])
+            payload: Data(payload[32000 ..< 34000])
           )
         default:
           break
@@ -2983,7 +3454,11 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await winTransport.shutdown() } }
 
-    let winStream = try await winTransport.openServerStream(path: "/test/DataEndStreamWin", request: Data(), metadata: GRPCMetadata())
+    let winStream = try await winTransport.openServerStream(
+      path: "/test/DataEndStreamWin",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
     for await ev in winStream.incoming {
       if case .closed = ev { break }
     }
@@ -2991,7 +3466,10 @@ final class TransportAuditTests: XCTestCase {
     _ = try await winTransport.ping(timeoutSeconds: 1.5)
 
     let updates = windowUpdateStreams.get()
-    XCTAssertTrue(updates.contains(0), "Connection-level WINDOW_UPDATE must still be sent after 34 KiB DATA")
+    XCTAssertTrue(
+      updates.contains(0),
+      "Connection-level WINDOW_UPDATE must still be sent after 34 KiB DATA"
+    )
     XCTAssertFalse(
       updates.contains(1),
       "DATA(END_STREAM) must not send a wasted stream-level WINDOW_UPDATE for stream 1"
@@ -3016,10 +3494,18 @@ final class TransportAuditTests: XCTestCase {
         case RawH2Wire.typeHeaders:
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
-          // After 150ms, send one inbound frame so the 0.50s keepalive loop wakes at 0.50s with 0.35s elapsed.
-          // A fixed loop sleeps only the remaining ~0.15s (PING arrives at ~0.50s after the activity frame).
-          // The unfixed loop sleeps another full 0.50s (PING delayed to ~0.85s after the activity frame).
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
+          // After 150ms, send one inbound frame so the 0.50s keepalive loop wakes at 0.50s with
+          // 0.35s elapsed.
+          // A fixed loop sleeps only the remaining ~0.15s (PING arrives at ~0.50s after the
+          // activity frame).
+          // The unfixed loop sleeps another full 0.50s (PING delayed to ~0.85s after the activity
+          // frame).
           Thread.sleep(forTimeInterval: 0.15)
           sock.sendFrame(
             type: RawH2Wire.typeData,
@@ -3053,7 +3539,10 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await transport.shutdown() } }
 
-    let activeStream = try await transport.openBidiStream(path: "/test/KeepaliveTiming", metadata: GRPCMetadata())
+    let activeStream = try await transport.openBidiStream(
+      path: "/test/KeepaliveTiming",
+      metadata: GRPCMetadata()
+    )
     defer { Task { await activeStream.cancel() } }
 
     let gotPing = await waitUntilAsync(timeoutSeconds: 2.0) {
@@ -3074,7 +3563,8 @@ final class TransportAuditTests: XCTestCase {
   // MARK: - P2-04: Multi-member gzip decompression & outbound grpc-accept-encoding
 
   func testP2_04_decompressGzipMultiMemberAndTrailingGarbageAndAcceptEncodingHeader() async throws {
-    // 1. Multi-member concatenated gzip stream (RFC 1952 §2.2) must return all members concatenated.
+    // 1. Multi-member concatenated gzip stream (RFC 1952 §2.2) must return all members
+    // concatenated.
     let gz1 = try RawH2Wire.gzipCompress(Data("member-one-".utf8))
     let gz2 = try RawH2Wire.gzipCompress(Data("member-two".utf8))
     let combined = try HTTP2FrameCodec.decompressGzip(gz1 + gz2, maxOutputBytes: 4096)
@@ -3086,7 +3576,10 @@ final class TransportAuditTests: XCTestCase {
 
     // 2. Trailing corrupt garbage after a valid gzip member must be rejected.
     XCTAssertThrowsError(
-      try HTTP2FrameCodec.decompressGzip(gz1 + Data([0xDE, 0xAD, 0xBE, 0xEF]), maxOutputBytes: 4096),
+      try HTTP2FrameCodec.decompressGzip(
+        gz1 + Data([0xDE, 0xAD, 0xBE, 0xEF]),
+        maxOutputBytes: 4096
+      ),
       "decompressGzip must reject trailing garbage after a valid gzip member"
     )
 
@@ -3121,7 +3614,11 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await transport.shutdown() } }
 
-    _ = try await transport.unaryCall(path: "/test/AcceptEncoding", request: Data(), metadata: GRPCMetadata())
+    _ = try await transport.unaryCall(
+      path: "/test/AcceptEncoding",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
     let acceptEnc = observedHeaders.get().first(where: { $0.0 == "grpc-accept-encoding" })?.1
     XCTAssertTrue(
       acceptEnc?.contains("gzip") == true,
@@ -3142,7 +3639,7 @@ final class TransportAuditTests: XCTestCase {
     // Outbound >17 MiB message must be rejected locally with TransportError.messageTooLarge.
     let server = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
-      sock.sendSettings([(0x4, 32 * 1024 * 1024), (0x5, 16_384)])
+      sock.sendSettings([(0x4, 32 * 1024 * 1024), (0x5, 16384)])
       sock.writeAll(RawH2Wire.windowUpdateFrame(streamID: 0, increment: 32 * 1024 * 1024))
       while let frame = sock.readFrame() {
         if frame.type == RawH2Wire.typeSettings && (frame.flags & RawH2Wire.flagAck) == 0 {
@@ -3166,7 +3663,10 @@ final class TransportAuditTests: XCTestCase {
     )
     defer { Task { await transport.shutdown() } }
 
-    let bidi = try await transport.openBidiStream(path: "/test/BigOutbound", metadata: GRPCMetadata())
+    let bidi = try await transport.openBidiStream(
+      path: "/test/BigOutbound",
+      metadata: GRPCMetadata()
+    )
     let payload18MiB = Data(count: 18 * 1024 * 1024)
     do {
       try await withAuditTimeout(seconds: 2.0, description: "P2-05 outbound 18 MiB message cap") {
@@ -3186,7 +3686,8 @@ final class TransportAuditTests: XCTestCase {
   // MARK: - P2-06: SETTINGS_HEADER_TABLE_SIZE, maxConcurrentStreams, openStream leak & error codes
 
   func testP2_06_settingsHeaderTableSizeMaxConcurrentStreamsOpenStreamLeakAndErrorClassification() async throws {
-    // 1. Peer lowering SETTINGS_HEADER_TABLE_SIZE (0x1) to 0 must trigger 0x20 HPACK table size update.
+    // 1. Peer lowering SETTINGS_HEADER_TABLE_SIZE (0x1) to 0 must trigger 0x20 HPACK table size
+    // update.
     let firstHeaderPayloadByte = AuditBox<UInt8?>(nil)
     let tableShrinkServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
@@ -3218,7 +3719,11 @@ final class TransportAuditTests: XCTestCase {
 
     // Round-trip a PING first so the client has processed SETTINGS(HEADER_TABLE_SIZE = 0).
     _ = try await shrinkTransport.ping(timeoutSeconds: 1.5)
-    _ = try await shrinkTransport.unaryCall(path: "/test/TableShrink", request: Data(), metadata: GRPCMetadata())
+    _ = try await shrinkTransport.unaryCall(
+      path: "/test/TableShrink",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
     let firstByte = try XCTUnwrap(firstHeaderPayloadByte.get())
     XCTAssertEqual(
       firstByte & 0xE0,
@@ -3246,8 +3751,14 @@ final class TransportAuditTests: XCTestCase {
           maxConcurrentPerConn.withLock { $0 = max($0, cur) }
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
-          // Close the first stream from the server side after 120ms so a gating client frees a slot cleanly.
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
+          // Close the first stream from the server side after 120ms so a gating client frees a slot
+          // cleanly.
           if sock.connIndex == 1 && frame.streamID == 1 {
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(120)) {
               openOnThisConn.withLock { _ = $0.remove(1) }
@@ -3280,8 +3791,14 @@ final class TransportAuditTests: XCTestCase {
     defer { Task { await maxStreamsTransport.shutdown() } }
 
     _ = try await maxStreamsTransport.ping(timeoutSeconds: 1.5)
-    let ms1 = try await maxStreamsTransport.openBidiStream(path: "/test/MS1", metadata: GRPCMetadata())
-    let ms2 = try await maxStreamsTransport.openBidiStream(path: "/test/MS2", metadata: GRPCMetadata())
+    let ms1 = try await maxStreamsTransport.openBidiStream(
+      path: "/test/MS1",
+      metadata: GRPCMetadata()
+    )
+    let ms2 = try await maxStreamsTransport.openBidiStream(
+      path: "/test/MS2",
+      metadata: GRPCMetadata()
+    )
     let ms3 = try await withAuditTimeout(seconds: 2.0, description: "P2-06 third stream open") {
       try await maxStreamsTransport.openBidiStream(path: "/test/MS3", metadata: GRPCMetadata())
     }
@@ -3311,7 +3828,10 @@ final class TransportAuditTests: XCTestCase {
     await leakConn.auditCancelUnderlyingNWConnection()
     try await Task.sleep(nanoseconds: 50_000_000)
     do {
-      _ = try await withAuditTimeout(seconds: 2.0, description: "P2-06 openStream on cancelled NWConnection") {
+      _ = try await withAuditTimeout(
+        seconds: 2.0,
+        description: "P2-06 openStream on cancelled NWConnection"
+      ) {
         try await leakConn.openStream(
           path: "/test/SendFailureCleanup",
           metadata: GRPCMetadata(),
@@ -3330,7 +3850,8 @@ final class TransportAuditTests: XCTestCase {
       "openStream() must remove streams[sid] when send throws before returning the handle"
     )
 
-    // 4. Non-TLS connect() failure (ECONNREFUSED) must not be misclassified as TransportError.tlsFailed.
+    // 4. Non-TLS connect() failure (ECONNREFUSED) must not be misclassified as
+    // TransportError.tlsFailed.
     let closedPort = try makeClosedLocalPort()
     let refusedTransport = NWConnectionHTTP2Transport(
       configuration: HTTP2TransportConfiguration(
@@ -3350,13 +3871,16 @@ final class TransportAuditTests: XCTestCase {
       XCTFail("Connecting to a closed port must throw")
     } catch let err as TransportError {
       if case .tlsFailed = err {
-        XCTFail("Non-TLS (useTLS: false) connection error must not be classified as TransportError.tlsFailed: \(err)")
+        XCTFail(
+          "Non-TLS (useTLS: false) connection error must not be classified as TransportError.tlsFailed: \(err)"
+        )
       }
     } catch {
       // Non-tlsFailed error is acceptable.
     }
 
-    // 5. Collateral healthy stream terminated by another stream's HPACK failure must receive .unavailable, not .cancelled.
+    // 5. Collateral healthy stream terminated by another stream's HPACK failure must receive
+    // .unavailable, not .cancelled.
     let collateralServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
       sock.sendSettings()
@@ -3371,9 +3895,15 @@ final class TransportAuditTests: XCTestCase {
           if seen.count == 1 {
             var hdr = Data([0x88])
             hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-            sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+            sock.sendFrame(
+              type: RawH2Wire.typeHeaders,
+              flags: RawH2Wire.flagEndHeaders,
+              streamID: frame.streamID,
+              payload: hdr
+            )
           } else if seen.count == 2 {
-            // Send invalid HPACK index overflow on stream 3 to trigger HPACKError connection teardown.
+            // Send invalid HPACK index overflow on stream 3 to trigger HPACKError connection
+            // teardown.
             sock.sendFrame(
               type: RawH2Wire.typeHeaders,
               flags: RawH2Wire.flagEndHeaders,
@@ -3399,13 +3929,22 @@ final class TransportAuditTests: XCTestCase {
     defer { Task { await collateralTransport.shutdown() } }
 
     _ = try await collateralTransport.ping(timeoutSeconds: 1.5)
-    let healthyS1 = try await collateralTransport.openBidiStream(path: "/test/HealthyS1", metadata: GRPCMetadata())
-    _ = try await collateralTransport.openBidiStream(path: "/test/CorruptHPACKS2", metadata: GRPCMetadata())
+    let healthyS1 = try await collateralTransport.openBidiStream(
+      path: "/test/HealthyS1",
+      metadata: GRPCMetadata()
+    )
+    _ = try await collateralTransport.openBidiStream(
+      path: "/test/CorruptHPACKS2",
+      metadata: GRPCMetadata()
+    )
 
-    let collateralStatus = try await withAuditTimeout(seconds: 2.0, description: "P2-06 collateral stream close") {
+    let collateralStatus = try await withAuditTimeout(
+      seconds: 2.0,
+      description: "P2-06 collateral stream close"
+    ) {
       var st: GRPCStatus?
       for await ev in healthyS1.incoming {
-        if case .closed(let s) = ev { st = s }
+        if case let .closed(s) = ev { st = s }
       }
       return st
     }
@@ -3420,17 +3959,36 @@ final class TransportAuditTests: XCTestCase {
 
   func testP2_07_unknownGRPCStatusBadContentTypeUnaryCardinalityAndLazyPathMonitor() async throws {
     // 1. Unrecognized grpc-status integer must map to .unknown while preserving grpc-message.
-    let unknownIntMeta = GRPCMetadata([("grpc-status", "99"), ("grpc-message", "Custom%20server%20error")])
+    let unknownIntMeta = GRPCMetadata([
+      ("grpc-status", "99"),
+      ("grpc-message", "Custom%20server%20error"),
+    ])
     let st99 = HTTP2FrameCodec.extractGRPCStatus(from: unknownIntMeta, httpStatus: 200)
-    XCTAssertEqual(st99.code, .unknown, "Unrecognized grpc-status '99' must map to .unknown, got \(st99.code)")
-    XCTAssertEqual(st99.message, "Custom server error", "grpc-message must be preserved for unrecognized grpc-status")
+    XCTAssertEqual(
+      st99.code,
+      .unknown,
+      "Unrecognized grpc-status '99' must map to .unknown, got \(st99.code)"
+    )
+    XCTAssertEqual(
+      st99.message,
+      "Custom server error",
+      "grpc-message must be preserved for unrecognized grpc-status"
+    )
 
-    let unknownStrMeta = GRPCMetadata([("grpc-status", "not-a-number"), ("grpc-message", "Bad%20status")])
+    let unknownStrMeta = GRPCMetadata([
+      ("grpc-status", "not-a-number"),
+      ("grpc-message", "Bad%20status"),
+    ])
     let stStr = HTTP2FrameCodec.extractGRPCStatus(from: unknownStrMeta, httpStatus: 200)
-    XCTAssertEqual(stStr.code, .unknown, "Non-integer grpc-status must map to .unknown, got \(stStr.code)")
+    XCTAssertEqual(
+      stStr.code,
+      .unknown,
+      "Non-integer grpc-status must map to .unknown, got \(stStr.code)"
+    )
     XCTAssertEqual(stStr.message, "Bad status")
 
-    // 2. Non-application/grpc content-type (e.g. captive portal text/html) on HTTP 200 must be rejected.
+    // 2. Non-application/grpc content-type (e.g. captive portal text/html) on HTTP 200 must be
+    // rejected.
     let htmlServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
       sock.sendSettings()
@@ -3440,7 +3998,12 @@ final class TransportAuditTests: XCTestCase {
         } else if frame.type == RawH2Wire.typeHeaders {
           var hdr = Data([0x88])
           hdr.append(RawH2Wire.hpackLiteral("content-type", "text/html"))
-          sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
+          sock.sendFrame(
+            type: RawH2Wire.typeHeaders,
+            flags: RawH2Wire.flagEndHeaders,
+            streamID: frame.streamID,
+            payload: hdr
+          )
           sock.sendFrame(
             type: RawH2Wire.typeData,
             flags: 0,
@@ -3472,7 +4035,11 @@ final class TransportAuditTests: XCTestCase {
 
     do {
       _ = try await withAuditTimeout(seconds: 2.0, description: "P2-07 bad content-type") {
-        try await htmlTransport.unaryCall(path: "/test/HTML", request: Data(), metadata: GRPCMetadata())
+        try await htmlTransport.unaryCall(
+          path: "/test/HTML",
+          request: Data(),
+          metadata: GRPCMetadata()
+        )
       }
       XCTFail("HTTP 200 response with content-type: text/html must be rejected")
     } catch is AuditTimeoutError {
@@ -3481,7 +4048,8 @@ final class TransportAuditTests: XCTestCase {
       // Expected non-OK rejection.
     }
 
-    // 3. unaryCall with 0 messages or 2 messages + grpc-status: 0 must fail with .unimplemented or .internal.
+    // 3. unaryCall with 0 messages or 2 messages + grpc-status: 0 must fail with .unimplemented or
+    // .internal.
     let cardinalityCases: [(label: String, messageCount: Int)] = [
       ("zero_messages", 0),
       ("two_messages", 2),
@@ -3507,8 +4075,13 @@ final class TransportAuditTests: XCTestCase {
             } else {
               var hdr = Data([0x88])
               hdr.append(RawH2Wire.hpackLiteral("content-type", "application/grpc"))
-              sock.sendFrame(type: RawH2Wire.typeHeaders, flags: RawH2Wire.flagEndHeaders, streamID: frame.streamID, payload: hdr)
-              for m in 0..<msgCount {
+              sock.sendFrame(
+                type: RawH2Wire.typeHeaders,
+                flags: RawH2Wire.flagEndHeaders,
+                streamID: frame.streamID,
+                payload: hdr
+              )
+              for m in 0 ..< msgCount {
                 sock.sendFrame(
                   type: RawH2Wire.typeData,
                   flags: 0,
@@ -3542,7 +4115,11 @@ final class TransportAuditTests: XCTestCase {
 
       do {
         _ = try await withAuditTimeout(seconds: 2.0, description: "P2-07 unary \(label)") {
-          try await cardTransport.unaryCall(path: "/test/\(label)", request: Data(), metadata: GRPCMetadata())
+          try await cardTransport.unaryCall(
+            path: "/test/\(label)",
+            request: Data(),
+            metadata: GRPCMetadata()
+          )
         }
         XCTFail("unaryCall receiving \(label) with grpc-status: 0 must fail")
       } catch let st as GRPCStatus {
@@ -3553,7 +4130,8 @@ final class TransportAuditTests: XCTestCase {
       }
     }
 
-    // 4. enablePathMonitor: true must lazily start ConnectivityMonitor on ensureConnection() without setReachabilityObserver.
+    // 4. enablePathMonitor: true must lazily start ConnectivityMonitor on ensureConnection()
+    // without setReachabilityObserver.
     let monitorServer = try InlineRawH2Server { sock in
       guard sock.readClientPreface() else { return }
       sock.sendSettings()
@@ -3604,7 +4182,7 @@ final class TransportAuditTests: XCTestCase {
       _ = try decoder.decodeHeaderBlock(Data([0x88, 0x20]))
       XCTFail("Dynamic table size update appearing after a header field must throw HPACKError")
     } catch let err as HPACKError {
-      if case .dynamicTableSizeExceedsMax(let requested, _) = err, requested == -1 {
+      if case let .dynamicTableSizeExceedsMax(requested, _) = err, requested == -1 {
         XCTFail(
           "Dynamic table size update after a header field must use a distinct HPACKError case rather than dynamicTableSizeExceedsMax(requested: -1)"
         )

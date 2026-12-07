@@ -1,5 +1,19 @@
-import FirestoreCore
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Darwin
+import FirestoreCore
 import Foundation
 
 /// Minimal macOS 10.15+ / iOS 15+ lock-protected box for test callbacks.
@@ -23,14 +37,14 @@ final class TestLockBox<Value>: @unchecked Sendable {
 /// so an autonomous coding agent cannot redirect oracle paths to fake fixtures.
 enum OraclePaths {
   static var testsDir: URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent()  // CoreOracleTests
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent() // CoreOracleTests
   }
 
   static var firestoreRoot: URL {
     testsDir
-      .deletingLastPathComponent()  // Tests
-      .deletingLastPathComponent()  // SwiftRewrite
-      .deletingLastPathComponent()  // Firestore
+      .deletingLastPathComponent() // Tests
+      .deletingLastPathComponent() // SwiftRewrite
+      .deletingLastPathComponent() // Firestore
   }
 
   static var fixturesDir: URL {
@@ -38,7 +52,10 @@ enum OraclePaths {
   }
 
   static var bloomGoldensDir: URL {
-    firestoreRoot.appendingPathComponent("core/test/unit/remote/bloom_filter_golden_test_data", isDirectory: true)
+    firestoreRoot.appendingPathComponent(
+      "core/test/unit/remote/bloom_filter_golden_test_data",
+      isDirectory: true
+    )
   }
 
   static var specJSONDir: URL {
@@ -69,7 +86,8 @@ enum OracleCodecError: Error {
 }
 
 /// Strict canonical JSON encoder/decoder matching `cpp-diff-oracle/main.cc`.
-/// Uses the POSIX `"C"` numeric locale for floating-point formatting and throws on any malformed data.
+/// Uses the POSIX `"C"` numeric locale for floating-point formatting and throws on any malformed
+/// data.
 enum DiffOracleCodec {
   private static func formatCppDouble(_ d: Double) -> String {
     var buf = [CChar](repeating: 0, count: 64)
@@ -128,7 +146,7 @@ enum DiffOracleCodec {
       throw OracleCodecError.invalidValue("Missing double value")
     case "ts":
       guard let sec = (dict["s"] as? NSNumber)?.int64Value,
-        let nanos = (dict["n"] as? NSNumber)?.int32Value
+            let nanos = (dict["n"] as? NSNumber)?.int32Value
       else {
         throw OracleCodecError.invalidValue("Missing timestamp seconds/nanos")
       }
@@ -149,13 +167,14 @@ enum DiffOracleCodec {
       guard let hex = dict["hex"] as? String else {
         throw OracleCodecError.invalidValue("Missing bytes hex")
       }
-      return .bytes(Data(try decodeHex(hex)))
+      return try .bytes(Data(decodeHex(hex)))
     case "ref":
       guard let full = dict["v"] as? String else {
         throw OracleCodecError.invalidValue("Missing ref path")
       }
       let parts = full.split(separator: "/").map(String.init)
-      guard parts.count >= 6, parts[0] == "projects", parts[2] == "databases", parts[4] == "documents" else {
+      guard parts.count >= 6, parts[0] == "projects", parts[2] == "databases",
+            parts[4] == "documents" else {
         throw OracleCodecError.invalidValue("Malformed ref path: \(full)")
       }
       let dbID = DatabaseID(projectID: parts[1], databaseID: parts[3])
@@ -163,7 +182,7 @@ enum DiffOracleCodec {
       return .reference(DocumentReferenceValue(databaseID: dbID, key: key))
     case "geo":
       guard let lat = (dict["lat"] as? NSNumber)?.doubleValue,
-        let lng = (dict["lng"] as? NSNumber)?.doubleValue
+            let lng = (dict["lng"] as? NSNumber)?.doubleValue
       else {
         throw OracleCodecError.invalidValue("Missing geo lat/lng")
       }
@@ -172,7 +191,7 @@ enum DiffOracleCodec {
       guard let items = dict["v"] as? [Any] else {
         throw OracleCodecError.invalidValue("Missing array value")
       }
-      return .array(try items.map { try decodeValue($0) })
+      return try .array(items.map { try decodeValue($0) })
     case "map":
       guard let nsFields = (raw as? NSDictionary)?["v"] as? NSDictionary else {
         throw OracleCodecError.invalidValue("Missing map value")
@@ -199,9 +218,9 @@ enum DiffOracleCodec {
     out.reserveCapacity(utf8.count / 2)
     func nibble(_ b: UInt8) throws -> UInt8 {
       switch b {
-      case 0x30...0x39: return b - 0x30
-      case 0x61...0x66: return b - 0x61 + 10
-      case 0x41...0x46: return b - 0x41 + 10
+      case 0x30 ... 0x39: return b - 0x30
+      case 0x61 ... 0x66: return b - 0x61 + 10
+      case 0x41 ... 0x46: return b - 0x41 + 10
       default: throw OracleCodecError.invalidHex("Invalid hex byte: \(b)")
       }
     }
@@ -223,38 +242,40 @@ enum DiffOracleCodec {
     switch value {
     case .null:
       return #"{"t":"null"}"#
-    case .boolean(let b):
+    case let .boolean(b):
       return #"{"t":"bool","v":\#(b ? "true" : "false")}"#
-    case .integer(let i):
+    case let .integer(i):
       return #"{"t":"int","v":\#(i)}"#
-    case .double(let d):
+    case let .double(d):
       if d.isNaN { return #"{"t":"double","v":"NaN"}"# }
-      if d.isInfinite { return d > 0 ? #"{"t":"double","v":"Inf"}"# : #"{"t":"double","v":"-Inf"}"# }
+      if d
+        .isInfinite { return d > 0 ? #"{"t":"double","v":"Inf"}"# : #"{"t":"double","v":"-Inf"}"# }
       if d == 0.0 && d.sign == .minus { return #"{"t":"double","v":"-0.0"}"# }
       let formatted = formatCppDouble(d)
       return #"{"t":"double","v":\#(formatted)}"#
-    case .timestamp(let ts):
+    case let .timestamp(ts):
       return #"{"t":"ts","s":\#(ts.seconds),"n":\#(ts.nanoseconds)}"#
-    case .serverTimestamp(let ts, _):
+    case let .serverTimestamp(ts, _):
       return #"{"t":"server_ts","s":\#(ts.seconds),"n":\#(ts.nanoseconds)}"#
-    case .string(let s):
+    case let .string(s):
       return #"{"t":"str","v":\#(escapeJSONString(s)),"hex":"\#(encodeHex(s.utf8))"}"#
-    case .bytes(let data):
+    case let .bytes(data):
       return #"{"t":"bytes","hex":"\#(encodeHex(data))"}"#
-    case .reference(let ref):
-      let full = "projects/\(ref.databaseID.projectID)/databases/\(ref.databaseID.databaseID)/documents/\(ref.key.canonicalString)"
+    case let .reference(ref):
+      let full =
+        "projects/\(ref.databaseID.projectID)/databases/\(ref.databaseID.databaseID)/documents/\(ref.key.canonicalString)"
       return #"{"t":"ref","v":\#(escapeJSONString(full))}"#
-    case .geoPoint(let gp):
+    case let .geoPoint(gp):
       let lat = formatCppDouble(gp.latitude)
       let lng = formatCppDouble(gp.longitude)
       return #"{"t":"geo","lat":\#(lat),"lng":\#(lng)}"#
-    case .array(let arr):
+    case let .array(arr):
       let inner = arr.map { canonicalJSONString(for: $0) }.joined(separator: ",")
       return #"{"t":"arr","v":[\#(inner)]}"#
-    case .vector(let vec):
+    case let .vector(vec):
       let items = vec.values.map { canonicalJSONString(for: .double($0)) }.joined(separator: ",")
       return #"{"t":"map","v":{"__type__":{"t":"str","v":"__vector__","hex":"5f5f766563746f725f5f"},"value":{"t":"arr","v":[\#(items)]}}}"#
-    case .map(let map):
+    case let .map(map):
       let keys = map.keys.sorted()
       let inner = keys.map { k in
         "\(escapeJSONString(k.rawValue)):\(canonicalJSONString(for: map[k]!))"
@@ -263,11 +284,9 @@ enum DiffOracleCodec {
     }
   }
 
-  static func canonicalQueryResultLine(
-    queryName: String,
-    canonicalID: String,
-    docs: [MutableDocument]
-  ) -> String {
+  static func canonicalQueryResultLine(queryName: String,
+                                       canonicalID: String,
+                                       docs: [MutableDocument]) -> String {
     let encodedDocs = docs.map { doc in
       let fieldsJSON = canonicalJSONString(for: .map(doc.data.fields))
       return #"{"key":\#(escapeJSONString(doc.key.canonicalString)),"has_local_mutations":\#(doc.hasLocalMutations ? "true" : "false"),"fields":\#(fieldsJSON)}"#
@@ -286,7 +305,7 @@ enum DiffOracleCodec {
       case 0x0A: out += "\\n"
       case 0x0D: out += "\\r"
       case 0x09: out += "\\t"
-      case 0x00..<0x20: out += String(format: "\\u%04x", scalar.value)
+      case 0x00 ..< 0x20: out += String(format: "\\u%04x", scalar.value)
       default: out.unicodeScalars.append(scalar)
       }
     }

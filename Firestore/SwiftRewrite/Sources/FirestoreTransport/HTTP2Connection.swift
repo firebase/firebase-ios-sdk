@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}, grpc_stream.{h,cc}
 //   Android: firebase-firestore/.../remote/GrpcCallProvider.java
@@ -94,7 +108,6 @@ actor HTTP2Connection {
     let endStream: Bool
     var buffer: Data
     var continuationCount: Int = 0
-    var exceededCap: Bool = false
   }
 
   static let maxContinuationFrames: Int = 128
@@ -124,6 +137,7 @@ actor HTTP2Connection {
   var nextWaiterID: UInt64 = 1
   var windowWaiters: [WindowWaiter] = []
   var streamSlotWaiters: [StreamSlotWaiter] = []
+  var reservedStreamSlots: Int = 0
   var connectContinuation: CheckedContinuation<Void, any Error>?
 
   var openingStreamIDs: Set<UInt32> = []
@@ -154,9 +168,22 @@ actor HTTP2Connection {
 
   init(configuration: HTTP2TransportConfiguration,
        onClosed: (@Sendable () -> Void)? = nil) throws {
+    guard configuration.port > 0, let nwPort = NWEndpoint.Port(rawValue: configuration.port) else {
+      throw TransportError.protocolViolation("Invalid port: \(configuration.port)")
+    }
+    let normalizedHost = Self.normalizedBareHost(configuration.host)
+    guard !normalizedHost.isEmpty else {
+      throw TransportError.protocolViolation("Empty host name")
+    }
+    guard !normalizedHost.utf8.contains(0) else {
+      throw TransportError.protocolViolation("Host name contains a NUL byte")
+    }
+    guard !normalizedHost.contains("%") else {
+      throw TransportError.protocolViolation("Host name must not contain an IPv6 zone ID")
+    }
+
     self.configuration = configuration
     onClosedHandler = onClosed
-    let normalizedHost = Self.normalizedBareHost(configuration.host)
     bareHost = normalizedHost
     queue = DispatchQueue(
       label: "com.google.firebase.firestore.h2.\(normalizedHost):\(configuration.port)"
@@ -171,8 +198,9 @@ actor HTTP2Connection {
 
     let params: NWParameters
     if configuration.useTLS {
+      let tlsHost = try Self.tlsHostName(for: normalizedHost)
       let tlsOptions = Self.makeTLSOptions(
-        bareHost: normalizedHost,
+        tlsHostName: tlsHost,
         customRootDER: configuration.customRootCADER,
         verifyQueue: queue
       )
@@ -183,12 +211,10 @@ actor HTTP2Connection {
     Self.configureSystemProxyIfNeeded(
       on: params,
       bareHost: normalizedHost,
+      port: configuration.port,
       useTLS: configuration.useTLS
     )
 
-    guard let nwPort = NWEndpoint.Port(rawValue: configuration.port) else {
-      throw TransportError.protocolViolation("Invalid port: \(configuration.port)")
-    }
     nwConnection = NWConnection(
       host: NWEndpoint.Host(normalizedHost),
       port: nwPort,
@@ -221,7 +247,7 @@ actor HTTP2Connection {
     return isDefaultPort ? hostPart : "\(hostPart):\(port)"
   }
 
-  private static func makeTLSOptions(bareHost: String,
+  private static func makeTLSOptions(tlsHostName: String,
                                      customRootDER: Data?,
                                      verifyQueue: DispatchQueue) -> NWProtocolTLS.Options {
     let tlsOptions = NWProtocolTLS.Options()
@@ -230,7 +256,7 @@ actor HTTP2Connection {
     sec_protocol_options_add_tls_application_protocol(secOpts, "h2")
 
     // TRUST BOUNDARY (`SecTrust`): Force offline certificate validation so TLS handshakes never
-    // stall on AIA/OCSP fetches, pin SSL hostname policy to `bareHost`, restrict anchors to
+    // stall on AIA/OCSP fetches, pin SSL hostname policy to `tlsHostName`, restrict anchors to
     // `customRootDER` when supplied, and fail closed if any `SecTrustSet*` call returns an error.
     sec_protocol_options_set_verify_block(
       secOpts,
@@ -241,7 +267,7 @@ actor HTTP2Connection {
           complete(false)
           return
         }
-        let policy = SecPolicyCreateSSL(true, bareHost as CFString)
+        let policy = SecPolicyCreateSSL(true, tlsHostName as CFString)
         let policyStatus = SecTrustSetPolicies(trust, policy)
         guard policyStatus == errSecSuccess else {
           complete(false)
@@ -270,97 +296,45 @@ actor HTTP2Connection {
     return tlsOptions
   }
 
-  /// Applies system or MDM HTTP CONNECT proxy configuration on iOS 17+ / macOS 14+ / tvOS 17+ /
-  /// visionOS 1+ while bypassing loopback addresses and configured proxy exception hosts.
+  /// Applies system or MDM HTTP CONNECT / SOCKS5 proxy configuration on iOS 17+ / macOS 14+ /
+  /// tvOS 17+ / visionOS 1+ while honoring loopback exclusions and `CFNetworkCopyProxiesForURL`.
   private static func configureSystemProxyIfNeeded(on params: NWParameters,
                                                    bareHost: String,
+                                                   port: UInt16,
                                                    useTLS: Bool) {
     #if canImport(CFNetwork)
       guard #available(iOS 17.0, macOS 14.0, tvOS 17.0, visionOS 1.0, *) else { return }
-      let lowerHost = bareHost.lowercased()
-      if lowerHost == "127.0.0.1"
-        || lowerHost == "::1"
-        || lowerHost == "localhost"
-        || lowerHost.hasSuffix(".local") {
-        return
-      }
       guard let rawSettings = CFNetworkCopySystemProxySettings()?
-        .takeRetainedValue() as? [String: Any]
+        .takeRetainedValue() as? [String: Any],
+        let resolved = resolveProxy(
+          bareHost: bareHost,
+          port: port,
+          useTLS: useTLS,
+          settings: rawSettings
+        ),
+        let nwPort = NWEndpoint.Port(rawValue: resolved.port)
       else {
         return
       }
-      if (rawSettings["ExcludeSimpleHostnames"] as? NSNumber)?.boolValue == true,
-         !lowerHost.contains("."), !lowerHost.contains(":") {
-        return
+      let endpoint = NWEndpoint.hostPort(
+        host: NWEndpoint.Host(resolved.host),
+        port: nwPort
+      )
+      let proxyConfig: ProxyConfiguration
+      switch resolved.kind {
+      case .httpConnect:
+        proxyConfig = ProxyConfiguration(httpCONNECTProxy: endpoint)
+      case .socks5:
+        proxyConfig = ProxyConfiguration(socksv5Proxy: endpoint)
       }
-      if let exceptions = rawSettings["ExceptionsList"] as? [String],
-         matchesProxyException(host: lowerHost, exceptions: exceptions) {
-        return
+      if let username = resolved.username, !username.isEmpty {
+        proxyConfig.applyCredential(username: username, password: resolved.password ?? "")
       }
-
-      let endpoint: NWEndpoint?
-      if useTLS, let httpsProxy = parseProxyEndpoint(
-        settings: rawSettings,
-        enableKey: "HTTPSEnable",
-        hostKey: "HTTPSProxy",
-        portKey: "HTTPSPort"
-      ) {
-        endpoint = httpsProxy
-      } else {
-        endpoint = parseProxyEndpoint(
-          settings: rawSettings,
-          enableKey: "HTTPEnable",
-          hostKey: "HTTPProxy",
-          portKey: "HTTPPort"
-        )
-      }
-      guard let endpoint else { return }
-
-      let proxyConfig = ProxyConfiguration(httpCONNECTProxy: endpoint)
       let privacyContext = NWParameters
         .PrivacyContext(description: "com.google.firebase.firestore.proxy")
       privacyContext.proxyConfigurations = [proxyConfig]
       params.setPrivacyContext(privacyContext)
     #endif
-  }
-
-  private static func parseProxyEndpoint(settings: [String: Any],
-                                         enableKey: String,
-                                         hostKey: String,
-                                         portKey: String) -> NWEndpoint? {
-    guard (settings[enableKey] as? NSNumber)?.boolValue == true,
-          let proxyHost = settings[hostKey] as? String,
-          !proxyHost.isEmpty,
-          let portNum = (settings[portKey] as? NSNumber)?.intValue,
-          portNum > 0, portNum <= Int(UInt16.max),
-          let nwPort = NWEndpoint.Port(rawValue: UInt16(portNum))
-    else {
-      return nil
-    }
-    return NWEndpoint.hostPort(
-      host: NWEndpoint.Host(normalizedBareHost(proxyHost)),
-      port: nwPort
-    )
-  }
-
-  private static func matchesProxyException(host: String, exceptions: [String]) -> Bool {
-    for rawPattern in exceptions {
-      let pattern = rawPattern.trimmingCharacters(in: .whitespaces).lowercased()
-      if pattern.isEmpty { continue }
-      if pattern == "<local>" && !host.contains(".") && !host.contains(":") {
-        return true
-      }
-      if pattern == host {
-        return true
-      }
-      if pattern.hasPrefix("*.") {
-        let suffix = String(pattern.dropFirst(1))
-        if host.hasSuffix(suffix) || host == String(pattern.dropFirst(2)) {
-          return true
-        }
-      }
-    }
-    return false
   }
 
   // MARK: - Connection Lifecycle & Keepalive
@@ -382,6 +356,9 @@ actor HTTP2Connection {
       markClosed()
       throw error
     }
+    guard !isClosed else {
+      throw TransportError.connectionClosed("Connection closed during connect")
+    }
 
     lastInboundActivityNanos = Self.monotonicNanos()
     readLoopTask = Task { [weak self] in
@@ -395,10 +372,16 @@ actor HTTP2Connection {
     }
   }
 
+  private static func mapConnectError(_ error: NWError) -> TransportError {
+    if case .tls = error {
+      return .tlsFailed("\(error)")
+    }
+    return .connectionClosed("\(error)")
+  }
+
   private func establishNWConnection() async throws {
     let conn = nwConnection
     let q = queue
-    let useTLS = configuration.useTLS
     let timeoutNanos = HTTP2FrameCodec.clampedNanoseconds(
       fromSeconds: configuration.connectTimeoutSeconds,
       minimumSeconds: 0.1,
@@ -434,13 +417,11 @@ actor HTTP2Connection {
             Task { await self?.completeConnect() }
           case let .failed(err):
             conn.stateUpdateHandler = nil
-            let mapped: TransportError = useTLS ? .tlsFailed("\(err)") : .connectionClosed("\(err)")
-            Task { await self?.failConnect(mapped) }
+            Task { await self?.failConnect(Self.mapConnectError(err)) }
           case let .waiting(err):
             conn.stateUpdateHandler = nil
             conn.cancel()
-            let mapped: TransportError = useTLS ? .tlsFailed("\(err)") : .connectionClosed("\(err)")
-            Task { await self?.failConnect(mapped) }
+            Task { await self?.failConnect(Self.mapConnectError(err)) }
           case .cancelled:
             conn.stateUpdateHandler = nil
             Task { await self?.failConnect(TransportError.connectionClosed("Connection cancelled"))
@@ -681,17 +662,22 @@ actor HTTP2Connection {
       throw TransportError.connectionClosed("Connection closed")
     }
     let conn = nwConnection
-    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-      conn.send(
-        content: data,
-        completion: .contentProcessed { err in
-          if let err {
-            cont.resume(throwing: TransportError.connectionClosed("\(err)"))
-          } else {
-            cont.resume()
+    do {
+      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+        conn.send(
+          content: data,
+          completion: .contentProcessed { err in
+            if let err {
+              cont.resume(throwing: TransportError.connectionClosed("\(err)"))
+            } else {
+              cont.resume()
+            }
           }
-        }
-      )
+        )
+      }
+    } catch {
+      handleConnectionFailure(error)
+      throw error
     }
   }
 

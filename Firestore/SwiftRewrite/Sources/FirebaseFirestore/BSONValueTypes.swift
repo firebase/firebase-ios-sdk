@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Darwin
 import Foundation
 
@@ -34,18 +48,21 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
     super.init()
   }
 
+  /// Objective-C factory creating a `Blob` from raw bytes.
   @available(swift, obsoleted: 1.0)
   @objc(blobWithBytes:)
   public class func _objcBlob(bytes: Data) -> Blob {
     Blob(bytes: bytes)
   }
 
+  /// Objective-C factory creating a `Blob` from BSON binary data with subtype `0`.
   @available(swift, obsoleted: 1.0)
   @objc(blobWithBSONBinary:)
   public class func _objcBlob(bsonBinary: Data) -> Blob {
     Blob(bsonBinary: bsonBinary)
   }
 
+  /// Objective-C factory creating a `Blob` from BSON binary data with an explicit subtype.
   @available(swift, obsoleted: 1.0)
   @objc(blobWithBSONBinary:subtype:)
   public class func _objcBlob(bsonBinary: Data, subtype: UInt8) -> Blob {

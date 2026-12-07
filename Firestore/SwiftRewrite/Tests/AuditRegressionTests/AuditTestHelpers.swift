@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 @testable import FirestoreCore
 @testable import FirestoreTransport
@@ -7,10 +21,13 @@ import XCTest
 
 // MARK: - Path Resolution
 
+private final class AuditBundleLocatorToken {}
+
 enum AuditPaths {
   /// Absolute URL of `Firestore/SwiftRewrite/`.
   static var swiftRewriteRoot: URL {
-    // This file is at `<repo>/Firestore/SwiftRewrite/Tests/AuditRegressionTests/AuditTestHelpers.swift`.
+    // This file is at
+    // `<repo>/Firestore/SwiftRewrite/Tests/AuditRegressionTests/AuditTestHelpers.swift`.
     URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -26,7 +43,11 @@ enum AuditPaths {
 
   /// Absolute URL of the `AuditCrashProbe` executable built alongside the test bundle.
   static var crashProbeExecutable: URL {
+    let bundleProductsDir = Bundle(for: AuditBundleLocatorToken.self)
+      .bundleURL
+      .deletingLastPathComponent()
     let candidates = [
+      bundleProductsDir.appendingPathComponent("AuditCrashProbe"),
       swiftRewriteRoot.appendingPathComponent(".build/debug/AuditCrashProbe"),
       swiftRewriteRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/AuditCrashProbe"),
       swiftRewriteRoot.appendingPathComponent(".build/x86_64-apple-macosx/debug/AuditCrashProbe"),
@@ -70,18 +91,20 @@ private final class AuditTimeoutState<T: Sendable>: @unchecked Sendable {
 
 /// Runs `operation` with a hard wall-clock timeout that resumes immediately on expiry even if
 /// `operation` is deadlocked inside an uncancellable continuation in unfixed production code.
-func withAuditTimeout<T: Sendable>(
-  seconds: Double = 2.0,
-  description: String = "",
-  operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
+func withAuditTimeout<T: Sendable>(seconds: Double = 2.0,
+                                   description: String = "",
+                                   operation: @escaping @Sendable () async throws
+                                     -> T) async throws -> T {
   let nanos = UInt64(max(0.05, seconds) * 1_000_000_000)
   return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, any Error>) in
     let state = AuditTimeoutState(cont)
     let timeoutTask = Task {
       do {
         try await Task.sleep(nanoseconds: nanos)
-        state.resumeOnce(with: .failure(AuditTimeoutError(seconds: seconds, description: description)))
+        state.resumeOnce(with: .failure(AuditTimeoutError(
+          seconds: seconds,
+          description: description
+        )))
       } catch {
         // Cancelled because `operation` finished before the deadline.
       }
@@ -105,13 +128,11 @@ func withAuditTimeout<T: Sendable>(
 
 // MARK: - Crash-Probe Subprocess Runner
 
-func assertCrashProbeExitsCleanly(
-  _ probeName: String,
-  extraArgs: [String] = [],
-  timeoutSeconds: Double = 5.0,
-  file: StaticString = #filePath,
-  line: UInt = #line
-) {
+func assertCrashProbeExitsCleanly(_ probeName: String,
+                                  extraArgs: [String] = [],
+                                  timeoutSeconds: Double = 5.0,
+                                  file: StaticString = #filePath,
+                                  line: UInt = #line) {
   let executable = AuditPaths.crashProbeExecutable
   guard FileManager.default.isExecutableFile(atPath: executable.path) else {
     XCTFail(
@@ -157,8 +178,14 @@ func assertCrashProbeExitsCleanly(
     return
   }
 
-  let stdoutText = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-  let stderrText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+  let stdoutText = String(
+    data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
+    encoding: .utf8
+  ) ?? ""
+  let stderrText = String(
+    data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
+    encoding: .utf8
+  ) ?? ""
 
   if process.terminationReason != .exit || process.terminationStatus != 0 {
     let reason = process.terminationReason == .uncaughtSignal
@@ -208,7 +235,7 @@ final class AuditManualClock: FirestoreClock, @unchecked Sendable {
   private var _recordedSleepsNanos: [UInt64] = []
 
   init(initialEpochSeconds: TimeInterval = 1_700_000_000) {
-    self.currentNanos = UInt64(initialEpochSeconds * 1_000_000_000)
+    currentNanos = UInt64(initialEpochSeconds * 1_000_000_000)
   }
 
   func now() -> Date {
@@ -252,7 +279,11 @@ final class AuditManualClock: FirestoreClock, @unchecked Sendable {
           if currentNanos >= registered.deadline {
             return .success(())
           }
-          waiters.append(Waiter(id: registered.id, deadlineNanos: registered.deadline, continuation: cont))
+          waiters.append(Waiter(
+            id: registered.id,
+            deadlineNanos: registered.deadline,
+            continuation: cont
+          ))
           return nil
         }
         if let immediate {
@@ -337,7 +368,7 @@ actor AuditAuthTokenProvider: FirestoreCore.AuthTokenProvider {
   private(set) var invalidateCount: Int = 0
 
   init(token: String? = "audit-token") {
-    self.handler = { _ in token }
+    handler = { _ in token }
   }
 
   init(handler: @escaping Handler) {
@@ -366,7 +397,7 @@ actor AuditAppCheckTokenProvider: FirestoreCore.AppCheckTokenProvider {
   private(set) var invalidateCount: Int = 0
 
   init(token: String? = "audit-app-check") {
-    self.handler = { _ in token }
+    handler = { _ in token }
   }
 
   init(handler: @escaping Handler) {
@@ -400,14 +431,12 @@ actor AuditControllableTransport: FirestoreTransport {
     private let onHalfClose: @Sendable (Int, String) async -> Void
     private let onCancel: @Sendable (Int, String) async -> Void
 
-    init(
-      id: Int,
-      path: String,
-      metadata: GRPCMetadata,
-      onSend: @escaping @Sendable (Int, String, Data) async throws -> Void,
-      onHalfClose: @escaping @Sendable (Int, String) async -> Void,
-      onCancel: @escaping @Sendable (Int, String) async -> Void
-    ) {
+    init(id: Int,
+         path: String,
+         metadata: GRPCMetadata,
+         onSend: @escaping @Sendable (Int, String, Data) async throws -> Void,
+         onHalfClose: @escaping @Sendable (Int, String) async -> Void,
+         onCancel: @escaping @Sendable (Int, String) async -> Void) {
       self.id = id
       self.path = path
       self.metadata = metadata
@@ -415,10 +444,10 @@ actor AuditControllableTransport: FirestoreTransport {
       self.onHalfClose = onHalfClose
       self.onCancel = onCancel
       var captured: AsyncStream<TransportEvent>.Continuation!
-      self.incoming = AsyncStream<TransportEvent> { cont in
+      incoming = AsyncStream<TransportEvent> { cont in
         captured = cont
       }
-      self.continuation = captured
+      continuation = captured
     }
 
     func send(_ payload: Data) async throws {
@@ -451,13 +480,14 @@ actor AuditControllableTransport: FirestoreTransport {
     private let continuation: AsyncStream<TransportEvent>.Continuation
     private let onCancel: @Sendable () async -> Void
 
-    init(events: [TransportEvent] = [], autoFinish: Bool = true, onCancel: @escaping @Sendable () async -> Void = {}) {
+    init(events: [TransportEvent] = [], autoFinish: Bool = true,
+         onCancel: @escaping @Sendable () async -> Void = {}) {
       self.onCancel = onCancel
       var captured: AsyncStream<TransportEvent>.Continuation!
-      self.incoming = AsyncStream<TransportEvent> { cont in
+      incoming = AsyncStream<TransportEvent> { cont in
         captured = cont
       }
-      self.continuation = captured
+      continuation = captured
       for event in events {
         captured.yield(event)
       }
@@ -487,7 +517,8 @@ actor AuditControllableTransport: FirestoreTransport {
   typealias UnaryHook = @Sendable (String, Data, GRPCMetadata) async throws -> (
     response: Data, headers: GRPCMetadata, trailers: GRPCMetadata
   )
-  typealias ServerStreamHook = @Sendable (String, Data, GRPCMetadata) async throws -> ControllableServerStream
+  typealias ServerStreamHook = @Sendable (String, Data, GRPCMetadata) async throws
+    -> ControllableServerStream
 
   private var nextStreamID = 1
   private(set) var openedBidiStreams: [ControllableBidiStream] = []
@@ -504,20 +535,19 @@ actor AuditControllableTransport: FirestoreTransport {
   private var unaryHook: UnaryHook?
   private var serverStreamHook: ServerStreamHook?
 
-  init(
-    requiresWriteStreamHandshakeAck: Bool = false,
-    supportsAutoReconnect: Bool = false
-  ) {
+  init(requiresWriteStreamHandshakeAck: Bool = false,
+       supportsAutoReconnect: Bool = false) {
     self.requiresWriteStreamHandshakeAck = requiresWriteStreamHandshakeAck
     self.supportsAutoReconnect = supportsAutoReconnect
   }
 
-  func setOpenBidiHook(_ hook: OpenBidiHook?) { self.openBidiHook = hook }
-  func setSendHook(_ hook: SendHook?) { self.sendHook = hook }
-  func setUnaryHook(_ hook: UnaryHook?) { self.unaryHook = hook }
-  func setServerStreamHook(_ hook: ServerStreamHook?) { self.serverStreamHook = hook }
+  func setOpenBidiHook(_ hook: OpenBidiHook?) { openBidiHook = hook }
+  func setSendHook(_ hook: SendHook?) { sendHook = hook }
+  func setUnaryHook(_ hook: UnaryHook?) { unaryHook = hook }
+  func setServerStreamHook(_ hook: ServerStreamHook?) { serverStreamHook = hook }
 
-  func openBidiStream(path: String, metadata: GRPCMetadata) async throws -> any TransportBidiStream {
+  func openBidiStream(path: String,
+                      metadata: GRPCMetadata) async throws -> any TransportBidiStream {
     openMetadataByPath[path, default: []].append(metadata)
     if let hook = openBidiHook {
       try await hook(path, metadata)
@@ -543,11 +573,9 @@ actor AuditControllableTransport: FirestoreTransport {
     return stream
   }
 
-  func openServerStream(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> any TransportServerStream {
+  func openServerStream(path: String,
+                        request: Data,
+                        metadata: GRPCMetadata) async throws -> any TransportServerStream {
     serverStreamCalls.append((path, request, metadata))
     if let hook = serverStreamHook {
       return try await hook(path, request, metadata)
@@ -555,11 +583,13 @@ actor AuditControllableTransport: FirestoreTransport {
     throw TransportError.unimplemented("AuditControllableTransport.openServerStream not configured")
   }
 
-  func unaryCall(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> (response: Data, headers: GRPCMetadata, trailers: GRPCMetadata) {
+  func unaryCall(path: String,
+                 request: Data,
+                 metadata: GRPCMetadata) async throws -> (
+    response: Data,
+    headers: GRPCMetadata,
+    trailers: GRPCMetadata
+  ) {
     unaryCalls.append((path, request, metadata))
     if let hook = unaryHook {
       return try await hook(path, request, metadata)

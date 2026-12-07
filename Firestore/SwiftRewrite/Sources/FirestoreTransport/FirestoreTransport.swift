@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}, grpc_stream.{h,cc}
 //   Android: firebase-firestore/.../remote/FirestoreChannel.java
@@ -28,11 +42,16 @@ public enum GRPCStatusCode: Int32, Sendable, Equatable, Hashable {
   case unauthenticated = 16
 }
 
+/// Status returned by a gRPC call or stream upon completion or failure.
 public struct GRPCStatus: Error, Sendable, Equatable {
+  /// Canonical gRPC status code.
   public let code: GRPCStatusCode
+  /// Human-readable status description, if any.
   public let message: String
+  /// Trailing metadata received alongside the status.
   public let trailers: GRPCMetadata
 
+  /// Creates a gRPC status with the given code, optional message, and trailing metadata.
   public init(code: GRPCStatusCode,
               message: String = "",
               trailers: GRPCMetadata = GRPCMetadata()) {
@@ -41,14 +60,20 @@ public struct GRPCStatus: Error, Sendable, Equatable {
     self.trailers = trailers
   }
 
+  /// Whether the status code represents success (`.ok`).
   public var isOK: Bool { code == .ok }
 }
 
+/// Ordered collection of gRPC header or trailer key-value pairs.
 public struct GRPCMetadata: Sendable, Equatable {
+  /// A single metadata key-value entry with an ASCII-lowercased header name.
   public struct Entry: Sendable, Equatable {
+    /// ASCII-lowercased HTTP/2 header field name.
     public let name: String
+    /// Header field value.
     public let value: String
 
+    /// Creates a metadata entry after lowercasing ASCII letters in `name`.
     public init(name: String, value: String) {
       self.name = Self.asciiLowercased(name)
       self.value = value
@@ -71,31 +96,38 @@ public struct GRPCMetadata: Sendable, Equatable {
     }
   }
 
+  /// Ordered metadata entries.
   public var entries: [Entry]
 
+  /// Creates metadata from an array of entries.
   public init(_ entries: [Entry] = []) {
     self.entries = entries
   }
 
+  /// Creates metadata from `(name, value)` string tuples.
   public init(_ pairs: [(String, String)]) {
     entries = pairs.map { Entry(name: $0.0, value: $0.1) }
   }
 
+  /// Returns the first value associated with `name` using ASCII case-insensitive matching.
   public func firstValue(for name: String) -> String? {
     let lower = Entry.asciiLowercased(name)
     return entries.first(where: { $0.name == lower })?.value
   }
 
+  /// Returns all values associated with `name` using ASCII case-insensitive matching.
   public func values(for name: String) -> [String] {
     let lower = Entry.asciiLowercased(name)
     return entries.filter { $0.name == lower }.map(\.value)
   }
 
+  /// Appends a metadata entry with an ASCII-lowercased `name`.
   public mutating func append(name: String, value: String) {
     entries.append(Entry(name: name, value: value))
   }
 }
 
+/// Inbound event delivered on a gRPC stream's `incoming` sequence.
 public enum TransportEvent: Sendable, Equatable {
   case initialHeaders(GRPCMetadata)
   case message(Data)
@@ -164,8 +196,11 @@ public struct HTTP2TransportConfiguration: Sendable {
   /// Default single-message send and receive cap matching shipping C++ (`GRPC_MAX_MESSAGE_SIZE`).
   public static let defaultMaxMessageBytes: Int = 17 * 1024 * 1024
 
+  /// Remote server host name or IP literal.
   public let host: String
+  /// Remote TCP port number (`1...65535`).
   public let port: UInt16
+  /// Whether to establish TLS with ALPN `h2` (`true`) or plaintext HTTP/2 (`false`).
   public let useTLS: Bool
   /// Optional DER-encoded root CA certificate for local test servers (e.g. `http2_fault_server`).
   public let customRootCADER: Data?
@@ -185,6 +220,7 @@ public struct HTTP2TransportConfiguration: Sendable {
   /// Timeout (seconds) for establishing the TCP and TLS handshake before aborting `connect()`.
   public let connectTimeoutSeconds: TimeInterval
 
+  /// Creates an HTTP/2 transport configuration with bounded header, message, and timeout limits.
   public init(host: String,
               port: UInt16,
               useTLS: Bool = true,
@@ -211,6 +247,7 @@ public struct HTTP2TransportConfiguration: Sendable {
   }
 }
 
+/// Low-level HTTP/2, TLS, or framing failure raised by `FirestoreTransport`.
 public enum TransportError: Error, Sendable, Equatable {
   case unimplemented(String)
   case protocolViolation(String)

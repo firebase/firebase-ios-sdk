@@ -1,6 +1,20 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirestoreCore
-@testable import FirestoreTransport
 import FirestoreTestSupport
+@testable import FirestoreTransport
 import Foundation
 import XCTest
 
@@ -67,7 +81,7 @@ private final class AuditLockedBox<Value>: @unchecked Sendable {
   private var storage: Value
 
   init(_ value: Value) {
-    self.storage = value
+    storage = value
   }
 
   var value: Value {
@@ -159,7 +173,7 @@ private final class AuditFixedDateClock: FirestoreClock, @unchecked Sendable {
   private let fixedDate: Date
 
   init(date: Date) {
-    self.fixedDate = date
+    fixedDate = date
   }
 
   func now() -> Date {
@@ -245,19 +259,17 @@ private actor StaleEventTransport: FirestoreTransport {
     private let onSend: @Sendable (Int, String, Data) async -> Void
     private let onCancel: @Sendable (Int) async -> Void
 
-    init(
-      id: Int,
-      path: String,
-      onSend: @escaping @Sendable (Int, String, Data) async -> Void,
-      onCancel: @escaping @Sendable (Int) async -> Void
-    ) {
+    init(id: Int,
+         path: String,
+         onSend: @escaping @Sendable (Int, String, Data) async -> Void,
+         onCancel: @escaping @Sendable (Int) async -> Void) {
       self.id = id
       self.path = path
       self.onSend = onSend
       self.onCancel = onCancel
       let ch = Channel()
-      self.channel = ch
-      self.incoming = AsyncStream<TransportEvent>(unfolding: {
+      channel = ch
+      incoming = AsyncStream<TransportEvent>(unfolding: {
         await ch.next()
       })
     }
@@ -309,7 +321,8 @@ private actor StaleEventTransport: FirestoreTransport {
     self.supportsAutoReconnect = supportsAutoReconnect
   }
 
-  func openBidiStream(path: String, metadata: GRPCMetadata) async throws -> any TransportBidiStream {
+  func openBidiStream(path: String,
+                      metadata: GRPCMetadata) async throws -> any TransportBidiStream {
     let id = nextID
     nextID += 1
     let stream = Stream(
@@ -326,19 +339,19 @@ private actor StaleEventTransport: FirestoreTransport {
     return stream
   }
 
-  func openServerStream(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> any TransportServerStream {
+  func openServerStream(path: String,
+                        request: Data,
+                        metadata: GRPCMetadata) async throws -> any TransportServerStream {
     throw TransportError.unimplemented("Not used by StaleEventTransport")
   }
 
-  func unaryCall(
-    path: String,
-    request: Data,
-    metadata: GRPCMetadata
-  ) async throws -> (response: Data, headers: GRPCMetadata, trailers: GRPCMetadata) {
+  func unaryCall(path: String,
+                 request: Data,
+                 metadata: GRPCMetadata) async throws -> (
+    response: Data,
+    headers: GRPCMetadata,
+    trailers: GRPCMetadata
+  ) {
     throw TransportError.unimplemented("Not used by StaleEventTransport")
   }
 
@@ -369,11 +382,9 @@ private actor StaleEventTransport: FirestoreTransport {
 
 private enum AuditWait {
   @discardableResult
-  static func until(
-    timeoutSeconds: Double = 0.5,
-    pollIntervalNanos: UInt64 = 5_000_000,
-    _ condition: @Sendable () async -> Bool
-  ) async -> Bool {
+  static func until(timeoutSeconds: Double = 0.5,
+                    pollIntervalNanos: UInt64 = 5_000_000,
+                    _ condition: @Sendable () async -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     while Date() < deadline {
       if await condition() {
@@ -390,14 +401,12 @@ private enum AuditWire {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
   ])
 
-  static func encodeListenTargetChange(
-    serializer: FirestoreSerializer,
-    type: WatchTargetChangeType,
-    targetIDs: [Int32] = [],
-    resumeToken: Data = Data(),
-    cause: GRPCStatus? = nil,
-    readTime: SnapshotVersion? = nil
-  ) -> Data {
+  static func encodeListenTargetChange(serializer: FirestoreSerializer,
+                                       type: WatchTargetChangeType,
+                                       targetIDs: [Int32] = [],
+                                       resumeToken: Data = Data(),
+                                       cause: GRPCStatus? = nil,
+                                       readTime: SnapshotVersion? = nil) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 2) { tc in
       if type != .noChange {
@@ -422,14 +431,12 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeListenDocumentChange(
-    serializer: FirestoreSerializer,
-    key: DocumentKey,
-    data: ObjectValue,
-    updateTime: SnapshotVersion,
-    updatedTargets: [Int32],
-    removedTargets: [Int32] = []
-  ) throws -> Data {
+  static func encodeListenDocumentChange(serializer: FirestoreSerializer,
+                                         key: DocumentKey,
+                                         data: ObjectValue,
+                                         updateTime: SnapshotVersion,
+                                         updatedTargets: [Int32],
+                                         removedTargets: [Int32] = []) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 3) { dc in
       try dc.writeMessage(fieldNumber: 1) { doc in
@@ -446,11 +453,9 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeListenExistenceFilter(
-    targetID: Int32,
-    count: Int32,
-    bloom: BloomFilter? = nil
-  ) -> Data {
+  static func encodeListenExistenceFilter(targetID: Int32,
+                                          count: Int32,
+                                          bloom: BloomFilter? = nil) -> Data {
     var w = ProtobufWriter()
     w.writeMessage(fieldNumber: 5) { ef in
       ef.writeInt32(fieldNumber: 1, value: targetID, emitDefault: true)
@@ -468,13 +473,11 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeWriteResponse(
-    serializer: FirestoreSerializer,
-    streamID: String = "write-stream-1",
-    streamToken: Data = Data(),
-    commitTime: SnapshotVersion? = nil,
-    writeResultUpdateTimes: [SnapshotVersion] = []
-  ) -> Data {
+  static func encodeWriteResponse(serializer: FirestoreSerializer,
+                                  streamID: String = "write-stream-1",
+                                  streamToken: Data = Data(),
+                                  commitTime: SnapshotVersion? = nil,
+                                  writeResultUpdateTimes: [SnapshotVersion] = []) -> Data {
     var w = ProtobufWriter()
     if !streamID.isEmpty {
       w.writeString(fieldNumber: 1, value: streamID)
@@ -493,13 +496,11 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeBatchGetFoundResponse(
-    serializer: FirestoreSerializer,
-    key: DocumentKey,
-    data: ObjectValue,
-    updateTime: SnapshotVersion,
-    readTime: SnapshotVersion
-  ) throws -> Data {
+  static func encodeBatchGetFoundResponse(serializer: FirestoreSerializer,
+                                          key: DocumentKey,
+                                          data: ObjectValue,
+                                          updateTime: SnapshotVersion,
+                                          readTime: SnapshotVersion) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 1) { doc in
       try serializer.writeDocument(key: key, data: data, to: &doc)
@@ -509,21 +510,17 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeBatchGetMissingResponse(
-    serializer: FirestoreSerializer,
-    key: DocumentKey,
-    readTime: SnapshotVersion
-  ) -> Data {
+  static func encodeBatchGetMissingResponse(serializer: FirestoreSerializer,
+                                            key: DocumentKey,
+                                            readTime: SnapshotVersion) -> Data {
     var w = ProtobufWriter()
     w.writeString(fieldNumber: 2, value: serializer.encodeKey(key))
     w.writeMessage(fieldNumber: 4) { serializer.writeTimestamp(readTime, to: &$0) }
     return w.data
   }
 
-  static func encodeAggregationResponse(
-    serializer: FirestoreSerializer,
-    fields: [String: FirestoreValue]
-  ) throws -> Data {
+  static func encodeAggregationResponse(serializer: FirestoreSerializer,
+                                        fields: [String: FirestoreValue]) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 1) { ar in
       for (k, v) in fields {
@@ -536,9 +533,10 @@ private enum AuditWire {
     return w.data
   }
 
-  static func decodeWriteRequest(
-    from data: Data
-  ) throws -> (database: String, writeCount: Int, streamToken: Data, documentNames: [String]) {
+  static func decodeWriteRequest(from data: Data) throws
+    -> (database: String, writeCount: Int, streamToken: Data, documentNames: [
+      String
+    ]) {
     var r = ProtobufReader(data)
     var database = ""
     var writeCount = 0
@@ -560,7 +558,7 @@ private enum AuditWire {
             while let (dfn, dwt) = try docSub.nextTag() {
               if dfn == 1 {
                 try docSub.expectWireType(dwt, .lengthDelimited)
-                documentNames.append(try docSub.readString())
+                try documentNames.append(docSub.readString())
               } else {
                 try docSub.skip(wireType: dwt)
               }
@@ -579,12 +577,13 @@ private enum AuditWire {
     return (database, writeCount, streamToken, documentNames)
   }
 
-  static func decodeListenRequest(
-    from data: Data
-  ) throws -> (addTargetID: Int32?, removeTargetID: Int32?, labels: [String: String]) {
+  static func decodeListenRequest(from data: Data) throws
+    -> (addTargetID: Int32?, removeTargetID: Int32?, labels: [
+      String: String
+    ]) {
     var r = ProtobufReader(data)
-    var addTargetID: Int32? = nil
-    var removeTargetID: Int32? = nil
+    var addTargetID: Int32?
+    var removeTargetID: Int32?
     var labels: [String: String] = [:]
     while let (fn, wt) = try r.nextTag() {
       switch fn {
@@ -637,7 +636,6 @@ private enum AuditWire {
 // MARK: - Remote & Wire Codec Audit Regression Tests
 
 final class RemoteAndCodecAuditTests: XCTestCase {
-
   // MARK: - P0-05: Stream-Generation Stale Event Isolation
 
   func testP0_05_watchStreamStaleEventsIgnoredAcrossStreamGeneration() async throws {
@@ -646,7 +644,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       let serializer = FirestoreSerializer(databaseID: dbID)
       let query = Query(path: ResourcePath(["items"]))
 
-      // Subtest 1: Stale .message(DocumentChange + snapshot) on stream #1 after User B opens stream #2
+      // Subtest 1: Stale .message(DocumentChange + snapshot) on stream #1 after User B opens stream
+      // #2
       // must not contaminate User B's cache or listener snapshots.
       do {
         let transport = StaleEventTransport(
@@ -668,7 +667,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         let snapshots = AuditLockedBox<[ViewSnapshot]>([])
         _ = try await client.listen(to: query) { result in
-          if case .success(let snap) = result {
+          if case let .success(snap) = result {
             snapshots.withLock { $0.append(snap) }
           }
         }
@@ -735,7 +734,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           "Stale Watch message on stream #1 must not contaminate User B's cache, got \(cachedAfterStaleMsg)"
         )
         XCTAssertFalse(
-          snapshots.value.contains(where: { snap in snap.documents.contains { $0.key == userADocKey } }),
+          snapshots.value
+            .contains(where: { snap in snap.documents.contains { $0.key == userADocKey } }),
           "Stale Watch message on stream #1 must not emit User A documents to User B's listener"
         )
       }
@@ -774,7 +774,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         XCTAssertTrue(opened2)
         let stream2 = await transport.streams(forPath: FirestoreClient.listenRPCPath)[1]
 
-        await stream1.pushStale(.closed(GRPCStatus(code: .unavailable, message: "stale stream 1 close")))
+        await stream1.pushStale(.closed(GRPCStatus(
+          code: .unavailable,
+          message: "stale stream 1 close"
+        )))
         _ = await AuditWait.until(timeoutSeconds: 0.15) {
           await stream1.deliveredCount() >= 1
         }
@@ -782,7 +785,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         let stream2StillOpen = await client.auditHasWatchStream()
         let cancelledIDs = await transport.cancelledIDs
-        XCTAssertTrue(stream2StillOpen, "Stale .closed on Watch stream #1 must not clear live Watch stream #2")
+        XCTAssertTrue(
+          stream2StillOpen,
+          "Stale .closed on Watch stream #1 must not clear live Watch stream #2"
+        )
         XCTAssertFalse(
           cancelledIDs.contains(stream2.id),
           "Stale .closed on Watch stream #1 must not cancel live Watch stream #2"
@@ -921,7 +927,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         XCTAssertTrue(opened2)
         let stream2 = await transport.streams(forPath: FirestoreClient.writeRPCPath)[1]
 
-        await stream1.pushStale(.closed(GRPCStatus(code: .permissionDenied, message: "stale reject")))
+        await stream1.pushStale(.closed(GRPCStatus(
+          code: .permissionDenied,
+          message: "stale reject"
+        )))
         _ = await AuditWait.until(timeoutSeconds: 0.15) {
           await stream1.deliveredCount() >= 1
         }
@@ -932,10 +941,17 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           "Stale .closed(.permissionDenied) on stream #1 must not reject User B's pending write"
         )
         let pendingBAfterClose = try await client.auditPendingBatchCount()
-        XCTAssertEqual(pendingBAfterClose, 1, "User B's write must not be rejected by stream #1 close")
+        XCTAssertEqual(
+          pendingBAfterClose,
+          1,
+          "User B's write must not be rejected by stream #1 close"
+        )
         let stream2StillOpen = await client.auditHasWriteStream()
         let cancelledIDs = await transport.cancelledIDs
-        XCTAssertTrue(stream2StillOpen, "Stale .closed on Write stream #1 must not close live stream #2")
+        XCTAssertTrue(
+          stream2StillOpen,
+          "Stale .closed on Write stream #1 must not close live stream #2"
+        )
         XCTAssertFalse(
           cancelledIDs.contains(stream2.id),
           "Stale .closed on Write stream #1 must not cancel live stream #2"
@@ -943,7 +959,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       }
 
       // Subtest 3: Pre-cancel in-flight dequeue race during handleUserChange (before closeStreams
-      // cancels writeReaderTask), verifying real generation guards rather than only Task.isCancelled.
+      // cancels writeReaderTask), verifying real generation guards rather than only
+      // Task.isCancelled.
       do {
         let transport = StaleEventTransport(
           requiresWriteStreamHandshakeAck: false,
@@ -1185,7 +1202,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       }
 
       // Subtest 2: If a WriteResponse updates lastStreamToken while fillWritePipeline is suspended
-      // inside await ws.send(batch 1), batch 2 must use the refreshed streamToken, not the stale one.
+      // inside await ws.send(batch 1), batch 2 must use the refreshed streamToken, not the stale
+      // one.
       do {
         let transport = AuditControllableTransport(
           requiresWriteStreamHandshakeAck: true,
@@ -1311,14 +1329,16 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         let enableTask = Task { try await client.enableNetwork() }
         await batch1Gate.waitForArrival()
 
-        let ws1 = await transport.openedBidiStreams.first(where: { $0.path == FirestoreClient.writeRPCPath })
+        let ws1 = await transport.openedBidiStreams
+          .first(where: { $0.path == FirestoreClient.writeRPCPath })
         XCTAssertNotNil(ws1)
 
         // Close stream #1 with a transient error so stream #2 opens immediately.
         stream1ClosedFlag.set(true)
         ws1?.push(.closed(GRPCStatus(code: .unavailable, message: "restart stream")))
         let stream2Opened = await AuditWait.until(timeoutSeconds: 0.4) {
-          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.writeRPCPath }.count >= 2
+          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.writeRPCPath }
+            .count >= 2
         }
         XCTAssertTrue(stream2Opened, "Expected Write stream #2 to open after stream #1 closed")
 
@@ -1416,7 +1436,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
       }
       XCTAssertTrue(userBStreamOpened, "Expected User B write stream to open")
-      guard let streamB = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+      guard let streamB = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+      else {
         XCTFail("Missing User B write stream")
         return
       }
@@ -1454,7 +1475,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       // and writeAndWait must resolve cleanly.
       try await client.handleUserChange(User(uid: "user-a"))
       let streamAOpened = await AuditWait.until(timeoutSeconds: 0.4) {
-        await transport.openedBidiStreams.filter { $0.path == FirestoreClient.writeRPCPath }.count >= 2
+        await transport.openedBidiStreams.filter { $0.path == FirestoreClient.writeRPCPath }
+          .count >= 2
       }
       XCTAssertTrue(streamAOpened, "Expected Write stream to reopen for User A")
       if let streamA = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) {
@@ -1680,7 +1702,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         let receivedSnapshots = AuditLockedBox<[ViewSnapshot]>([])
         _ = try await client.listen(to: Query(path: ResourcePath(["items"]))) { res in
-          if case .success(let snap) = res {
+          if case let .success(snap) = res {
             receivedSnapshots.withLock { $0.append(snap) }
           }
         }
@@ -1696,11 +1718,17 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         let wentOffline = await AuditWait.until(timeoutSeconds: 0.3) {
           await client.auditOnlineState() == .offline
         }
-        XCTAssertTrue(wentOffline, "OnlineState must transition to .offline after 10s without a Watch response")
+        XCTAssertTrue(
+          wentOffline,
+          "OnlineState must transition to .offline after 10s without a Watch response"
+        )
         let emittedCached = await AuditWait.until(timeoutSeconds: 0.3) {
           receivedSnapshots.value.contains(where: { $0.isFromCache })
         }
-        XCTAssertTrue(emittedCached, "Transitioning to .offline after 10s must emit an isFromCache = true snapshot")
+        XCTAssertTrue(
+          emittedCached,
+          "Transitioning to .offline after 10s must emit an isFromCache = true snapshot"
+        )
       }
 
       // Part 2: Receiving a Watch response before 10s cancels the timer so advancing past 10s
@@ -1724,7 +1752,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(watchOpened)
-        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream")
           return
         }
@@ -1739,7 +1768,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         let becameOnline = await AuditWait.until(timeoutSeconds: 0.3) {
           await client.auditOnlineState() == .online
         }
-        XCTAssertTrue(becameOnline, "Receiving a Watch response must transition OnlineState to .online")
+        XCTAssertTrue(
+          becameOnline,
+          "Receiving a Watch response must transition OnlineState to .online"
+        )
 
         clock.advance(bySeconds: 10.0)
         try? await Task.sleep(nanoseconds: 50_000_000)
@@ -1756,7 +1788,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   // MARK: - P1-12: WriteStream Backoff Reset on Handshake
 
   func testP1_12_writeStreamBackoffNotResetOnHandshakeResponse() async throws {
-    try await withAuditTimeout(seconds: 3.0, description: "P1-12 WriteStream handshake backoff reset") {
+    try await withAuditTimeout(
+      seconds: 3.0,
+      description: "P1-12 WriteStream handshake backoff reset"
+    ) {
       let dbID = DatabaseID(projectID: "audit-p1-12")
       let serializer = FirestoreSerializer(databaseID: dbID)
       let clock = AuditManualClock()
@@ -1784,7 +1819,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       // Drive 4 cycles: on each cycle the server accepts the handshake, receives batch 1, and
       // immediately closes with .unavailable. On cycle 1 backoff starts at 0s (immediate retry),
       // then cycles 2, 3, 4 must schedule exponentially growing delays (1.0s, 1.5s, 2.25s).
-      for cycle in 1...4 {
+      for cycle in 1 ... 4 {
         let streamOpened = await AuditWait.until(timeoutSeconds: 0.4) {
           await transport.openedBidiStreams.filter {
             $0.path == FirestoreClient.writeRPCPath
@@ -1798,7 +1833,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           $0.path == FirestoreClient.writeRPCPath
         }
         let stream = writeStreams[cycle - 1]
-        let payloadCountBeforeHandshake = await transport.sentPayloadsByPath[FirestoreClient.writeRPCPath]?.count ?? 0
+        let payloadCountBeforeHandshake = await transport
+          .sentPayloadsByPath[FirestoreClient.writeRPCPath]?.count ?? 0
 
         stream.push(.message(AuditWire.encodeWriteResponse(
           serializer: serializer,
@@ -1911,7 +1947,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         do {
           try await writeTask.value
         } catch {
-          XCTFail("writeAndWait must not throw transient TransportError to the caller; threw: \(error)")
+          XCTFail(
+            "writeAndWait must not throw transient TransportError to the caller; threw: \(error)"
+          )
           return
         }
         XCTFail("writeAndWait did not schedule a background retry to open Write stream #2")
@@ -1952,7 +1990,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       aggregates: [.sum(field: FieldPath(["score"]), alias: "total")]
     )
 
-    // Decode RunAggregationQueryRequest -> field 2 StructuredAggregationQuery -> field 1 StructuredQuery.
+    // Decode RunAggregationQueryRequest -> field 2 StructuredAggregationQuery -> field 1
+    // StructuredQuery.
     var reqReader = ProtobufReader(bytes)
     var orderBys: [(field: String, direction: Int32)] = []
     var decodedLimit: Int32? = nil
@@ -1980,7 +2019,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
                   if ofn == 1 {
                     var fr = try ow.readSubmessage()
                     while let (ffn, fwt) = try fr.nextTag() {
-                      if ffn == 2 { fieldName = try fr.readString() } else { try fr.skip(wireType: fwt) }
+                      if ffn == 2 { fieldName = try fr.readString() }
+                      else { try fr.skip(wireType: fwt) }
                     }
                   } else if ofn == 2 {
                     dir = try ow.readInt32()
@@ -1992,14 +2032,15 @@ final class RemoteAndCodecAuditTests: XCTestCase {
               case 5:
                 var lw = try sq.readSubmessage()
                 while let (lfn, lwt) = try lw.nextTag() {
-                  if lfn == 1 { decodedLimit = try lw.readInt32() } else { try lw.skip(wireType: lwt) }
+                  if lfn == 1 { decodedLimit = try lw.readInt32() }
+                  else { try lw.skip(wireType: lwt) }
                 }
               case 7:
                 var cw = try sq.readSubmessage()
                 while let (cfn, cwt) = try cw.nextTag() {
                   if cfn == 1 {
                     var vw = try cw.readSubmessage()
-                    startAtValues.append(try serializer.readValue(from: &vw))
+                    try startAtValues.append(serializer.readValue(from: &vw))
                   } else if cfn == 2 {
                     startAtBefore = try cw.readBool()
                   } else {
@@ -2011,7 +2052,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
                 while let (cfn, cwt) = try cw.nextTag() {
                   if cfn == 1 {
                     var vw = try cw.readSubmessage()
-                    endAtValues.append(try serializer.readValue(from: &vw))
+                    try endAtValues.append(serializer.readValue(from: &vw))
                   } else if cfn == 2 {
                     endAtBefore = try cw.readBool()
                   } else {
@@ -2032,7 +2073,11 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     }
 
     XCTAssertEqual(decodedLimit, 5)
-    XCTAssertEqual(orderBys.count, 1, "Aggregate target must preserve explicit orderBy without adding __name__")
+    XCTAssertEqual(
+      orderBys.count,
+      1,
+      "Aggregate target must preserve explicit orderBy without adding __name__"
+    )
     XCTAssertEqual(orderBys.first?.field, "score")
     XCTAssertEqual(
       orderBys.first?.direction,
@@ -2049,14 +2094,23 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       [.integer(10)],
       "limit(toLast:) aggregation must swap startAt into end_at"
     )
-    XCTAssertEqual(startAtBefore ?? false, false, "Swapped start_at must preserve original endAt.inclusive (false)")
-    XCTAssertEqual(endAtBefore ?? false, false, "Swapped end_at must encode !original startAt.inclusive (false)")
+    XCTAssertEqual(
+      startAtBefore ?? false,
+      false,
+      "Swapped start_at must preserve original endAt.inclusive (false)"
+    )
+    XCTAssertEqual(
+      endAtBefore ?? false,
+      false,
+      "Swapped end_at must encode !original startAt.inclusive (false)"
+    )
   }
 
   // MARK: - P1-15: RemoteStore Swallowed Open Failures
 
   func testP1_15_remoteStoreSchedulesReconnectOnTransientOpenFailures() async throws {
-    try await withAuditTimeout(seconds: 3.5, description: "P1-15 RemoteStore reconnect scheduling") {
+    try await withAuditTimeout(seconds: 3.5,
+                               description: "P1-15 RemoteStore reconnect scheduling") {
       let dbID = DatabaseID(projectID: "audit-p1-15")
       let mut = Mutation.set(
         key: DocumentKey(canonical: "items/m1"),
@@ -2235,7 +2289,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         do {
           try await client.enableNetwork()
         } catch {
-          XCTFail("enableNetwork() with supportsAutoReconnect must not throw on transient Watch open error: \(error)")
+          XCTFail(
+            "enableNetwork() with supportsAutoReconnect must not throw on transient Watch open error: \(error)"
+          )
         }
 
         let writeStarted = await AuditWait.until(timeoutSeconds: 0.4) {
@@ -2267,7 +2323,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       let dbID = DatabaseID(projectID: "audit-p1-16")
       let serializer = FirestoreSerializer(databaseID: dbID)
 
-      // (a) Corrupt ListenResponse bytes on Watch stream must tear down and enter .closed(.internal) recovery.
+      // (a) Corrupt ListenResponse bytes on Watch stream must tear down and enter
+      // .closed(.internal) recovery.
       do {
         let clock = AuditManualClock()
         let transport = AuditControllableTransport(
@@ -2287,7 +2344,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream #1")
           return
         }
@@ -2310,7 +2368,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (b) Corrupt WriteResponse bytes on Write stream must tear down and enter .closed(.internal) recovery.
+      // (b) Corrupt WriteResponse bytes on Write stream must tear down and enter .closed(.internal)
+      // recovery.
       do {
         let clock = AuditManualClock()
         let transport = AuditControllableTransport(
@@ -2335,7 +2394,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream #1")
           return
         }
@@ -2358,7 +2418,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (c) Serializer must throw on corrupt Value inside WriteResponse.write_results.transform_results
+      // (c) Serializer must throw on corrupt Value inside
+      // WriteResponse.write_results.transform_results
       // (FirestoreSerializer.swift:993 try? readValue) and inside RunAggregationQueryResponse.
       var badWriteResp = ProtobufWriter()
       badWriteResp.writeMessage(fieldNumber: 3) { wr in
@@ -2386,7 +2447,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   // MARK: - P1-17: Datastore Auth Invalidation, Transaction Retries, Offline Pipeline & TransactionContext Guards
 
   func testP1_17_datastoreUnauthenticatedInvalidatesTokensAcrossAllRPCs() async throws {
-    try await withAuditTimeout(seconds: 2.5, description: "P1-17 UNAUTHENTICATED token invalidation") {
+    try await withAuditTimeout(
+      seconds: 2.5,
+      description: "P1-17 UNAUTHENTICATED token invalidation"
+    ) {
       let dbID = DatabaseID(projectID: "audit-p1-17a")
       let unauthStatus = GRPCStatus(code: .unauthenticated, message: "expired token")
 
@@ -2469,7 +2533,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     try await withAuditTimeout(seconds: 3.0, description: "P1-17 transaction retries") {
       let dbID = DatabaseID(projectID: "audit-p1-17b")
 
-      // Subtest 1: Retrying after .aborted refreshes auth metadata and applies backoff via clock.sleep.
+      // Subtest 1: Retrying after .aborted refreshes auth metadata and applies backoff via
+      // clock.sleep.
       do {
         let clock = AuditManualClock()
         let random = AuditFixedRandomSource(values: [0.5])
@@ -2595,11 +2660,15 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   }
 
   func testP1_17_pipelineOfflineCheckAndTransactionContextGuards() async throws {
-    try await withAuditTimeout(seconds: 2.5, description: "P1-17 pipeline offline and TransactionContext guards") {
+    try await withAuditTimeout(
+      seconds: 2.5,
+      description: "P1-17 pipeline offline and TransactionContext guards"
+    ) {
       let dbID = DatabaseID(projectID: "audit-p1-17c")
       let serializer = FirestoreSerializer(databaseID: dbID)
 
-      // (c) runRawServerStreamPipeline when networkEnabled == false must fail immediately with .unavailable.
+      // (c) runRawServerStreamPipeline when networkEnabled == false must fail immediately with
+      // .unavailable.
       do {
         let transport = AuditControllableTransport()
         let client = try FirestoreClient(
@@ -2676,7 +2745,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (d2) Reusing TransactionContext after commit must throw failedPrecondition / invalidArgument.
+      // (d2) Reusing TransactionContext after commit must throw failedPrecondition /
+      // invalidArgument.
       do {
         let transport = AuditControllableTransport()
         await transport.setUnaryHook { _, _, _ in
@@ -2689,13 +2759,14 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        let committedTx = try await client.runTransaction(maxAttempts: 1) { tx -> TransactionContext in
-          try await tx.set(
-            DocumentKey(canonical: "items/committed"),
-            data: ObjectValue(stringKeyed: ["ok": .boolean(true)])
-          )
-          return tx
-        }
+        let committedTx = try await client
+          .runTransaction(maxAttempts: 1) { tx -> TransactionContext in
+            try await tx.set(
+              DocumentKey(canonical: "items/committed"),
+              data: ObjectValue(stringKeyed: ["ok": .boolean(true)])
+            )
+            return tx
+          }
 
         do {
           try await committedTx.set(
@@ -2727,7 +2798,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   // MARK: - P1-18: Datastore Server-Streaming Missing Closed Status & Cancel on Decode Error
 
   func testP1_18_serverStreamingRPCsRequireClosedStatusAndCancelOnDecodeError() async throws {
-    try await withAuditTimeout(seconds: 2.5, description: "P1-18 server-streaming RPC error handling") {
+    try await withAuditTimeout(
+      seconds: 2.5,
+      description: "P1-18 server-streaming RPC error handling"
+    ) {
       let dbID = DatabaseID(projectID: "audit-p1-18")
 
       enum StreamRPC: String, Sendable {
@@ -2736,7 +2810,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         case transactionLookup
       }
 
-      // (a) Finishing incoming without .closed(status) must throw instead of returning fabricated results.
+      // (a) Finishing incoming without .closed(status) must throw instead of returning fabricated
+      // results.
       for rpc in [StreamRPC.aggregation, .pipeline, .transactionLookup] {
         let transport = AuditControllableTransport()
         await transport.setServerStreamHook { _, _, _ in
@@ -2765,7 +2840,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
               try await tx.lookup([DocumentKey(canonical: "items/missing-status")])
             }
           }
-          XCTFail("\(rpc.rawValue) must throw when server stream finishes without a .closed(status) event")
+          XCTFail(
+            "\(rpc.rawValue) must throw when server stream finishes without a .closed(status) event"
+          )
         } catch {
           // Expected failure instead of fabricated empty / .noDocument response.
         }
@@ -2844,7 +2921,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream")
           return
         }
@@ -2875,7 +2953,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (b) Write stream sends an empty WriteRequest(streamToken) and calls halfClose() after 60s idle.
+      // (b) Write stream sends an empty WriteRequest(streamToken) and calls halfClose() after 60s
+      // idle.
       do {
         let clock = AuditManualClock()
         let transport = AuditControllableTransport(
@@ -2900,7 +2979,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream")
           return
         }
@@ -2949,7 +3029,11 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         if let finalPayload = payloads.last {
           let decoded = try AuditWire.decodeWriteRequest(from: finalPayload)
-          XCTAssertEqual(decoded.writeCount, 0, "Final teardown WriteRequest must carry zero mutations")
+          XCTAssertEqual(
+            decoded.writeCount,
+            0,
+            "Final teardown WriteRequest must carry zero mutations"
+          )
           XCTAssertEqual(
             decoded.streamToken,
             Data("tok-idle".utf8),
@@ -2963,7 +3047,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   // MARK: - P1-20: WatchStream Omitted .zero read_time & Non-NO_CHANGE Global Snapshots
 
   func testP1_20_watchStreamIgnoresZeroReadTimeAndCommitsNonNoChangeGlobalSnapshots() async throws {
-    try await withAuditTimeout(seconds: 2.5, description: "P1-20 Watch global snapshot boundaries") {
+    try await withAuditTimeout(seconds: 2.5,
+                               description: "P1-20 Watch global snapshot boundaries") {
       let dbID = DatabaseID(projectID: "audit-p1-20")
       let serializer = FirestoreSerializer(databaseID: dbID)
 
@@ -2983,7 +3068,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         let snapshots = AuditLockedBox<[ViewSnapshot]>([])
         let query = Query(path: ResourcePath(["items"]))
         _ = try await client.listen(to: query) { res in
-          if case .success(let snap) = res {
+          if case let .success(snap) = res {
             snapshots.withLock { $0.append(snap) }
           }
         }
@@ -3052,7 +3137,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         let snapshots = AuditLockedBox<[ViewSnapshot]>([])
         let query = Query(path: ResourcePath(["items"]))
         _ = try await client.listen(to: query) { res in
-          if case .success(let snap) = res {
+          if case let .success(snap) = res {
             snapshots.withLock { $0.append(snap) }
           }
         }
@@ -3087,7 +3172,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           1,
           "Global CURRENT TargetChange with empty targetIDs and non-zero read_time must commit the snapshot"
         )
-        XCTAssertEqual(snapshots.value.first?.documents.first?.key, DocumentKey(canonical: "items/d2"))
+        XCTAssertEqual(
+          snapshots.value.first?.documents.first?.key,
+          DocumentKey(canonical: "items/d2")
+        )
         XCTAssertEqual(snapshots.value.first?.isFromCache, false)
       }
     }
@@ -3133,7 +3221,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     if let preserved = createTimeChild?.value as? SnapshotVersion {
       XCTAssertEqual(preserved, expectedCreateTime)
     } else {
-      XCTFail("Expected preserved createTime \(expectedCreateTime), got \(String(describing: createTimeChild?.value))")
+      XCTFail(
+        "Expected preserved createTime \(expectedCreateTime), got \(String(describing: createTimeChild?.value))"
+      )
     }
   }
 
@@ -3143,7 +3233,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     let dbID = DatabaseID(projectID: "audit-p2-08")
     let serializer = FirestoreSerializer(databaseID: dbID)
 
-    // (a) Out-of-range seconds and nanoseconds must throw in both ProtobufReader and UnsafeProtobufReader.
+    // (a) Out-of-range seconds and nanoseconds must throw in both ProtobufReader and
+    // UnsafeProtobufReader.
     let invalidSamples: [(seconds: Int64, nanos: Int32, label: String)] = [
       (-62_135_596_801, 0, "seconds below 0001-01-01"),
       (253_402_300_800, 0, "seconds above 9999-12-31"),
@@ -3162,7 +3253,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         "ProtobufReader readTimestamp must reject \(sample.label)"
       )
 
-      bytes.withUnsafeBufferPointer { buf -> Void in
+      bytes.withUnsafeBufferPointer { buf in
         var ur = UnsafeProtobufReader(buf)
         do {
           _ = try serializer.readTimestamp(from: &ur)
@@ -3174,7 +3265,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     }
 
     // Valid boundary timestamps must still decode cleanly.
-    for valid in [(-62_135_596_800 as Int64, 0 as Int32), (253_402_300_799 as Int64, 999_999_999 as Int32)] {
+    for valid in [
+      (-62_135_596_800 as Int64, 0 as Int32),
+      (253_402_300_799 as Int64, 999_999_999 as Int32),
+    ] {
       var w = ProtobufWriter()
       w.writeInt64(fieldNumber: 1, value: valid.0, emitDefault: true)
       w.writeInt32(fieldNumber: 2, value: valid.1, emitDefault: true)
@@ -3288,7 +3382,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         try serializer.decodeKey(badPath),
         "decodeKey must reject invalid document path: \(badPath)"
       ) { error in
-        XCTAssertTrue(error is SerializerError, "Expected SerializerError for \(badPath), got \(error)")
+        XCTAssertTrue(
+          error is SerializerError,
+          "Expected SerializerError for \(badPath), got \(error)"
+        )
       }
 
       var w = ProtobufWriter()
@@ -3297,16 +3394,22 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         try serializer.decodeValueBytes(w.data),
         "ProtobufReader reference_value must reject invalid path: \(badPath)"
       ) { error in
-        XCTAssertTrue(error is SerializerError, "Expected SerializerError for \(badPath), got \(error)")
+        XCTAssertTrue(
+          error is SerializerError,
+          "Expected SerializerError for \(badPath), got \(error)"
+        )
       }
 
-      w.bytes.withUnsafeBufferPointer { buf -> Void in
+      w.bytes.withUnsafeBufferPointer { buf in
         var ur = UnsafeProtobufReader(buf)
         do {
           _ = try serializer.readValue(from: &ur)
           XCTFail("UnsafeProtobufReader reference_value must reject invalid path: \(badPath)")
         } catch {
-          XCTAssertTrue(error is SerializerError, "Expected SerializerError for \(badPath), got \(error)")
+          XCTAssertTrue(
+            error is SerializerError,
+            "Expected SerializerError for \(badPath), got \(error)"
+          )
         }
       }
     }
@@ -3339,7 +3442,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           precondition: .none,
           transforms: []
         )])
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream #1")
           return
         }
@@ -3359,7 +3463,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (b1) Watch stream closing with .ok must reset backoff (not sleep 60s after resourceExhausted)
+      // (b1) Watch stream closing with .ok must reset backoff (not sleep 60s after
+      // resourceExhausted)
       // and must not trigger OnlineStateTracker failure accounting.
       do {
         let clock = AuditManualClock()
@@ -3382,7 +3487,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(opened1)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream #1")
           return
         }
@@ -3403,7 +3509,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
 
         // Now force max backoff via .resourceExhausted, advance clock to open stream #3, then close
-        // stream #3 with .ok; backoff must reset so stream #4 reconnects immediately without a 60s sleep.
+        // stream #3 with .ok; backoff must reset so stream #4 reconnects immediately without a 60s
+        // sleep.
         let watchStreams2 = await transport.openedBidiStreams.filter {
           $0.path == FirestoreClient.listenRPCPath
         }
@@ -3425,7 +3532,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           if watchStreams3.count >= 3 {
             watchStreams3[2].push(.closed(GRPCStatus(code: .ok)))
 
-            // Do NOT advance clock: an .ok close must reset backoff so stream #4 opens immediately (0s delay).
+            // Do NOT advance clock: an .ok close must reset backoff so stream #4 opens immediately
+            // (0s delay).
             let opened4WithoutBackoff = await AuditWait.until(timeoutSeconds: 0.35) {
               await transport.openedBidiStreams.filter {
                 $0.path == FirestoreClient.listenRPCPath
@@ -3466,7 +3574,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
         }
         XCTAssertTrue(opened1)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream #1")
           return
         }
@@ -3488,7 +3597,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         if writeStreams2.count >= 2 {
           writeStreams2[1].push(.closed(GRPCStatus(code: .ok)))
 
-          // Do NOT advance clock: .ok close must reset writeBackoff to 0 so stream #3 opens immediately.
+          // Do NOT advance clock: .ok close must reset writeBackoff to 0 so stream #3 opens
+          // immediately.
           let opened3WithoutBackoff = await AuditWait.until(timeoutSeconds: 0.35) {
             await transport.openedBidiStreams.filter {
               $0.path == FirestoreClient.writeRPCPath
@@ -3501,7 +3611,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         }
       }
 
-      // (c) Watch closing with no active targets resets onlineStateTracker to .unknown (not stuck .online).
+      // (c) Watch closing with no active targets resets onlineStateTracker to .unknown (not stuck
+      // .online).
       do {
         let transport = MockFirestoreTransport(
           requiresWriteStreamHandshakeAck: false,
@@ -3557,18 +3668,20 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     let serializer = FirestoreSerializer(databaseID: DatabaseID(projectID: "p"))
     var mismatchedGroup = ProtobufWriter()
     mismatchedGroup.writeTag(fieldNumber: 99, wireType: .startGroup)
-    mismatchedGroup.writeTag(fieldNumber: 100, wireType: .endGroup)  // Mismatched field number!
+    mismatchedGroup.writeTag(fieldNumber: 100, wireType: .endGroup) // Mismatched field number!
     mismatchedGroup.writeInt64(fieldNumber: 2, value: 42, emitDefault: true)
 
     XCTAssertThrowsError(
       try serializer.decodeValueBytes(mismatchedGroup.data),
       "ProtobufReader.skip(.startGroup) must reject a mismatched .endGroup field number"
     )
-    mismatchedGroup.bytes.withUnsafeBufferPointer { buf -> Void in
+    mismatchedGroup.bytes.withUnsafeBufferPointer { buf in
       var ur = UnsafeProtobufReader(buf)
       do {
         _ = try serializer.readValue(from: &ur)
-        XCTFail("UnsafeProtobufReader.skip(.startGroup) must reject a mismatched .endGroup field number")
+        XCTFail(
+          "UnsafeProtobufReader.skip(.startGroup) must reject a mismatched .endGroup field number"
+        )
       } catch {
         // Expected error.
       }
@@ -3604,7 +3717,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     let dbID = DatabaseID(projectID: "audit-p2-12")
     let serializer = FirestoreSerializer(databaseID: dbID)
 
-    // (c) writeTarget must emit expected_count (field 12) when readTime != .zero even with empty resumeToken.
+    // (c) writeTarget must emit expected_count (field 12) when readTime != .zero even with empty
+    // resumeToken.
     let readTime = Timestamp(seconds: 500, nanoseconds: 0)
     let targetBytes = try serializer.encodeTargetBytes(
       query: Query(path: ResourcePath(["items"])),
@@ -3624,7 +3738,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       case 12:
         var ec = try targetReader.readSubmessage()
         while let (efn, ewt) = try ec.nextTag() {
-          if efn == 1 { decodedExpectedCount = try ec.readInt32() } else { try ec.skip(wireType: ewt) }
+          if efn == 1 { decodedExpectedCount = try ec.readInt32() }
+          else { try ec.skip(wireType: ewt) }
         }
       default:
         try targetReader.skip(wireType: wt)
@@ -3637,11 +3752,14 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       "writeTarget must emit expected_count (field 12) when resuming from read_time with an empty resumeToken"
     )
 
-    // (a) & (b): WatchChangeAggregator preserves QueryPurpose in RemoteEvent and encodeListenAddTargetBytes
-    // emits ListenRequest.labels (field 4) for existence-filter-mismatch, existence-filter-mismatch-bloom,
+    // (a) & (b): WatchChangeAggregator preserves QueryPurpose in RemoteEvent and
+    // encodeListenAddTargetBytes
+    // emits ListenRequest.labels (field 4) for existence-filter-mismatch,
+    // existence-filter-mismatch-bloom,
     // and limbo-document.
     try await withAuditTimeout(seconds: 2.5, description: "P2-12 Watch QueryPurpose labels") {
-      // Part 1: existence-filter-mismatch (without Bloom) and existence-filter-mismatch-bloom (with Bloom).
+      // Part 1: existence-filter-mismatch (without Bloom) and existence-filter-mismatch-bloom (with
+      // Bloom).
       do {
         let transport = MockFirestoreTransport(
           requiresWriteStreamHandshakeAck: false,
@@ -3701,8 +3819,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           readTime: Timestamp(seconds: 20, nanoseconds: 0)
         )))
 
-        let sentAfterNoBloom = await transport.sentRequestsByPath[FirestoreClient.listenRPCPath] ?? []
-        let lastReqNoBloom = try sentAfterNoBloom.last.map { try AuditWire.decodeListenRequest(from: $0) }
+        let sentAfterNoBloom = await transport
+          .sentRequestsByPath[FirestoreClient.listenRPCPath] ?? []
+        let lastReqNoBloom = try sentAfterNoBloom.last
+          .map { try AuditWire.decodeListenRequest(from: $0) }
         XCTAssertEqual(
           lastReqNoBloom?.labels["goog-listen-tags"],
           "existence-filter-mismatch",
@@ -3735,7 +3855,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           readTime: Timestamp(seconds: 30, nanoseconds: 0)
         )))
 
-        // Trigger mismatch WITH a false-positive Bloom filter -> goog-listen-tags = existence-filter-mismatch-bloom.
+        // Trigger mismatch WITH a false-positive Bloom filter -> goog-listen-tags =
+        // existence-filter-mismatch-bloom.
         let allOnesBloom = try BloomFilter(bitmap: Data([0xFF]), padding: 0, hashCount: 1)
         await ws.pushAndWaitProcessed(.message(AuditWire.encodeListenExistenceFilter(
           targetID: 2,
@@ -3750,7 +3871,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )))
 
         let sentAfterBloom = await transport.sentRequestsByPath[FirestoreClient.listenRPCPath] ?? []
-        let lastReqBloom = try sentAfterBloom.last.map { try AuditWire.decodeListenRequest(from: $0) }
+        let lastReqBloom = try sentAfterBloom.last
+          .map { try AuditWire.decodeListenRequest(from: $0) }
         XCTAssertEqual(
           lastReqBloom?.labels["goog-listen-tags"],
           "existence-filter-mismatch-bloom",
@@ -3771,7 +3893,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        // Seed a cached document without target membership so making the query current puts it in limbo.
+        // Seed a cached document without target membership so making the query current puts it in
+        // limbo.
         let limboDoc = MutableDocument(
           key: DocumentKey(canonical: "items/limbo1"),
           state: .found,
@@ -3779,7 +3902,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           readTime: Timestamp(seconds: 5, nanoseconds: 0),
           data: ObjectValue(stringKeyed: ["v": .integer(1)])
         )
-        try await client.applyRemoteDocuments([limboDoc], snapshotVersion: Timestamp(seconds: 5, nanoseconds: 0))
+        try await client.applyRemoteDocuments(
+          [limboDoc],
+          snapshotVersion: Timestamp(seconds: 5, nanoseconds: 0)
+        )
 
         _ = try await client.listen(to: Query(path: ResourcePath(["items"])))
         guard let ws = await transport.latestStream(forPath: FirestoreClient.listenRPCPath) else {
@@ -3824,7 +3950,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       let dbID = DatabaseID(projectID: "audit-p2-13")
       let serializer = FirestoreSerializer(databaseID: dbID)
 
-      // (a1) UNAUTHENTICATED on a Watch stream healthy for >10s must not invalidate auth/AppCheck tokens.
+      // (a1) UNAUTHENTICATED on a Watch stream healthy for >10s must not invalidate auth/AppCheck
+      // tokens.
       do {
         let clock = AuditManualClock()
         let authProvider = AuditAuthTokenProvider(token: "healthy-auth")
@@ -3848,7 +3975,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream")
           return
         }
@@ -3888,7 +4016,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
       }
 
-      // (a2) UNAUTHENTICATED on a Write stream healthy for >10s must not invalidate auth/AppCheck tokens.
+      // (a2) UNAUTHENTICATED on a Write stream healthy for >10s must not invalidate auth/AppCheck
+      // tokens.
       do {
         let clock = AuditManualClock()
         let authProvider = AuditAuthTokenProvider(token: "healthy-auth")
@@ -3917,7 +4046,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream")
           return
         }
@@ -3998,11 +4128,17 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           "Concurrent Watch opens must coalesce into a single openBidiStream call"
         )
         XCTAssertEqual(openedStreams.count, 1)
-        let sentCount = await transport.sentPayloadsByPath[FirestoreClient.listenRPCPath]?.count ?? 0
-        XCTAssertEqual(sentCount, 2, "Both targets must be sent on the single coalesced Watch stream")
+        let sentCount = await transport.sentPayloadsByPath[FirestoreClient.listenRPCPath]?
+          .count ?? 0
+        XCTAssertEqual(
+          sentCount,
+          2,
+          "Both targets must be sent on the single coalesced Watch stream"
+        )
       }
 
-      // (c) handleWatchTargetRemovalError must clean sentWatchTargetReadTimes, eager-GC target data,
+      // (c) handleWatchTargetRemovalError must clean sentWatchTargetReadTimes, eager-GC target
+      // data,
       // and reset onlineStateTracker when the last target is rejected.
       do {
         let transport = MockFirestoreTransport(
@@ -4028,7 +4164,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         let errorReceived = AuditLockedBox<GRPCStatus?>(nil)
         _ = try await client.listen(to: query) { res in
-          if case .failure(let err) = res {
+          if case let .failure(err) = res {
             errorReceived.set(err)
           }
         }
@@ -4081,7 +4217,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     // (a) Query with limit > Int32.max must throw SerializerError instead of trapping.
     assertCrashProbeExitsCleanly("query-limit-int32-overflow")
 
-    // (b) decodeBatchGetDocumentsResponseBytes must preserve field 4 (read_time) for both found and missing docs.
+    // (b) decodeBatchGetDocumentsResponseBytes must preserve field 4 (read_time) for both found and
+    // missing docs.
     try await withAuditTimeout(seconds: 2.0, description: "P2-14 BatchGetDocuments read_time") {
       let foundKey = DocumentKey(canonical: "items/found1")
       let missingKey = DocumentKey(canonical: "items/missing1")
@@ -4139,7 +4276,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       )
     }
 
-    // (c) Single-child .and([f]) and .or([f]) must unwrap to a single fieldFilter (tag 2), not compositeFilter (tag 1).
+    // (c) Single-child .and([f]) and .or([f]) must unwrap to a single fieldFilter (tag 2), not
+    // compositeFilter (tag 1).
     let leaf = Filter.field(FieldPath(["status"]), .equal, .string("open"))
     for composite in [Filter.and([leaf]), Filter.or([leaf])] {
       let targetBytes = try serializer.encodeTargetBytes(
@@ -4179,7 +4317,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       )
     }
 
-    // (d) readMapEntry with omitted value field must throw SerializerError instead of substituting .null.
+    // (d) readMapEntry with omitted value field must throw SerializerError instead of substituting
+    // .null.
     var omittedMapVal = ProtobufWriter()
     omittedMapVal.writeMessage(fieldNumber: 6) { mapW in
       mapW.writeMessage(fieldNumber: 1) { entry in
@@ -4191,11 +4330,13 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       try serializer.decodeValueBytes(omittedMapVal.data),
       "ProtobufReader readMapEntry must throw SerializerError when value is omitted"
     )
-    omittedMapVal.bytes.withUnsafeBufferPointer { buf -> Void in
+    omittedMapVal.bytes.withUnsafeBufferPointer { buf in
       var ur = UnsafeProtobufReader(buf)
       do {
         _ = try serializer.readValue(from: &ur)
-        XCTFail("UnsafeProtobufReader readMapEntry must throw SerializerError when value is omitted")
+        XCTFail(
+          "UnsafeProtobufReader readMapEntry must throw SerializerError when value is omitted"
+        )
       } catch {
         // Expected error.
       }
@@ -4212,7 +4353,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     do {
       let decoded = try serializer.decodeValueBytes(malformedVectorBytes)
       if case .vector = decoded {
-        XCTFail("ProtobufReader must not silently drop non-numeric elements and return .vector: got \(decoded)")
+        XCTFail(
+          "ProtobufReader must not silently drop non-numeric elements and return .vector: got \(decoded)"
+        )
       }
       XCTAssertEqual(
         decoded,
@@ -4228,7 +4371,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       do {
         let decoded = try serializer.readValue(from: &ur)
         if case .vector = decoded {
-          XCTFail("UnsafeProtobufReader must not silently drop non-numeric elements and return .vector: got \(decoded)")
+          XCTFail(
+            "UnsafeProtobufReader must not silently drop non-numeric elements and return .vector: got \(decoded)"
+          )
         }
         XCTAssertEqual(
           decoded,
@@ -4284,7 +4429,10 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       "ExponentialBackoff must enforce jitterFactor >= 0.0"
     )
 
-    try await withAuditTimeout(seconds: 3.0, description: "P3-08 injected clock reconnect & elapsed time") {
+    try await withAuditTimeout(
+      seconds: 3.0,
+      description: "P3-08 injected clock reconnect & elapsed time"
+    ) {
       let dbID = DatabaseID(projectID: "audit-p3-08")
 
       // (a1) WatchStream reconnect backoff uses injected clock.sleep(nanoseconds:).
@@ -4309,7 +4457,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.listenRPCPath)
+        else {
           XCTFail("Missing Watch stream #1")
           return
         }
@@ -4360,7 +4509,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) != nil
         }
         XCTAssertTrue(opened)
-        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath) else {
+        guard let ws1 = await transport.latestBidiStream(forPath: FirestoreClient.writeRPCPath)
+        else {
           XCTFail("Missing Write stream #1")
           return
         }
@@ -4402,9 +4552,11 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         _ = try await client.listen(to: Query(path: ResourcePath(["items"])))
         _ = await AuditWait.until(timeoutSeconds: 0.4) {
-          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }.count == 1
+          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+            .count == 1
         }
-        let streams1 = await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+        let streams1 = await transport.openedBidiStreams
+          .filter { $0.path == FirestoreClient.listenRPCPath }
         guard let ws1 = streams1.first else {
           XCTFail("Expected Watch stream #1")
           return
@@ -4412,13 +4564,15 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         // Failure 1 at t=0: nextDelay = 0s, currentBase becomes 1.0s, opens stream #2 immediately.
         ws1.push(.closed(GRPCStatus(code: .unavailable)))
         let opened2 = await AuditWait.until(timeoutSeconds: 0.4) {
-          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }.count == 2
+          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+            .count == 2
         }
         XCTAssertTrue(opened2)
 
         // Failure 2 at t=0: nextDelay = 1.0s, currentBase becomes 1.5s.
         let sleepsBefore2 = clock.recordedSleepsNanos.count
-        let streams2 = await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+        let streams2 = await transport.openedBidiStreams
+          .filter { $0.path == FirestoreClient.listenRPCPath }
         guard streams2.count >= 2 else { return }
         let ws2 = streams2[1]
         ws2.push(.closed(GRPCStatus(code: .unavailable)))
@@ -4429,15 +4583,18 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         }
         clock.advance(bySeconds: 1.0)
         let opened3 = await AuditWait.until(timeoutSeconds: 0.4) {
-          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }.count == 3
+          await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+            .count == 3
         }
         XCTAssertTrue(opened3, "Expected Watch stream #3 to open at t=1.0s")
 
         // Let stream #3 remain open without messages for 1.0s before failing at t=2.0s.
-        // Desired delay is 1.5s, elapsed time since lastAttemptTime is 1.0s, so remaining delay must be ~0.5s.
+        // Desired delay is 1.5s, elapsed time since lastAttemptTime is 1.0s, so remaining delay
+        // must be ~0.5s.
         clock.advance(bySeconds: 1.0)
         let sleepsBefore3 = clock.recordedSleepsNanos.count
-        let streams3 = await transport.openedBidiStreams.filter { $0.path == FirestoreClient.listenRPCPath }
+        let streams3 = await transport.openedBidiStreams
+          .filter { $0.path == FirestoreClient.listenRPCPath }
         guard streams3.count >= 3 else { return }
         let ws3 = streams3[2]
         ws3.push(.closed(GRPCStatus(code: .unavailable)))
@@ -4468,7 +4625,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     let dbID = DatabaseID(projectID: "audit-p3-11")
     let serializer = FirestoreSerializer(databaseID: dbID)
 
-    // (a) FirestoreSerializer.readFieldTransform must reject set_to_server_value != 1 (e.g., 0 or 99).
+    // (a) FirestoreSerializer.readFieldTransform must reject set_to_server_value != 1 (e.g., 0 or
+    // 99).
     for invalidServerValue in [Int32(0), Int32(99)] {
       var w = ProtobufWriter()
       try w.writeMessage(fieldNumber: 1) { doc in
@@ -4504,13 +4662,17 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       ft.writeEnum(fieldNumber: 2, rawValue: 1, emitDefault: true)
     }
     let decodedValid = try serializer.decodeMutationBytes(validWrite.data)
-    if case .set(_, _, _, let transforms) = decodedValid {
-      XCTAssertEqual(transforms, [FieldTransform(fieldPath: FieldPath(["ts"]), operation: .serverTimestamp)])
+    if case let .set(_, _, _, transforms) = decodedValid {
+      XCTAssertEqual(
+        transforms,
+        [FieldTransform(fieldPath: FieldPath(["ts"]), operation: .serverTimestamp)]
+      )
     } else {
       XCTFail("Expected .set mutation with serverTimestamp transform")
     }
 
-    // (b) RemoteStore.fetchCurrentMetadata fetches Auth and AppCheck concurrently (< 250ms for two 150ms providers).
+    // (b) RemoteStore.fetchCurrentMetadata fetches Auth and AppCheck concurrently (< 250ms for two
+    // 150ms providers).
     try await withAuditTimeout(seconds: 2.0, description: "P3-11 concurrent metadata fetch") {
       let authProvider = AuditAuthTokenProvider { _ in
         try await Task.sleep(nanoseconds: 150_000_000)
@@ -4563,12 +4725,16 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         to: Query(path: ResourcePath(["items"])),
         includeMetadataChanges: true
       ) { res in
-        if recordSnapshots.value, case .success(let snap) = res {
-          eventLog.withLock { $0.append("snapshot(pending=\(snap.hasPendingWrites),count=\(snap.documents.count))") }
+        if recordSnapshots.value, case let .success(snap) = res {
+          eventLog
+            .withLock {
+              $0.append("snapshot(pending=\(snap.hasPendingWrites),count=\(snap.documents.count))")
+            }
         }
       }
 
-      guard let watchStream = await transport.latestStream(forPath: FirestoreClient.listenRPCPath) else {
+      guard let watchStream = await transport.latestStream(forPath: FirestoreClient.listenRPCPath)
+      else {
         XCTFail("Missing Watch stream")
         return
       }
@@ -4624,7 +4790,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       eventLog.set([])
       recordSnapshots.set(true)
 
-      guard let writeStream = await transport.latestStream(forPath: FirestoreClient.writeRPCPath) else {
+      guard let writeStream = await transport.latestStream(forPath: FirestoreClient.writeRPCPath)
+      else {
         XCTFail("Missing Write stream")
         return
       }
@@ -4662,12 +4829,18 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
       eventLog.set([])
       recordSnapshots.set(true)
-      await writeStream.pushAndWaitProcessed(.closed(GRPCStatus(code: .permissionDenied, message: "denied")))
+      await writeStream.pushAndWaitProcessed(.closed(GRPCStatus(
+        code: .permissionDenied,
+        message: "denied"
+      )))
 
       let rejectEvents = eventLog.value
       let rejectCompIdx = rejectEvents.firstIndex(of: "rejectCompletion")
       let rejectSnapIdx = rejectEvents.firstIndex(where: { $0.hasPrefix("snapshot(") })
-      XCTAssertNotNil(rejectCompIdx, "Expected rejectCompletion callback on rejection, log=\(rejectEvents)")
+      XCTAssertNotNil(
+        rejectCompIdx,
+        "Expected rejectCompletion callback on rejection, log=\(rejectEvents)"
+      )
       XCTAssertNotNil(rejectSnapIdx, "Expected snapshot callback on rejection, log=\(rejectEvents)")
       if let cIdx = rejectCompIdx, let sIdx = rejectSnapIdx {
         XCTAssertLessThan(

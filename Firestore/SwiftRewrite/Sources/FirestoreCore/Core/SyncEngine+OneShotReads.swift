@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/firestore_client.{h,cc} (GetDocumentFromLocalCache,
 //            GetDocumentFromRemote, GetDocumentsFromLocalCache, GetDocumentsFromRemote)
@@ -103,16 +117,27 @@ extension FirestoreClient {
     hasPendingWrites: Bool
   ) {
     let doc = try localStore.localDocuments.getDocument(key)
-    if doc.state == .invalid || doc.state == .unknownDocument {
+    if source == .cache {
+      if doc.state == .invalid || doc.state == .unknownDocument {
+        throw GRPCStatus(
+          code: .unavailable,
+          message:
+          "Failed to get document from cache. (However, this document may exist on the server. Run again without setting 'source' to 'cache' to attempt to retrieve the document from the server.)"
+        )
+      }
+      return (doc, true, doc.isFoundDocument && doc.hasLocalMutations)
+    }
+    // TODO: (b/112267729) Align strictly with legacy C++ `DocumentReference::GetDocument` and
+    // Android/Web SDKs, which fail offline `source: .default` reads with `UNAVAILABLE` whenever
+    // the cached document does not exist (including cached `.noDocument` tombstones and locally
+    // deleted documents). Revisit this legacy constraint once cross-SDK semantics change.
+    if doc.state != .found {
       throw GRPCStatus(
         code: .unavailable,
-        message: source == .cache
-          ?
-          "Failed to get document from cache. (However, this document may exist on the server. Run again without setting 'source' to 'cache' to attempt to retrieve the document from the server.)"
-          : "Failed to get document because the client is offline."
+        message: "Failed to get document because the client is offline."
       )
     }
-    return (doc, true, doc.isFoundDocument && doc.hasLocalMutations)
+    return (doc, true, doc.hasLocalMutations)
   }
 
   private func resolveOneShotDocument(key: DocumentKey,
@@ -121,14 +146,16 @@ extension FirestoreClient {
     isFromCache: Bool,
     hasPendingWrites: Bool
   ) {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("Engine terminated")
+    }
     if let found = snap.documents.first(where: { $0.key == key }) {
       return (found, snap.isFromCache, snap.mutatedKeys.contains(key))
     }
     if snap.isFromCache {
-      let local = try localStore.localDocuments.getDocument(key)
-      if local.state == .noDocument {
-        return (local, true, false)
-      }
+      // TODO: (b/112267729) Match legacy C++ `DocumentReference::GetDocument` by failing offline
+      // `source: .default` reads with `UNAVAILABLE` whenever a cached snapshot has no document,
+      // even when a `.noDocument` tombstone exists locally.
       throw GRPCStatus(
         code: .unavailable,
         message: "Failed to get document because the client is offline."
@@ -142,18 +169,15 @@ extension FirestoreClient {
     isFromCache: Bool,
     hasPendingWrites: Bool
   ), any Error> {
-    do {
-      let local = try localStore.localDocuments.getDocument(key)
-      if local.state == .noDocument {
-        return .success((local, true, false))
-      }
-      return .failure(GRPCStatus(
-        code: .unavailable,
-        message: "Failed to get document because the client is offline."
-      ))
-    } catch {
-      return .failure(error)
+    guard !isTerminated else {
+      return .failure(EngineError.failedPrecondition("Engine terminated"))
     }
+    // TODO: (b/112267729) Match legacy C++ `DocumentReference::GetDocument` by failing offline
+    // `source: .default` reads with `UNAVAILABLE` when a cached document is missing or deleted.
+    return .failure(GRPCStatus(
+      code: .unavailable,
+      message: "Failed to get document because the client is offline."
+    ))
   }
 
   public func getDocuments(query: Query,
@@ -338,18 +362,21 @@ extension FirestoreClient {
       // Cancelled or terminated while `listenInternal` was suspended.
       oneShotPendingMeta.removeValue(forKey: readID)
       earlyOneShotResults.removeValue(forKey: readID)
-      Task { try? await self.unlisten(token: token) }
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
       return
     }
     if let early = earlyOneShotResults.removeValue(forKey: readID) {
       oneShotPendingMeta.removeValue(forKey: readID)
-      Task { try? await self.unlisten(token: token) }
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
       callback(early)
       return
     }
     if isTerminated {
       oneShotPendingMeta.removeValue(forKey: readID)
-      Task { try? await self.unlisten(token: token) }
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
       callback(.failure(EngineError.failedPrecondition("Engine terminated")))
       return
     }
@@ -365,8 +392,9 @@ extension FirestoreClient {
     if let entry = oneShotReads.removeValue(forKey: readID) {
       oneShotPendingMeta.removeValue(forKey: readID)
       earlyOneShotResults.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: entry.token)
       entry.onComplete(.failure(CancellationError()))
-      try? await unlisten(token: entry.token)
+      await flushDetachedWatchWork(work)
       return
     }
     if let callback = oneShotPendingCallbacks.removeValue(forKey: readID) {
@@ -410,7 +438,8 @@ extension FirestoreClient {
 
     if let entry = oneShotReads.removeValue(forKey: readID) {
       oneShotPendingMeta.removeValue(forKey: readID)
-      Task { try? await self.unlisten(token: entry.token) }
+      let work = detachOneShotListenerLocally(token: entry.token)
+      Task { await self.flushDetachedWatchWork(work) }
       entry.onComplete(resolved)
     } else if earlyOneShotResults[readID] == nil {
       earlyOneShotResults[readID] = resolved

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_stream.{h,cc} (via gRPC C core HTTP/2 chttp2)
 //   Android: firebase-firestore/.../remote/FirestoreChannel.java (via gRPC-Java OkHttp)
@@ -73,10 +87,22 @@ extension HTTP2Connection {
       readBuffer.removeAll(keepingCapacity: readBuffer.capacity <= 256 * 1024)
       readOffset = 0
     } else if readOffset >= 65536, readOffset >= readBuffer.count / 2 {
-      readBuffer.removeFirst(readOffset)
+      let remaining = readBuffer.count - readOffset
+      if readBuffer.capacity > 256 * 1024, remaining < 65536 {
+        readBuffer = Array(readBuffer[readOffset...])
+      } else {
+        readBuffer.removeFirst(readOffset)
+      }
       readOffset = 0
     }
     return slice
+  }
+
+  /// Returns whether a non-zero `streamID` is in the RFC 9113 `idle` state: either a
+  /// server-initiated even stream ID (forbidden with `SETTINGS_ENABLE_PUSH = 0`) or a
+  /// client-initiated odd stream ID not yet allocated.
+  private func isIdleStream(_ streamID: UInt32) -> Bool {
+    streamID % 2 == 0 || (!streamIDsExhausted && streamID >= nextStreamID)
   }
 
   private func handleFrame(typeRaw: UInt8,
@@ -262,6 +288,10 @@ extension HTTP2Connection {
         "WINDOW_UPDATE payload length \(payload.count) != 4"
       )
     }
+    if streamID != 0, isIdleStream(streamID) {
+      sendGoawayBestEffort(errorCode: 0x1, debug: "WINDOW_UPDATE on idle stream")
+      throw TransportError.protocolViolation("WINDOW_UPDATE frame on idle stream \(streamID)")
+    }
     let inc = Int(
       ((UInt32(payload[0]) << 24)
         | (UInt32(payload[1]) << 16)
@@ -310,6 +340,10 @@ extension HTTP2Connection {
     guard streamID != 0 else {
       sendGoawayBestEffort(errorCode: 0x1, debug: "HEADERS on stream 0")
       throw TransportError.protocolViolation("HEADERS frame on stream 0")
+    }
+    if isIdleStream(streamID) {
+      sendGoawayBestEffort(errorCode: 0x1, debug: "HEADERS on idle stream")
+      throw TransportError.protocolViolation("HEADERS frame on idle stream \(streamID)")
     }
     var start = 0
     var end = payload.count
@@ -377,6 +411,10 @@ extension HTTP2Connection {
     guard streamID != 0 else {
       sendGoawayBestEffort(errorCode: 0x1, debug: "DATA on stream 0")
       throw TransportError.protocolViolation("DATA frame on stream 0")
+    }
+    if isIdleStream(streamID) {
+      sendGoawayBestEffort(errorCode: 0x1, debug: "DATA on idle stream")
+      throw TransportError.protocolViolation("DATA frame on idle stream \(streamID)")
     }
     let rawLen = payload.count
     let endStream = (flags & H2Flag.endStream) != 0
@@ -450,102 +488,6 @@ extension HTTP2Connection {
     }
   }
 
-  /// Decodes and yields buffered gRPC frames; returns `true` if the stream failed and closed.
-  private func deliverDecodedGRPCFrames(for streamID: UInt32, remoteEndStream: Bool) -> Bool {
-    while true {
-      let decodedOpt: (compressed: Bool, payload: Data)?
-      do {
-        decodedOpt = try streams[streamID]?.frameBuffer.decodeNext(
-          maxMessageBytes: configuration.maxInboundMessageBytes
-        )
-      } catch let TransportError.messageTooLarge(size, limit) {
-        failLocalStreamDecode(
-          streamID: streamID,
-          remoteEndStream: remoteEndStream,
-          status: GRPCStatus(
-            code: .resourceExhausted,
-            message: "Inbound gRPC message size \(size) exceeded maxInboundMessageBytes (\(limit))"
-          )
-        )
-        return true
-      } catch let TransportError.protocolViolation(msg) {
-        failLocalStreamDecode(
-          streamID: streamID,
-          remoteEndStream: remoteEndStream,
-          status: GRPCStatus(code: .internal, message: msg)
-        )
-        return true
-      } catch {
-        failLocalStreamDecode(
-          streamID: streamID,
-          remoteEndStream: remoteEndStream,
-          status: GRPCStatus(code: .internal, message: "\(error)")
-        )
-        return true
-      }
-
-      guard let decoded = decodedOpt else {
-        return false
-      }
-
-      let payloadToYield: Data
-      if decoded.compressed {
-        let enc = streams[streamID]?.grpcEncoding
-        if enc == "gzip" {
-          do {
-            payloadToYield = try HTTP2FrameCodec.decompressGzip(
-              decoded.payload,
-              maxOutputBytes: configuration.maxInboundMessageBytes
-            )
-          } catch let status as GRPCStatus {
-            failLocalStreamDecode(
-              streamID: streamID,
-              remoteEndStream: remoteEndStream,
-              status: status
-            )
-            return true
-          } catch {
-            failLocalStreamDecode(
-              streamID: streamID,
-              remoteEndStream: remoteEndStream,
-              status: GRPCStatus(code: .internal, message: "\(error)")
-            )
-            return true
-          }
-        } else if let enc, !enc.isEmpty, enc != "identity" {
-          failLocalStreamDecode(
-            streamID: streamID,
-            remoteEndStream: remoteEndStream,
-            status: GRPCStatus(code: .unimplemented, message: "Unsupported grpc-encoding '\(enc)'")
-          )
-          return true
-        } else {
-          failLocalStreamDecode(
-            streamID: streamID,
-            remoteEndStream: remoteEndStream,
-            status: GRPCStatus(
-              code: .internal,
-              message: "Received gRPC compressed frame without matching grpc-encoding header"
-            )
-          )
-          return true
-        }
-      } else {
-        payloadToYield = decoded.payload
-      }
-      streams[streamID]?.continuation.yield(.message(payloadToYield))
-    }
-  }
-
-  private func failLocalStreamDecode(streamID: UInt32,
-                                     remoteEndStream: Bool,
-                                     status: GRPCStatus) {
-    if !remoteEndStream {
-      enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
-    }
-    finishStream(streamID: streamID, status: status, fromRemote: true)
-  }
-
   private func handleRstStreamFrame(streamID: UInt32, payload: [UInt8]) throws {
     guard streamID != 0 else {
       sendGoawayBestEffort(errorCode: 0x1, debug: "RST_STREAM on stream 0")
@@ -554,6 +496,10 @@ extension HTTP2Connection {
     guard payload.count == 4 else {
       sendGoawayBestEffort(errorCode: 0x6, debug: "Invalid RST_STREAM length")
       throw TransportError.protocolViolation("RST_STREAM payload length \(payload.count) != 4")
+    }
+    if isIdleStream(streamID) {
+      sendGoawayBestEffort(errorCode: 0x1, debug: "RST_STREAM on idle stream")
+      throw TransportError.protocolViolation("RST_STREAM frame on idle stream \(streamID)")
     }
     let errCode =
       (UInt32(payload[0]) << 24)
@@ -602,7 +548,15 @@ extension HTTP2Connection {
         | (UInt32(payload[6]) << 8)
         | UInt32(payload[7])
     let debugMsg = payload.count > 8 ? String(decoding: payload[8...], as: UTF8.self) : ""
-    let failCode: GRPCStatusCode = (errCode == 0xB) ? .resourceExhausted : .unavailable
+    let failCode: GRPCStatusCode
+    switch errCode {
+    case 0xB:
+      failCode = .resourceExhausted
+    case 0xC:
+      failCode = .permissionDenied
+    default:
+      failCode = .unavailable
+    }
     for sid in Array(streams.keys) {
       if errCode != 0 || sid > lastStreamID {
         finishStream(
@@ -620,7 +574,6 @@ extension HTTP2Connection {
   private func appendHeaderFragment(_ frag: Data, to block: inout PendingHeaderBlock) -> Bool {
     let rawCap = min(configuration.maxHeaderListBytes, Int.max - 131_072) + 131_072
     if frag.count > rawCap - block.buffer.count {
-      block.exceededCap = true
       block.buffer.removeAll(keepingCapacity: false)
       return false
     }
@@ -640,14 +593,6 @@ extension HTTP2Connection {
   }
 
   private func finalizeHeaderBlock(_ block: PendingHeaderBlock) {
-    if block.exceededCap {
-      abortHeaderBlockFlood(
-        streamID: block.streamID,
-        reason: "Header list exceeded maxHeaderListBytes (\(configuration.maxHeaderListBytes))"
-      )
-      return
-    }
-
     let decoded: [(name: String, value: String)]
     do {
       decoded = try hpackDecoder.decodeHeaderBlock(block.buffer)

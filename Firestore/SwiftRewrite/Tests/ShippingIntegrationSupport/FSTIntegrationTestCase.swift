@@ -1,7 +1,22 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirebaseCore
-import FirebaseFirestore
+@testable import FirebaseFirestore
 import FirebaseSwiftFirestoreObjCExceptionCatcher
 import Foundation
+
 // TODO: Clean up `@_exported import XCTest` once the 8 shipping Swift integration test files under
 // `Firestore/Swift/Tests/Integration/` add explicit `import XCTest` statements instead of relying
 // on the Xcode/CocoaPods ObjC bridging header (see Firestore/SwiftRewrite/DECISIONS.md ADR-04).
@@ -29,7 +44,8 @@ enum FSTExceptionCatcher {
 }
 
 enum FSTNSExceptionUtil {
-  static func testForException(_ block: @escaping () -> Any, reasonContains expected: String) -> Bool {
+  static func testForException(_ block: @escaping () -> Any,
+                               reasonContains expected: String) -> Bool {
     var err: NSError?
     let succeeded = fst_catch_objc_exception({ _ = block() }, &err)
     guard !succeeded, let err else { return false }
@@ -132,10 +148,12 @@ final class FSTEventAccumulator<EventType: AnyObject>: NSObject, @unchecked Send
   func awaitRemoteEvent() -> EventType {
     while true {
       let event = awaitEvent(withName: "remote event")
-      if let snap = event as? DocumentSnapshot, !snap.metadata.hasPendingWrites && !snap.metadata.isFromCache {
+      if let snap = event as? DocumentSnapshot,
+         !snap.metadata.hasPendingWrites && !snap.metadata.isFromCache {
         return event
       }
-      if let snap = event as? QuerySnapshot, !snap.metadata.hasPendingWrites && !snap.metadata.isFromCache {
+      if let snap = event as? QuerySnapshot,
+         !snap.metadata.hasPendingWrites && !snap.metadata.isFromCache {
         return event
       }
     }
@@ -149,10 +167,6 @@ final class FSTEventAccumulator<EventType: AnyObject>: NSObject, @unchecked Send
     if leftover > 0 {
       XCTFail("Expected no additional events, but found \(leftover) buffered event(s).")
     }
-    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-    lock.lock()
-    rejectAdditionalEvents = false
-    lock.unlock()
   }
 }
 
@@ -234,7 +248,11 @@ open class FSTIntegrationTestCase: XCTestCase {
   }
 
   class func databaseID() -> String {
-    if let dbID = ProcessInfo.processInfo.environment["DATABASE_ID"], !dbID.isEmpty {
+    let env = ProcessInfo.processInfo.environment
+    if let dbID = env["TARGET_DATABASE_ID"], !dbID.isEmpty {
+      return dbID
+    }
+    if let dbID = env["DATABASE_ID"], !dbID.isEmpty {
       return dbID
     }
     return "(default)"
@@ -267,9 +285,9 @@ open class FSTIntegrationTestCase: XCTestCase {
     case .nightly:
       s.host =
         env["DATASTORE_HOST"]
-        ?? (backendEdition() == .enterprise
-          ? "us-central1-test-firestore.sandbox.googleapis.com"
-          : "nam5-test-firestore.sandbox.googleapis.com")
+          ?? (backendEdition() == .enterprise
+            ? "us-central1-test-firestore.sandbox.googleapis.com"
+            : "nam5-test-firestore.sandbox.googleapis.com")
       s.isSSLEnabled = true
     case .prod:
       s.host = env["DATASTORE_HOST"] ?? "firestore.googleapis.com"
@@ -339,7 +357,8 @@ open class FSTIntegrationTestCase: XCTestCase {
     return coll
   }
 
-  func writeAllDocuments(_ documents: [String: [String: Any]], toCollection collection: CollectionReference) {
+  func writeAllDocuments(_ documents: [String: [String: Any]],
+                         toCollection collection: CollectionReference) {
     var batch: WriteBatch?
     var count = 0
     var expectations: [XCTestExpectation] = []
@@ -381,7 +400,8 @@ open class FSTIntegrationTestCase: XCTestCase {
   }
 
   @discardableResult
-  func readDocument(forRef ref: DocumentReference, source: FirestoreSource = .default) -> DocumentSnapshot {
+  func readDocument(forRef ref: DocumentReference,
+                    source: FirestoreSource = .default) -> DocumentSnapshot {
     var result: DocumentSnapshot?
     let exp = XCTestExpectation(description: "getDocument")
     ref.getDocument(source: source) { snap, err in
@@ -416,7 +436,7 @@ open class FSTIntegrationTestCase: XCTestCase {
     var fulfilled = false
     let reg = ref.addSnapshotListener(includeMetadataChanges: true) { snap, err in
       XCTAssertNil(err)
-      if let snap, !fulfilled, (!online || !snap.metadata.isFromCache) {
+      if let snap, !fulfilled, !online || !snap.metadata.isFromCache {
         fulfilled = true
         result = snap
         exp.fulfill()
@@ -465,11 +485,9 @@ open class FSTIntegrationTestCase: XCTestCase {
     return doc
   }
 
-  func runTransaction(
-    _ db: Firestore,
-    block: @escaping (Transaction, NSErrorPointer) -> Any?,
-    completion: ((Any?, Error?) -> Void)? = nil
-  ) {
+  func runTransaction(_ db: Firestore,
+                      block: @escaping (Transaction, NSErrorPointer) -> Any?,
+                      completion: ((Any?, Error?) -> Void)? = nil) {
     let exp = XCTestExpectation(description: "runTransaction")
     db.runTransaction(block) { res, err in
       completion?(res, err)
@@ -511,7 +529,8 @@ open class FSTIntegrationTestCase: XCTestCase {
     awaitExpectation(exp)
   }
 
-  func checkOnlineAndOfflineCollection(_ collection: Query, query: Query, matchesResult expectedDocs: [String]) {
+  func checkOnlineAndOfflineCollection(_ collection: Query, query: Query,
+                                       matchesResult expectedDocs: [String]) {
     var serverCollErr: Error?
     let exp1 = XCTestExpectation(description: "coll server")
     collection.getDocuments(source: .server) { _, err in serverCollErr = err; exp1.fulfill() }

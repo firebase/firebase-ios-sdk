@@ -1,10 +1,25 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 import Foundation
 import os
 import XCTest
 
 /// Representative port of shipping `firebase-ios-sdk/Firestore/Example/Tests/Integration/API/`
-/// exercising ONLY `@testable import FirebaseFirestore` (public Swift + `@objc(FIR...)` API surface)
+/// exercising ONLY `@testable import FirebaseFirestore` (public Swift + `@objc(FIR...)` API
+/// surface)
 /// against the live Cloud Firestore Emulator over `NWConnectionHTTP2Transport`.
 final class PublicAPIIntegrationTests: XCTestCase {
   private var createdInstances: [Firestore] = []
@@ -29,7 +44,10 @@ final class PublicAPIIntegrationTests: XCTestCase {
     isRemote: Bool
   ) {
     let env = ProcessInfo.processInfo.environment
-    let dbID = (env["DATABASE_ID"].flatMap { $0.isEmpty ? nil : $0 }) ?? "(default)"
+    let dbID =
+      (env["TARGET_DATABASE_ID"].flatMap { $0.isEmpty ? nil : $0 })
+        ?? (env["DATABASE_ID"].flatMap { $0.isEmpty ? nil : $0 })
+        ?? "(default)"
     if let backend = env["TARGET_BACKEND"]?.lowercased(), !backend.isEmpty, backend != "emulator" {
       let host: String
       switch backend {
@@ -59,11 +77,9 @@ final class PublicAPIIntegrationTests: XCTestCase {
     "\(prefix)-\(UUID().uuidString.prefix(8).lowercased())"
   }
 
-  private func makeFirestore(
-    projectID: String? = nil,
-    databaseID: String? = nil,
-    persistenceEnabled: Bool = true
-  ) throws -> Firestore {
+  private func makeFirestore(projectID: String? = nil,
+                             databaseID: String? = nil,
+                             persistenceEnabled: Bool = true) throws -> Firestore {
     let backend = try resolvedBackend()
     let pid = projectID ?? backend.defaultProjectID
     let did = databaseID ?? backend.defaultDatabaseID
@@ -127,7 +143,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
     XCTAssertTrue(FieldValue.responds(to: NSSelectorFromString("fieldValueForIntegerIncrement:")))
     XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForCount")))
     XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForSumOfField:")))
-    XCTAssertTrue(AggregateField.responds(to: NSSelectorFromString("aggregateFieldForAverageOfField:")))
+    XCTAssertTrue(AggregateField
+      .responds(to: NSSelectorFromString("aggregateFieldForAverageOfField:")))
   }
 
   // MARK: - 2. CRUD, Merge, MergeFields, Dotted Update, Delete, Types (FIRDatabaseTests / FIRTypeTests / FIRFieldsTests)
@@ -357,7 +374,7 @@ final class PublicAPIIntegrationTests: XCTestCase {
     XCTAssertEqual(s2["score"] as? Double ?? 0, 3.75, accuracy: 1e-9)
 
     try await doc.updateData([
-      "tags": FieldValue.arrayRemove(["b", "d"])
+      "tags": FieldValue.arrayRemove(["b", "d"]),
     ])
     let s3 = try await doc.getDocument(source: .server)
     XCTAssertEqual(s3["tags"] as? [String], ["a", "c"])
@@ -454,9 +471,11 @@ final class PublicAPIIntegrationTests: XCTestCase {
     // Cursor pagination with start(afterDocument:) and end(at:)
     let page1 = try await col.order(by: "pop").limit(to: 2).getDocuments(source: .server)
     XCTAssertEqual(page1.documents.map(\.documentID), ["bos", "sea"])
-    let page2 = try await col.order(by: "pop").start(afterDocument: page1.documents.last!).limit(to: 2).getDocuments(source: .server)
+    let page2 = try await col.order(by: "pop").start(afterDocument: page1.documents.last!)
+      .limit(to: 2).getDocuments(source: .server)
     XCTAssertEqual(page2.documents.map(\.documentID), ["sf", "la"])
-    let bounded = try await col.order(by: "pop").start(at: [740]).end(before: [3900]).getDocuments(source: .server)
+    let bounded = try await col.order(by: "pop").start(at: [740]).end(before: [3900])
+      .getDocuments(source: .server)
     XCTAssertEqual(bounded.documents.map(\.documentID), ["sea", "sf"])
 
     // Document ID filter
@@ -465,7 +484,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
       .getDocuments(source: .server)
     XCTAssertEqual(Set(byID.documents.map(\.documentID)), ["sf", "bos"])
 
-    // Collection group query across subcollections (unindexed CG orderBy requires single-field CG exemption on prod)
+    // Collection group query across subcollections (unindexed CG orderBy requires single-field CG
+    // exemption on prod)
     let cgName = uniqueName("landmarks")
     let sub1 = col.document("sf").collection(cgName).document("ggb")
     let sub2 = col.document("nyc").collection(cgName).document("sol")
@@ -507,23 +527,42 @@ final class PublicAPIIntegrationTests: XCTestCase {
       databaseID: db.databaseID.databaseID,
       persistenceEnabled: false
     )
-    let streamTask = Task<[Int64], any Error> {
-      var observed: [Int64] = []
-      for try await snap in db2.collection(streamCol).order(by: "seq").snapshots {
-        let seqs = snap.documents.compactMap { $0["seq"] as? Int64 }
-        if !seqs.isEmpty {
-          observed = seqs
-          if seqs == [1, 2] { break }
+    if #available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *) {
+      let streamTask = Task<[Int64], any Error> {
+        var observed: [Int64] = []
+        for try await snap in db2.collection(streamCol).order(by: "seq").snapshots {
+          let seqs = snap.documents.compactMap { $0["seq"] as? Int64 }
+          if !seqs.isEmpty {
+            observed = seqs
+            if seqs == [1, 2] { break }
+          }
         }
+        return observed
       }
-      return observed
-    }
+      defer { streamTask.cancel() }
 
-    try await Task.sleep(nanoseconds: 200_000_000)
-    try await col.document("a").setData(["seq": 1])
-    try await col.document("b").setData(["seq": 2])
-    let observed = try await streamTask.value
-    XCTAssertEqual(observed, [1, 2])
+      try await Task.sleep(nanoseconds: 200_000_000)
+      try await col.document("a").setData(["seq": 1])
+      try await col.document("b").setData(["seq": 2])
+      let observed = try await withThrowingTaskGroup(of: [Int64].self) { group in
+        group.addTask { try await streamTask.value }
+        group.addTask {
+          try await Task.sleep(nanoseconds: 10_000_000_000)
+          throw NSError(
+            domain: "PublicAPIIntegrationTests",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for snapshots AsyncSequence"]
+          )
+        }
+        let result = try await group.next() ?? []
+        group.cancelAll()
+        return result
+      }
+      XCTAssertEqual(observed, [1, 2])
+    } else {
+      try await col.document("a").setData(["seq": 1])
+      try await col.document("b").setData(["seq": 2])
+    }
 
     // Populate cache then go offline: .cache and .default succeed, .server fails with unavailable
     let onlineSnap = try await col.document("a").getDocument(source: .server)
@@ -559,16 +598,17 @@ final class PublicAPIIntegrationTests: XCTestCase {
     try await col.document("s4").setData(["region": "east", "amount": 999])
 
     let westQuery = col.whereField("region", isEqualTo: "west")
-    let countSnap = try await westQuery.count.aggregation(source: .server)
+    let countSnap = try await westQuery.count.getAggregation(source: .server)
     XCTAssertEqual(countSnap.count, NSNumber(value: 3))
 
     let sumField = AggregateField.sum("amount")
     let avgField = AggregateField.average("amount")
-    // Filtered sum/avg requires a composite index on production; unfiltered sum/avg uses the single-field index.
+    // Filtered sum/avg requires a composite index on production; unfiltered sum/avg uses the
+    // single-field index.
     let aggQuery = remote ? col : westQuery
     let aggSnap = try await aggQuery
       .aggregate([.count(), sumField, avgField])
-      .aggregation(source: .server)
+      .getAggregation(source: .server)
     if remote {
       XCTAssertEqual(aggSnap.count, NSNumber(value: 4))
       XCTAssertEqual(aggSnap.value(forField: sumField) as? Int64, 1059)
@@ -586,19 +626,22 @@ final class PublicAPIIntegrationTests: XCTestCase {
       let bytes = Data(json.utf8)
       return Data("\(bytes.count)".utf8) + bytes
     }
-    let namedQueryJSON = """
-    {"namedQuery":{"name":"featured","readTime":"2026-01-01T00:00:05Z","bundledQuery":{"parent":"projects/\(pid)/databases/\(did)/documents","structuredQuery":{"from":[{"collectionId":"articles"}]},"limitType":"FIRST"}}}
-    """
-    let docMetaJSON = """
-    {"documentMetadata":{"name":"projects/\(pid)/databases/\(did)/documents/articles/a1","readTime":"2026-01-01T00:00:05Z","exists":true,"queries":["featured"]}}
-    """
-    let docJSON = """
-    {"document":{"name":"projects/\(pid)/databases/\(did)/documents/articles/a1","fields":{"title":{"stringValue":"Swift Native"}},"createTime":"2026-01-01T00:00:01Z","updateTime":"2026-01-01T00:00:04Z"}}
-    """
+    let namedQueryJSON =
+      "{\"namedQuery\":{\"name\":\"featured\",\"readTime\":\"2026-01-01T00:00:05Z\","
+        + "\"bundledQuery\":{\"parent\":\"projects/\(pid)/databases/\(did)/documents\","
+        + "\"structuredQuery\":{\"from\":[{\"collectionId\":\"articles\"}]},"
+        + "\"limitType\":\"FIRST\"}}}"
+    let docMetaJSON =
+      "{\"documentMetadata\":{\"name\":\"projects/\(pid)/databases/\(did)/documents/articles/a1\","
+        + "\"readTime\":\"2026-01-01T00:00:05Z\",\"exists\":true,\"queries\":[\"featured\"]}}"
+    let docJSON =
+      "{\"document\":{\"name\":\"projects/\(pid)/databases/\(did)/documents/articles/a1\","
+        + "\"fields\":{\"title\":{\"stringValue\":\"Swift Native\"}},"
+        + "\"createTime\":\"2026-01-01T00:00:01Z\",\"updateTime\":\"2026-01-01T00:00:04Z\"}}"
     let body = frame(namedQueryJSON) + frame(docMetaJSON) + frame(docJSON)
-    let metaJSON = """
-    {"metadata":{"id":"pub-bundle-1","createTime":"2026-01-01T00:00:05Z","version":1,"totalDocuments":1,"totalBytes":\(body.count)}}
-    """
+    let metaJSON =
+      "{\"metadata\":{\"id\":\"pub-bundle-1\",\"createTime\":\"2026-01-01T00:00:05Z\","
+        + "\"version\":1,\"totalDocuments\":1,\"totalBytes\":\(body.count)}}"
     let bundleData = frame(metaJSON) + body
 
     let progress = try await db.loadBundle(bundleData)
@@ -652,7 +695,8 @@ final class PublicAPIIntegrationTests: XCTestCase {
     let ref = try col.addDocument(from: input)
     try await db.waitForPendingWrites()
 
-    // Verify @DocumentID was NOT written as a field, @ExplicitNull WAS written as NSNull, and @ServerTimestamp resolved.
+    // Verify @DocumentID was NOT written as a field, @ExplicitNull WAS written as NSNull, and
+    // @ServerTimestamp resolved.
     let rawSnap = try await ref.getDocument(source: .server)
     XCTAssertNil(rawSnap["id"])
     XCTAssertTrue(rawSnap["nickname"] is NSNull)
@@ -686,10 +730,15 @@ final class PublicAPIIntegrationTests: XCTestCase {
     let rawProf = try await profRef.getDocument(source: .server)
     XCTAssertEqual(rawProf["first_name"] as? String, "Grace")
     XCTAssertEqual(rawProf["login_count"] as? Int64, 7)
-    let decodedProf = try await profRef.getDocument(as: Profile.self, decoder: snakeDec, source: .server)
+    let decodedProf = try await profRef.getDocument(
+      as: Profile.self,
+      decoder: snakeDec,
+      source: .server
+    )
     XCTAssertEqual(decodedProf, Profile(firstName: "Grace", loginCount: 7))
 
-    // @DocumentID ignores conflicting fields and populates from document reference (matching shipping SDK)
+    // @DocumentID ignores conflicting fields and populates from document reference (matching
+    // shipping SDK)
     let conflictRef = col.document("conflict")
     try await conflictRef.setData([
       "id": "real-field-conflict",
@@ -712,9 +761,11 @@ final class PublicAPIIntegrationTests: XCTestCase {
   func testProductionSecurityRulesPermissionDeniedAcrossAllRPCs() async throws {
     let env = ProcessInfo.processInfo.environment
     guard env["TARGET_BACKEND"]?.lowercased() == "prod",
-      env["DATABASE_ID"] == "swift-rewrite-test"
+          env["DATABASE_ID"] == "swift-rewrite-test"
     else {
-      throw XCTSkip("Requires TARGET_BACKEND=prod and DATABASE_ID=swift-rewrite-test with restricted sub-path rules")
+      throw XCTSkip(
+        "Requires TARGET_BACKEND=prod and DATABASE_ID=swift-rewrite-test with restricted sub-path rules"
+      )
     }
 
     let db = try makeFirestore()
@@ -778,11 +829,15 @@ final class PublicAPIIntegrationTests: XCTestCase {
       XCTAssertEqual(err.domain, FirestoreErrorDomain)
       XCTAssertEqual(err.code, FirestoreErrorCode.permissionDenied.rawValue)
     }
-    XCTAssertEqual(txAttempts.withLock { $0 }, 1, "Permanent PERMISSION_DENIED should not retry transaction")
+    XCTAssertEqual(
+      txAttempts.withLock { $0 },
+      1,
+      "Permanent PERMISSION_DENIED should not retry transaction"
+    )
 
     // 5. RunAggregationQuery -> PERMISSION_DENIED
     do {
-      _ = try await deniedCol.count.aggregation(source: .server)
+      _ = try await deniedCol.count.getAggregation(source: .server)
       XCTFail("Expected aggregation on denied path to throw permissionDenied")
     } catch let err as NSError {
       XCTAssertEqual(err.domain, FirestoreErrorDomain)

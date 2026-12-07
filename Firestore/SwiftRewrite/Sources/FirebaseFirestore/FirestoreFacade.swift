@@ -1,6 +1,75 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 internal import FirestoreTransport
 @_exported import Foundation
+import os
+#if canImport(FirebaseCoreExtension)
+  internal import FirebaseCoreExtension
+#endif
+
+/// Internal diagnostic logger bridging `Firestore.enableLogging(_:)` to `os.Logger` and
+/// `FirebaseLogger` when `FirebaseCoreExtension` is available.
+enum FirestoreLogger {
+  private static let osLogger = Logger(
+    subsystem: "com.google.firebase.firestore",
+    category: "Firestore"
+  )
+
+  static func setDebugLoggingEnabled(_ enabled: Bool) {
+    #if canImport(FirebaseCoreExtension)
+      if enabled {
+        FIRSetLoggerLevelDebug()
+      } else {
+        FIRSetLoggerLevelNotice()
+      }
+    #endif
+    if enabled {
+      osLogger.debug("Firestore debug logging enabled.")
+    }
+  }
+
+  static func debug(_ message: @autoclosure () -> String) {
+    guard Firestore.isLoggingEnabled else { return }
+    let text = message()
+    #if canImport(FirebaseCoreExtension)
+      FirebaseLogger.log(
+        level: .debug,
+        service: "[FirebaseFirestore]",
+        code: "I-FST000001",
+        message: text
+      )
+    #endif
+    osLogger.debug("\(text, privacy: .public)")
+  }
+
+  static func warning(_ message: @autoclosure () -> String) {
+    let text = message()
+    #if canImport(FirebaseCoreExtension)
+      FirebaseLogger.log(
+        level: .warning,
+        service: "[FirebaseFirestore]",
+        code: "I-FST000001",
+        message: text
+      )
+    #endif
+    if Firestore.isLoggingEnabled {
+      osLogger.warning("\(text, privacy: .public)")
+    }
+  }
+}
 
 // SAFETY: All mutable lifecycle and settings state is guarded by `lock` (`NSLock`), engine
 // initialization is serialized by `engineInitLock`, and database operations run on `operationQueue`
@@ -27,13 +96,27 @@ public final class Firestore: NSObject, @unchecked Sendable {
     qos: .userInitiated,
     attributes: .concurrent
   )
+  enum LifecycleState {
+    case unstarted
+    case starting
+    case started
+    case terminating
+    case terminated
+  }
+
   var _settings: FirestoreSettings
   var _engine: FirestoreEngine?
   var _startTask: Task<Void, Never>?
+  var _userSyncTask: Task<Void, Never>?
   var _currentUser: User
+  var _lifecycleState: LifecycleState = .unstarted
   var _started: Bool = false
   var _terminated: Bool = false
   var _terminating: Bool = false
+  var _initializingEngine: Bool = false
+  var _initWaiters: [CheckedContinuation<Void, Never>] = []
+  var _nextTerminationTaskID: UInt64 = 0
+  var _pendingTerminationTasks: [UInt64: Task<Void, Never>] = [:]
   var _terminationTask: Task<Void, Never>?
   var _clearingPersistence: Bool = false
   var _persistentCacheIndexManager: PersistentCacheIndexManager?
@@ -112,27 +195,33 @@ public final class Firestore: NSObject, @unchecked Sendable {
       return _settings.defensiveCopy()
     }
     set {
-      if newValue.hasMixedCacheSettings {
+      let copied = newValue.defensiveCopy()
+      if copied.hasMixedCacheSettings {
         throwInvalidArgument(
           "New cache configuration cannot be combined with deprecated cacheSizeBytes or persistenceEnabled settings."
         )
       }
-      if !newValue.isSSLEnabled && newValue.isDefaultHost {
+      if !copied.isSSLEnabled && copied.isDefaultHost {
         throwIllegalState(
           "You can't set the 'sslEnabled' setting to false unless you also set a non-default 'host'."
         )
       }
-      let copied = newValue.defensiveCopy()
-      lock.lock()
-      let alreadyStarted = (_engine != nil || _started)
-      if !alreadyStarted {
+      let rejectionReason: String? = lock.withLock {
+        if _terminated || _terminating {
+          return "The client has already been terminated."
+        }
+        let alreadyStarted = (_engine != nil || _started || _initializingEngine)
+        if alreadyStarted {
+          if copied.isEqual(_settings) {
+            return nil
+          }
+          return "Firestore instance has already been started and its settings can no longer be changed. You can only set settings before calling any other methods on a Firestore instance."
+        }
         _settings = copied
+        return nil
       }
-      lock.unlock()
-      if alreadyStarted {
-        throwIllegalState(
-          "Firestore instance has already been started and its settings can no longer be changed. You can only set settings before calling any other methods on a Firestore instance."
-        )
+      if let rejectionReason {
+        throwIllegalState(rejectionReason)
       }
     }
   }
@@ -141,12 +230,29 @@ public final class Firestore: NSObject, @unchecked Sendable {
   public convenience init(projectID: String,
                           databaseID: String = "(default)",
                           settings: FirestoreSettings = FirestoreSettings()) {
+    if projectID.isEmpty {
+      throwInvalidArgument("Project ID cannot be empty.")
+    }
+    if databaseID.isEmpty {
+      throwInvalidArgument("Database ID cannot be empty.")
+    }
+    let copied = settings.defensiveCopy()
+    if copied.hasMixedCacheSettings {
+      throwInvalidArgument(
+        "New cache configuration cannot be combined with deprecated cacheSizeBytes or persistenceEnabled settings."
+      )
+    }
+    if !copied.isSSLEnabled, copied.isDefaultHost {
+      throwIllegalState(
+        "You can't set the 'sslEnabled' setting to false unless you also set a non-default 'host'."
+      )
+    }
     self.init(
       projectID: projectID,
       databaseID: databaseID,
       persistenceKey: "__DEFAULT__",
       initialUser: .unauthenticated,
-      settings: settings,
+      settings: copied,
       transport: nil,
       authProvider: nil,
       appCheckProvider: nil,
@@ -181,16 +287,63 @@ public final class Firestore: NSObject, @unchecked Sendable {
   /// Synchronously queues a user switch (called from `FIRAuthStateDidChangeInternalNotification`)
   /// so subsequent cache reads or writes observe the new user immediately without cross-user leaks.
   func handleAuthUserChange(_ user: User) {
-    let existingEngine: FirestoreEngine? = {
-      lock.lock()
-      defer { lock.unlock() }
+    let (existingEngine, startTask, userSyncTask): (
+      FirestoreEngine?, Task<Void, Never>?, Task<Void, Never>?
+    ) = lock.withLock {
       _currentUser = user
-      guard !_terminated, !_terminating else { return nil }
-      return _engine
-    }()
+      guard !_terminated, !_terminating else { return (nil, nil, nil) }
+      return (_engine, _startTask, _userSyncTask)
+    }
+    FirestoreLogger.debug(
+      "Auth user changed to \(user.uid ?? "<unauthenticated>") for \(databaseID.projectID)."
+    )
     guard let existingEngine else { return }
     operationQueue.enqueue {
+      await userSyncTask?.value
+      await startTask?.value
       try? await existingEngine.handleUserChange(user)
+    }
+  }
+
+  /// Registers an async termination task for `engine` while `lock` is held. The task clears
+  /// `_terminating` before resolving so any caller awaiting it observes the settled state.
+  func registerTerminationTaskLocked(for engine: FirestoreEngine) -> Task<Void, Never> {
+    let taskID = _nextTerminationTaskID
+    _nextTerminationTaskID &+= 1
+    _terminating = true
+    _lifecycleState = .terminating
+    let task = Task { [weak self] in
+      await engine.terminate()
+      self?.markTerminationTaskComplete(id: taskID)
+    }
+    _pendingTerminationTasks[taskID] = task
+    _terminationTask = task
+    return task
+  }
+
+  private func markTerminationTaskComplete(id: UInt64) {
+    lock.withLock {
+      _pendingTerminationTasks.removeValue(forKey: id)
+      if _pendingTerminationTasks.isEmpty, !_initializingEngine {
+        _terminating = false
+        _terminationTask = nil
+        _lifecycleState = .terminated
+      }
+    }
+  }
+
+  func waitForInFlightInitializationIfNeeded() async {
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      let shouldResumeNow: Bool = lock.withLock {
+        if !_initializingEngine {
+          return true
+        }
+        _initWaiters.append(cont)
+        return false
+      }
+      if shouldResumeNow {
+        cont.resume()
+      }
     }
   }
 
@@ -198,45 +351,36 @@ public final class Firestore: NSObject, @unchecked Sendable {
   /// allowing `FirebaseApp.delete()` to release `Firestore` synchronously while SQLite and sockets
   /// close.
   func detachAndTerminateForAppDeletion() {
-    let (terminationTask, ownsTermination, detachObservers, startTask): (
-      Task<Void, Never>?, Bool, (@Sendable () -> Void)?, Task<Void, Never>?
+    let (detachObservers, startTask, userSyncTask): (
+      (@Sendable () -> Void)?, Task<Void, Never>?, Task<Void, Never>?
     ) = lock.withLock {
+      _started = true
       _terminated = true
       let e = _engine
       _engine = nil
-      let termTask: Task<Void, Never>?
-      let owns: Bool
       if let e {
+        _ = registerTerminationTaskLocked(for: e)
+      } else if _initializingEngine || !_pendingTerminationTasks.isEmpty {
         _terminating = true
-        let newTask = Task {
-          await e.terminate()
-        }
-        _terminationTask = newTask
-        termTask = newTask
-        owns = true
+        _lifecycleState = .terminating
       } else {
-        termTask = _terminationTask
-        owns = false
+        _terminating = false
+        _terminationTask = nil
+        _lifecycleState = .terminated
       }
       let task = _startTask
       _startTask = nil
+      let syncTask = _userSyncTask
+      _userSyncTask = nil
       let d = _detachExternalObservers
       _detachExternalObservers = nil
       _onTerminate = nil
-      return (termTask, owns, d, task)
+      return (d, task, syncTask)
     }
     startTask?.cancel()
+    userSyncTask?.cancel()
     detachObservers?()
-    if let terminationTask, ownsTermination {
-      Task { [weak self] in
-        await terminationTask.value
-        guard let self else { return }
-        self.lock.withLock {
-          self._terminating = false
-          self._terminationTask = nil
-        }
-      }
-    }
+    FirestoreLogger.debug("Detached Firestore for app deletion (\(databaseID.projectID)).")
   }
 
   /// Enables or disables debug logging from the Firestore client.
@@ -245,6 +389,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     loggingLock.lock()
     loggingEnabled = logging
     loggingLock.unlock()
+    FirestoreLogger.setDebugLoggingEnabled(logging)
   }
 
   static var isLoggingEnabled: Bool {
@@ -263,18 +408,32 @@ public final class Firestore: NSObject, @unchecked Sendable {
     let persistenceURL: URL?
   }
 
-  private func captureEngineStartupSnapshot() throws -> EngineStartupSnapshot {
+  private enum EnsureEngineAcquisition {
+    case existing(FirestoreEngine)
+    case build(EngineStartupSnapshot)
+  }
+
+  private func beginEngineInitialization() throws -> EnsureEngineAcquisition {
     lock.lock()
     defer { lock.unlock() }
     if _terminated || _terminating {
-      throw EngineError.failedPrecondition("The client has already been terminated.")
+      throw FirestoreErrorMapper.map(
+        EngineError.failedPrecondition("The client has already been terminated.")
+      )
+    }
+    if let existing = _engine {
+      return .existing(existing)
     }
     if _clearingPersistence {
-      throw EngineError.failedPrecondition("Persistence is currently being cleared.")
+      throw FirestoreErrorMapper.map(
+        EngineError.failedPrecondition("Persistence is currently being cleared.")
+      )
     }
     _started = true
+    _initializingEngine = true
+    _lifecycleState = .starting
     let fileURL = _settings.usesPersistentCache ? resolvePersistenceFileURLLocked() : nil
-    return EngineStartupSnapshot(
+    let snapshot = EngineStartupSnapshot(
       settings: _settings.defensiveCopy(),
       user: _currentUser,
       transportOverride: _transportOverride,
@@ -283,6 +442,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
       metadataProvider: _metadataProvider,
       persistenceURL: fileURL
     )
+    return .build(snapshot)
   }
 
   private func buildEngine(from snapshot: EngineStartupSnapshot) throws -> (
@@ -333,7 +493,9 @@ public final class Firestore: NSObject, @unchecked Sendable {
     lock.lock()
     if _terminated || _terminating {
       lock.unlock()
-      throw EngineError.failedPrecondition("The client has already been terminated.")
+      throw FirestoreErrorMapper.map(
+        EngineError.failedPrecondition("The client has already been terminated.")
+      )
     }
     if let existing = _engine {
       lock.unlock()
@@ -344,36 +506,77 @@ public final class Firestore: NSObject, @unchecked Sendable {
     engineInitLock.lock()
     defer { engineInitLock.unlock() }
 
-    if let existing = existingEngineIfActive() {
+    let snapshot: EngineStartupSnapshot
+    switch try beginEngineInitialization() {
+    case let .existing(existing):
       return existing
+    case let .build(captured):
+      snapshot = captured
     }
 
-    let snapshot = try captureEngineStartupSnapshot()
-    let (engine, transport) = try buildEngine(from: snapshot)
+    let engine: FirestoreEngine
+    let transport: any FirestoreTransport
+    do {
+      (engine, transport) = try buildEngine(from: snapshot)
+    } catch {
+      let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+        _initializingEngine = false
+        if _terminated || _terminating {
+          if _pendingTerminationTasks.isEmpty {
+            _terminating = false
+            _terminationTask = nil
+            _lifecycleState = .terminated
+          }
+        } else {
+          _lifecycleState = .unstarted
+        }
+        let pending = _initWaiters
+        _initWaiters.removeAll()
+        return pending
+      }
+      for waiter in waiters {
+        waiter.resume()
+      }
+      throw FirestoreErrorMapper.map(error)
+    }
 
-    let installed: Bool = {
-      lock.lock()
-      defer { lock.unlock() }
+    let (installed, waiters): (Bool, [CheckedContinuation<Void, Never>]) = lock.withLock {
+      _initializingEngine = false
+      let pendingWaiters = _initWaiters
+      _initWaiters.removeAll()
       if _terminated || _terminating {
-        return false
+        _ = registerTerminationTaskLocked(for: engine)
+        return (false, pendingWaiters)
       }
       if let fileURL = snapshot.persistenceURL {
         _resolvedPersistenceFileURL = fileURL
       }
       _engine = engine
+      _lifecycleState = .started
+      let latestUser = _currentUser
+      let userChanged = (latestUser != snapshot.user)
       if startOnCreate {
         _startTask = Task {
+          if userChanged {
+            try? await engine.handleUserChange(latestUser)
+          }
           try? await engine.start()
         }
+      } else if userChanged {
+        _userSyncTask = Task {
+          try? await engine.handleUserChange(latestUser)
+        }
       }
-      return true
-    }()
+      return (true, pendingWaiters)
+    }
+    for waiter in waiters {
+      waiter.resume()
+    }
 
     guard installed else {
-      Task {
-        await engine.terminate()
-      }
-      throw EngineError.failedPrecondition("The client has already been terminated.")
+      throw FirestoreErrorMapper.map(
+        EngineError.failedPrecondition("The client has already been terminated.")
+      )
     }
 
     if let nwTransport = transport as? NWConnectionHTTP2Transport {
@@ -384,13 +587,18 @@ public final class Firestore: NSObject, @unchecked Sendable {
         }
       }
     }
+    FirestoreLogger.debug(
+      "Initialized FirestoreEngine for \(databaseID.projectID)/\(databaseID.databaseID)."
+    )
     return engine
   }
 
   func startEngineIfNeeded(_ engine: FirestoreEngine) {
     lock.lock()
     if !_terminated, !_terminating, _engine === engine, _startTask == nil {
+      let pendingUserSync = _userSyncTask
       _startTask = Task {
+        await pendingUserSync?.value
         try? await engine.start()
       }
     }
@@ -398,12 +606,11 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   func awaitStartupIfNeeded() async {
-    let task: Task<Void, Never>? = {
-      lock.lock()
-      defer { lock.unlock() }
-      return _startTask
-    }()
-    await task?.value
+    let (userSyncTask, startTask): (Task<Void, Never>?, Task<Void, Never>?) = lock.withLock {
+      (_userSyncTask, _startTask)
+    }
+    await userSyncTask?.value
+    await startTask?.value
   }
 
   // MARK: References & Queries
@@ -421,6 +628,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return CollectionReference(firestore: self, path: rp)
   }
 
+  /// Objective-C bridge for `collection(_:)` that validates non-nil `collectionPath`.
   @available(swift, obsoleted: 1.0)
   @objc(collectionWithPath:)
   public func _objcCollection(_ collectionPath: String?) -> CollectionReference {
@@ -442,6 +650,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return DocumentReference(firestore: self, key: DocumentKey(path: rp))
   }
 
+  /// Objective-C bridge for `document(_:)` that validates non-nil `documentPath`.
   @available(swift, obsoleted: 1.0)
   @objc(documentWithPath:)
   public func _objcDocument(_ documentPath: String?) -> DocumentReference {
@@ -469,6 +678,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     )
   }
 
+  /// Objective-C bridge for `collectionGroup(_:)` that validates non-nil `collectionID`.
   @available(swift, obsoleted: 1.0)
   @objc(collectionGroupWithID:)
   public func _objcCollectionGroup(_ collectionID: String?) -> Query {

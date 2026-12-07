@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -68,7 +82,8 @@ public extension Firestore {
     func encodeToParsedData<T: Encodable>(_ value: T,
                                           databaseID: DatabaseID,
                                           allowDelete: Bool,
-                                          collectMask: Bool) throws -> ParsedSetData {
+                                          collectMask: Bool,
+                                          mergeFields: [Any]? = nil) throws -> ParsedSetData {
       let state = _FirestoreEncodeState(
         databaseID: databaseID,
         allowDelete: allowDelete,
@@ -98,7 +113,10 @@ public extension Firestore {
           )
         )
       }
-      guard let root = encoder.resultValue, case let .map(dict) = root else {
+      var mask = Set<FirestoreCore.FieldPath>()
+      var transforms: [FieldTransform] = []
+      let (root, _) = encoder.finalizeToValue(mask: &mask, transforms: &transforms)
+      guard let root, case let .map(dict) = root else {
         throw EncodingError.invalidValue(
           value,
           EncodingError.Context(
@@ -107,10 +125,19 @@ public extension Firestore {
           )
         )
       }
+      let fullObject = ObjectValue(dict)
+      if let mergeFields {
+        return try UserDataConverter.applyExplicitMergeFields(
+          mergeFields,
+          fullObject: fullObject,
+          collectedMask: mask,
+          transforms: transforms
+        )
+      }
       return ParsedSetData(
-        data: ObjectValue(dict),
-        fieldMask: collectMask ? state.mask : nil,
-        transforms: state.transforms
+        data: fullObject,
+        fieldMask: collectMask ? mask : nil,
+        transforms: transforms
       )
     }
 
@@ -170,6 +197,8 @@ final class _FirestoreValueEncoder: Swift.Encoder {
   let userInfo: [CodingUserInfoKey: Any]
   let inArray: Bool
   let isDirectArrayElement: Bool
+  let depth: Int
+  let defaultToEmptyMapIfUnused: Bool
 
   enum Storage {
     case empty
@@ -178,6 +207,8 @@ final class _FirestoreValueEncoder: Swift.Encoder {
     case map(_MapBox)
     case array(_ArrayBox)
     case omitted
+    case fieldDelete
+    case fieldTransform(FieldTransformOperation)
   }
 
   final class _MapBox {
@@ -195,13 +226,17 @@ final class _FirestoreValueEncoder: Swift.Encoder {
        fieldPathSegments: [String],
        userInfo: [CodingUserInfoKey: Any],
        inArray: Bool = false,
-       isDirectArrayElement: Bool = false) {
+       isDirectArrayElement: Bool = false,
+       depth: Int = 0,
+       defaultToEmptyMapIfUnused: Bool = false) {
     self.state = state
     self.codingPath = codingPath
     self.fieldPathSegments = fieldPathSegments
     self.userInfo = userInfo
     self.inArray = inArray
     self.isDirectArrayElement = isDirectArrayElement
+    self.depth = depth
+    self.defaultToEmptyMapIfUnused = defaultToEmptyMapIfUnused
   }
 
   var isEmptyOrOmitted: Bool {
@@ -240,57 +275,95 @@ final class _FirestoreValueEncoder: Swift.Encoder {
     return mapBox
   }
 
-  var resultValue: FirestoreValue? {
+  /// Finalizes this encoder tree in post-order, collecting field-mask paths and field transforms
+  /// strictly from surviving nodes so overwritten keys and caught encode failures leave no stale
+  /// mutations.
+  func finalizeToValue(mask: inout Set<FirestoreCore.FieldPath>,
+                       transforms: inout [FieldTransform]) -> (value: FirestoreValue?,
+                                                               containsSentinel: Bool) {
     switch storage {
-    case .empty, .omitted:
-      return nil
-    case let .value(v):
-      return v
-    case let .passthrough(obj):
-      if let docRef = obj as? DocumentReference {
-        return .reference(
-          DocumentReferenceValue(databaseID: docRef.firestore.databaseID, key: docRef.key)
+    case .empty:
+      if defaultToEmptyMapIfUnused {
+        if state.collectMask && !fieldPathSegments.isEmpty && !inArray {
+          mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+        }
+        return (.map([:]), false)
+      }
+      return (nil, false)
+    case .omitted:
+      return (nil, false)
+    case .fieldDelete:
+      if !fieldPathSegments.isEmpty && !inArray {
+        mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+      }
+      return (nil, true)
+    case let .fieldTransform(op):
+      if !fieldPathSegments.isEmpty && !inArray {
+        transforms.append(
+          FieldTransform(fieldPath: FirestoreCore.FieldPath(fieldPathSegments), operation: op)
         )
       }
-      return nil
+      return (nil, true)
+    case let .value(v):
+      if state.collectMask && !fieldPathSegments.isEmpty && !inArray {
+        mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+      }
+      return (v, false)
+    case .passthrough:
+      return (nil, false)
     case let .map(box):
       if box.entries.isEmpty {
         if state.collectMask && !fieldPathSegments.isEmpty && !inArray {
-          state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+          mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
         }
-        return .map([:])
+        return (.map([:]), false)
       }
       var out: [RawUTF8Key: FirestoreValue] = [:]
       out.reserveCapacity(box.entries.count)
+      var anyChildSentinel = false
       for (k, child) in box.entries {
-        if let v = child.resultValue {
-          out[k] = v
+        let (childValue, childHasSentinel) = child.finalizeToValue(
+          mask: &mask,
+          transforms: &transforms
+        )
+        if childHasSentinel {
+          anyChildSentinel = true
+        }
+        if let childValue {
+          out[k] = childValue
         }
       }
-      // Sentinel-only nested structs (entries non-empty, encoded values empty) must be omitted
-      // from the data map and fieldMask so merge:true preserves sibling fields (P0-28).
-      if out.isEmpty && !fieldPathSegments.isEmpty {
-        return nil
+      // Sentinel-only nested structs must be omitted from the data map and fieldMask so merge:true
+      // preserves sibling fields. Non-sentinel maps (such as omitted @DocumentID wrappers) and
+      // maps inside arrays must remain as empty maps.
+      if out.isEmpty && anyChildSentinel && !inArray && !fieldPathSegments.isEmpty {
+        return (nil, true)
       }
-      return .map(out)
+      if out.isEmpty && state.collectMask && !fieldPathSegments.isEmpty && !inArray {
+        mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+      }
+      return (.map(out), anyChildSentinel)
     case let .array(box):
       var arr: [FirestoreValue] = []
       arr.reserveCapacity(box.items.count)
       for child in box.items {
-        if let v = child.resultValue {
-          arr.append(v)
+        let (childValue, _) = child.finalizeToValue(mask: &mask, transforms: &transforms)
+        if let childValue {
+          arr.append(childValue)
         }
       }
       if state.collectMask && !fieldPathSegments.isEmpty && !inArray {
-        state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
+        mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
       }
-      return .array(arr)
+      return (.array(arr), false)
     }
   }
 
   func resultAny(firestore: Firestore?) -> Any? {
     switch storage {
-    case .empty, .omitted:
+    case .empty:
+      return defaultToEmptyMapIfUnused ? [String: Any]() : nil
+    case .omitted, .fieldDelete, .fieldTransform:
       return nil
     case let .value(v):
       return UserDataConverter.toSwiftValue(v, firestore: firestore)
@@ -318,9 +391,6 @@ final class _FirestoreValueEncoder: Swift.Encoder {
   }
 
   func box(_ value: FirestoreValue) {
-    if state.collectMask && !fieldPathSegments.isEmpty && !inArray {
-      state.mask.insert(FirestoreCore.FieldPath(fieldPathSegments))
-    }
     storage = .value(value)
   }
 
@@ -437,8 +507,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
         )
       )
     }
-    let fp = FirestoreCore.FieldPath(fieldPathSegments)
-    switch fv.kind {
+    switch try UserDataConverter.parseFieldValueSentinelKind(fv, databaseID: state.databaseID) {
     case .delete:
       guard state.allowDelete else {
         throw EncodingError.invalidValue(
@@ -449,46 +518,27 @@ final class _FirestoreValueEncoder: Swift.Encoder {
           )
         )
       }
-      state.mask.insert(fp)
-      storage = .omitted
-    case .serverTimestamp:
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .serverTimestamp))
-      storage = .omitted
-    case let .doubleIncrement(d):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.double(d))))
-      storage = .omitted
-    case let .integerIncrement(i):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .increment(.integer(i))))
-      storage = .omitted
-    case let .doubleMinimum(d):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.double(d))))
-      storage = .omitted
-    case let .integerMinimum(i):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .minimum(.integer(i))))
-      storage = .omitted
-    case let .doubleMaximum(d):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.double(d))))
-      storage = .omitted
-    case let .integerMaximum(i):
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .maximum(.integer(i))))
-      storage = .omitted
-    case let .arrayUnion(elems):
-      let vals = try elems.map {
-        try UserDataConverter.parseArrayTransformElement($0.value, databaseID: state.databaseID)
-      }
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .arrayUnion(vals)))
-      storage = .omitted
-    case let .arrayRemove(elems):
-      let vals = try elems.map {
-        try UserDataConverter.parseArrayTransformElement($0.value, databaseID: state.databaseID)
-      }
-      state.transforms.append(FieldTransform(fieldPath: fp, operation: .arrayRemove(vals)))
-      storage = .omitted
+      storage = .fieldDelete
+    case let .transform(op):
+      storage = .fieldTransform(op)
     }
   }
 
   func encodeValue<T: Encodable>(_ value: T) throws {
+    guard depth <= UserDataConverter.maxNestingDepth else {
+      throw state.makeDepthExceededError(value, codingPath: codingPath)
+    }
+    state.activeEncodeDepth += 1
+    defer { state.activeEncodeDepth -= 1 }
+    guard state.activeEncodeDepth <= UserDataConverter.maxNestingDepth * 2 else {
+      throw state.makeDepthExceededError(value, codingPath: codingPath)
+    }
     if value is any DocumentIDIgnoredOnEncode {
+      if isDirectArrayElement || fieldPathSegments.isEmpty {
+        throw FirestoreEncodingError.encodingIsNotSupported(
+          "DocumentID values cannot be encoded as top-level values or array elements."
+        )
+      }
       boxOmitted()
       return
     }
@@ -567,7 +617,7 @@ final class _FirestoreValueEncoder: Swift.Encoder {
   private func encodeDate(_ date: Date) throws {
     switch state.dateEncodingStrategy {
     case .timestamp:
-      box(.timestamp(toCoreTimestamp(Timestamp(date: date))))
+      boxTimestamp(toCoreTimestamp(Timestamp(date: date)))
     case .deferredToDate:
       try date.encode(to: self)
     case .secondsSince1970:

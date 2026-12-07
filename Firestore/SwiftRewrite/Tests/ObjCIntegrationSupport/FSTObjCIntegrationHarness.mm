@@ -1,5 +1,19 @@
-#import <FirebaseFirestore/FirebaseFirestore.h>
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #import <FirebaseCore/FirebaseCore.h>
+#import <FirebaseFirestore/FirebaseFirestore.h>
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
 #import <objc/runtime.h>
@@ -25,8 +39,11 @@ extern "C" FIRFirestore *FSTCreateSwiftTestFirestore(const char *projectID,
                                                      const char *persistenceDir);
 extern "C" void FSTTriggerSwiftUserChange(FIRFirestore *firestore, const char *_Nullable uid);
 extern "C" bool FSTIsSwiftFirestoreTerminated(FIRFirestore *firestore);
+extern "C" void FSTSetSwiftSettingsPersistenceDir(FIRFirestoreSettings *settings,
+                                                  const char *persistenceDir);
 
-void LoadXCTestCaseAwait() {}
+void LoadXCTestCaseAwait() {
+}
 
 #pragma mark - FSTHelpers
 
@@ -39,7 +56,8 @@ NSDate *FSTTestDate(int year, int month, int day, int hour, int minute, int seco
   comps.minute = minute;
   comps.second = second;
   comps.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-  NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+  NSCalendar *calendar =
+      [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
   calendar.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
   return [calendar dateFromComponents:comps];
 }
@@ -138,19 +156,19 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
       XCTFail(@"Unexpected error in event accumulator: %@", error);
       return;
     }
-    if (!value) return;
+    id recordedValue = value ?: [NSNull null];
     XCTestExpectation *expToFulfill = nil;
     BOOL rejected = NO;
     @synchronized(strongSelf) {
       rejected = strongSelf->_rejectAdditionalEvents;
-      [strongSelf->_events addObject:value];
+      [strongSelf->_events addObject:recordedValue];
       if (strongSelf->_expectation && strongSelf->_events.count >= strongSelf->_maxEvents) {
         expToFulfill = strongSelf->_expectation;
         strongSelf->_expectation = nil;
       }
     }
     if (rejected) {
-      XCTFail(@"Received unexpected additional event: %@", value);
+      XCTFail(@"Received unexpected additional event: %@", recordedValue);
     }
     if (expToFulfill) {
       [expToFulfill fulfill];
@@ -231,10 +249,6 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   if (leftover > 0) {
     XCTFail(@"Expected no additional events, found %lu buffered.", (unsigned long)leftover);
   }
-  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-  @synchronized(self) {
-    _rejectAdditionalEvents = NO;
-  }
 }
 
 @end
@@ -254,7 +268,10 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 + (NSString *)databaseID {
-  NSString *dbID = NSProcessInfo.processInfo.environment[@"DATABASE_ID"];
+  NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+  NSString *dbID = env[@"TARGET_DATABASE_ID"];
+  if (dbID.length > 0) return dbID;
+  dbID = env[@"DATABASE_ID"];
   if (dbID.length > 0) return dbID;
   return @"(default)";
 }
@@ -271,7 +288,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   return FSTTargetBackendEmulator;
 }
 
-+ (void)switchToEnterpriseMode {}
++ (void)switchToEnterpriseMode {
+}
 
 + (bool)isRunningAgainstEmulator {
   return [self targetBackend] == FSTTargetBackendEmulator;
@@ -307,7 +325,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 - (void)setUp {
   [super setUp];
   _tempRootPath = [NSTemporaryDirectory()
-      stringByAppendingPathComponent:[NSString stringWithFormat:@"fst-objc-int-%@", [[NSUUID UUID] UUIDString]]];
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"fst-objc-int-%@",
+                                                                [[NSUUID UUID] UUIDString]]];
   [[NSFileManager defaultManager] createDirectoryAtPath:_tempRootPath
                             withIntermediateDirectories:YES
                                              attributes:nil
@@ -356,8 +375,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 - (FIRFirestore *)firestoreWithProjectID:(NSString *)projectID {
-  FIRApp *app = firebase::firestore::testutil::AppForUnitTesting(
-      std::string_view(projectID.UTF8String));
+  FIRApp *app =
+      firebase::firestore::testutil::AppForUnitTesting(std::string_view(projectID.UTF8String));
   return [self firestoreWithApp:app];
 }
 
@@ -371,14 +390,10 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   FIRFirestore *fs = [FIRFirestore firestoreForApp:app
                                           database:[FSTIntegrationTestCase databaseID]];
   FIRFirestoreSettings *settings = [FSTIntegrationTestCase settings];
-  NSString *persistenceDir = (_tempRootPath.length > 0) ? _tempRootPath : nil;
-  SEL setPersistenceDirSel = NSSelectorFromString(@"setPersistenceDirectoryURL:");
-  if (persistenceDir != nil && [settings respondsToSelector:setPersistenceDirSel]) {
-    NSURL *dirURL = [NSURL fileURLWithPath:persistenceDir isDirectory:YES];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-    [settings performSelector:setPersistenceDirSel withObject:dirURL];
-#pragma clang diagnostic pop
+  if (_tempRootPath.length > 0) {
+    NSString *appKey = app.name.length > 0 ? app.name : @"default";
+    NSString *instanceDir = [_tempRootPath stringByAppendingPathComponent:appKey];
+    FSTSetSwiftSettingsPersistenceDir(settings, instanceDir.UTF8String);
   }
   fs.settings = settings;
   [self.firestores addObject:fs];
@@ -406,7 +421,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 - (NSString *)documentPath {
-  NSString *autoID = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
+  NSString *autoID = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-"
+                                                                           withString:@""];
   return [NSString stringWithFormat:@"test-collection/%@", autoID];
 }
 
@@ -415,14 +431,16 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 - (FIRCollectionReference *)collectionRef {
-  NSString *autoID = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
+  NSString *autoID = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-"
+                                                                           withString:@""];
   return [self.db collectionWithPath:[NSString stringWithFormat:@"test-collection-%@", autoID]];
 }
 
 - (FIRCollectionReference *)collectionRefWithDocuments:
     (NSDictionary<NSString *, NSDictionary<NSString *, id> *> *)documents {
   FIRCollectionReference *collection = [self collectionRef];
-  [self writeAllDocuments:documents toCollection:[[self firestore] collectionWithPath:collection.path]];
+  [self writeAllDocuments:documents
+             toCollection:[[self firestore] collectionWithPath:collection.path]];
   return collection;
 }
 
@@ -432,7 +450,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   __block FIRWriteBatch *writeBatch = nil;
   __block int writeBatchSize = 0;
 
-  [documents enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSDictionary<NSString *, id> *value, BOOL *) {
+  [documents enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSDictionary<NSString *, id> *value,
+                                                 BOOL *) {
     if (!writeBatch) {
       writeBatch = [collection.firestore batch];
     }
@@ -464,7 +483,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   }
 }
 
-- (void)readerAndWriterOnDocumentRef:(void (^)(FIRDocumentReference *, FIRDocumentReference *))action {
+- (void)readerAndWriterOnDocumentRef:(void (^)(FIRDocumentReference *,
+                                               FIRDocumentReference *))action {
   FIRFirestore *reader = self.db;
   FIRFirestore *writer = [self firestore];
   NSString *path = [self documentPath];
@@ -475,7 +495,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   return [self readDocumentForRef:ref source:FIRFirestoreSourceDefault];
 }
 
-- (FIRDocumentSnapshot *)readDocumentForRef:(FIRDocumentReference *)ref source:(FIRFirestoreSource)source {
+- (FIRDocumentSnapshot *)readDocumentForRef:(FIRDocumentReference *)ref
+                                     source:(FIRFirestoreSource)source {
   __block FIRDocumentSnapshot *result = nil;
   XCTestExpectation *exp = [[XCTestExpectation alloc] initWithDescription:@"getDocument"];
   [ref getDocumentWithSource:source
@@ -511,9 +532,11 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   XCTestExpectation *exp = [[XCTestExpectation alloc] initWithDescription:@"listener"];
   id<FIRListenerRegistration> reg =
       [ref addSnapshotListenerWithIncludeMetadataChanges:YES
-                                                listener:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+                                                listener:^(FIRDocumentSnapshot *snapshot,
+                                                           NSError *error) {
                                                   XCTAssertNil(error);
-                                                  if (!fulfilled && (!online || !snapshot.metadata.isFromCache)) {
+                                                  if (!fulfilled &&
+                                                      (!online || !snapshot.metadata.isFromCache)) {
                                                     fulfilled = YES;
                                                     result = snapshot;
                                                     [exp fulfill];
@@ -555,9 +578,11 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   [self awaitExpectation:exp];
 }
 
-- (FIRDocumentReference *)addDocumentRef:(FIRCollectionReference *)ref data:(NSDictionary<NSString *, id> *)data {
+- (FIRDocumentReference *)addDocumentRef:(FIRCollectionReference *)ref
+                                    data:(NSDictionary<NSString *, id> *)data {
   XCTestExpectation *exp = [[XCTestExpectation alloc] initWithDescription:@"addDocument"];
-  FIRDocumentReference *doc = [ref addDocumentWithData:data completion:[self completionForExpectation:exp]];
+  FIRDocumentReference *doc = [ref addDocumentWithData:data
+                                            completion:[self completionForExpectation:exp]];
   [self awaitExpectation:exp];
   return doc;
 }
@@ -636,7 +661,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   }
 }
 
-extern "C" NSArray<NSDictionary<NSString *, id> *> *FIRQuerySnapshotGetData(FIRQuerySnapshot *docs) {
+extern "C" NSArray<NSDictionary<NSString *, id> *> *FIRQuerySnapshotGetData(
+    FIRQuerySnapshot *docs) {
   NSMutableArray<NSDictionary<NSString *, id> *> *result = [NSMutableArray array];
   for (FIRDocumentSnapshot *doc in docs.documents) {
     [result addObject:doc.data];
@@ -664,7 +690,8 @@ extern "C" NSArray<NSArray<id> *> *FIRQuerySnapshotGetDocChangesData(FIRQuerySna
   return result;
 }
 
-extern "C" NSArray<FIRDocumentReference *> *FIRDocumentReferenceArrayFromQuerySnapshot(FIRQuerySnapshot *docs) {
+extern "C" NSArray<FIRDocumentReference *> *FIRDocumentReferenceArrayFromQuerySnapshot(
+    FIRQuerySnapshot *docs) {
   NSMutableArray<FIRDocumentReference *> *result = [NSMutableArray array];
   for (FIRDocumentSnapshot *doc in docs.documents) {
     [result addObject:doc.reference];
@@ -819,14 +846,13 @@ extern "C" bool FSTBloomFilterMightContain(NSData *bitmap,
     FSTTestingHooksBloomFilter *bf = nil;
     NSData *bitmap = dict[@"bitmap"];
     if (bitmap) {
-      bf = [[FSTTestingHooksBloomFilter alloc]
-          initWithApplied:[dict[@"applied"] boolValue]
-                hashCount:[dict[@"hashCount"] intValue]
-             bitmapLength:[dict[@"bitmapLength"] intValue]
-                  padding:[dict[@"padding"] intValue]
-                projectID:dict[@"projectID"]
-               databaseID:dict[@"databaseID"]
-                   bitmap:bitmap];
+      bf = [[FSTTestingHooksBloomFilter alloc] initWithApplied:[dict[@"applied"] boolValue]
+                                                     hashCount:[dict[@"hashCount"] intValue]
+                                                  bitmapLength:[dict[@"bitmapLength"] intValue]
+                                                       padding:[dict[@"padding"] intValue]
+                                                     projectID:dict[@"projectID"]
+                                                    databaseID:dict[@"databaseID"]
+                                                        bitmap:bitmap];
     }
     FSTTestingHooksExistenceFilterMismatchInfo *info =
         [[FSTTestingHooksExistenceFilterMismatchInfo alloc]

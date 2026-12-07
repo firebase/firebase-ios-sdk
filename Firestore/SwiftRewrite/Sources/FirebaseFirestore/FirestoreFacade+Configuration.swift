@@ -1,6 +1,20 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 internal import FirestoreTransport
-@_exported import Foundation
+import Foundation
 
 // MARK: - Index Configuration, Emulator, Host Parsing & Persistence Paths
 
@@ -67,29 +81,18 @@ public extension Firestore {
     let selfRef = self
     let streamBox = UncheckedSendableBox(value: stream)
     let completionBox = completion.map(UncheckedSendableBox.init)
-    DispatchQueue.global(qos: .userInitiated).async {
+    enqueueOperation {
       do {
-        let data = try Self.readAllStreamBytes(from: streamBox.value)
+        let data = try await Self.readAllStreamBytesAsync(from: streamBox.value)
         guard let json = String(data: data, encoding: .utf8) else {
           throw FirestoreErrorCode.invalidArgument.makeNSError(
             description: "Failed to decode index configuration stream as UTF-8."
           )
         }
-        selfRef.enqueueOperation {
-          do {
-            try await selfRef.applyIndexConfigurationJSON(json)
-            if let completionBox {
-              selfRef.dispatchUserCallback {
-                completionBox.value(nil)
-              }
-            }
-          } catch {
-            let mapped = FirestoreErrorMapper.map(error)
-            if let completionBox {
-              selfRef.dispatchUserCallback {
-                completionBox.value(mapped)
-              }
-            }
+        try await selfRef.applyIndexConfigurationJSON(json)
+        if let completionBox {
+          selfRef.dispatchUserCallback {
+            completionBox.value(nil)
           }
         }
       } catch {
@@ -111,13 +114,14 @@ public extension Firestore {
     "Instead of creating cache indexes manually, consider using `PersistentCacheIndexManager.enableIndexAutoCreation()` to let the SDK decide whether to create cache indexes for queries running locally."
   )
   func setIndexConfiguration(_ stream: InputStream) async throws {
+    markStarted()
+    await drainPendingOperations()
     let data = try await Self.readAllStreamBytesAsync(from: stream)
     guard let json = String(data: data, encoding: .utf8) else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
         description: "Failed to decode index configuration stream as UTF-8."
       )
     }
-    await drainPendingOperations()
     do {
       try await applyIndexConfigurationJSON(json)
     } catch {
@@ -188,7 +192,14 @@ public extension Firestore {
         )
       }
       let fp = try FirestoreCore.FieldPath.parseServerFormat(pathStr)
-      if let order = field["order"] as? String {
+      if let arrCfg = field["arrayConfig"] as? String {
+        guard arrCfg == "CONTAINS" else {
+          throw FirestoreErrorCode.invalidArgument.makeNSError(
+            description: "Unsupported index arrayConfig '\(arrCfg)'."
+          )
+        }
+        segments.append(FieldIndexSegment(fieldPath: fp, kind: .contains))
+      } else if let order = field["order"] as? String {
         switch order {
         case "ASCENDING":
           segments.append(FieldIndexSegment(fieldPath: fp, kind: .ascending))
@@ -199,15 +210,8 @@ public extension Firestore {
             description: "Unsupported index field order '\(order)'."
           )
         }
-      } else if let arrCfg = field["arrayConfig"] as? String {
-        guard arrCfg == "CONTAINS" else {
-          throw FirestoreErrorCode.invalidArgument.makeNSError(
-            description: "Unsupported index arrayConfig '\(arrCfg)'."
-          )
-        }
-        segments.append(FieldIndexSegment(fieldPath: fp, kind: .contains))
       } else {
-        segments.append(FieldIndexSegment(fieldPath: fp, kind: .ascending))
+        segments.append(FieldIndexSegment(fieldPath: fp, kind: .descending))
       }
     }
     return FieldIndex(collectionGroup: collectionGroup, segments: segments)
@@ -225,7 +229,8 @@ public extension Firestore {
     let formattedHost =
       (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]:\(port)" : "\(host):\(port)"
     lock.lock()
-    let alreadyStarted = (_engine != nil || _started)
+    let alreadyStarted =
+      (_engine != nil || _started || _initializingEngine || _terminated || _terminating)
     if !alreadyStarted {
       _settings.host = formattedHost
       _settings.isSSLEnabled = false
@@ -238,6 +243,7 @@ public extension Firestore {
     }
   }
 
+  /// Objective-C bridge for `useEmulator(withHost:port:)` validating non-nil `host`.
   @available(swift, obsoleted: 1.0)
   @objc(useEmulatorWithHost:port:)
   func _objcUseEmulator(withHost host: String?, port: Int) {

@@ -1,15 +1,27 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 import FirestoreCore
 import Foundation
 
 @_cdecl("FSTCreateSwiftTestFirestore")
-public func _fstCreateSwiftTestFirestore(
-  _ projectID: UnsafePointer<CChar>,
-  _ databaseID: UnsafePointer<CChar>,
-  _ host: UnsafePointer<CChar>,
-  _ sslEnabled: Bool,
-  _ persistenceDir: UnsafePointer<CChar>
-) -> Firestore {
+public func _fstCreateSwiftTestFirestore(_ projectID: UnsafePointer<CChar>,
+                                         _ databaseID: UnsafePointer<CChar>,
+                                         _ host: UnsafePointer<CChar>,
+                                         _ sslEnabled: Bool,
+                                         _ persistenceDir: UnsafePointer<CChar>) -> Firestore {
   let settings = FirestoreSettings()
   settings.host = String(cString: host)
   settings.isSSLEnabled = sslEnabled
@@ -35,6 +47,15 @@ public func _fstIsSwiftFirestoreTerminated(_ firestore: Firestore) -> Bool {
   firestore.isTerminated
 }
 
+@_cdecl("FSTSetSwiftSettingsPersistenceDir")
+public func _fstSetSwiftSettingsPersistenceDir(_ settings: FirestoreSettings,
+                                               _ persistenceDir: UnsafePointer<CChar>) {
+  let dirPath = String(cString: persistenceDir)
+  if !dirPath.isEmpty {
+    settings.persistenceDirectoryURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+  }
+}
+
 private func runTimerOperation(_ firestore: Firestore, timerID: Int32) {
   let semaphore = DispatchSemaphore(value: 0)
   Task.detached {
@@ -44,25 +65,30 @@ private func runTimerOperation(_ firestore: Firestore, timerID: Int32) {
       return
     }
     switch timerID {
-    case 0:  // TimerId::All
+    case 0: // TimerId::All
       try? await engine.runTimer("all")
       _ = try? await engine.backfillIndexes()
-    case 1:  // TimerId::ListenStreamConnectionBackoff
+    case 1: // TimerId::ListenStreamConnectionBackoff
       try? await engine.runTimer("listen_stream_connection_backoff")
-    case 2:  // TimerId::ListenStreamIdle
+    case 2: // TimerId::ListenStreamIdle
       try? await engine.runTimer("listen_stream_idle")
-    case 3:  // TimerId::WriteStreamConnectionBackoff
+    case 3: // TimerId::WriteStreamConnectionBackoff
       try? await engine.runTimer("write_stream_connection_backoff")
-    case 4:  // TimerId::WriteStreamIdle
+    case 4: // TimerId::WriteStreamIdle
       try? await engine.runTimer("write_stream_idle")
-    case 6:  // TimerId::OnlineStateTimeout
+    case 5: // TimerId::HealthCheckTimeout
+      try? await engine.runTimer("health_check_timeout")
+    case 6: // TimerId::OnlineStateTimeout
       try? await engine.runTimer("online_state_timeout")
-    case 7:  // TimerId::GarbageCollection
+    case 7: // TimerId::GarbageCollection
       _ = try? await engine.triggerLruGC(targetByteSize: engine.cacheSizeBytes)
-    case 9:  // TimerId::IndexBackfill
+    case 8: // TimerId::RetryTransaction
+      await engine.setSkipTransactionRetryDelays(true)
+      try? await engine.runTimer("retry_transaction")
+    case 9: // TimerId::IndexBackfill
       _ = try? await engine.backfillIndexes()
     default:
-      break
+      preconditionFailure("Unhandled Firestore TimerId: \(timerID)")
     }
   }
   _ = semaphore.wait(timeout: .now() + 10.0)
@@ -150,13 +176,12 @@ public func _fstStopCapturingExistenceFilterMismatches(_ captureID: UInt64) -> N
 }
 
 @_cdecl("FSTBloomFilterMightContain")
-public func _fstBloomFilterMightContain(
-  _ bitmap: NSData,
-  _ padding: Int32,
-  _ hashCount: Int32,
-  _ fullDocumentName: UnsafePointer<CChar>
-) -> Bool {
-  guard let bf = try? BloomFilter(bitmap: bitmap as Data, padding: padding, hashCount: hashCount) else {
+public func _fstBloomFilterMightContain(_ bitmap: NSData,
+                                        _ padding: Int32,
+                                        _ hashCount: Int32,
+                                        _ fullDocumentName: UnsafePointer<CChar>) -> Bool {
+  guard let bf = try? BloomFilter(bitmap: bitmap as Data, padding: padding, hashCount: hashCount)
+  else {
     return false
   }
   return bf.mightContain(String(cString: fullDocumentName))

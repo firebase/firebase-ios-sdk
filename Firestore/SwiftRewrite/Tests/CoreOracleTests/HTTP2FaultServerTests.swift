@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import CryptoKit
 import FirestoreTransport
 import Foundation
@@ -25,8 +39,13 @@ final class HTTP2FaultServerTests: XCTestCase {
 
     func stop() {
       if process.isRunning {
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         process.terminate()
-        process.waitUntilExit()
+        if exited.wait(timeout: .now() + 2.0) == .timedOut, process.isRunning {
+          kill(process.processIdentifier, SIGKILL)
+          _ = exited.wait(timeout: .now() + 1.0)
+        }
       }
       try? FileManager.default.removeItem(at: tempDir)
     }
@@ -43,39 +62,50 @@ final class HTTP2FaultServerTests: XCTestCase {
 
   private static func ensureFaultServerBinary() throws -> URL {
     try buildLock.withLock { cached in
-      let outputURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("firestore-swift-http2-fault-server")
-      let sourceFile = OraclePaths.http2FaultServerSourceDir.appendingPathComponent("main.go")
       if let cached, FileManager.default.isExecutableFile(atPath: cached.path) {
         return cached
       }
+      let outputURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent(
+          "firestore-swift-http2-fault-server-\(ProcessInfo.processInfo.processIdentifier)"
+        )
+      let sourceFile = OraclePaths.http2FaultServerSourceDir.appendingPathComponent("main.go")
       if FileManager.default.isExecutableFile(atPath: outputURL.path),
-        let binDate = (try? FileManager.default.attributesOfItem(atPath: outputURL.path)[.modificationDate]) as? Date,
-        let srcDate = (try? FileManager.default.attributesOfItem(atPath: sourceFile.path)[.modificationDate]) as? Date,
-        binDate >= srcDate
-      {
+         let binDate = (try? FileManager.default
+           .attributesOfItem(atPath: outputURL.path)[.modificationDate]) as? Date,
+         let srcDate = (try? FileManager.default
+           .attributesOfItem(atPath: sourceFile.path)[.modificationDate]) as? Date,
+         binDate >= srcDate {
         cached = outputURL
         return outputURL
       }
       guard let goBin = resolveGoBinary() else {
         throw XCTSkip("Go compiler not installed; cannot build http2-fault-server")
       }
+      let tempOutputURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("firestore-swift-http2-fault-server-\(UUID().uuidString)")
       let proc = Process()
       proc.executableURL = goBin
       proc.currentDirectoryURL = OraclePaths.http2FaultServerSourceDir
-      proc.arguments = ["build", "-o", outputURL.path, "."]
+      proc.arguments = ["build", "-o", tempOutputURL.path, "."]
       let errPipe = Pipe()
       proc.standardError = errPipe
       try proc.run()
       proc.waitUntilExit()
       guard proc.terminationStatus == 0 else {
-        let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        try? FileManager.default.removeItem(at: tempOutputURL)
+        let errText = String(
+          data: errPipe.fileHandleForReading.readDataToEndOfFile(),
+          encoding: .utf8
+        ) ?? ""
         throw NSError(
           domain: "HTTP2FaultServerTests",
           code: Int(proc.terminationStatus),
           userInfo: [NSLocalizedDescriptionKey: "Failed to build http2-fault-server: \(errText)"]
         )
       }
+      try? FileManager.default.removeItem(at: outputURL)
+      try FileManager.default.moveItem(at: tempOutputURL, to: outputURL)
       cached = outputURL
       return outputURL
     }
@@ -99,8 +129,7 @@ final class HTTP2FaultServerTests: XCTestCase {
     let deadline = Date().addingTimeInterval(5.0)
     while Date() < deadline {
       if let contents = try? String(contentsOf: portsURL, encoding: .utf8),
-        contents.contains("BIG17MB_SHA256=")
-      {
+         contents.contains("BIG17MB_SHA256=") {
         var values: [String: String] = [:]
         for line in contents.split(separator: "\n") {
           let parts = line.split(separator: "=", maxSplits: 1)
@@ -109,26 +138,30 @@ final class HTTP2FaultServerTests: XCTestCase {
           }
         }
         let certDER = try Data(contentsOf: certURL)
-        return RunningServer(
+        return try RunningServer(
           process: proc,
           tempDir: tmpDir,
           certDER: certDER,
-          tlsH2Port: try XCTUnwrap(values["TLS_H2_PORT"].flatMap(UInt16.init)),
-          goawayPort: try XCTUnwrap(values["GOAWAY_PORT"].flatMap(UInt16.init)),
-          tlsH1Port: try XCTUnwrap(values["TLS_H1_PORT"].flatMap(UInt16.init)),
-          tlsExpiredPort: try XCTUnwrap(values["TLS_EXPIRED_PORT"].flatMap(UInt16.init)),
-          tlsWrongHostPort: try XCTUnwrap(values["TLS_WRONG_HOST_PORT"].flatMap(UInt16.init)),
-          tlsAIACanaryPort: try XCTUnwrap(values["TLS_AIA_CANARY_PORT"].flatMap(UInt16.init)),
-          h2cPort: try XCTUnwrap(values["H2C_PORT"].flatMap(UInt16.init)),
-          rawH2Port: try XCTUnwrap(values["RAW_H2_PORT"].flatMap(UInt16.init)),
-          big17MBSHA256: try XCTUnwrap(values["BIG17MB_SHA256"])
+          tlsH2Port: XCTUnwrap(values["TLS_H2_PORT"].flatMap(UInt16.init)),
+          goawayPort: XCTUnwrap(values["GOAWAY_PORT"].flatMap(UInt16.init)),
+          tlsH1Port: XCTUnwrap(values["TLS_H1_PORT"].flatMap(UInt16.init)),
+          tlsExpiredPort: XCTUnwrap(values["TLS_EXPIRED_PORT"].flatMap(UInt16.init)),
+          tlsWrongHostPort: XCTUnwrap(values["TLS_WRONG_HOST_PORT"].flatMap(UInt16.init)),
+          tlsAIACanaryPort: XCTUnwrap(values["TLS_AIA_CANARY_PORT"].flatMap(UInt16.init)),
+          h2cPort: XCTUnwrap(values["H2C_PORT"].flatMap(UInt16.init)),
+          rawH2Port: XCTUnwrap(values["RAW_H2_PORT"].flatMap(UInt16.init)),
+          big17MBSHA256: XCTUnwrap(values["BIG17MB_SHA256"])
         )
       }
       Thread.sleep(forTimeInterval: 0.05)
     }
     proc.terminate()
     try? FileManager.default.removeItem(at: tmpDir)
-    throw NSError(domain: "HTTP2FaultServerTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for ports.env"])
+    throw NSError(
+      domain: "HTTP2FaultServerTests",
+      code: 1,
+      userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for ports.env"]
+    )
   }
 
   func testFaultServerLaunchesAndCursorGRPCFrameBufferRoundTrips() throws {
@@ -150,13 +183,13 @@ final class HTTP2FaultServerTests: XCTestCase {
     let padded = Data([0x99, 0x88]) + encoded
     let nonZeroSlice = padded.dropFirst(2)
     frameBuf.append(nonZeroSlice)
-    let decoded = try XCTUnwrap(try frameBuf.decodeNext(maxMessageBytes: 1024))
+    let decoded = try XCTUnwrap(frameBuf.decodeNext(maxMessageBytes: 1024))
     XCTAssertFalse(decoded.compressed)
     XCTAssertEqual(decoded.payload, payload)
     XCTAssertEqual(frameBuf.unreadByteCount, 0)
 
     var overflowBuf = GRPCFrameBuffer()
-    overflowBuf.append(try GRPCFraming.encode(Data(repeating: 0xAA, count: 64)))
+    try overflowBuf.append(GRPCFraming.encode(Data(repeating: 0xAA, count: 64)))
     XCTAssertThrowsError(try overflowBuf.decodeNext(maxMessageBytes: 16))
   }
 
@@ -166,17 +199,20 @@ final class HTTP2FaultServerTests: XCTestCase {
         let hex: String
         let headers: [[String]]
       }
+
       struct Seq: Decodable {
         let name: String
         let maxDynamicTableSize: Int
         let steps: [Step]
       }
+
       struct Malformed: Decodable {
         let name: String
         let hex: String
         let maxDynamicTableSize: Int
         let maxHeaderListBytes: Int
       }
+
       let sequences: [Seq]
       let malformed: [Malformed]
     }
@@ -189,7 +225,7 @@ final class HTTP2FaultServerTests: XCTestCase {
     for seq in vectors.sequences {
       var decoder = HPACKDecoder(maxDynamicTableSize: seq.maxDynamicTableSize)
       for (idx, step) in seq.steps.enumerated() {
-        let block = Data(try DiffOracleCodec.decodeHex(step.hex))
+        let block = try Data(DiffOracleCodec.decodeHex(step.hex))
         let decoded = try decoder.decodeHeaderBlock(block)
         let expected = step.headers.map { ($0[0], $0[1]) }
         XCTAssertEqual(decoded.count, expected.count, "\(seq.name) step \(idx)")
@@ -205,8 +241,11 @@ final class HTTP2FaultServerTests: XCTestCase {
         maxDynamicTableSize: bad.maxDynamicTableSize,
         maxHeaderListBytes: bad.maxHeaderListBytes
       )
-      let block = Data(try DiffOracleCodec.decodeHex(bad.hex))
-      XCTAssertThrowsError(try decoder.decodeHeaderBlock(block), "Malformed HPACK '\(bad.name)' must throw")
+      let block = try Data(DiffOracleCodec.decodeHex(bad.hex))
+      XCTAssertThrowsError(
+        try decoder.decodeHeaderBlock(block),
+        "Malformed HPACK '\(bad.name)' must throw"
+      )
     }
   }
 
@@ -230,8 +269,8 @@ final class HTTP2FaultServerTests: XCTestCase {
     var connID1: String?
     var status1: GRPCStatus?
     for await ev in s1.incoming {
-      if case .initialHeaders(let h) = ev { connID1 = h.firstValue(for: "x-conn-id") }
-      if case .closed(let s) = ev { status1 = s }
+      if case let .initialHeaders(h) = ev { connID1 = h.firstValue(for: "x-conn-id") }
+      if case let .closed(s) = ev { status1 = s }
     }
     XCTAssertEqual(status1?.code, .unauthenticated)
     XCTAssertEqual(status1?.message, "Unauthenticated fast-fail")
@@ -246,9 +285,9 @@ final class HTTP2FaultServerTests: XCTestCase {
     var status2: GRPCStatus?
     for await ev in s2.incoming {
       switch ev {
-      case .initialHeaders(let h): connID2 = h.firstValue(for: "x-conn-id")
-      case .message(let d): msgs2.append(d)
-      case .closed(let s): status2 = s
+      case let .initialHeaders(h): connID2 = h.firstValue(for: "x-conn-id")
+      case let .message(d): msgs2.append(d)
+      case let .closed(s): status2 = s
       }
     }
     XCTAssertEqual(connID2, c1, "Expected HTTP/2 connection reuse across streams")
@@ -264,19 +303,30 @@ final class HTTP2FaultServerTests: XCTestCase {
       ("x-firebase-appcheck", "appcheck-tok"),
       ("x-custom-bin", Data([0x01, 0x02, 0x03]).base64EncodedString()),
     ])
-    let unary = try await transport.unaryCall(path: "/unary-echo", request: reqBody, metadata: outMeta)
+    let unary = try await transport.unaryCall(
+      path: "/unary-echo",
+      request: reqBody,
+      metadata: outMeta
+    )
     XCTAssertEqual(unary.response, reqBody)
     XCTAssertEqual(unary.headers.firstValue(for: "x-conn-id"), c1)
-    XCTAssertEqual(unary.headers.firstValue(for: "x-echo-x-goog-request-params"), "project_id=p1&database_id=(default)")
+    XCTAssertEqual(
+      unary.headers.firstValue(for: "x-echo-x-goog-request-params"),
+      "project_id=p1&database_id=(default)"
+    )
     XCTAssertEqual(unary.headers.firstValue(for: "x-echo-authorization"), "Bearer secret-token")
     XCTAssertEqual(unary.headers.firstValue(for: "x-echo-x-firebase-appcheck"), "appcheck-tok")
 
     // 4. Non-200 HTTP status codes (429 & 503) map to gRPC .unavailable
     for path in ["/http-429", "/http-503"] {
-      let s = try await transport.openServerStream(path: path, request: Data(), metadata: GRPCMetadata())
+      let s = try await transport.openServerStream(
+        path: path,
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       var st: GRPCStatus?
       for await ev in s.incoming {
-        if case .closed(let status) = ev { st = status }
+        if case let .closed(status) = ev { st = status }
       }
       XCTAssertEqual(st?.code, .unavailable, "Expected .unavailable for \(path)")
     }
@@ -300,15 +350,17 @@ final class HTTP2FaultServerTests: XCTestCase {
 
     // 1. Full-duplex bidi echo including a 256 KiB upload
     let bidi = try await transport.openBidiStream(path: "/bidi-echo", metadata: GRPCMetadata())
-    let bigUpload = Data((0..<(256 * 1024)).map { UInt8(($0 &* 13) & 0xFF) })
+    let bigUpload = Data((0 ..< (256 * 1024)).map { UInt8(($0 &* 13) & 0xFF) })
     let sent = [Data("req-1".utf8), bigUpload, Data("req-3".utf8)]
-    for msg in sent { try await bidi.send(msg) }
+    for msg in sent {
+      try await bidi.send(msg)
+    }
     await bidi.halfClose()
     var echoed: [Data] = []
     var bidiStatus: GRPCStatus?
     for await ev in bidi.incoming {
-      if case .message(let m) = ev { echoed.append(m) }
-      if case .closed(let s) = ev { bidiStatus = s }
+      if case let .message(m) = ev { echoed.append(m) }
+      if case let .closed(s) = ev { bidiStatus = s }
     }
     XCTAssertEqual(echoed, sent)
     XCTAssertEqual(bidiStatus?.code, .ok)
@@ -318,12 +370,16 @@ final class HTTP2FaultServerTests: XCTestCase {
       ("/trailers1mb", Data("before-1mb-trailer".utf8)),
       ("/trailers1mb-multi", Data("before-1mb-multi-trailer".utf8)),
     ] {
-      let s = try await transport.openServerStream(path: path, request: Data(), metadata: GRPCMetadata())
+      let s = try await transport.openServerStream(
+        path: path,
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       var msgs: [Data] = []
       var st: GRPCStatus?
       for await ev in s.incoming {
-        if case .message(let m) = ev { msgs.append(m) }
-        if case .closed(let status) = ev { st = status }
+        if case let .message(m) = ev { msgs.append(m) }
+        if case let .closed(status) = ev { st = status }
       }
       XCTAssertEqual(msgs, [expectedPre], "Missing pre-trailer frame for \(path)")
       XCTAssertEqual(st?.code, .invalidArgument)
@@ -336,9 +392,12 @@ final class HTTP2FaultServerTests: XCTestCase {
     )
     var floodStatus: GRPCStatus?
     for await ev in flood.incoming {
-      if case .closed(let s) = ev { floodStatus = s }
+      if case let .closed(s) = ev { floodStatus = s }
     }
-    let unwrappedFlood = try XCTUnwrap(floodStatus, "Stream closed without emitting .closed error status")
+    let unwrappedFlood = try XCTUnwrap(
+      floodStatus,
+      "Stream closed without emitting .closed error status"
+    )
     XCTAssertEqual(
       unwrappedFlood.code,
       .resourceExhausted,
@@ -353,8 +412,8 @@ final class HTTP2FaultServerTests: XCTestCase {
     var burstBytes = 0
     var burstStatus: GRPCStatus?
     for await ev in burst.incoming {
-      if case .message(let m) = ev { burstCount += 1; burstBytes += m.count }
-      if case .closed(let s) = ev { burstStatus = s }
+      if case let .message(m) = ev { burstCount += 1; burstBytes += m.count }
+      if case let .closed(s) = ev { burstStatus = s }
     }
     XCTAssertEqual(burstCount, 5000)
     XCTAssertEqual(burstBytes, 5000 * 1024)
@@ -367,8 +426,8 @@ final class HTTP2FaultServerTests: XCTestCase {
     var bigPayload = Data()
     var bigStatus: GRPCStatus?
     for await ev in big.incoming {
-      if case .message(let m) = ev { bigPayload.append(m) }
-      if case .closed(let s) = ev { bigStatus = s }
+      if case let .message(m) = ev { bigPayload.append(m) }
+      if case let .closed(s) = ev { bigStatus = s }
     }
     XCTAssertEqual(bigPayload.count, 17 * 1024 * 1024)
     let actualSHA = SHA256.hash(data: bigPayload).map { String(format: "%02x", $0) }.joined()
@@ -395,9 +454,9 @@ final class HTTP2FaultServerTests: XCTestCase {
     var g1Msgs: [Data] = []
     var g1Status: GRPCStatus?
     for await ev in g1.incoming {
-      if case .initialHeaders(let h) = ev { g1Conn = h.firstValue(for: "x-conn-id") }
-      if case .message(let m) = ev { g1Msgs.append(m) }
-      if case .closed(let s) = ev { g1Status = s }
+      if case let .initialHeaders(h) = ev { g1Conn = h.firstValue(for: "x-conn-id") }
+      if case let .message(m) = ev { g1Msgs.append(m) }
+      if case let .closed(s) = ev { g1Status = s }
     }
     XCTAssertEqual(g1Msgs, [Data("before-goaway".utf8), Data("after-goaway-drained".utf8)])
     XCTAssertEqual(g1Status?.code, .ok)
@@ -408,21 +467,73 @@ final class HTTP2FaultServerTests: XCTestCase {
     var g2Conn: String?
     var g2Status: GRPCStatus?
     for await ev in g2.incoming {
-      if case .initialHeaders(let h) = ev { g2Conn = h.firstValue(for: "x-conn-id") }
-      if case .closed(let s) = ev { g2Status = s }
+      if case let .initialHeaders(h) = ev { g2Conn = h.firstValue(for: "x-conn-id") }
+      if case let .closed(s) = ev { g2Status = s }
     }
     XCTAssertEqual(g2Status?.code, .unauthenticated)
-    XCTAssertNotEqual(try XCTUnwrap(g1Conn), try XCTUnwrap(g2Conn), "GOAWAY reconnect must use a fresh connection")
+    XCTAssertNotEqual(
+      try XCTUnwrap(g1Conn),
+      try XCTUnwrap(g2Conn),
+      "GOAWAY reconnect must use a fresh connection"
+    )
     await goawayTransport.shutdown()
 
     // 2. Negative TLS Security Suite
     let negativeConfigs: [(String, HTTP2TransportConfiguration)] = [
-      ("untrusted_root", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsH2Port, useTLS: true, customRootCADER: nil)),
-      ("expired_cert", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsExpiredPort, useTLS: true, customRootCADER: server.certDER)),
-      ("wrong_san", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsWrongHostPort, useTLS: true, customRootCADER: server.certDER)),
-      ("alpn_http1_downgrade", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsH1Port, useTLS: true, customRootCADER: server.certDER)),
-      ("aia_canary_untrusted", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsAIACanaryPort, useTLS: true, customRootCADER: server.certDER)),
-      ("malformed_root_ca_der", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsH2Port, useTLS: true, customRootCADER: Data([0xDE, 0xAD, 0xBE, 0xEF]))),
+      (
+        "untrusted_root",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsH2Port,
+          useTLS: true,
+          customRootCADER: nil
+        )
+      ),
+      (
+        "expired_cert",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsExpiredPort,
+          useTLS: true,
+          customRootCADER: server.certDER
+        )
+      ),
+      (
+        "wrong_san",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsWrongHostPort,
+          useTLS: true,
+          customRootCADER: server.certDER
+        )
+      ),
+      (
+        "alpn_http1_downgrade",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsH1Port,
+          useTLS: true,
+          customRootCADER: server.certDER
+        )
+      ),
+      (
+        "aia_canary_untrusted",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsAIACanaryPort,
+          useTLS: true,
+          customRootCADER: server.certDER
+        )
+      ),
+      (
+        "malformed_root_ca_der",
+        HTTP2TransportConfiguration(
+          host: "127.0.0.1",
+          port: server.tlsH2Port,
+          useTLS: true,
+          customRootCADER: Data([0xDE, 0xAD, 0xBE, 0xEF])
+        )
+      ),
     ]
     for (label, cfg) in negativeConfigs {
       let t = NWConnectionHTTP2Transport(configuration: cfg)
@@ -432,16 +543,20 @@ final class HTTP2FaultServerTests: XCTestCase {
       } catch let transportErr as TransportError {
         if label == "alpn_http1_downgrade" {
           switch transportErr {
-          case .alpnNegotiationFailed(let negotiated):
+          case let .alpnNegotiationFailed(negotiated):
             XCTAssertNotEqual(negotiated, "h2", "ALPN downgrade case must not negotiate h2")
           case .tlsFailed:
             break
           default:
-            XCTFail("ALPN downgrade case '\(label)' threw unexpected TransportError: \(transportErr)")
+            XCTFail(
+              "ALPN downgrade case '\(label)' threw unexpected TransportError: \(transportErr)"
+            )
           }
         } else {
           guard case .tlsFailed = transportErr else {
-            XCTFail("Negative TLS case '\(label)' must throw TransportError.tlsFailed, got \(transportErr)")
+            XCTFail(
+              "Negative TLS case '\(label)' must throw TransportError.tlsFailed, got \(transportErr)"
+            )
             await t.shutdown()
             continue
           }
@@ -454,23 +569,48 @@ final class HTTP2FaultServerTests: XCTestCase {
 
     // Verify AIA network fetch canary received zero hits
     let h2cTransport = NWConnectionHTTP2Transport(
-      configuration: HTTP2TransportConfiguration(host: "127.0.0.1", port: server.h2cPort, useTLS: false)
+      configuration: HTTP2TransportConfiguration(
+        host: "127.0.0.1",
+        port: server.h2cPort,
+        useTLS: false
+      )
     )
-    let aiaCheck = try await h2cTransport.unaryCall(path: "/aia-hits", request: Data(), metadata: GRPCMetadata())
-    XCTAssertEqual(aiaCheck.headers.firstValue(for: "x-aia-hits"), "0", "SecTrust attempted an AIA network fetch")
+    let aiaCheck = try await h2cTransport.unaryCall(
+      path: "/aia-hits",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
+    XCTAssertEqual(
+      aiaCheck.headers.firstValue(for: "x-aia-hits"),
+      "0",
+      "SecTrust attempted an AIA network fetch"
+    )
     await h2cTransport.shutdown()
 
-    // 3. Raw HTTP/2 Frame Fault Suite (PING ACK, RST_STREAM, ENHANCE_YOUR_CALM, 256 KiB flow control)
+    // 3. Raw HTTP/2 Frame Fault Suite (PING ACK, RST_STREAM, ENHANCE_YOUR_CALM, 256 KiB flow
+    // control)
     let rawTransport = NWConnectionHTTP2Transport(
-      configuration: HTTP2TransportConfiguration(host: "127.0.0.1", port: server.rawH2Port, useTLS: false)
+      configuration: HTTP2TransportConfiguration(
+        host: "127.0.0.1",
+        port: server.rawH2Port,
+        useTLS: false
+      )
     )
-    let pingResp = try await rawTransport.unaryCall(path: "/raw-ping", request: Data(), metadata: GRPCMetadata())
+    let pingResp = try await rawTransport.unaryCall(
+      path: "/raw-ping",
+      request: Data(),
+      metadata: GRPCMetadata()
+    )
     XCTAssertEqual(pingResp.headers.firstValue(for: "x-raw-ping-ack"), "1")
     XCTAssertEqual(pingResp.response, Data("pong".utf8))
     XCTAssertEqual(pingResp.trailers.firstValue(for: "grpc-status"), "0")
 
     do {
-      _ = try await rawTransport.unaryCall(path: "/raw-rst-stream", request: Data(), metadata: GRPCMetadata())
+      _ = try await rawTransport.unaryCall(
+        path: "/raw-rst-stream",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       XCTFail("/raw-rst-stream must fail with non-OK status")
     } catch let status as GRPCStatus {
       XCTAssertEqual(
@@ -483,7 +623,11 @@ final class HTTP2FaultServerTests: XCTestCase {
     }
 
     do {
-      _ = try await rawTransport.unaryCall(path: "/raw-enhance-your-calm", request: Data(), metadata: GRPCMetadata())
+      _ = try await rawTransport.unaryCall(
+        path: "/raw-enhance-your-calm",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
       XCTFail("/raw-enhance-your-calm must fail cleanly")
     } catch let status as GRPCStatus {
       XCTAssertEqual(
@@ -500,7 +644,11 @@ final class HTTP2FaultServerTests: XCTestCase {
     }
 
     let flowPayload = Data(repeating: 0x42, count: 256 * 1024)
-    let flowResp = try await rawTransport.unaryCall(path: "/raw-flow-control-256k", request: flowPayload, metadata: GRPCMetadata())
+    let flowResp = try await rawTransport.unaryCall(
+      path: "/raw-flow-control-256k",
+      request: flowPayload,
+      metadata: GRPCMetadata()
+    )
     XCTAssertEqual(flowResp.response, Data("ok".utf8))
     XCTAssertEqual(flowResp.trailers.firstValue(for: "grpc-status"), "0")
     await rawTransport.shutdown()

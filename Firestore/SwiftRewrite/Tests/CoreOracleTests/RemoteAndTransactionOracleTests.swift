@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreCore
 import FirestoreTestSupport
 import FirestoreTransport
@@ -55,12 +69,21 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
           "ABORTED must NOT be permanent on WriteStream (never drop offline writes!)"
         )
       } else {
-        XCTAssertTrue(DatastoreErrorClassifier.isPermanentWriteError(code), "\(code) must be permanent write error")
+        XCTAssertTrue(
+          DatastoreErrorClassifier.isPermanentWriteError(code),
+          "\(code) must be permanent write error"
+        )
       }
     }
     for code in nonPermanent {
-      XCTAssertFalse(DatastoreErrorClassifier.isPermanentError(code), "\(code) must be non-permanent")
-      XCTAssertFalse(DatastoreErrorClassifier.isPermanentWriteError(code), "\(code) must be non-permanent write error")
+      XCTAssertFalse(
+        DatastoreErrorClassifier.isPermanentError(code),
+        "\(code) must be non-permanent"
+      )
+      XCTAssertFalse(
+        DatastoreErrorClassifier.isPermanentWriteError(code),
+        "\(code) must be non-permanent write error"
+      )
     }
   }
 
@@ -86,7 +109,13 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
       serverStreamHandler: { path, _, _ in
         if path.hasSuffix("/BatchGetDocuments") {
           var w = ProtobufWriter()
-          w.writeString(fieldNumber: 2, value: serializer.encodeKey(DocumentKey(canonical: "bank/acct1")))
+          w.writeString(
+            fieldNumber: 2,
+            value: serializer.encodeKey(DocumentKey(canonical: "bank/acct1"))
+          )
+          w.writeMessage(fieldNumber: 4) { tw in
+            serializer.writeTimestamp(Timestamp(seconds: 1_700_000_000, nanoseconds: 0), to: &tw)
+          }
           return [.message(w.data), .closed(GRPCStatus(code: .ok))]
         }
         return [.closed(GRPCStatus(code: .unimplemented, message: "Unexpected stream \(path)"))]
@@ -103,7 +132,8 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
     let result = try await engine.runTransaction(maxAttempts: 5) { tx in
       let docs = try await tx.lookup([DocumentKey(canonical: "bank/acct1")])
       let current: Int64
-      if let found = docs.first, case .integer(let n) = found.data.value(for: FieldPath(["balance"])) {
+      if let found = docs.first,
+         case let .integer(n) = found.data.value(for: FieldPath(["balance"])) {
         current = n
       } else {
         current = 0

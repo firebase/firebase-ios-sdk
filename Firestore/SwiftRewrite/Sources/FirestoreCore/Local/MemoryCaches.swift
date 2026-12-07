@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/memory_persistence.{h,cc}, memory_*_cache.{h,cc}
 //   Android: firebase-firestore/.../local/MemoryPersistence.java, Memory*Cache.java
@@ -46,6 +60,27 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceOffset: IndexOffset,
+                                wirePredicate: WireFieldPredicate?,
+                                scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument] {
+    _ = wirePredicate
+    var out: [DocumentKey: MutableDocument] = [:]
+    let isFullScan = (sinceOffset == .none)
+    for (k, d) in docs where k.collectionPath == path {
+      if isFullScan {
+        scannedRowCount += 1
+        out[k] = d
+      } else if d.readTime > sinceOffset.readTime
+        || (d.readTime == sinceOffset.readTime && k > sinceOffset.documentKey) {
+        scannedRowCount += 1
+        out[k] = d
+      }
+    }
+    return out
+  }
+
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument] {
@@ -58,8 +93,33 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceOffset: IndexOffset,
+                                     wirePredicate: WireFieldPredicate?,
+                                     scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument] {
+    _ = wirePredicate
+    var out: [DocumentKey: MutableDocument] = [:]
+    let isFullScan = (sinceOffset == .none)
+    for (k, d) in docs where FirestoreCompare.utf8Equal(k.collectionGroup, collectionGroup) {
+      if isFullScan {
+        scannedRowCount += 1
+        out[k] = d
+      } else if d.readTime > sinceOffset.readTime
+        || (d.readTime == sinceOffset.readTime && k > sinceOffset.documentKey) {
+        scannedRowCount += 1
+        out[k] = d
+      }
+    }
+    return out
+  }
+
   func allKeys() throws -> [DocumentKey] {
     Array(docs.keys)
+  }
+
+  func clear() {
+    docs.removeAll(keepingCapacity: false)
   }
 
   func estimatedByteSize() -> Int64 {
@@ -124,6 +184,9 @@ final class MemoryDocumentOverlayCache: DocumentOverlayCache {
     for (k, m) in newOverlays {
       if let existing = overlays[k] {
         byBatch[existing.largestBatchID]?.remove(k)
+        if byBatch[existing.largestBatchID]?.isEmpty == true {
+          byBatch.removeValue(forKey: existing.largestBatchID)
+        }
       }
       overlays[k] = Overlay(largestBatchID: largestBatchID, mutation: m)
       byBatch[largestBatchID, default: []].insert(k)
@@ -355,6 +418,20 @@ final class MemoryMutationQueue: MutationQueue {
   }
 }
 
+final class GlobalBatchIDCounter {
+  private var next: Int32 = 1
+
+  func allocate() -> Int32 {
+    let id = next
+    next += 1
+    return id
+  }
+}
+
+final class MemoryEagerGCState {
+  var orphanedCandidates: Set<DocumentKey> = []
+}
+
 final class MemoryTargetCache: TargetCache {
   private var targetsByTarget: [ExactTargetKey: TargetData] = [:]
   private var targetsByID: [Int32: TargetData] = [:]
@@ -363,6 +440,11 @@ final class MemoryTargetCache: TargetCache {
   private var highestTargetID: Int32 = 0
   private var highestSeq: Int64 = 0
   private var lastSnapshotVer: SnapshotVersion = .zero
+  private let eagerGCState: MemoryEagerGCState?
+
+  init(eagerGCState: MemoryEagerGCState? = nil) {
+    self.eagerGCState = eagerGCState
+  }
 
   func allocateTargetID() throws -> Int32 {
     highestTargetID += 2
@@ -400,6 +482,7 @@ final class MemoryTargetCache: TargetCache {
     keysByTarget[targetID, default: []].formUnion(keys)
     for k in keys {
       targetsByKey[k, default: []].insert(targetID)
+      eagerGCState?.orphanedCandidates.remove(k)
     }
   }
 
@@ -411,6 +494,7 @@ final class MemoryTargetCache: TargetCache {
       if targetsByKey[k]?.isEmpty == true {
         targetsByKey.removeValue(forKey: k)
       }
+      eagerGCState?.orphanedCandidates.insert(k)
     }
   }
 
@@ -437,6 +521,13 @@ final class MemoryTargetCache: TargetCache {
   func setLastRemoteSnapshotVersion(_ version: SnapshotVersion) throws { lastSnapshotVer = version }
 
   func allTargetData() throws -> [TargetData] { Array(targetsByID.values) }
+
+  func clear() {
+    targetsByTarget.removeAll(keepingCapacity: false)
+    targetsByID.removeAll(keepingCapacity: false)
+    keysByTarget.removeAll(keepingCapacity: false)
+    targetsByKey.removeAll(keepingCapacity: false)
+  }
 }
 
 final class MemoryBundleCache: BundleCache {
@@ -458,134 +549,9 @@ final class MemoryBundleCache: BundleCache {
   func saveNamedQuery(_ query: NamedQuery) throws {
     namedQueries[RawUTF8Key(query.name)] = query
   }
-}
 
-final class MemoryPersistence: PersistenceBackend {
-  let eagerGC: Bool
-  private let memoryRemoteCache = MemoryRemoteDocumentCache()
-  var remoteDocumentCache: any RemoteDocumentCache { memoryRemoteCache }
-  let targetCache: any TargetCache = MemoryTargetCache()
-  let bundleCache: any BundleCache = MemoryBundleCache()
-  private var queues: [RawUTF8Key: MemoryMutationQueue] = [:]
-  private var overlays: [RawUTF8Key: MemoryDocumentOverlayCache] = [:]
-  private var indexes: [FieldIndex] = []
-  private var nextGlobalBatchID: Int32 = 1
-
-  init(eagerGC: Bool) {
-    self.eagerGC = eagerGC
+  func clear() {
+    bundles.removeAll(keepingCapacity: false)
+    namedQueries.removeAll(keepingCapacity: false)
   }
-
-  private func allocateGlobalBatchID() -> Int32 {
-    let id = nextGlobalBatchID
-    nextGlobalBatchID += 1
-    return id
-  }
-
-  func mutationQueue(for user: User) -> any MutationQueue {
-    let key = RawUTF8Key(user.uid ?? "")
-    if let q = queues[key] { return q }
-    let q = MemoryMutationQueue { [self] in
-      self.allocateGlobalBatchID()
-    }
-    queues[key] = q
-    return q
-  }
-
-  func overlayCache(for user: User) -> any DocumentOverlayCache {
-    let key = RawUTF8Key(user.uid ?? "")
-    if let ov = overlays[key] { return ov }
-    let ov = MemoryDocumentOverlayCache()
-    overlays[key] = ov
-    return ov
-  }
-
-  func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
-    try block()
-  }
-
-  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
-    try block()
-  }
-
-  func addFieldIndex(_ index: FieldIndex) throws {
-    indexes.append(index)
-  }
-
-  func configureFieldIndexes(_ indexes: [FieldIndex]) throws {
-    self.indexes = indexes
-  }
-
-  func deleteAllFieldIndexes() throws {
-    indexes.removeAll()
-  }
-
-  func setIndexAutoCreationEnabled(_ enabled: Bool) {
-    _ = enabled
-  }
-
-  func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
-    indexes.filter { FirestoreCompare.utf8Equal($0.collectionGroup, collectionGroup) }
-  }
-
-  func updateIndexEntries(for docs: [MutableDocument], user: User) throws {}
-
-  func indexOffset(for target: Target, user: User) throws -> IndexOffset? { nil }
-
-  func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]? { nil }
-
-  func backfillIndexes(for user: User) throws -> Int { 0 }
-
-  func allPendingMutationKeys() throws -> Set<DocumentKey> {
-    var out: Set<DocumentKey> = []
-    for q in queues.values {
-      out.formUnion(q.pendingDocumentKeys())
-    }
-    return out
-  }
-
-  func triggerLruGC(params: LruParams,
-                    activeTargets: Set<Int32>,
-                    pinnedKeys: Set<DocumentKey>) throws -> Int {
-    if params.minBytesThreshold < 0 {
-      return 0
-    }
-    let all = try remoteDocumentCache.allKeys()
-    let allTargets = try targetCache.allTargetData()
-    let estimatedBytes = memoryRemoteCache.estimatedByteSize() + Int64(allTargets.count * 128)
-    if params.minBytesThreshold > 0 && estimatedBytes < params.minBytesThreshold {
-      return 0
-    }
-
-    let inactiveTargets = allTargets
-      .filter { !activeTargets.contains($0.targetID) }
-      .sorted { lhs, rhs in
-        if lhs.sequenceNumber != rhs.sequenceNumber {
-          return lhs.sequenceNumber < rhs.sequenceNumber
-        }
-        return lhs.targetID < rhs.targetID
-      }
-    if !inactiveTargets.isEmpty {
-      let desiredCount = max(1, (allTargets.count * params.percentileToCollect) / 100)
-      let evictCount = min(
-        inactiveTargets.count,
-        min(params.maximumSequenceNumbersToCollect, desiredCount)
-      )
-      let upperBoundSeq = inactiveTargets[evictCount - 1].sequenceNumber
-      for td in inactiveTargets where td.sequenceNumber <= upperBoundSeq {
-        try targetCache.removeTargetData(td)
-      }
-    }
-
-    let allPinned = try pinnedKeys.union(allPendingMutationKeys())
-    var toRemove: [DocumentKey] = []
-    for k in all {
-      if allPinned.contains(k) { continue }
-      if try targetCache.containsKey(k) { continue }
-      toRemove.append(k)
-    }
-    try remoteDocumentCache.removeAll(toRemove)
-    return toRemove.count
-  }
-
-  func close() {}
 }

@@ -1,12 +1,25 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
 /// A `DocumentSnapshot` contains data read from a document in your Cloud Firestore database.
 // SAFETY: All stored document, metadata, and reference properties are immutable `let` constants.
 @objc(FIRDocumentSnapshot)
-open class DocumentSnapshot: NSObject, @unchecked Sendable {
-  /// The `Firestore` instance that retrieved this snapshot.
-  public let firestore: Firestore
+public class DocumentSnapshot: NSObject, @unchecked Sendable {
+  let firestore: Firestore
   let key: DocumentKey
   let document: MutableDocument?
 
@@ -40,14 +53,14 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
   }
 
   /// Retrieves all fields in the document as a dictionary, or `nil` if the document does not exist.
-  @objc open func data() -> [String: Any]? {
+  @objc public func data() -> [String: Any]? {
     data(with: .none)
   }
 
   /// Retrieves all fields in the document as a dictionary using the given
   /// `ServerTimestampBehavior`.
   @objc(dataWithServerTimestampBehavior:)
-  open func data(with behavior: ServerTimestampBehavior) -> [String: Any]? {
+  public func data(with behavior: ServerTimestampBehavior) -> [String: Any]? {
     guard let doc = document, doc.isFoundDocument else { return nil }
     var out: [String: Any] = [:]
     out.reserveCapacity(doc.data.fields.count)
@@ -91,6 +104,7 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
     )
   }
 
+  /// Objective-C bridge for `get(_:)` validating non-nil `field`.
   @available(swift, obsoleted: 1.0)
   @objc(valueForField:)
   public func _objcGet(_ field: Any?) -> Any? {
@@ -100,6 +114,7 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
     return get(field, serverTimestampBehavior: .none)
   }
 
+  /// Objective-C bridge for `get(_:serverTimestampBehavior:)` validating non-nil `field`.
   @available(swift, obsoleted: 1.0)
   @objc(valueForField:serverTimestampBehavior:)
   public func _objcGet(_ field: Any?,
@@ -116,6 +131,7 @@ open class DocumentSnapshot: NSObject, @unchecked Sendable {
     self.get(key)
   }
 
+  /// Objective-C bridge for keyed subscript access validating non-nil `key`.
   @available(swift, obsoleted: 1.0)
   @objc(objectForKeyedSubscript:)
   public func _objcObject(forKeyedSubscript key: Any?) -> Any? {
@@ -391,6 +407,7 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
   /// Indicates whether this `QuerySnapshot` contains no documents.
   @objc public var isEmpty: Bool { viewSnapshot.documents.isEmpty }
 
+  /// Objective-C getter alias for `isEmpty`.
   @available(swift, obsoleted: 1.0)
   @objc(empty)
   public var _objcEmpty: Bool { viewSnapshot.documents.isEmpty }
@@ -417,19 +434,19 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
     return includeMetadataChanges ? pair.all : pair.nonMeta
   }
 
-  /// Returns whether `object` is a `QuerySnapshot` representing the same query, metadata, and
-  /// document set.
+  /// Returns whether `object` is a `QuerySnapshot` representing the same query, metadata,
+  /// document set, document changes, and view flags.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? QuerySnapshot else { return false }
+    if self === other { return true }
     return firestore === other.firestore
       && query.isEqual(other.query)
       && metadata.isEqual(other.metadata)
-      && viewSnapshot.documents == other.viewSnapshot.documents
-      && viewSnapshot.mutatedKeys == other.viewSnapshot.mutatedKeys
+      && viewSnapshot == other.viewSnapshot
       && excludesMetadataChanges == other.excludesMetadataChanges
   }
 
-  /// A hash value derived from this snapshot's query, metadata, and matching documents.
+  /// A hash value derived from this snapshot's query, metadata, matching documents, and changes.
   override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(query.hash)
@@ -438,6 +455,9 @@ public final class QuerySnapshot: NSObject, @unchecked Sendable {
     for doc in viewSnapshot.documents {
       hasher.combine(doc.key)
     }
+    hasher.combine(viewSnapshot.documentChanges.count)
+    hasher.combine(viewSnapshot.synthesizeInitialAddedChanges)
+    hasher.combine(viewSnapshot.hasCachedResults)
     hasher.combine(excludesMetadataChanges)
     return hasher.finalize()
   }

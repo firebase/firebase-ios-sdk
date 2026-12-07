@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
@@ -149,7 +163,11 @@ open class Query: NSObject, @unchecked Sendable {
         }
         var current = self
         for sub in compound.subpredicates {
-          guard let subPred = sub as? NSPredicate else { continue }
+          guard let subPred = sub as? NSPredicate else {
+            throwInvalidArgument(
+              "Invalid predicate type. Only comparison and AND compound predicates are supported."
+            )
+          }
           current = current.filter(using: subPred)
         }
         return current
@@ -331,6 +349,7 @@ open class Query: NSObject, @unchecked Sendable {
 
   // MARK: Ordering & Limits
 
+  /// Objective-C bridge for `order(by:)` sorting ascending by a dot-separated field path.
   @available(swift, obsoleted: 1.0)
   @objc(queryOrderedByField:)
   public func _objcOrder(by field: String) -> Query {
@@ -349,6 +368,7 @@ open class Query: NSObject, @unchecked Sendable {
     return order(by: FieldPath(core: fp), descending: descending)
   }
 
+  /// Objective-C bridge for `order(by:)` sorting ascending by a `FieldPath`.
   @available(swift, obsoleted: 1.0)
   @objc(queryOrderedByFieldPath:)
   public func _objcOrder(by path: FieldPath) -> Query {
@@ -380,8 +400,10 @@ open class Query: NSObject, @unchecked Sendable {
         "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive."
       )
     }
-    let saturated = min(limit, Int(Int32.max))
-    return derived(limit: .some(saturated), limitType: .first)
+    if limit == NSNotFound || limit >= Int(Int32.max) {
+      return derived(limit: .some(nil), limitType: .first)
+    }
+    return derived(limit: .some(limit), limitType: .first)
   }
 
   /// Creates and returns a new `Query` returning at most the last `limit` matching documents.
@@ -392,8 +414,10 @@ open class Query: NSObject, @unchecked Sendable {
         "Invalid Query. Query limit (\(limit)) is invalid. Limit must be positive."
       )
     }
-    let saturated = min(limit, Int(Int32.max))
-    return derived(limit: .some(saturated), limitType: .last)
+    if limit == NSNotFound || limit >= Int(Int32.max) {
+      return derived(limit: .some(nil), limitType: .first)
+    }
+    return derived(limit: .some(limit), limitType: .last)
   }
 
   // MARK: Cursors
@@ -558,6 +582,34 @@ open class Query: NSObject, @unchecked Sendable {
     AggregateQuery(query: self, aggregateFields: aggregateFields)
   }
 
+  /// Reads the documents matching this query asynchronously from `source`.
+  open func getDocuments(source: FirestoreSource = .default) async throws -> QuerySnapshot {
+    if type(of: self) != Query.self && type(of: self) != CollectionReference.self {
+      return try await withCheckedThrowingContinuation { continuation in
+        self.getDocuments(source: source) { snapshot, error in
+          if let error {
+            continuation.resume(throwing: error)
+          } else if let snapshot {
+            continuation.resume(returning: snapshot)
+          } else {
+            continuation.resume(
+              throwing: FirestoreErrorCode.internal.makeNSError(
+                description: "Query getDocuments completed without a snapshot or error."
+              )
+            )
+          }
+        }
+      }
+    }
+    if coreQuery.limit != nil, coreQuery.limitType == .last, coreQuery.orderBy.isEmpty {
+      throw FirestoreErrorCode.invalidArgument.makeNSError(
+        description: "limit(toLast:) queries require specifying at least one OrderBy() clause."
+      )
+    }
+    await firestore.drainPendingOperations()
+    return try await getDocumentsDirect(source: source)
+  }
+
   /// Reads the documents matching this query and passes the result to `completion`.
   @objc(getDocumentsWithSource:completion:)
   open func getDocuments(source: FirestoreSource = .default,
@@ -583,11 +635,13 @@ open class Query: NSObject, @unchecked Sendable {
               excludesMetadataChanges: false
             )
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               completionBox.value(snap, nil)
             }
           case let .failure(error):
             let mapped = FirestoreErrorMapper.map(error)
             fs.dispatchUserCallback {
+              if fs.isTerminated { return }
               completionBox.value(nil, mapped)
             }
           }
@@ -596,6 +650,7 @@ open class Query: NSObject, @unchecked Sendable {
         if fs.isTerminated { return }
         let mapped = FirestoreErrorMapper.map(error)
         fs.dispatchUserCallback {
+          if fs.isTerminated { return }
           completionBox.value(nil, mapped)
         }
       }

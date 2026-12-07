@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import CoreFoundation
 internal import FirestoreCore
 import Foundation
@@ -196,7 +210,8 @@ public final class Filter: NSObject, @unchecked Sendable {
     case let (.or(lhs), .or(rhs)):
       return lhs == rhs
     case let (.field(fpL, opL, valL), .field(fpR, opR, valR)):
-      return fpL == fpR && opL == opR && Self.filterValuesEqual(valL.value, valR.value)
+      return fpL == fpR && opL == opR
+        && FirestoreValueEquality.valuesEqual(valL.value, valR.value)
     default:
       return false
     }
@@ -220,74 +235,9 @@ public final class Filter: NSObject, @unchecked Sendable {
       hasher.combine(2)
       hasher.combine(fp)
       hasher.combine(op.rawValue)
-      Self.hashFilterValue(boxed.value, into: &hasher)
+      FirestoreValueEquality.hashValue(boxed.value, into: &hasher)
     }
     return hasher.finalize()
-  }
-
-  private static func isBoolValue(_ value: Any) -> Bool? {
-    if type(of: value) == Bool.self, let b = value as? Bool {
-      return b
-    }
-    if let num = value as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
-      return num.boolValue
-    }
-    return nil
-  }
-
-  private static func filterValuesEqual(_ lhs: Any, _ rhs: Any) -> Bool {
-    if lhs is NSNull && rhs is NSNull { return true }
-    if lhs is NSNull || rhs is NSNull { return false }
-    if let lb = isBoolValue(lhs) {
-      return isBoolValue(rhs) == lb
-    }
-    if isBoolValue(rhs) != nil { return false }
-    if let lts = lhs as? Timestamp, let rts = rhs as? Timestamp {
-      return lts == rts
-    }
-    if let lArr = lhs as? [Any], let rArr = rhs as? [Any] {
-      guard lArr.count == rArr.count else { return false }
-      for i in 0 ..< lArr.count where !filterValuesEqual(lArr[i], rArr[i]) {
-        return false
-      }
-      return true
-    }
-    if let lObj = lhs as? NSObject, let rObj = rhs as? NSObject {
-      return lObj.isEqual(rObj)
-    }
-    return (lhs as AnyObject).isEqual(rhs as AnyObject)
-  }
-
-  private static func hashFilterValue(_ value: Any, into hasher: inout Hasher) {
-    if value is NSNull {
-      hasher.combine(0)
-      return
-    }
-    if let b = isBoolValue(value) {
-      hasher.combine(1)
-      hasher.combine(b)
-      return
-    }
-    if let ts = value as? Timestamp {
-      hasher.combine(5)
-      hasher.combine(ts.seconds)
-      hasher.combine(ts.nanoseconds)
-      return
-    }
-    if let arr = value as? [Any] {
-      hasher.combine(2)
-      hasher.combine(arr.count)
-      for elem in arr {
-        hashFilterValue(elem, into: &hasher)
-      }
-      return
-    }
-    if let obj = value as? NSObject {
-      hasher.combine(3)
-      hasher.combine(obj.hash)
-      return
-    }
-    hasher.combine(4)
   }
 
   // MARK: Core Conversion
@@ -355,5 +305,129 @@ public final class Filter: NSObject, @unchecked Sendable {
       }
       return .field(fp, op, coreVal)
     }
+  }
+}
+
+/// Shared value equality and hashing helpers for `FieldValue` and `Filter` that distinguish
+/// booleans from numeric `NSNumber`s, treat floating-point `NaN` values as equal, and recurse
+/// through nested arrays and dictionaries.
+enum FirestoreValueEquality {
+  static func isBoolValue(_ value: Any) -> Bool? {
+    if type(of: value) == Bool.self, let b = value as? Bool {
+      return b
+    }
+    if let num = value as? NSNumber {
+      if CFGetTypeID(num) == CFBooleanGetTypeID() {
+        return num.boolValue
+      }
+      if num.objCType.pointee == CChar(UInt8(ascii: "B")) {
+        return num.boolValue
+      }
+    }
+    return nil
+  }
+
+  static func isFloatingPointNaN(_ value: Any) -> Bool {
+    if let d = value as? Double, d.isNaN {
+      return true
+    }
+    if let f = value as? Float, f.isNaN {
+      return true
+    }
+    if let num = value as? NSNumber {
+      let t = num.objCType.pointee
+      if t == CChar(UInt8(ascii: "d")) || t == CChar(UInt8(ascii: "f")),
+         num.doubleValue.isNaN {
+        return true
+      }
+    }
+    return false
+  }
+
+  static func valuesEqual(_ lhs: Any, _ rhs: Any) -> Bool {
+    if lhs is NSNull && rhs is NSNull { return true }
+    if lhs is NSNull || rhs is NSNull { return false }
+    if let lb = isBoolValue(lhs) {
+      return isBoolValue(rhs) == lb
+    }
+    if isBoolValue(rhs) != nil { return false }
+    if isFloatingPointNaN(lhs) || isFloatingPointNaN(rhs) {
+      return isFloatingPointNaN(lhs) && isFloatingPointNaN(rhs)
+    }
+    if let lts = lhs as? Timestamp, let rts = rhs as? Timestamp {
+      return lts == rts
+    }
+    if let lArr = lhs as? [Any], let rArr = rhs as? [Any] {
+      guard lArr.count == rArr.count else { return false }
+      for i in 0 ..< lArr.count where !valuesEqual(lArr[i], rArr[i]) {
+        return false
+      }
+      return true
+    }
+    if let lDict = lhs as? NSDictionary, let rDict = rhs as? NSDictionary {
+      guard lDict.count == rDict.count else { return false }
+      for (k, lv) in lDict {
+        guard let rv = rDict.object(forKey: k), valuesEqual(lv, rv) else { return false }
+      }
+      return true
+    }
+    if let lDict = lhs as? [AnyHashable: Any], let rDict = rhs as? [AnyHashable: Any] {
+      guard lDict.count == rDict.count else { return false }
+      for (k, lv) in lDict {
+        guard let rv = rDict[k], valuesEqual(lv, rv) else { return false }
+      }
+      return true
+    }
+    if let lObj = lhs as? NSObject, let rObj = rhs as? NSObject {
+      return lObj.isEqual(rObj)
+    }
+    return (lhs as AnyObject).isEqual(rhs as AnyObject)
+  }
+
+  static func hashValue(_ value: Any, into hasher: inout Hasher) {
+    if value is NSNull {
+      hasher.combine(0)
+      return
+    }
+    if let b = isBoolValue(value) {
+      hasher.combine(1)
+      hasher.combine(b)
+      return
+    }
+    if isFloatingPointNaN(value) {
+      hasher.combine(7)
+      hasher.combine(Double.nan.bitPattern)
+      return
+    }
+    if let ts = value as? Timestamp {
+      hasher.combine(5)
+      hasher.combine(ts.seconds)
+      hasher.combine(ts.nanoseconds)
+      return
+    }
+    if let arr = value as? [Any] {
+      hasher.combine(2)
+      hasher.combine(arr.count)
+      for elem in arr {
+        hashValue(elem, into: &hasher)
+      }
+      return
+    }
+    if let dict = value as? NSDictionary {
+      hasher.combine(6)
+      hasher.combine(dict.count)
+      return
+    }
+    if let dict = value as? [AnyHashable: Any] {
+      hasher.combine(6)
+      hasher.combine(dict.count)
+      return
+    }
+    if let obj = value as? NSObject {
+      hasher.combine(3)
+      hasher.combine(obj.hash)
+      return
+    }
+    hasher.combine(4)
   }
 }

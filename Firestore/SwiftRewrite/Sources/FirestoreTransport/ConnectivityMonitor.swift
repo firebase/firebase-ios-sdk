@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/connectivity_monitor_apple.{h,mm}
 //   Android: firebase-firestore/.../remote/AndroidConnectivityMonitor.java
@@ -10,9 +24,12 @@ import Network
 
 /// Network reachability transition emitted by `ConnectivityMonitor`.
 public struct NetworkTransition: Sendable, Equatable {
+  /// Whether the system currently reports a satisfied network path.
   public let isReachable: Bool
+  /// Whether connectivity remained satisfied while switching active interface types.
   public let interfaceChanged: Bool
 
+  /// Creates a network transition value.
   public init(isReachable: Bool, interfaceChanged: Bool) {
     self.isReachable = isReachable
     self.interfaceChanged = interfaceChanged
@@ -34,6 +51,10 @@ public actor ConnectivityMonitor {
 
     init(path: NWPath) {
       isSatisfied = (path.status == .satisfied)
+      guard isSatisfied else {
+        interfaceRawSet = []
+        return
+      }
       var set: Set<Int> = []
       if path.usesInterfaceType(.wifi) { set.insert(1) }
       if path.usesInterfaceType(.cellular) { set.insert(2) }
@@ -53,6 +74,7 @@ public actor ConnectivityMonitor {
   private var isRunning: Bool = false
   private var generation: UInt64 = 0
 
+  /// Creates a connectivity monitor backed by a dedicated dispatch queue with `label`.
   public init(label: String = "com.google.firebase.firestore.connectivity") {
     queue = DispatchQueue(label: label, qos: .utility)
   }
@@ -80,6 +102,7 @@ public actor ConnectivityMonitor {
     return continuation
   }
 
+  /// Starts observing OS network path updates and delivers transitions in FIFO order.
   public func start(onChange: @escaping @Sendable (NetworkTransition) async -> Void) {
     guard !isRunning else { return }
     let continuation = startConsumer(onChange: onChange)
@@ -103,6 +126,7 @@ public actor ConnectivityMonitor {
     snapshotContinuation?.yield(snapshot)
   }
 
+  /// Stops observing network path updates and cancels any pending transition delivery.
   public func stop() {
     generation &+= 1
     isRunning = false
@@ -124,6 +148,11 @@ public actor ConnectivityMonitor {
     }
     lastSnapshot = next
     guard next != prev else { return }
+    // Collapse consecutive unsatisfied paths so transient interface-flag changes while offline
+    // do not emit duplicate unreachable transitions (matching connectivity_monitor_apple.mm).
+    if !prev.isSatisfied, !next.isSatisfied {
+      return
+    }
     let interfaceChanged =
       (next.isSatisfied && prev.isSatisfied && next.interfaceRawSet != prev.interfaceRawSet)
     let transition = NetworkTransition(

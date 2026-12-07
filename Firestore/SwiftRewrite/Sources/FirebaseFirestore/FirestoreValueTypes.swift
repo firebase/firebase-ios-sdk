@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import CoreFoundation
 #if canImport(FirebaseCore)
   internal import FirestoreCore
@@ -141,7 +155,7 @@ public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
 
   /// Compares this `GeoPoint` against `other` by latitude then longitude.
   @objc(compare:)
-  public func compare(_ other: GeoPoint) -> ComparisonResult {
+  func compare(_ other: GeoPoint) -> ComparisonResult {
     if latitude < other.latitude { return .orderedAscending }
     if latitude > other.latitude { return .orderedDescending }
     if longitude < other.longitude { return .orderedAscending }
@@ -355,10 +369,12 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
   /// data.
   @objc public let isFromCache: Bool
 
+  /// Objective-C getter alias for `hasPendingWrites`.
   @available(swift, obsoleted: 1.0)
   @objc(pendingWrites)
   public var _objcPendingWrites: Bool { hasPendingWrites }
 
+  /// Objective-C getter alias for `isFromCache`.
   @available(swift, obsoleted: 1.0)
   @objc(fromCache)
   public var _objcFromCache: Bool { isFromCache }
@@ -536,6 +552,7 @@ public final class FieldValue: NSObject, @unchecked Sendable {
     VectorValue(array.map(Double.init))
   }
 
+  /// Objective-C bridge for `vector(_:)` accepting an array of `NSNumber` values.
   @available(swift, obsoleted: 1.0)
   @objc(vectorWithArray:)
   public class func _objcVector(_ array: [NSNumber]) -> VectorValue {
@@ -545,25 +562,29 @@ public final class FieldValue: NSObject, @unchecked Sendable {
   /// Returns whether `object` is a `FieldValue` representing the same operation and payload.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? FieldValue else { return false }
+    if self === other { return true }
     switch (kind, other.kind) {
     case (.delete, .delete), (.serverTimestamp, .serverTimestamp):
       return true
     case let (.doubleIncrement(a), .doubleIncrement(b)):
-      return a == b
+      return FirestoreCompare.doubleBitwiseEqual(a, b)
     case let (.integerIncrement(a), .integerIncrement(b)):
       return a == b
     case let (.doubleMinimum(a), .doubleMinimum(b)):
-      return a == b
+      return FirestoreCompare.doubleBitwiseEqual(a, b)
     case let (.integerMinimum(a), .integerMinimum(b)):
       return a == b
     case let (.doubleMaximum(a), .doubleMaximum(b)):
-      return a == b
+      return FirestoreCompare.doubleBitwiseEqual(a, b)
     case let (.integerMaximum(a), .integerMaximum(b)):
       return a == b
-    case let (.arrayUnion(a), .arrayUnion(b)):
-      return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
-    case let (.arrayRemove(a), .arrayRemove(b)):
-      return (a.map(\.value) as NSArray).isEqual(b.map(\.value) as NSArray)
+    case let (.arrayUnion(a), .arrayUnion(b)), let (.arrayRemove(a), .arrayRemove(b)):
+      guard a.count == b.count else { return false }
+      for i in 0 ..< a.count
+        where !FirestoreValueEquality.valuesEqual(a[i].value, b[i].value) {
+        return false
+      }
+      return true
     default:
       return false
     }
@@ -577,38 +598,46 @@ public final class FieldValue: NSObject, @unchecked Sendable {
     case .serverTimestamp: hasher.combine(1)
     case let .doubleIncrement(d):
       hasher.combine(2)
-      hasher.combine(d)
+      FirestoreCompare.hashDoubleBitwise(d, into: &hasher)
     case let .integerIncrement(i):
       hasher.combine(3)
       hasher.combine(i)
     case let .doubleMinimum(d):
       hasher.combine(6)
-      hasher.combine(d)
+      FirestoreCompare.hashDoubleBitwise(d, into: &hasher)
     case let .integerMinimum(i):
       hasher.combine(7)
       hasher.combine(i)
     case let .doubleMaximum(d):
       hasher.combine(8)
-      hasher.combine(d)
+      FirestoreCompare.hashDoubleBitwise(d, into: &hasher)
     case let .integerMaximum(i):
       hasher.combine(9)
       hasher.combine(i)
     case let .arrayUnion(elems):
       hasher.combine(4)
       hasher.combine(elems.count)
+      for elem in elems {
+        FirestoreValueEquality.hashValue(elem.value, into: &hasher)
+      }
     case let .arrayRemove(elems):
       hasher.combine(5)
       hasher.combine(elems.count)
+      for elem in elems {
+        FirestoreValueEquality.hashValue(elem.value, into: &hasher)
+      }
     }
     return hasher.finalize()
   }
 }
 
-/// Typed sendable wrapper for Objective-C values and callback closures whose cross-thread access
-/// is synchronized by the owning Firestore dispatch queue or defensive snapshotting.
-// SAFETY: Callers either invoke boxed closures exclusively on `FirestoreSettings.dispatchQueue` /
-// the dedicated transaction worker queue, or defensively copy mutable Foundation collections via
-// `FirestoreValueSnapshot.copy(_:)` before boxing user values.
+/// Typed sendable wrapper used to pass non-`Sendable` values across concurrency boundaries where
+/// safety is enforced by Firestore's execution invariants.
+// SAFETY: Callers fall into three categories: (1) callback closures invoked only on
+// `FirestoreSettings.dispatchQueue` or the dedicated transaction worker queue, (2) snapshotted user
+// values copied via `FirestoreValueSnapshot.copy(_:)` for `FieldValue` and `Filter`, and (3)
+// thread-safe `any ListenerRegistration` handles or single-owner `InputStream`/`Error` values
+// transferred across async handoffs.
 struct UncheckedSendableBox<Value>: @unchecked Sendable {
   let value: Value
 }
@@ -639,19 +668,40 @@ enum FirestoreValueSnapshot {
       return copied
     }
     if let nsDict = value as? NSDictionary {
-      let copied = NSMutableDictionary(capacity: nsDict.count)
-      for (k, v) in nsDict {
-        let copiedKey: Any =
-          if let mutKey = k as? NSMutableString {
-            String(mutKey)
-          } else {
-            k
-          }
-        if let copyingKey = copiedKey as? NSCopying {
-          copied.setObject(copy(v, depth: depth + 1), forKey: copyingKey)
-        }
+      var hasNonCopyingKey = false
+      for (k, _) in nsDict where !(k is NSCopying) && !(k is NSMutableString) {
+        hasNonCopyingKey = true
+        break
       }
-      return copied.copy()
+      if !hasNonCopyingKey {
+        let copied = NSMutableDictionary(capacity: nsDict.count)
+        for (k, v) in nsDict {
+          let copiedKey: Any =
+            if let mutKey = k as? NSMutableString {
+              String(mutKey)
+            } else {
+              k
+            }
+          if let copyingKey = copiedKey as? NSCopying {
+            copied.setObject(copy(v, depth: depth + 1), forKey: copyingKey)
+          }
+        }
+        return copied.copy()
+      }
+      var copied: [AnyHashable: Any] = [:]
+      copied.reserveCapacity(nsDict.count)
+      for (k, v) in nsDict {
+        let copiedKey: AnyHashable =
+          if let mutKey = k as? NSMutableString {
+            AnyHashable(String(mutKey))
+          } else if let hashableKey = k as? AnyHashable {
+            hashableKey
+          } else {
+            AnyHashable(ObjectIdentifier(k as AnyObject))
+          }
+        copied[copiedKey] = copy(v, depth: depth + 1)
+      }
+      return copied
     }
     return value
   }

@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/event_manager.{h,cc}, query_listener.{h,cc}, view_snapshot.{h,cc}
 //   Android: firebase-firestore/.../core/EventManager.java, QueryListener.java, ViewSnapshot.java
@@ -151,7 +165,7 @@ struct QueryRegistration {
 }
 
 struct ActiveQueryView {
-  let queryCanonicalID: String
+  let query: Query
   var targetID: Int32? // nil if only cache-source listeners are attached
   let view: View
   var registrations: [Int32: QueryRegistration]

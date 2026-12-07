@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/target.{h,cc}, model/value_util.cc (`CanonicalId`)
 //   Android: firebase-firestore/.../core/Target.java
@@ -90,6 +104,19 @@ public struct Target: Sendable, Equatable, Hashable {
 }
 
 extension FirestoreValue {
+  private static let lowercaseHexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+  private static func hexEncode(_ data: Data) -> String {
+    guard !data.isEmpty else { return "" }
+    var out = [UInt8]()
+    out.reserveCapacity(data.count * 2)
+    for byte in data {
+      out.append(lowercaseHexDigits[Int(byte >> 4)])
+      out.append(lowercaseHexDigits[Int(byte & 0x0F)])
+    }
+    return String(decoding: out, as: UTF8.self)
+  }
+
   private static func canonicalDouble(_ value: Double) -> String {
     if value.isNaN { return "NaN" }
     if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
@@ -112,7 +139,7 @@ extension FirestoreValue {
       return "time(\(ts.seconds),\(ts.nanoseconds))"
     case let .string(s): return s
     case let .bytes(b):
-      return b.map { String(format: "%02x", $0) }.joined()
+      return Self.hexEncode(b)
     case let .reference(r):
       return r.key.canonicalString
     case let .geoPoint(g):

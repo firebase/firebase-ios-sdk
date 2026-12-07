@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}
 //   Android: firebase-firestore/.../remote/GrpcCallProvider.java
@@ -21,18 +35,23 @@ import Network
 public actor NWConnectionHTTP2Transport: FirestoreTransport {
   private struct ConnectWaiter {
     let id: UInt64
+    let attemptID: UInt64
     let continuation: CheckedContinuation<HTTP2Connection, any Error>
   }
 
+  /// Immutable transport configuration used for every HTTP/2 connection established by this actor.
   public let configuration: HTTP2TransportConfiguration
   private var activeConnection: HTTP2Connection?
   private var drainingConnections: [HTTP2Connection] = []
   private var connectingTask: Task<Void, Never>?
   private var connectingConnection: HTTP2Connection?
+  private var nextConnectAttemptID: UInt64 = 1
+  private var activeConnectAttemptID: UInt64?
   private var nextConnectWaiterID: UInt64 = 1
   private var connectWaiters: [ConnectWaiter] = []
   private var connectivityMonitor: ConnectivityMonitor?
   private var reachabilityObserver: (@Sendable (Bool) async -> Void)?
+  private var lastKnownReachable: Bool = true
   private var isShutDown: Bool = false
 
   #if canImport(UIKit) && !os(watchOS)
@@ -45,6 +64,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     private nonisolated(unsafe) var lifecycleObservers: [any NSObjectProtocol] = []
   #endif
 
+  /// Creates an HTTP/2 transport configured for the target host, port, and TLS policy.
   public init(configuration: HTTP2TransportConfiguration) {
     self.configuration = configuration
   }
@@ -61,6 +81,28 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
         }
       }
     #endif
+    let task = connectingTask
+    let connecting = connectingConnection
+    let active = activeConnection
+    let draining = drainingConnections
+    let monitor = connectivityMonitor
+    task?.cancel()
+    if connecting != nil || active != nil || !draining.isEmpty || monitor != nil {
+      Task {
+        if let connecting {
+          await connecting.shutdown()
+        }
+        if let active {
+          await active.shutdown()
+        }
+        for conn in draining {
+          await conn.shutdown()
+        }
+        if let monitor {
+          await monitor.stop()
+        }
+      }
+    }
   }
 
   /// Registers an observer invoked when `NWPathMonitor` or app lifecycle events detect
@@ -87,7 +129,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
 
   private func installLifecycleObserversIfNeeded() {
     #if canImport(UIKit) && !os(watchOS)
-      guard lifecycleObservers.isEmpty, !isShutDown else { return }
+      guard configuration.enablePathMonitor, lifecycleObservers.isEmpty, !isShutDown else { return }
       let bgToken = NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification,
         object: nil,
@@ -141,6 +183,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   /// Tears down half-open sockets immediately and notifies `FirestoreEngine` to reconnect.
   public func handleNetworkTransition(reachable: Bool, interfaceChanged: Bool) async {
     guard !isShutDown else { return }
+    lastKnownReachable = reachable
     if !reachable || interfaceChanged {
       let reason =
         interfaceChanged
@@ -179,11 +222,11 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
           await conn.closeWithStatus(
             GRPCStatus(code: .unavailable, message: "Connection closed while backgrounded")
           )
-          if let observer = reachabilityObserver {
+          if lastKnownReachable, let observer = reachabilityObserver {
             await observer(true)
           }
         }
-      } else if let observer = reachabilityObserver {
+      } else if lastKnownReachable, let observer = reachabilityObserver {
         await observer(true)
       }
     }
@@ -194,7 +237,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     if activeConnection === conn {
       activeConnection = nil
       await conn.closeWithStatus(status)
-      if let observer = reachabilityObserver {
+      if lastKnownReachable, let observer = reachabilityObserver {
         await observer(true)
       }
     } else {
@@ -204,18 +247,54 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     }
   }
 
+  private func detachInFlightConnect(failingWith error: any Error) -> HTTP2Connection? {
+    let task = connectingTask
+    let conn = connectingConnection
+    connectingTask = nil
+    connectingConnection = nil
+    activeConnectAttemptID = nil
+    task?.cancel()
+    resumeConnectWaiters(forAttemptID: nil, with: .failure(error))
+    return conn
+  }
+
   private func recycleAllConnections(status: GRPCStatus) async {
-    await cancelInFlightConnect(error: TransportError.connectionClosed(status.message))
-    if let conn = activeConnection {
-      activeConnection = nil
+    let connecting = detachInFlightConnect(
+      failingWith: TransportError.connectionClosed(status.message)
+    )
+    let active = activeConnection
+    activeConnection = nil
+    let draining = drainingConnections
+    drainingConnections.removeAll()
+
+    if let connecting {
+      await connecting.shutdown()
+    }
+    if let active {
+      await active.closeWithStatus(status)
+    }
+    for conn in draining {
       await conn.closeWithStatus(status)
     }
-    if !drainingConnections.isEmpty {
-      let old = drainingConnections
-      drainingConnections.removeAll()
-      for c in old {
-        await c.closeWithStatus(status)
-      }
+  }
+
+  private func demoteActiveConnectionIfCurrent(_ conn: HTTP2Connection) async {
+    guard activeConnection === conn else { return }
+    activeConnection = nil
+    guard !isShutDown else {
+      await conn.shutdown()
+      return
+    }
+    // Move `conn` into `drainingConnections` synchronously before awaiting `isClosed` so a
+    // concurrent `shutdown()` or `recycleAllConnections(status:)` cannot miss it.
+    if !drainingConnections.contains(where: { $0 === conn }) {
+      drainingConnections.append(conn)
+    }
+    if await conn.isClosed {
+      drainingConnections.removeAll { $0 === conn }
+    } else if isShutDown {
+      drainingConnections.removeAll { $0 === conn }
+      await conn.shutdown()
     }
   }
 
@@ -258,25 +337,28 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
           }
           return existing
         }
-        // Only demote `existing` if another caller has not already replaced `activeConnection`.
-        if activeConnection === existing {
-          activeConnection = nil
-          if !(await existing.isClosed) {
-            drainingConnections.append(existing)
-          }
-        }
+        await demoteActiveConnectionIfCurrent(existing)
         continue
       }
 
+      let attemptID: UInt64
       if connectingTask == nil {
         let conn = try HTTP2Connection(configuration: configuration)
+        let newAttemptID = nextConnectAttemptID
+        nextConnectAttemptID &+= 1
+        activeConnectAttemptID = newAttemptID
         connectingConnection = conn
         connectingTask = Task { [weak self] in
-          await self?.runConnectAttempt(conn)
+          await self?.runConnectAttempt(conn, attemptID: newAttemptID)
         }
+        attemptID = newAttemptID
+      } else if let currentAttemptID = activeConnectAttemptID {
+        attemptID = currentAttemptID
+      } else {
+        continue
       }
 
-      let connected = try await waitForInFlightConnect()
+      let connected = try await waitForInFlightConnect(attemptID: attemptID)
       guard !isShutDown else {
         await connected.shutdown()
         throw TransportError.connectionClosed("Transport is shut down")
@@ -285,39 +367,50 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     }
   }
 
-  private func runConnectAttempt(_ conn: HTTP2Connection) async {
+  private func runConnectAttempt(_ conn: HTTP2Connection, attemptID: UInt64) async {
     await conn.setOnClosed { [weak self, weak conn] in
       guard let self, let conn else { return }
       Task { await self.handleConnectionClosed(conn) }
     }
+    guard activeConnectAttemptID == attemptID, connectingConnection === conn, !isShutDown else {
+      await conn.shutdown()
+      return
+    }
     do {
       try await conn.connect()
-      guard connectingConnection === conn else {
+      guard activeConnectAttemptID == attemptID, connectingConnection === conn else {
         await conn.shutdown()
         return
       }
       connectingTask = nil
       connectingConnection = nil
+      activeConnectAttemptID = nil
 
       guard !isShutDown else {
+        resumeConnectWaiters(
+          forAttemptID: attemptID,
+          with: .failure(TransportError.connectionClosed("Transport is shut down"))
+        )
         await conn.shutdown()
-        resumeConnectWaiters(with: .failure(TransportError
-            .connectionClosed("Transport is shut down")))
         return
       }
       activeConnection = conn
-      resumeConnectWaiters(with: .success(conn))
+      resumeConnectWaiters(forAttemptID: attemptID, with: .success(conn))
     } catch {
-      if connectingConnection === conn {
+      let isCurrentAttempt = (activeConnectAttemptID == attemptID && connectingConnection === conn)
+      if isCurrentAttempt {
         connectingTask = nil
         connectingConnection = nil
+        activeConnectAttemptID = nil
+        // Resume only waiters belonging to this attempt before suspending on `conn.shutdown()` so
+        // a newer connect attempt cannot observe stale failures.
+        resumeConnectWaiters(forAttemptID: attemptID, with: .failure(error))
       }
       await conn.shutdown()
-      resumeConnectWaiters(with: .failure(error))
     }
   }
 
-  private func waitForInFlightConnect() async throws -> HTTP2Connection {
+  private func waitForInFlightConnect(attemptID: UInt64) async throws -> HTTP2Connection {
     let waiterID = nextConnectWaiterID
     nextConnectWaiterID &+= 1
     return try await withTaskCancellationHandler {
@@ -325,6 +418,12 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
         (cont: CheckedContinuation<HTTP2Connection, any Error>) in
         if Task.isCancelled {
           cont.resume(throwing: CancellationError())
+          if activeConnectAttemptID == attemptID,
+             !connectWaiters.contains(where: { $0.attemptID == attemptID }) {
+            Task { [weak self] in
+              await self?.cancelOrphanConnectAttempt(attemptID: attemptID)
+            }
+          }
           return
         }
         if isShutDown {
@@ -335,7 +434,13 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
           cont.resume(returning: active)
           return
         }
-        connectWaiters.append(ConnectWaiter(id: waiterID, continuation: cont))
+        guard activeConnectAttemptID == attemptID, connectingTask != nil else {
+          cont.resume(throwing: TransportError.connectionClosed("Connection attempt superseded"))
+          return
+        }
+        connectWaiters.append(
+          ConnectWaiter(id: waiterID, attemptID: attemptID, continuation: cont)
+        )
       }
     } onCancel: {
       Task { [weak self] in
@@ -344,36 +449,50 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     }
   }
 
+  private func cancelOrphanConnectAttempt(attemptID: UInt64) async {
+    guard activeConnectAttemptID == attemptID,
+          !connectWaiters.contains(where: { $0.attemptID == attemptID }),
+          let conn = connectingConnection
+    else {
+      return
+    }
+    let task = connectingTask
+    connectingTask = nil
+    connectingConnection = nil
+    activeConnectAttemptID = nil
+    task?.cancel()
+    await conn.shutdown()
+  }
+
   private func cancelConnectWaiter(id: UInt64) async {
     guard let idx = connectWaiters.firstIndex(where: { $0.id == id }) else { return }
     let waiter = connectWaiters.remove(at: idx)
     waiter.continuation.resume(throwing: CancellationError())
-    if connectWaiters.isEmpty, let conn = connectingConnection {
-      connectingTask?.cancel()
-      connectingTask = nil
-      connectingConnection = nil
-      await conn.shutdown()
-    }
+    await cancelOrphanConnectAttempt(attemptID: waiter.attemptID)
   }
 
-  private func resumeConnectWaiters(with result: Result<HTTP2Connection, any Error>) {
+  private func resumeConnectWaiters(forAttemptID attemptID: UInt64?,
+                                    with result: Result<HTTP2Connection, any Error>) {
     guard !connectWaiters.isEmpty else { return }
-    let waiters = connectWaiters
-    connectWaiters.removeAll()
-    for waiter in waiters {
-      waiter.continuation.resume(with: result)
+    let matching: [ConnectWaiter]
+    if let attemptID {
+      var remaining: [ConnectWaiter] = []
+      var matched: [ConnectWaiter] = []
+      for waiter in connectWaiters {
+        if waiter.attemptID == attemptID {
+          matched.append(waiter)
+        } else {
+          remaining.append(waiter)
+        }
+      }
+      connectWaiters = remaining
+      matching = matched
+    } else {
+      matching = connectWaiters
+      connectWaiters.removeAll()
     }
-  }
-
-  private func cancelInFlightConnect(error: any Error) async {
-    let task = connectingTask
-    let conn = connectingConnection
-    connectingTask = nil
-    connectingConnection = nil
-    task?.cancel()
-    resumeConnectWaiters(with: .failure(error))
-    if let conn {
-      await conn.shutdown()
+    for waiter in matching {
+      waiter.continuation.resume(with: result)
     }
   }
 
@@ -392,12 +511,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
           endStreamAfterInitial: endStreamAfterInitial
         )
       } catch let unusable as ConnectionUnusableError {
-        if activeConnection === conn {
-          activeConnection = nil
-          if !(await conn.isClosed) {
-            drainingConnections.append(conn)
-          }
-        }
+        await demoteActiveConnectionIfCurrent(conn)
         if attempt + 1 == maxAttempts {
           throw TransportError.connectionClosed(unusable.message)
         }
@@ -406,6 +520,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     throw TransportError.connectionClosed("Connection is closed or draining")
   }
 
+  /// Opens a bidirectional streaming gRPC call for `path` with the given initial `metadata`.
   public func openBidiStream(path: String,
                              metadata: GRPCMetadata) async throws -> any TransportBidiStream {
     try await openStreamWithRetry(
@@ -416,6 +531,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     )
   }
 
+  /// Opens a server-streaming gRPC call for `path`, transmitting `request` with `END_STREAM`.
   public func openServerStream(path: String,
                                request: Data,
                                metadata: GRPCMetadata) async throws -> any TransportServerStream {
@@ -427,6 +543,8 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     )
   }
 
+  /// Executes a unary gRPC call for `path`, returning the single response payload, initial headers,
+  /// and trailing metadata.
   public func unaryCall(path: String,
                         request: Data,
                         metadata: GRPCMetadata) async throws -> (
@@ -482,6 +600,8 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     }
   }
 
+  /// Permanently shuts down this transport, closing all active, connecting, and draining HTTP/2
+  /// connections and stopping connectivity and lifecycle monitoring.
   public func shutdown() async {
     isShutDown = true
     reachabilityObserver = nil
@@ -498,21 +618,27 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
         lifecycleObservers.removeAll()
       }
     #endif
-    await cancelInFlightConnect(error: TransportError.connectionClosed("Transport is shut down"))
-    if let mon = connectivityMonitor {
-      connectivityMonitor = nil
+    let connecting = detachInFlightConnect(
+      failingWith: TransportError.connectionClosed("Transport is shut down")
+    )
+    let mon = connectivityMonitor
+    connectivityMonitor = nil
+    let active = activeConnection
+    activeConnection = nil
+    let draining = drainingConnections
+    drainingConnections.removeAll()
+
+    if let connecting {
+      await connecting.shutdown()
+    }
+    if let mon {
       await mon.stop()
     }
-    if let conn = activeConnection {
-      activeConnection = nil
-      await conn.shutdown()
+    if let active {
+      await active.shutdown()
     }
-    if !drainingConnections.isEmpty {
-      let old = drainingConnections
-      drainingConnections.removeAll()
-      for c in old {
-        await c.shutdown()
-      }
+    for conn in draining {
+      await conn.shutdown()
     }
   }
 }
@@ -524,17 +650,22 @@ public struct GRPCFrameBuffer: Sendable {
   private var storage: [UInt8] = []
   private var readOffset: Int = 0
 
+  /// Creates an empty gRPC frame buffer.
   public init() {}
 
+  /// Number of buffered bytes not yet decoded into complete gRPC messages.
   public var unreadByteCount: Int {
     storage.count - readOffset
   }
 
+  /// Appends incoming HTTP/2 `DATA` payload bytes into the buffer.
   public mutating func append(_ chunk: Data) {
     guard !chunk.isEmpty else { return }
     storage.append(contentsOf: chunk)
   }
 
+  /// Decodes the next complete 5-byte length-prefixed gRPC frame if available, validating the
+  /// compression flag and `maxMessageBytes` before copying payload bytes.
   public mutating func decodeNext(maxMessageBytes: Int) throws
     -> (compressed: Bool, payload: Data)? {
     let available = storage.count - readOffset
@@ -571,7 +702,12 @@ public struct GRPCFrameBuffer: Sendable {
       storage.removeAll(keepingCapacity: storage.capacity <= 256 * 1024)
       readOffset = 0
     } else if readOffset >= 65536 && readOffset >= storage.count / 2 {
-      storage.removeFirst(readOffset)
+      let remaining = storage.count - readOffset
+      if storage.capacity > 256 * 1024 && remaining < 65536 {
+        storage = Array(storage[readOffset...])
+      } else {
+        storage.removeFirst(readOffset)
+      }
       readOffset = 0
     }
   }
@@ -580,6 +716,7 @@ public struct GRPCFrameBuffer: Sendable {
 /// gRPC 5-byte length-prefixed message framing helper (compression flag + big-endian uint32
 /// length).
 public enum GRPCFraming {
+  /// Encodes `payload` with a 5-byte gRPC length-prefixed header.
   public static func encode(_ payload: Data, compressed: Bool = false) throws -> Data {
     guard payload.count <= Int(UInt32.max) else {
       throw TransportError.messageTooLarge(size: payload.count, limit: Int(UInt32.max))

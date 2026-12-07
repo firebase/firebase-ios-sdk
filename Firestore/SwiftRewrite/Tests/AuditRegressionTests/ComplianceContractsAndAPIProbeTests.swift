@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Foundation
 import XCTest
 
@@ -5,7 +19,6 @@ import XCTest
 /// Swift and Objective-C public API/ABI compile probes, concurrency safety
 /// contracts, and codebase hygiene invariants across `Firestore/SwiftRewrite`.
 final class ComplianceContractsAndAPIProbeTests: XCTestCase {
-
   // MARK: - Subprocess & Path Helpers
 
   private final class LockedDataBox: @unchecked Sendable {
@@ -33,14 +46,12 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
   }
 
   private static let sdkPathLock = NSLock()
-  nonisolated(unsafe) private static var cachedMacOSSDKPath: String?
+  private nonisolated(unsafe) static var cachedMacOSSDKPath: String?
 
-  private func runCommand(
-    _ executablePath: String,
-    arguments: [String],
-    workingDirectory: URL? = nil,
-    timeoutSeconds: Double = 30.0
-  ) throws -> CommandResult {
+  private func runCommand(_ executablePath: String,
+                          arguments: [String],
+                          workingDirectory: URL? = nil,
+                          timeoutSeconds: Double = 30.0) throws -> CommandResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executablePath)
     process.arguments = arguments
@@ -123,7 +134,9 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   private func locateDebugBuildDirectory() -> URL? {
     let root = AuditPaths.swiftRewriteRoot
+    let bundleProductsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
     let candidates = [
+      bundleProductsDir,
       root.appendingPathComponent(".build/debug"),
       root.appendingPathComponent(".build/arm64-apple-macosx/debug"),
       root.appendingPathComponent(".build/x86_64-apple-macosx/debug"),
@@ -137,30 +150,68 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     return nil
   }
 
-  private func locateOrCreateObjCShimModuleMap() throws -> (url: URL, isTemporary: Bool) {
+  private func locateOrCreateObjCModuleMaps(near buildDir: URL) throws -> (
+    urls: [URL],
+    tempURLs: [URL]
+  ) {
+    let fm = FileManager.default
     let root = AuditPaths.swiftRewriteRoot
-    let generated = root.appendingPathComponent(
-      ".build/out/Intermediates.noindex/GeneratedModuleMaps/FirebaseFirestoreObjCShim.modulemap"
-    )
-    if FileManager.default.fileExists(atPath: generated.path) {
-      return (generated, false)
+    let generatedDirs = [
+      buildDir
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Intermediates.noindex/GeneratedModuleMaps"),
+      root.appendingPathComponent(".build/out/Intermediates.noindex/GeneratedModuleMaps"),
+    ]
+    var maps: [URL] = []
+    var seenNames: Set<String> = []
+    for dir in generatedDirs where fm.fileExists(atPath: dir.path) {
+      let entries = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+      for url in entries where url.pathExtension == "modulemap" {
+        let name = url.lastPathComponent
+        if name.hasPrefix("FirebaseFirestoreObjC"), seenNames.insert(name).inserted {
+          maps.append(url)
+        }
+      }
+      if !maps.isEmpty {
+        return (maps.sorted { $0.path < $1.path }, [])
+      }
     }
-    let includeDir = root.appendingPathComponent("Sources/FirebaseFirestoreObjCShim/include").path
-    let tempURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("FirebaseFirestoreObjCShim-\(UUID().uuidString).modulemap")
-    let contents = """
-      module FirebaseFirestoreObjCShim {
+    let sourcesRoot = root.appendingPathComponent("Sources")
+    let sourceDirs =
+      (try? fm.contentsOfDirectory(at: sourcesRoot, includingPropertiesForKeys: nil)) ?? []
+    var tempMaps: [URL] = []
+    for dir in sourceDirs where dir.lastPathComponent.hasPrefix("FirebaseFirestoreObjC") {
+      let includeDir = dir.appendingPathComponent("include").path
+      guard fm.fileExists(atPath: includeDir) else { continue }
+      let modName = dir.lastPathComponent
+      let tempURL = fm.temporaryDirectory
+        .appendingPathComponent("\(modName)-\(UUID().uuidString).modulemap")
+      let contents = """
+      module \(modName) {
         umbrella "\(includeDir)"
         export *
       }
       """
-    try contents.write(to: tempURL, atomically: true, encoding: .utf8)
-    return (tempURL, true)
+      try contents.write(to: tempURL, atomically: true, encoding: .utf8)
+      tempMaps.append(tempURL)
+    }
+    return (tempMaps.sorted { $0.path < $1.path }, tempMaps)
   }
 
   private func locateGeneratedSwiftHeader() -> URL? {
     let root = AuditPaths.swiftRewriteRoot
+    let bundleProductsDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
     let candidates = [
+      bundleProductsDir
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent(
+          "Intermediates.noindex/GeneratedModuleMaps/FirebaseFirestore-Swift.h"
+        ),
+      bundleProductsDir.appendingPathComponent(
+        "FirebaseFirestore.build/FirebaseFirestore-Swift.h"
+      ),
       root.appendingPathComponent(
         ".build/out/Intermediates.noindex/GeneratedModuleMaps/FirebaseFirestore-Swift.h"
       ),
@@ -192,11 +243,9 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     return nil
   }
 
-  private func runSwiftProbe(
-    source: String,
-    extraFlags: [String] = [],
-    emitSIL: Bool = false
-  ) throws -> CommandResult {
+  private func runSwiftProbe(source: String,
+                             extraFlags: [String] = [],
+                             emitSIL: Bool = false) throws -> CommandResult {
     guard let debugDir = locateDebugBuildDirectory() else {
       throw NSError(
         domain: "ComplianceProbe",
@@ -208,21 +257,28 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       )
     }
     let sdk = try macOSSDKPath()
-    let shimInclude = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestoreObjCShim/include").path
-    let moduleMap = try locateOrCreateObjCShimModuleMap()
+    let fm = FileManager.default
+    let sourcesRoot = AuditPaths.swiftRewriteRoot.appendingPathComponent("Sources")
+    let sourceDirs =
+      (try? fm.contentsOfDirectory(at: sourcesRoot, includingPropertiesForKeys: nil)) ?? []
+    let objcIncludeDirs = sourceDirs
+      .filter { $0.lastPathComponent.hasPrefix("FirebaseFirestoreObjC") }
+      .map { $0.appendingPathComponent("include") }
+      .filter { fm.fileExists(atPath: $0.path) }
+      .sorted { $0.path < $1.path }
+    let moduleMaps = try locateOrCreateObjCModuleMaps(near: debugDir)
     defer {
-      if moduleMap.isTemporary {
-        try? FileManager.default.removeItem(at: moduleMap.url)
+      for tempURL in moduleMaps.tempURLs {
+        try? fm.removeItem(at: tempURL)
       }
     }
 
-    let probeURL = FileManager.default.temporaryDirectory
+    let probeURL = fm.temporaryDirectory
       .appendingPathComponent("firestore-swift-probe-\(UUID().uuidString).swift")
     try source.write(to: probeURL, atomically: true, encoding: .utf8)
-    defer { try? FileManager.default.removeItem(at: probeURL) }
+    defer { try? fm.removeItem(at: probeURL) }
 
-    var args: [String] = ["swiftc"]
+    var args = ["swiftc"]
     if emitSIL {
       args += ["-emit-sil", "-o", "/dev/null"]
     } else {
@@ -232,9 +288,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       "-swift-version", "6",
       "-sdk", sdk,
       "-I", debugDir.path,
-      "-Xcc", "-I\(shimInclude)",
-      "-Xcc", "-fmodule-map-file=\(moduleMap.url.path)",
     ]
+    for includeDir in objcIncludeDirs {
+      args += ["-Xcc", "-I\(includeDir.path)"]
+    }
+    for mapURL in moduleMaps.urls {
+      args += ["-Xcc", "-fmodule-map-file=\(mapURL.path)"]
+    }
     args += extraFlags
     args.append(probeURL.path)
 
@@ -312,10 +372,8 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     return String(out)
   }
 
-  private func extractBalancedBlock(
-    in text: String,
-    startingAfter marker: String
-  ) -> String? {
+  private func extractBalancedBlock(in text: String,
+                                    startingAfter marker: String) -> String? {
     guard let markerRange = text.range(of: marker) else { return nil }
     guard let openBrace = text[markerRange.upperBound...].firstIndex(of: "{") else {
       return nil
@@ -329,7 +387,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       } else if ch == "}" {
         depth -= 1
         if depth == 0 {
-          return String(text[openBrace...idx])
+          return String(text[openBrace ... idx])
         }
       }
       idx = text.index(after: idx)
@@ -340,14 +398,14 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
   private func extractTargetBlock(in text: String, targetName: String) -> String? {
     let needle = "name: \"\(targetName)\""
     var searchStart = text.startIndex
-    while let nameRange = text.range(of: needle, range: searchStart..<text.endIndex) {
+    while let nameRange = text.range(of: needle, range: searchStart ..< text.endIndex) {
       if let openParen = text[..<nameRange.lowerBound].lastIndex(of: "(") {
         let prefix = text[..<openParen]
         let isTargetCall =
           prefix.hasSuffix(".target")
-          || prefix.hasSuffix(".testTarget")
-          || prefix.hasSuffix(".executableTarget")
-          || prefix.hasSuffix(".binaryTarget")
+            || prefix.hasSuffix(".testTarget")
+            || prefix.hasSuffix(".executableTarget")
+            || prefix.hasSuffix(".binaryTarget")
         if isTargetCall {
           var depth = 0
           var idx = openParen
@@ -358,7 +416,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
             } else if ch == ")" {
               depth -= 1
               if depth == 0 {
-                return String(text[openParen...idx])
+                return String(text[openParen ... idx])
               }
             }
             idx = text.index(after: idx)
@@ -379,27 +437,30 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       root.appendingPathComponent(".build/arm64-apple-macosx/debug"),
       root.appendingPathComponent(".build/x86_64-apple-macosx/debug"),
     ]
-    let archiveNames = [
-      "libFirestoreCore.a",
-      "libFirebaseFirestore.a",
-      "libFirestoreTransport.a",
+    let targetNames = [
+      "FirestoreCore",
+      "FirebaseFirestore",
+      "FirestoreTransport",
     ]
 
-    var archives: [URL] = []
-    for name in archiveNames {
+    var binaries: [URL] = []
+    for name in targetNames {
+      let candidates = [
+        "\(name).o",
+        "lib\(name).a",
+      ]
       if let found = archiveDirs
-        .map({ $0.appendingPathComponent(name) })
-        .first(where: { FileManager.default.fileExists(atPath: $0.path) })
-      {
-        archives.append(found)
+        .flatMap({ dir in candidates.map { dir.appendingPathComponent($0) } })
+        .first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+        binaries.append(found)
       }
     }
     XCTAssertEqual(
-      archives.count,
-      archiveNames.count,
-      "Expected all 3 static archives (\(archiveNames.joined(separator: ", "))) under \(root.path)/.build"
+      binaries.count,
+      targetNames.count,
+      "Expected compiled binaries (.o or lib*.a) for all 3 modules (\(targetNames.joined(separator: ", "))) under \(root.path)/.build"
     )
-    guard !archives.isEmpty else { return }
+    guard !binaries.isEmpty else { return }
 
     let manifestURL = root.appendingPathComponent(
       "Sources/FirebaseFirestore/Resources/PrivacyInfo.xcprivacy"
@@ -410,7 +471,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       options: [],
       format: nil
     )
-    let plist = try XCTUnwrap(plistObj as? [String: Any], "PrivacyInfo.xcprivacy must be a plist dictionary")
+    let plist = try XCTUnwrap(
+      plistObj as? [String: Any],
+      "PrivacyInfo.xcprivacy must be a plist dictionary"
+    )
     let apiTypes = (plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]]) ?? []
 
     var declaredCategories: [String: [String]] = [:]
@@ -421,7 +485,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       }
     }
 
-    let nmResult = try runCommand("/usr/bin/nm", arguments: ["-u"] + archives.map(\.path))
+    let nmResult = try runCommand("/usr/bin/nm", arguments: ["-u"] + binaries.map(\.path))
     XCTAssertFalse(nmResult.timedOut, "nm -u timed out")
     XCTAssertEqual(nmResult.exitCode, 0, "nm -u failed: \(nmResult.stderr)")
 
@@ -456,7 +520,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       ("NSFileSystemSize", "NSPrivacyAccessedAPICategoryDiskSpace"),
       ("NSURLVolumeAvailableCapacityKey", "NSPrivacyAccessedAPICategoryDiskSpace"),
       ("NSURLVolumeAvailableCapacityForImportantUsageKey", "NSPrivacyAccessedAPICategoryDiskSpace"),
-      ("NSURLVolumeAvailableCapacityForOpportunisticUsageKey", "NSPrivacyAccessedAPICategoryDiskSpace"),
+      (
+        "NSURLVolumeAvailableCapacityForOpportunisticUsageKey",
+        "NSPrivacyAccessedAPICategoryDiskSpace"
+      ),
       ("NSURLVolumeTotalCapacityKey", "NSPrivacyAccessedAPICategoryDiskSpace"),
       ("systemUptime", "NSPrivacyAccessedAPICategorySystemBootTime"),
       ("uptimeNanoseconds", "NSPrivacyAccessedAPICategorySystemBootTime"),
@@ -505,7 +572,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     for (idx, line) in content.components(separatedBy: .newlines).enumerated() {
       let code = stripCommentsAndStrings(from: line, inBlockComment: &inBlockComment)
       if code.contains("as! FirebaseApp") || code.contains("_firebaseApp!") {
-        violations.append("FirebaseInteropShims.swift:\(idx + 1): \(line.trimmingCharacters(in: .whitespaces))")
+        violations
+          .append(
+            "FirebaseInteropShims.swift:\(idx + 1): \(line.trimmingCharacters(in: .whitespaces))"
+          )
       }
     }
 
@@ -533,7 +603,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
     let pattern = #"@"FSTFirestoreComponent"\s*:\s*@"fire-fst""#
     let regex = try NSRegularExpression(pattern: pattern)
-    let range = NSRange(swiftComponentsBlock.startIndex..<swiftComponentsBlock.endIndex, in: swiftComponentsBlock)
+    let range = NSRange(
+      swiftComponentsBlock.startIndex ..< swiftComponentsBlock.endIndex,
+      in: swiftComponentsBlock
+    )
     XCTAssertNotNil(
       regex.firstMatch(in: swiftComponentsBlock, range: range),
       "FIRApp.m registerSwiftComponents swiftComponents dictionary must map @\"FSTFirestoreComponent\" to @\"fire-fst\" (P1-43)"
@@ -544,18 +617,18 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_46_TransactionSyncGetDocumentRejectedInAsyncContext() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probeSyncTransactionGetInsideAsync(
-        _ db: Firestore,
-        _ ref: DocumentReference
-      ) async throws {
-        let _: String = try await db.runTransaction { tx in
-          let snap = try tx.getDocument(ref)
-          return snap.documentID
-        }
+    func probeSyncTransactionGetInsideAsync(
+      _ db: Firestore,
+      _ ref: DocumentReference
+    ) async throws {
+      let _: String = try await db.runTransaction { tx in
+        let snap = try tx.getDocument(ref)
+        return snap.documentID
       }
-      """
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertFalse(res.timedOut, "swiftc -typecheck timed out")
     let combined = res.stdout + "\n" + res.stderr
@@ -566,7 +639,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     )
     let hasNoAsyncDiag =
       combined.localizedCaseInsensitiveContains("unavailable from asynchronous contexts")
-      || combined.localizedCaseInsensitiveContains("noasync")
+        || combined.localizedCaseInsensitiveContains("noasync")
     XCTAssertTrue(
       hasNoAsyncDiag,
       "Expected a noasync diagnostic when calling synchronous Transaction.getDocument inside an async context (P1-46); got: \(combined)"
@@ -577,12 +650,12 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_AggregateQueryGetAggregationCallback() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probe(_ aq: AggregateQuery) {
-        aq.getAggregation(source: .server) { (_: AggregateQuerySnapshot?, _: (any Error)?) in }
-      }
-      """
+    func probe(_ aq: AggregateQuery) {
+      aq.getAggregation(source: .server) { (_: AggregateQuerySnapshot?, _: (any Error)?) in }
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -593,16 +666,16 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_RunTransactionWithOptionsBlockLabel() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probe(_ db: Firestore) {
-        db.runTransaction(
-          withOptions: TransactionOptions(),
-          block: { _, _ in nil },
-          completion: { _, _ in }
-        )
-      }
-      """
+    func probe(_ db: Firestore) {
+      db.runTransaction(
+        withOptions: TransactionOptions(),
+        block: { _, _ in nil },
+        completion: { _, _ in }
+      )
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -613,10 +686,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_FieldValueVectorFloatOverload() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      let _: VectorValue = FieldValue.vector([Float(1.0), Float(2.0)])
-      """
+    let _: VectorValue = FieldValue.vector([Float(1.0), Float(2.0)])
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -627,16 +700,16 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_SnapshotsSequenceConcreteTypes() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)
-      func probe(_ doc: DocumentReference, _ query: Query) {
-        let _: DocumentReference.DocumentSnapshotsSequence = doc.snapshots
-        let _: DocumentReference.DocumentSnapshotsSequence = doc.snapshots(includeMetadataChanges: true)
-        let _: Query.QuerySnapshotsSequence = query.snapshots
-        let _: Query.QuerySnapshotsSequence = query.snapshots(includeMetadataChanges: true)
-      }
-      """
+    @available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)
+    func probe(_ doc: DocumentReference, _ query: Query) {
+      let _: DocumentReference.DocumentSnapshotsSequence = doc.snapshots
+      let _: DocumentReference.DocumentSnapshotsSequence = doc.snapshots(includeMetadataChanges: true)
+      let _: Query.QuerySnapshotsSequence = query.snapshots
+      let _: Query.QuerySnapshotsSequence = query.snapshots(includeMetadataChanges: true)
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -647,14 +720,14 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_SetIndexConfigurationAsyncOverloads() throws {
     let probe = """
-      import FirebaseFirestore
-      import Foundation
+    import FirebaseFirestore
+    import Foundation
 
-      func probe(_ db: Firestore) {
-        let _: (String) async throws -> Void = db.setIndexConfiguration
-        let _: (InputStream) async throws -> Void = db.setIndexConfiguration
-      }
-      """
+    func probe(_ db: Firestore) {
+      let _: (String) async throws -> Void = db.setIndexConfiguration
+      let _: (InputStream) async throws -> Void = db.setIndexConfiguration
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -665,13 +738,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_SettingsCacheSettingsNonOptional() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probe(_ settings: FirestoreSettings) -> any LocalCacheSettings {
-        let c: any LocalCacheSettings = settings.cacheSettings
-        return c
-      }
-      """
+    func probe(_ settings: FirestoreSettings) -> any LocalCacheSettings {
+      let c: any LocalCacheSettings = settings.cacheSettings
+      return c
+    }
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -682,12 +755,12 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_EnumRawValuesAreUInt() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      let _: UInt = FirestoreSource.default.rawValue
-      let _: UInt = AggregateSource.server.rawValue
-      let _: UInt = ListenSource.default.rawValue
-      """
+    let _: UInt = FirestoreSource.default.rawValue
+    let _: UInt = AggregateSource.server.rawValue
+    let _: UInt = ListenSource.default.rawValue
+    """
     let res = try runSwiftProbe(source: probe)
     XCTAssertEqual(
       res.exitCode,
@@ -708,28 +781,31 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       if line.contains("enum DocumentChangeType") {
         foundDecl = true
         let start = max(0, idx - 3)
-        let context = lines[start...idx].joined(separator: "\n")
+        let context = lines[start ... idx].joined(separator: "\n")
         hasFrozen = context.contains("@frozen")
         break
       }
     }
-    XCTAssertTrue(foundDecl, "Could not locate `enum DocumentChangeType` in FirestoreValueTypes.swift")
+    XCTAssertTrue(
+      foundDecl,
+      "Could not locate `enum DocumentChangeType` in FirestoreValueTypes.swift"
+    )
     XCTAssertTrue(
       hasFrozen,
       "DocumentChangeType must be annotated @frozen to match shipping NS_CLOSED_ENUM (P1-51 / P2-41)"
     )
 
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probe(_ changeType: DocumentChangeType) -> Int {
-        switch changeType {
-        case .added: return 0
-        case .modified: return 1
-        case .removed: return 2
-        }
+    func probe(_ changeType: DocumentChangeType) -> Int {
+      switch changeType {
+      case .added: return 0
+      case .modified: return 1
+      case .removed: return 2
       }
-      """
+    }
+    """
     let res = try runSwiftProbe(source: probe, extraFlags: ["-warnings-as-errors"])
     XCTAssertEqual(
       res.exitCode,
@@ -740,14 +816,14 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_51_SwiftProbe_AsyncRunTransactionUsesSending() throws {
     let probe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func probe(_ db: Firestore) {
-        let _: (@escaping (Transaction, NSErrorPointer) -> sending Any?) async throws -> sending Any? = { block in
-          try await db.runTransaction(block)
-        }
+    func probe(_ db: Firestore) {
+      let _: (@escaping (Transaction, NSErrorPointer) -> sending Any?) async throws -> sending Any? = { block in
+        try await db.runTransaction(block)
       }
-      """
+    }
+    """
     let res = try runSwiftProbe(source: probe, emitSIL: true)
     XCTAssertEqual(
       res.exitCode,
@@ -764,70 +840,71 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       "Could not locate generated FirebaseFirestore-Swift.h under .build"
     )
     let sdk = try macOSSDKPath()
+    let debugDir = try XCTUnwrap(locateDebugBuildDirectory())
     let shimInclude = AuditPaths.swiftRewriteRoot
       .appendingPathComponent("Sources/FirebaseFirestoreObjCShim/include").path
-    let moduleMap = try locateOrCreateObjCShimModuleMap()
+    let moduleMaps = try locateOrCreateObjCModuleMaps(near: debugDir)
     defer {
-      if moduleMap.isTemporary {
-        try? FileManager.default.removeItem(at: moduleMap.url)
+      for tempURL in moduleMaps.tempURLs {
+        try? FileManager.default.removeItem(at: tempURL)
       }
     }
 
     let objcSource = """
-      @import Foundation;
-      @import FirebaseFirestoreObjCShim;
-      #import "FirebaseFirestore-Swift.h"
+    @import Foundation;
+    @import FirebaseFirestoreObjCShim;
+    #import "FirebaseFirestore-Swift.h"
 
-      void probeObjCSurface(
-          FIRQuerySnapshot * _Nonnull querySnapshot,
-          FIRSnapshotMetadata * _Nonnull metadata,
-          FIRFirestoreSettings * _Nonnull settings) {
-        FIRDocumentSnapshotBlock docBlock = ^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
-          (void)snapshot;
-          (void)error;
-        };
-        FIRQuerySnapshotBlock queryBlock = ^(FIRQuerySnapshot * _Nullable snapshot, NSError * _Nullable error) {
-          (void)snapshot;
-          (void)error;
-        };
-        FIRLoadBundleObserverHandle handle = 0;
-        BOOL isEmpty = querySnapshot.empty;
-        BOOL fromCache = metadata.fromCache;
-        BOOL pendingWrites = metadata.pendingWrites;
-        NSString * _Nonnull host = settings.host;
-        dispatch_queue_t _Nonnull queue = settings.dispatchQueue;
-        (void)docBlock;
-        (void)queryBlock;
-        (void)handle;
-        (void)isEmpty;
-        (void)fromCache;
-        (void)pendingWrites;
-        (void)host;
-        (void)queue;
-      }
-      """
+    void probeObjCSurface(
+        FIRQuerySnapshot * _Nonnull querySnapshot,
+        FIRSnapshotMetadata * _Nonnull metadata,
+        FIRFirestoreSettings * _Nonnull settings) {
+      FIRDocumentSnapshotBlock docBlock = ^(FIRDocumentSnapshot * _Nullable snapshot, NSError * _Nullable error) {
+        (void)snapshot;
+        (void)error;
+      };
+      FIRQuerySnapshotBlock queryBlock = ^(FIRQuerySnapshot * _Nullable snapshot, NSError * _Nullable error) {
+        (void)snapshot;
+        (void)error;
+      };
+      FIRLoadBundleObserverHandle handle = 0;
+      BOOL isEmpty = querySnapshot.empty;
+      BOOL fromCache = metadata.fromCache;
+      BOOL pendingWrites = metadata.pendingWrites;
+      NSString * _Nonnull host = settings.host;
+      dispatch_queue_t _Nonnull queue = settings.dispatchQueue;
+      (void)docBlock;
+      (void)queryBlock;
+      (void)handle;
+      (void)isEmpty;
+      (void)fromCache;
+      (void)pendingWrites;
+      (void)host;
+      (void)queue;
+    }
+    """
     let probeURL = FileManager.default.temporaryDirectory
       .appendingPathComponent("firestore-objc-probe-\(UUID().uuidString).m")
     try objcSource.write(to: probeURL, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: probeURL) }
 
-    let res = try runCommand(
-      "/usr/bin/xcrun",
-      arguments: [
-        "clang",
-        "-x", "objective-c",
-        "-fsyntax-only",
-        "-fobjc-arc",
-        "-fmodules",
-        "-Wnullable-to-nonnull-conversion",
-        "-Werror=nullable-to-nonnull-conversion",
-        "-isysroot", sdk,
-        "-I", shimInclude,
-        "-I", swiftHeader.deletingLastPathComponent().path,
-        "-fmodule-map-file=\(moduleMap.url.path)",
-        probeURL.path,
-      ]
-    )
+    var clangArgs = [
+      "clang",
+      "-x", "objective-c",
+      "-fsyntax-only",
+      "-fobjc-arc",
+      "-fmodules",
+      "-Wnullable-to-nonnull-conversion",
+      "-Werror=nullable-to-nonnull-conversion",
+      "-isysroot", sdk,
+      "-I", shimInclude,
+      "-I", swiftHeader.deletingLastPathComponent().path,
+    ]
+    for mapURL in moduleMaps.urls where mapURL.lastPathComponent.contains("ObjCShim") {
+      clangArgs.append("-fmodule-map-file=\(mapURL.path)")
+    }
+    clangArgs.append(probeURL.path)
+    let res = try runCommand("/usr/bin/xcrun", arguments: clangArgs)
     XCTAssertFalse(res.timedOut, "clang -fsyntax-only timed out")
     XCTAssertEqual(
       res.exitCode,
@@ -840,13 +917,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP1_57_CodableNotSendableAndFirestoreQueryObservableMainActor() throws {
     let encoderProbe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func requireSendable<T: Sendable>(_: T) {}
-      func probe() {
-        requireSendable(Firestore.Encoder())
-      }
-      """
+    func requireSendable<T: Sendable>(_: T) {}
+    func probe() {
+      requireSendable(Firestore.Encoder())
+    }
+    """
     let encoderRes = try runSwiftProbe(source: encoderProbe)
     XCTAssertNotEqual(
       encoderRes.exitCode,
@@ -855,13 +932,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     )
 
     let decoderProbe = """
-      import FirebaseFirestore
+    import FirebaseFirestore
 
-      func requireSendable<T: Sendable>(_: T) {}
-      func probe() {
-        requireSendable(Firestore.Decoder())
-      }
-      """
+    func requireSendable<T: Sendable>(_: T) {}
+    func probe() {
+      requireSendable(Firestore.Decoder())
+    }
+    """
     let decoderRes = try runSwiftProbe(source: decoderProbe)
     XCTAssertNotEqual(
       decoderRes.exitCode,
@@ -869,11 +946,14 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       "Mutable Firestore.Decoder must not conform to Sendable (P1-57)"
     )
 
-    // FirestoreQueryObservable.swift is gated on `#if canImport(SwiftUI) && canImport(FirebaseCore)`,
+    // FirestoreQueryObservable.swift is gated on `#if canImport(SwiftUI) &&
+    // canImport(FirebaseCore)`,
     // which is compiled out in standalone SwiftRewrite builds, so verify `@MainActor` isolation
     // directly on its source declaration.
     let observableURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestore/PropertyWrapper/FirestoreQueryObservable.swift")
+      .appendingPathComponent(
+        "Sources/FirebaseFirestore/PropertyWrapper/FirestoreQueryObservable.swift"
+      )
     let observableSource = try String(contentsOf: observableURL, encoding: .utf8)
     let lines = observableSource.components(separatedBy: .newlines)
 
@@ -883,7 +963,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       if line.contains("class FirestoreQueryObservable") {
         foundClassDecl = true
         let start = max(0, idx - 3)
-        let context = lines[start...idx].joined(separator: "\n")
+        let context = lines[start ... idx].joined(separator: "\n")
         hasMainActorOnClass = context.contains("@MainActor")
         break
       }
@@ -927,7 +1007,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     let emptyStubRegex = try NSRegularExpression(
       pattern: #"RunScheduledOperationsUntil\s*\([^\)]*\)\s*\{\s*\}"#
     )
-    let range = NSRange(content.startIndex..<content.endIndex, in: content)
+    let range = NSRange(content.startIndex ..< content.endIndex, in: content)
     XCTAssertNil(
       emptyStubRegex.firstMatch(in: content, range: range),
       "OverlayHeaders FIRFirestore+Internal.h must not stub RunScheduledOperationsUntil as an empty `{}` no-op (P1-60)"
@@ -974,7 +1054,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
         if code.contains("nonisolated(unsafe)") {
           let start = max(0, idx - 3)
-          let window = lines[start...idx].joined(separator: "\n")
+          let window = lines[start ... idx].joined(separator: "\n")
           if !window.contains("SAFETY:") {
             nonisolatedUnsafeViolations.append(
               "\(relativePath(fileURL, from: sourcesRoot)):\(idx + 1)"
@@ -982,10 +1062,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
           }
         }
 
-        let range = NSRange(code.startIndex..<code.endIndex, in: code)
+        let range = NSRange(code.startIndex ..< code.endIndex, in: code)
         if unsafeRegex.firstMatch(in: code, range: range) != nil {
           let start = max(0, idx - 4)
-          let window = lines[start...idx].joined(separator: "\n")
+          let window = lines[start ... idx].joined(separator: "\n")
           if !window.contains("SAFETY:") {
             unsafePointerViolations.append(
               "\(relativePath(fileURL, from: sourcesRoot)):\(idx + 1)"
@@ -1009,12 +1089,12 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
   func testP2_18_BundleReaderDoesNotExposeNSDictionaryOrAnyInPublicAPI() throws {
     let parseTimestampProbe = """
-      import FirestoreCore
+    import FirestoreCore
 
-      func probe(_ reader: BundleReader) throws {
-        _ = try reader.parseTimestamp(nil as Any?)
-      }
-      """
+    func probe(_ reader: BundleReader) throws {
+      _ = try reader.parseTimestamp(nil as Any?)
+    }
+    """
     let tsRes = try runSwiftProbe(source: parseTimestampProbe)
     XCTAssertNotEqual(
       tsRes.exitCode,
@@ -1023,13 +1103,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     )
 
     let decodeRESTProbe = """
-      import FirestoreCore
-      import Foundation
+    import FirestoreCore
+    import Foundation
 
-      func probe(_ reader: BundleReader) throws {
-        _ = try reader.decodeRESTValue(NSDictionary())
-      }
-      """
+    func probe(_ reader: BundleReader) throws {
+      _ = try reader.decodeRESTValue(NSDictionary())
+    }
+    """
     let restRes = try runSwiftProbe(source: decodeRESTProbe)
     XCTAssertNotEqual(
       restRes.exitCode,
@@ -1054,13 +1134,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     var stillPublic: [String] = []
     for entry in leakedBridgeCalls {
       let probe = """
-        import FirebaseFirestore
-        import Foundation
+      import FirebaseFirestore
+      import Foundation
 
-        func probe(_ db: Firestore, _ settings: FirestoreSettings) {
-          \(entry.body)
-        }
-        """
+      func probe(_ db: Firestore, _ settings: FirestoreSettings) {
+        \(entry.body)
+      }
+      """
       let res = try runSwiftProbe(source: probe)
       if res.exitCode == 0 {
         stillPublic.append(entry.name)
@@ -1072,16 +1152,16 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     )
 
     let deprecationProbe = """
-      import FirebaseFirestore
-      import Foundation
+    import FirebaseFirestore
+    import Foundation
 
-      func probeDeprecations(_ db: Firestore, _ settings: FirestoreSettings) {
-        settings.isPersistenceEnabled = false
-        settings.cacheSizeBytes = 100 * 1024 * 1024
-        db.setIndexConfiguration("{}") { _ in }
-        db.setIndexConfiguration(InputStream(data: Data())) { _ in }
-      }
-      """
+    func probeDeprecations(_ db: Firestore, _ settings: FirestoreSettings) {
+      settings.isPersistenceEnabled = false
+      settings.cacheSizeBytes = 100 * 1024 * 1024
+      db.setIndexConfiguration("{}") { _ in }
+      db.setIndexConfiguration(InputStream(data: Data())) { _ in }
+    }
+    """
     let depRes = try runSwiftProbe(source: deprecationProbe)
     let diagnostics = depRes.stdout + "\n" + depRes.stderr
     let diagLines = diagnostics.components(separatedBy: .newlines)
@@ -1123,7 +1203,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     )
     let targetHandlesSwiftMode =
       packageSource.contains("firebaseFirestoreTestingSupportTarget")
-      || (targetBlock?.contains("shouldUseSwiftFirestore") == true)
+        || (targetBlock?.contains("shouldUseSwiftFirestore") == true)
 
     let compilesShippingObjCHeaders =
       targetBlock?.contains("../../../Firestore/Source/Public/FirebaseFirestore") == true
@@ -1144,10 +1224,14 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     let rootContent = try String(contentsOf: rootPackageURL, encoding: .utf8)
     let standaloneContent = try String(contentsOf: standalonePackageURL, encoding: .utf8)
 
-    // 1. Both manifests must use `.process("Resources/PrivacyInfo.xcprivacy")` rather than `.copy(...)`.
+    // 1. Both manifests must use `.process("Resources/PrivacyInfo.xcprivacy")` rather than
+    // `.copy(...)`.
     let rootSwiftBranch = try XCTUnwrap(
       extractBalancedBlock(
-        in: try XCTUnwrap(extractBalancedBlock(in: rootContent, startingAfter: "func firestoreTargets() -> [Target]")),
+        in: XCTUnwrap(extractBalancedBlock(
+          in: rootContent,
+          startingAfter: "func firestoreTargets() -> [Target]"
+        )),
         startingAfter: "if shouldUseSwiftFirestore"
       ),
       "Could not locate shouldUseSwiftFirestore branch in root Package.swift"
@@ -1183,9 +1267,13 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       "Standalone Package.swift FirestoreTransport target must link Security.framework (P2-43)"
     )
 
-    // 3. Root Package.swift must gate abseilDependency() and grpcDependency() on !shouldUseSwiftFirestore.
+    // 3. Root Package.swift must gate abseilDependency() and grpcDependency() on
+    // !shouldUseSwiftFirestore.
     let depsBody = try XCTUnwrap(
-      extractBalancedBlock(in: rootContent, startingAfter: "func packageDependencies() -> [Package.Dependency]"),
+      extractBalancedBlock(
+        in: rootContent,
+        startingAfter: "func packageDependencies() -> [Package.Dependency]"
+      ),
       "Could not locate packageDependencies() in root Package.swift"
     )
     XCTAssertTrue(
@@ -1193,22 +1281,18 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       "Root Package.swift packageDependencies() must gate abseilDependency() and grpcDependency() on !shouldUseSwiftFirestore (P2-43)"
     )
 
-    // 4. All three Firestore path-based test targets in root Package.swift must exclude "SwiftRewrite/Example".
-    let threeTestTargets = [
-      "FirebaseSwiftFirestoreShippingCodableTests",
-      "FirebaseSwiftFirestoreShippingIntegrationTests",
-      "FirebaseSwiftFirestoreObjCIntegrationTests",
-    ]
-    for targetName in threeTestTargets {
-      let block = try XCTUnwrap(
-        extractTargetBlock(in: rootSwiftBranch, targetName: targetName),
-        "Could not locate target \(targetName) in root Package.swift"
-      )
-      XCTAssertTrue(
-        block.contains("\"SwiftRewrite/Example\""),
-        "Root Package.swift target \(targetName) must exclude \"SwiftRewrite/Example\" (P2-43)"
-      )
-    }
+    // 4. `Firestore/SwiftRewrite/Example` has been moved out of the repository (Directive 1), so
+    // neither the directory nor stale `"SwiftRewrite/Example"` excludes should remain in root
+    // Package.swift.
+    let exampleDir = AuditPaths.swiftRewriteRoot.appendingPathComponent("Example")
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: exampleDir.path),
+      "Firestore/SwiftRewrite/Example should remain removed from the repository"
+    )
+    XCTAssertFalse(
+      rootSwiftBranch.contains("\"SwiftRewrite/Example\""),
+      "Root Package.swift must not keep stale \"SwiftRewrite/Example\" excludes after removal"
+    )
   }
 
   // MARK: - P2-45: TypeTest.swift Re-enablement Gate
@@ -1217,14 +1301,18 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     let rootPackageURL = AuditPaths.firebaseIOSSDKRoot.appendingPathComponent("Package.swift")
     let rootContent = try String(contentsOf: rootPackageURL, encoding: .utf8)
     let shippingTarget = try XCTUnwrap(
-      extractTargetBlock(in: rootContent, targetName: "FirebaseSwiftFirestoreShippingIntegrationTests"),
+      extractTargetBlock(
+        in: rootContent,
+        targetName: "FirebaseSwiftFirestoreShippingIntegrationTests"
+      ),
       "Could not locate FirebaseSwiftFirestoreShippingIntegrationTests in root Package.swift"
     )
 
     let excludeRange = shippingTarget.range(of: "exclude:")
     let sourcesRange = shippingTarget.range(of: "sources:")
     if let excludeRange, let sourcesRange, excludeRange.lowerBound < sourcesRange.lowerBound {
-      let excludeSection = String(shippingTarget[excludeRange.lowerBound..<sourcesRange.lowerBound])
+      let excludeSection =
+        String(shippingTarget[excludeRange.lowerBound ..< sourcesRange.lowerBound])
       let sourcesSection = String(shippingTarget[sourcesRange.lowerBound...])
       XCTAssertFalse(
         excludeSection.contains("\"Swift/Tests/Integration/TypeTest.swift\""),
@@ -1235,59 +1323,10 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
         "FirebaseSwiftFirestoreShippingIntegrationTests must include Swift/Tests/Integration/TypeTest.swift in sources (P2-45)"
       )
     } else {
-      XCTFail("Could not parse exclude/sources sections of FirebaseSwiftFirestoreShippingIntegrationTests")
+      XCTFail(
+        "Could not parse exclude/sources sections of FirebaseSwiftFirestoreShippingIntegrationTests"
+      )
     }
-  }
-
-  // MARK: - P2-46: Example/Tally Shipping-API & Project Hygiene Gate
-
-  func testP2_46_ExampleTallyUsesShippingAPIsAndChunksBatchDeletes() throws {
-    let fieldStoreURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Example/Tally/Tally/Data/FieldStore.swift")
-    guard FileManager.default.fileExists(atPath: fieldStoreURL.path) else {
-      throw XCTSkip("Example/Tally/Tally/Data/FieldStore.swift is not present")
-    }
-    let source = try String(contentsOf: fieldStoreURL, encoding: .utf8)
-
-    XCTAssertFalse(
-      source.contains(".aggregation(source:"),
-      "Example/Tally FieldStore.swift must call shipping `.getAggregation(source:)` instead of prototype `.aggregation(source:)` (P2-46)"
-    )
-    XCTAssertFalse(
-      source.contains("persistenceDirectoryURL"),
-      "Example/Tally FieldStore.swift must not rely on prototype-only `persistenceDirectoryURL` (P2-46)"
-    )
-    XCTAssertFalse(
-      source.contains("Firestore(projectID:"),
-      "Example/Tally FieldStore.swift must not rely on prototype-only `Firestore(projectID:)` initializer (P2-46)"
-    )
-
-    let restoreBlock = try XCTUnwrap(
-      extractBalancedBlock(in: source, startingAfter: "func restoreSampleMorning()"),
-      "Could not locate restoreSampleMorning() in FieldStore.swift"
-    )
-    let hasChunking =
-      restoreBlock.contains("500")
-      || restoreBlock.contains("400")
-      || restoreBlock.contains("stride(")
-      || restoreBlock.contains("chunk")
-      || restoreBlock.contains("batchSize")
-    XCTAssertTrue(
-      hasChunking,
-      "Example/Tally restoreSampleMorning() must chunk batch deletions to <= 500 writes per batch (P2-46)"
-    )
-
-    let pbxprojURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Example/Tally/Tally.xcodeproj/project.pbxproj")
-    let pbxproj = try String(contentsOf: pbxprojURL, encoding: .utf8)
-    XCTAssertTrue(
-      pbxproj.contains("relativePath = ../../../..;"),
-      "Example/Tally Tally.xcodeproj must point at root firebase-ios-sdk rather than standalone Firestore/SwiftRewrite"
-    )
-    XCTAssertTrue(
-      pbxproj.contains("productName = FirebaseCore;"),
-      "Example/Tally Tally.xcodeproj must link FirebaseCore alongside FirebaseFirestore"
-    )
   }
 
   // MARK: - P3-01: .swiftformat Lint Gate
@@ -1349,7 +1388,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       let content = try String(contentsOf: fileURL, encoding: .utf8)
       let lines = content.components(separatedBy: .newlines)
       for (idx, line) in lines.enumerated() {
-        let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
+        let nsRange = NSRange(line.startIndex ..< line.endIndex, in: line)
         guard let match = declRegex.firstMatch(in: line, range: nsRange) else { continue }
         guard let restRange = Range(match.range(at: 2), in: line) else { continue }
         let rest = String(line[restRange])
@@ -1370,8 +1409,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
           if prev.hasPrefix("@")
             || prev.hasPrefix("// SAFETY:")
             || prev.hasPrefix(")")
-            || prev.hasPrefix("\"")
-          {
+            || prev.hasPrefix("\"") {
             k -= 1
             continue
           }
@@ -1387,7 +1425,11 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       }
     }
 
-    XCTAssertGreaterThan(totalDecls, 0, "Expected public declarations under Sources/FirebaseFirestore")
+    XCTAssertGreaterThan(
+      totalDecls,
+      0,
+      "Expected public declarations under Sources/FirebaseFirestore"
+    )
     let coverage = Double(documentedDecls) / Double(max(1, totalDecls))
     let pctString = String(format: "%.1f%%", coverage * 100.0)
     XCTAssertGreaterThanOrEqual(
@@ -1418,11 +1460,12 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
       }
 
       var inBlockComment = false
-      let cleanLines = lines.map { stripCommentsAndStrings(from: $0, inBlockComment: &inBlockComment) }
+      let cleanLines = lines
+        .map { stripCommentsAndStrings(from: $0, inBlockComment: &inBlockComment) }
 
-      for i in 0..<cleanLines.count {
+      for i in 0 ..< cleanLines.count {
         let clean = cleanLines[i]
-        let nsRange = NSRange(clean.startIndex..<clean.endIndex, in: clean)
+        let nsRange = NSRange(clean.startIndex ..< clean.endIndex, in: clean)
         guard funcDeclRegex.firstMatch(in: clean, range: nsRange) != nil else { continue }
 
         var j = i
@@ -1486,7 +1529,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
 
       for (idx, line) in lines.enumerated() {
         let code = stripCommentsAndStrings(from: line, inBlockComment: &inBlockComment)
-        let nsRange = NSRange(code.startIndex..<code.endIndex, in: code)
+        let nsRange = NSRange(code.startIndex ..< code.endIndex, in: code)
         if forceCastRegex.firstMatch(in: code, range: nsRange) != nil {
           forceCasts.append("\(rel):\(idx + 1): \(line.trimmingCharacters(in: .whitespaces))")
         } else if forceUnwrapRegex.firstMatch(in: code, range: nsRange) != nil {
@@ -1557,7 +1600,8 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
   // MARK: - P3-07: Release-Hygiene Hardcoded Literals Gate
 
   func testP3_07_NoHardcodedPrototypeLiterals() throws {
-    let remoteDir = AuditPaths.swiftRewriteRoot.appendingPathComponent("Sources/FirestoreCore/Remote")
+    let remoteDir = AuditPaths.swiftRewriteRoot
+      .appendingPathComponent("Sources/FirestoreCore/Remote")
     var protoClientHits: [String] = []
     for fileURL in try allSwiftFiles(under: remoteDir) {
       let content = try String(contentsOf: fileURL, encoding: .utf8)
@@ -1596,7 +1640,7 @@ final class ComplianceContractsAndAPIProbeTests: XCTestCase {
     for dir in requiredDirs {
       for fileURL in try allSwiftFiles(under: dir) {
         let content = try String(contentsOf: fileURL, encoding: .utf8)
-        let leadingLines = content.components(separatedBy: .newlines).prefix(5)
+        let leadingLines = content.components(separatedBy: .newlines).prefix(25)
         let hasProvenance = leadingLines.contains { $0.hasPrefix("// Cross-SDK provenance:") }
         if !hasProvenance {
           missing.append(relativePath(fileURL, from: sourcesRoot))

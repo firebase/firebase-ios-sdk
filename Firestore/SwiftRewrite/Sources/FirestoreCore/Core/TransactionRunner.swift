@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/core/transaction.{h,cc}, transaction_runner.{h,cc}
 //   Android: firebase-firestore/.../core/Transaction.java, TransactionRunner.java
@@ -12,9 +26,14 @@ import Foundation
 /// enforces read-before-write and single-commit invariants, and builds `VerifyMutation`
 /// preconditions; the `ABORTED` retry loop lives in `Remote/Datastore.swift`).
 public actor TransactionContext {
+  private enum RecordedReadVersion: Equatable {
+    case missing
+    case found(SnapshotVersion)
+  }
+
   private let localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])?
 
-  private var readVersions: [DocumentKey: SnapshotVersion?] = [:]
+  private var readVersions: [DocumentKey: RecordedReadVersion] = [:]
   private var mutations: [Mutation] = []
   private var writtenKeys: Set<DocumentKey> = []
   private var lastWriteError: GRPCStatus?
@@ -63,16 +82,16 @@ public actor TransactionContext {
     }
     // Mirrors transaction.cc:RecordVersion — fail with ABORTED if the same doc's version changed.
     for doc in results {
-      let docVersion: SnapshotVersion? = doc.isFoundDocument ? doc.version : nil
+      let recorded: RecordedReadVersion = doc.isFoundDocument ? .found(doc.version) : .missing
       if let existingEntry = readVersions[doc.key] {
-        if existingEntry != docVersion {
+        if existingEntry != recorded {
           throw GRPCStatus(
             code: .aborted,
             message: "Document version changed between two reads."
           )
         }
       } else {
-        readVersions[doc.key] = docVersion
+        readVersions[doc.key] = recorded
       }
     }
     return results
@@ -81,10 +100,12 @@ public actor TransactionContext {
   /// Mirrors `Transaction::CreatePrecondition` (`transaction.cc:132-143`).
   private func precondition(for key: DocumentKey) -> Precondition {
     if !writtenKeys.contains(key), let recorded = readVersions[key] {
-      if let ver = recorded {
+      switch recorded {
+      case let .found(ver):
         return .updateTime(ver)
+      case .missing:
+        return .exists(false)
       }
-      return .exists(false)
     }
     return .none
   }
@@ -128,9 +149,10 @@ public actor TransactionContext {
     defer { writtenKeys.insert(key) }
     let pre: Precondition
     if !writtenKeys.contains(key), let recorded = readVersions[key] {
-      if let ver = recorded {
+      switch recorded {
+      case let .found(ver):
         pre = .updateTime(ver)
-      } else {
+      case .missing:
         lastWriteError = GRPCStatus(
           code: .invalidArgument,
           message: "Can't update a document that doesn't exist."
@@ -165,8 +187,15 @@ public actor TransactionContext {
       throw lastWriteError
     }
     var all = mutations
-    for (key, versionOpt) in readVersions where !writtenKeys.contains(key) {
-      let pre: Precondition = versionOpt.map { .updateTime($0) } ?? .exists(false)
+    for key in readVersions.keys.sorted() where !writtenKeys.contains(key) {
+      guard let recorded = readVersions[key] else { continue }
+      let pre: Precondition
+      switch recorded {
+      case let .found(ver):
+        pre = .updateTime(ver)
+      case .missing:
+        pre = .exists(false)
+      }
       all.append(.verify(key: key, precondition: pre))
     }
     return all

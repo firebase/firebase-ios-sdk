@@ -17,12 +17,26 @@
 import Foundation
 
 /// A fake object to replace a real `Query` in unit tests under `FIREBASE_SWIFT_FIRESTORE=1`.
-// SAFETY: Used in test doubles; callers configure handlers before invoking `getDocuments`.
+// SAFETY: Mutable `getDocumentsHandler` storage is synchronized by `lock` (`NSLock`).
 @objc(FIRQueryFake)
 open class QueryFake: Query, @unchecked Sendable {
-  /// The block called each time `getDocuments(completion:)` or `getDocuments(source:completion:)`
-  /// is invoked.
-  @objc public var getDocumentsHandler: ((@escaping (QuerySnapshot?, Error?) -> Void) -> Void)?
+  private let lock = NSLock()
+  private var _getDocumentsHandler: ((@escaping (QuerySnapshot?, Error?) -> Void) -> Void)?
+
+  /// The block called each time `getDocuments(completion:)`, `getDocuments(source:completion:)`, or
+  /// `getDocuments(source:)` is invoked.
+  @objc public var getDocumentsHandler: ((@escaping (QuerySnapshot?, Error?) -> Void) -> Void)? {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return _getDocumentsHandler
+    }
+    set {
+      lock.lock()
+      _getDocumentsHandler = newValue
+      lock.unlock()
+    }
+  }
 
   /// Initializes a fully-initialized fake `Query` instance.
   @objc public init() {
@@ -33,6 +47,32 @@ open class QueryFake: Query, @unchecked Sendable {
   @objc(getDocumentsWithSource:completion:)
   override open func getDocuments(source _: FirestoreSource = .default,
                                   completion: @escaping (QuerySnapshot?, Error?) -> Void) {
-    getDocumentsHandler?(completion)
+    let handler = getDocumentsHandler
+    handler?(completion)
+  }
+
+  /// Invokes `getDocuments(source:completion:)` asynchronously for Swift concurrency callers.
+  override open func getDocuments(source: FirestoreSource = .default) async throws
+    -> QuerySnapshot {
+    try await withCheckedThrowingContinuation { continuation in
+      getDocuments(source: source) { snapshot, error in
+        if let error {
+          continuation.resume(throwing: error)
+        } else if let snapshot {
+          continuation.resume(returning: snapshot)
+        } else {
+          continuation.resume(
+            throwing: NSError(
+              domain: FirestoreErrorDomain,
+              code: FirestoreErrorCode.internal.rawValue,
+              userInfo: [
+                NSLocalizedDescriptionKey:
+                  "QueryFake getDocumentsHandler completed without a snapshot or error.",
+              ]
+            )
+          )
+        }
+      }
+    }
   }
 }

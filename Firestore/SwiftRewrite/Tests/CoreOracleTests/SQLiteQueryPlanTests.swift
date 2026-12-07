@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import FirestoreCore
 import Foundation
 import SQLite3
@@ -8,7 +22,11 @@ import XCTest
 final class SQLiteQueryPlanTests: XCTestCase {
   private func directQuerySingleString(_ db: OpaquePointer, _ sql: String) throws -> String? {
     var stmt: OpaquePointer?
-    XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK, "Failed to prepare: \(sql)")
+    XCTAssertEqual(
+      sqlite3_prepare_v2(db, sql, -1, &stmt, nil),
+      SQLITE_OK,
+      "Failed to prepare: \(sql)"
+    )
     defer { sqlite3_finalize(stmt) }
     let rc = sqlite3_step(stmt)
     if rc == SQLITE_ROW {
@@ -22,7 +40,11 @@ final class SQLiteQueryPlanTests: XCTestCase {
   private func directExplain(_ db: OpaquePointer, _ sql: String) -> [String] {
     var stmt: OpaquePointer?
     let explain = "EXPLAIN QUERY PLAN " + sql
-    XCTAssertEqual(sqlite3_prepare_v2(db, explain, -1, &stmt, nil), SQLITE_OK, "Failed EXPLAIN: \(sql)")
+    XCTAssertEqual(
+      sqlite3_prepare_v2(db, explain, -1, &stmt, nil),
+      SQLITE_OK,
+      "Failed EXPLAIN: \(sql)"
+    )
     defer { sqlite3_finalize(stmt) }
     var rows: [String] = []
     while sqlite3_step(stmt) == SQLITE_ROW {
@@ -52,7 +74,10 @@ final class SQLiteQueryPlanTests: XCTestCase {
 
     // Verify all runtime PRAGMAs on the live handle, plus iCloud backup exclusion.
     XCTAssertEqual(try persistence.querySingleString("PRAGMA journal_mode;")?.lowercased(), "wal")
-    XCTAssertEqual(try persistence.querySingleString("PRAGMA locking_mode;")?.lowercased(), "normal")
+    XCTAssertEqual(
+      try persistence.querySingleString("PRAGMA locking_mode;")?.lowercased(),
+      "normal"
+    )
     XCTAssertEqual(try persistence.querySingleString("PRAGMA synchronous;"), "1")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA temp_store;"), "2")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA cache_size;"), "-4000")
@@ -85,14 +110,32 @@ final class SQLiteQueryPlanTests: XCTestCase {
       SQLITE_OK
     )
     let colPath = EncodedPath.encode(ResourcePath(["orders"]))
-    for i in 0..<2010 {
+    for i in 0 ..< 2010 {
       sqlite3_reset(insStmt)
       let docPath = EncodedPath.encode(ResourcePath(["orders", "doc_\(String(format: "%05d", i))"]))
       let isLive: Int32 = (i >= 2000) ? 1 : 0
       let readSec: Int64 = (i >= 2000) ? 2_000_000 : Int64(1_000_000 + i)
-      sqlite3_bind_text(insStmt, 1, docPath, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-      sqlite3_bind_text(insStmt, 2, colPath, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-      sqlite3_bind_text(insStmt, 3, "orders", -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+      sqlite3_bind_text(
+        insStmt,
+        1,
+        docPath,
+        -1,
+        unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+      )
+      sqlite3_bind_text(
+        insStmt,
+        2,
+        colPath,
+        -1,
+        unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+      )
+      sqlite3_bind_text(
+        insStmt,
+        3,
+        "orders",
+        -1,
+        unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+      )
       sqlite3_bind_int(insStmt, 4, isLive)
       sqlite3_bind_int64(insStmt, 5, readSec)
       sqlite3_bind_int(insStmt, 6, 0)
@@ -203,8 +246,14 @@ final class SQLiteQueryPlanTests: XCTestCase {
       let joined = plan.joined(separator: " | ")
       XCTAssertFalse(plan.isEmpty, "Empty EXPLAIN for \(name)")
       XCTAssertFalse(joined.contains("SCAN "), "Hot query '\(name)' did full SCAN: \(joined)")
-      XCTAssertFalse(joined.contains("USE TEMP B-TREE"), "Hot query '\(name)' used TEMP B-TREE: \(joined)")
-      XCTAssertTrue(joined.contains("SEARCH "), "Hot query '\(name)' missing index SEARCH: \(joined)")
+      XCTAssertFalse(
+        joined.contains("USE TEMP B-TREE"),
+        "Hot query '\(name)' used TEMP B-TREE: \(joined)"
+      )
+      XCTAssertTrue(
+        joined.contains("SEARCH "),
+        "Hot query '\(name)' missing index SEARCH: \(joined)"
+      )
     }
 
     // Prove O(Δ) B-tree seek actually skips all 2,000 old tombstones via SQLITE_STMTSTATUS_VM_STEP!
@@ -218,16 +267,28 @@ final class SQLiteQueryPlanTests: XCTestCase {
       SQLITE_OK
     )
     defer { sqlite3_finalize(deltaStmt) }
-    sqlite3_bind_text(deltaStmt, 1, colPath, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+    sqlite3_bind_text(
+      deltaStmt,
+      1,
+      colPath,
+      -1,
+      unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    )
     sqlite3_bind_int64(deltaStmt, 2, 1_999_999)
     sqlite3_bind_int(deltaStmt, 3, 500)
     var rows = 0
-    while sqlite3_step(deltaStmt) == SQLITE_ROW { rows += 1 }
+    while sqlite3_step(deltaStmt) == SQLITE_ROW {
+      rows += 1
+    }
     let fullscanSteps = sqlite3_stmt_status(deltaStmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0)
     let vmSteps = sqlite3_stmt_status(deltaStmt, SQLITE_STMTSTATUS_VM_STEP, 0)
     XCTAssertEqual(rows, 10)
     XCTAssertEqual(fullscanSteps, 0, "Delta query triggered fullscan steps!")
-    XCTAssertLessThan(vmSteps, 150, "Delta query scanned tombstones instead of seeking (vmSteps=\(vmSteps))")
+    XCTAssertLessThan(
+      vmSteps,
+      150,
+      "Delta query scanned tombstones instead of seeking (vmSteps=\(vmSteps))"
+    )
   }
 
   func testFirestoreModelCompareUTF8IdentityDoubleBitwiseAndEncodedPathInvariants() throws {
@@ -237,7 +298,10 @@ final class SQLiteQueryPlanTests: XCTestCase {
     XCTAssertEqual(FirestoreCompare.utf8(nfd, nfc), .ascending)
     XCTAssertNotEqual(RawUTF8Key(nfd), RawUTF8Key(nfc))
     XCTAssertNotEqual(DocumentKey(canonical: "edge/\(nfd)"), DocumentKey(canonical: "edge/\(nfc)"))
-    let keySet: Set<DocumentKey> = [DocumentKey(canonical: "edge/\(nfd)"), DocumentKey(canonical: "edge/\(nfc)")]
+    let keySet: Set<DocumentKey> = [
+      DocumentKey(canonical: "edge/\(nfd)"),
+      DocumentKey(canonical: "edge/\(nfc)"),
+    ]
     XCTAssertEqual(keySet.count, 2, "NFD and NFC DocumentKeys collided in Set<DocumentKey>!")
     let obj = ObjectValue([RawUTF8Key(nfd): .integer(1), RawUTF8Key(nfc): .integer(2)])
     XCTAssertEqual(obj.fields.count, 2, "NFD and NFC map keys collided in ObjectValue!")
@@ -250,7 +314,10 @@ final class SQLiteQueryPlanTests: XCTestCase {
     XCTAssertEqual(FirestoreValue.compare(.double(-0.0), .double(0.0)), .same)
 
     // 3. Mixed number precision above 2^53
-    XCTAssertEqual(FirestoreCompare.mixedNumber(double: 9007199254740992.0, int64: 9007199254740993), .ascending)
+    XCTAssertEqual(
+      FirestoreCompare.mixedNumber(double: 9_007_199_254_740_992.0, int64: 9_007_199_254_740_993),
+      .ascending
+    )
     XCTAssertEqual(FirestoreCompare.mixedNumber(double: -0.0, int64: 0), .same)
     XCTAssertEqual(FirestoreCompare.mixedNumber(double: .nan, int64: Int64.min), .ascending)
 
@@ -273,7 +340,10 @@ final class SQLiteQueryPlanTests: XCTestCase {
 
     // 5. ServerTimestamp type order sorts strictly between Timestamp and String
     let ts = FirestoreValue.timestamp(Timestamp(seconds: 999, nanoseconds: 0))
-    let sts = FirestoreValue.serverTimestamp(localWriteTime: Timestamp(seconds: 1, nanoseconds: 0), previousValue: nil)
+    let sts = FirestoreValue.serverTimestamp(
+      localWriteTime: Timestamp(seconds: 1, nanoseconds: 0),
+      previousValue: nil
+    )
     let str = FirestoreValue.string("")
     XCTAssertEqual(FirestoreValue.compare(ts, sts), .ascending)
     XCTAssertEqual(FirestoreValue.compare(sts, str), .ascending)

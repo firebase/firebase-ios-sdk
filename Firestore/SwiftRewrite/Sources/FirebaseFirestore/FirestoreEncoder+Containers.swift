@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 internal import FirestoreCore
 import Foundation
 
@@ -40,8 +54,7 @@ final class _FirestoreEncodeState {
   let dateEncodingStrategy: Firestore.Encoder.DateEncodingStrategy
   let dataEncodingStrategy: Firestore.Encoder.DataEncodingStrategy
   let nonConformingFloatEncodingStrategy: Firestore.Encoder.NonConformingFloatEncodingStrategy
-  var mask: Set<FirestoreCore.FieldPath> = []
-  var transforms: [FieldTransform] = []
+  var activeEncodeDepth = 0
   var deferredError: (any Error)?
 
   init(databaseID: DatabaseID,
@@ -67,6 +80,17 @@ final class _FirestoreEncodeState {
     if deferredError == nil {
       deferredError = error
     }
+  }
+
+  func makeDepthExceededError(_ value: Any, codingPath: [any CodingKey]) -> EncodingError {
+    EncodingError.invalidValue(
+      value,
+      EncodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Invalid data. Nested data exceeded maximum depth of "
+          + "\(UserDataConverter.maxNestingDepth)."
+      )
+    )
   }
 
   func convertKey(_ key: any CodingKey, codingPath: [any CodingKey]) -> String {
@@ -142,25 +166,31 @@ extension Dictionary: _FirestoreStringDictionaryEncodableMarker
   where Key == String, Value: Encodable {
   func encodePreservingKeys(to encoder: _FirestoreValueEncoder) throws {
     let mapBox = encoder.ensureMapBox()
+    let nextDepth = encoder.depth + 1
     for (rawKey, val) in self {
+      if val is any DocumentIDIgnoredOnEncode {
+        continue
+      }
       let childSegments = encoder.fieldPathSegments + [rawKey]
       if !encoder.state.passthroughMode {
         try UserDataConverter.validateFieldName(rawKey, path: childSegments)
       }
-      if val is any DocumentIDIgnoredOnEncode {
-        continue
-      }
       let childKey = _StringCodingKey(stringValue: rawKey)
+      let childPath = encoder.codingPath + [childKey]
+      guard nextDepth <= UserDataConverter.maxNestingDepth else {
+        throw encoder.state.makeDepthExceededError(val, codingPath: childPath)
+      }
       let childEnc = _FirestoreValueEncoder(
         state: encoder.state,
-        codingPath: encoder.codingPath + [childKey],
+        codingPath: childPath,
         fieldPathSegments: childSegments,
         userInfo: encoder.userInfo,
         inArray: encoder.inArray,
-        isDirectArrayElement: false
+        isDirectArrayElement: false,
+        depth: nextDepth
       )
-      mapBox.entries[RawUTF8Key(rawKey)] = childEnc
       try childEnc.encodeValue(val)
+      mapBox.entries[RawUTF8Key(rawKey)] = childEnc
     }
   }
 }
@@ -206,24 +236,37 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
     }
   }
 
-  private func child(forKey key: any CodingKey) throws -> _FirestoreValueEncoder {
+  private func makeChild(forKey key: any CodingKey) throws
+    -> (rawKey: RawUTF8Key, child: _FirestoreValueEncoder) {
     let keyStr = wireKey(for: key)
     let childSegments = encoder.fieldPathSegments + [keyStr]
     try validateWireKeyThrowing(keyStr, childSegments: childSegments)
+    let nextDepth = encoder.depth + 1
+    let childPath = codingPath + [key]
+    guard nextDepth <= UserDataConverter.maxNestingDepth else {
+      throw encoder.state.makeDepthExceededError(keyStr, codingPath: childPath)
+    }
     let childEnc = _FirestoreValueEncoder(
       state: encoder.state,
-      codingPath: codingPath + [key],
+      codingPath: childPath,
       fieldPathSegments: childSegments,
       userInfo: encoder.userInfo,
       inArray: encoder.inArray,
-      isDirectArrayElement: false
+      isDirectArrayElement: false,
+      depth: nextDepth
     )
-    mapBox.entries[RawUTF8Key(keyStr)] = childEnc
+    return (RawUTF8Key(keyStr), childEnc)
+  }
+
+  private func child(forKey key: any CodingKey) throws -> _FirestoreValueEncoder {
+    let (rawKey, childEnc) = try makeChild(forKey: key)
+    mapBox.entries[rawKey] = childEnc
     return childEnc
   }
 
   private func childNonThrowing(forKey key: any CodingKey,
-                                reuseIfMatches predicate: (_FirestoreValueEncoder) -> Bool)
+                                reuseIfMatches predicate: (_FirestoreValueEncoder) -> Bool,
+                                defaultToEmptyMapIfUnused: Bool = false)
     -> _FirestoreValueEncoder {
     let keyStr = wireKey(for: key)
     let rawKey = RawUTF8Key(keyStr)
@@ -232,14 +275,24 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
     }
     let childSegments = encoder.fieldPathSegments + [keyStr]
     validateWireKeyRecording(keyStr, childSegments: childSegments)
+    let nextDepth = encoder.depth + 1
+    let childPath = codingPath + [key]
     let childEnc = _FirestoreValueEncoder(
       state: encoder.state,
-      codingPath: codingPath + [key],
+      codingPath: childPath,
       fieldPathSegments: childSegments,
       userInfo: encoder.userInfo,
       inArray: encoder.inArray,
-      isDirectArrayElement: false
+      isDirectArrayElement: false,
+      depth: nextDepth,
+      defaultToEmptyMapIfUnused: defaultToEmptyMapIfUnused
     )
+    if nextDepth > UserDataConverter.maxNestingDepth {
+      encoder.state.recordError(
+        encoder.state.makeDepthExceededError(keyStr, codingPath: childPath)
+      )
+      return childEnc
+    }
     mapBox.entries[rawKey] = childEnc
     return childEnc
   }
@@ -257,11 +310,15 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
   }
 
   mutating func encode(_ value: Double, forKey key: Key) throws {
-    try child(forKey: key).boxDouble(value)
+    let (rawKey, childEnc) = try makeChild(forKey: key)
+    try childEnc.boxDouble(value)
+    mapBox.entries[rawKey] = childEnc
   }
 
   mutating func encode(_ value: Float, forKey key: Key) throws {
-    try child(forKey: key).boxFloat(value)
+    let (rawKey, childEnc) = try makeChild(forKey: key)
+    try childEnc.boxFloat(value)
+    mapBox.entries[rawKey] = childEnc
   }
 
   mutating func encode(_ value: Int, forKey key: Key) throws {
@@ -326,8 +383,9 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
     if value is any DocumentIDIgnoredOnEncode {
       return
     }
-    let c = try child(forKey: key)
-    try c.encodeValue(value)
+    let (rawKey, childEnc) = try makeChild(forKey: key)
+    try childEnc.encodeValue(value)
+    mapBox.entries[rawKey] = childEnc
   }
 
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type,
@@ -342,11 +400,19 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
 
   mutating func superEncoder() -> any Swift.Encoder {
     let superKey = _StringCodingKey(stringValue: "super")
-    return childNonThrowing(forKey: superKey, reuseIfMatches: { _ in false })
+    return childNonThrowing(
+      forKey: superKey,
+      reuseIfMatches: { _ in false },
+      defaultToEmptyMapIfUnused: true
+    )
   }
 
   mutating func superEncoder(forKey key: Key) -> any Swift.Encoder {
-    childNonThrowing(forKey: key, reuseIfMatches: { _ in false })
+    childNonThrowing(
+      forKey: key,
+      reuseIfMatches: { _ in false },
+      defaultToEmptyMapIfUnused: true
+    )
   }
 }
 
@@ -357,30 +423,82 @@ struct _FirestoreUnkeyedEncodingContainer: UnkeyedEncodingContainer {
   var codingPath: [any CodingKey] { encoder.codingPath }
   var count: Int { arrayBox.items.count }
 
-  private mutating func nextChild() -> _FirestoreValueEncoder {
+  private func makeChild(defaultToEmptyMapIfUnused: Bool = false) -> _FirestoreValueEncoder {
     let idx = count
-    let c = _FirestoreValueEncoder(
+    return _FirestoreValueEncoder(
       state: encoder.state,
       codingPath: codingPath + [_StringCodingKey(intValue: idx)],
       fieldPathSegments: encoder.fieldPathSegments,
       userInfo: encoder.userInfo,
       inArray: true,
-      isDirectArrayElement: true
+      isDirectArrayElement: true,
+      depth: encoder.depth + 1,
+      defaultToEmptyMapIfUnused: defaultToEmptyMapIfUnused
     )
-    arrayBox.items.append(c)
-    return c
   }
 
-  mutating func encodeNil() throws { nextChild().box(.null) }
-  mutating func encode(_ value: Bool) throws { nextChild().box(.boolean(value)) }
-  mutating func encode(_ value: String) throws { nextChild().box(.string(value)) }
-  mutating func encode(_ value: Double) throws { try nextChild().boxDouble(value) }
-  mutating func encode(_ value: Float) throws { try nextChild().boxFloat(value) }
-  mutating func encode(_ value: Int) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: Int8) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: Int16) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: Int32) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: Int64) throws { nextChild().box(.integer(value)) }
+  private mutating func nextChildThrowing(_ value: Any) throws -> _FirestoreValueEncoder {
+    let child = makeChild()
+    guard child.depth <= UserDataConverter.maxNestingDepth else {
+      throw encoder.state.makeDepthExceededError(value, codingPath: child.codingPath)
+    }
+    arrayBox.items.append(child)
+    return child
+  }
+
+  private mutating func nextChildNonThrowing(defaultToEmptyMapIfUnused: Bool = false)
+    -> _FirestoreValueEncoder {
+    let child = makeChild(defaultToEmptyMapIfUnused: defaultToEmptyMapIfUnused)
+    if child.depth > UserDataConverter.maxNestingDepth {
+      encoder.state.recordError(
+        encoder.state.makeDepthExceededError([Any](), codingPath: child.codingPath)
+      )
+      return child
+    }
+    arrayBox.items.append(child)
+    return child
+  }
+
+  mutating func encodeNil() throws { try nextChildThrowing(NSNull()).box(.null) }
+  mutating func encode(_ value: Bool) throws { try nextChildThrowing(value).box(.boolean(value)) }
+  mutating func encode(_ value: String) throws { try nextChildThrowing(value).box(.string(value)) }
+  mutating func encode(_ value: Double) throws {
+    let child = makeChild()
+    guard child.depth <= UserDataConverter.maxNestingDepth else {
+      throw encoder.state.makeDepthExceededError(value, codingPath: child.codingPath)
+    }
+    try child.boxDouble(value)
+    arrayBox.items.append(child)
+  }
+
+  mutating func encode(_ value: Float) throws {
+    let child = makeChild()
+    guard child.depth <= UserDataConverter.maxNestingDepth else {
+      throw encoder.state.makeDepthExceededError(value, codingPath: child.codingPath)
+    }
+    try child.boxFloat(value)
+    arrayBox.items.append(child)
+  }
+
+  mutating func encode(_ value: Int) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: Int8) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: Int16) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: Int32) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: Int64) throws {
+    try nextChildThrowing(value).box(.integer(value))
+  }
 
   mutating func encode(_ value: UInt) throws {
     guard let i = Int64(exactly: value) else {
@@ -392,12 +510,20 @@ struct _FirestoreUnkeyedEncodingContainer: UnkeyedEncodingContainer {
         )
       )
     }
-    nextChild().box(.integer(i))
+    try nextChildThrowing(value).box(.integer(i))
   }
 
-  mutating func encode(_ value: UInt8) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: UInt16) throws { nextChild().box(.integer(Int64(value))) }
-  mutating func encode(_ value: UInt32) throws { nextChild().box(.integer(Int64(value))) }
+  mutating func encode(_ value: UInt8) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: UInt16) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
+
+  mutating func encode(_ value: UInt32) throws {
+    try nextChildThrowing(value).box(.integer(Int64(value)))
+  }
 
   mutating func encode(_ value: UInt64) throws {
     guard let i = Int64(exactly: value) else {
@@ -409,25 +535,29 @@ struct _FirestoreUnkeyedEncodingContainer: UnkeyedEncodingContainer {
         )
       )
     }
-    nextChild().box(.integer(i))
+    try nextChildThrowing(value).box(.integer(i))
   }
 
   mutating func encode<T: Encodable>(_ value: T) throws {
-    let c = nextChild()
-    try c.encodeValue(value)
+    let child = makeChild()
+    guard child.depth <= UserDataConverter.maxNestingDepth else {
+      throw encoder.state.makeDepthExceededError(value, codingPath: child.codingPath)
+    }
+    try child.encodeValue(value)
+    arrayBox.items.append(child)
   }
 
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey
     .Type) -> KeyedEncodingContainer<NestedKey> {
-    nextChild().container(keyedBy: keyType)
+    nextChildNonThrowing().container(keyedBy: keyType)
   }
 
   mutating func nestedUnkeyedContainer() -> any UnkeyedEncodingContainer {
-    nextChild().unkeyedContainer()
+    nextChildNonThrowing().unkeyedContainer()
   }
 
   mutating func superEncoder() -> any Swift.Encoder {
-    nextChild()
+    nextChildNonThrowing(defaultToEmptyMapIfUnused: true)
   }
 }
 

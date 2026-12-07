@@ -1,6 +1,22 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 // Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/persistence.h, remote_document_cache.h, mutation_queue.h, target_cache.h
-//   Android: firebase-firestore/.../local/Persistence.java, RemoteDocumentCache.java, TargetCache.java
+//   C++:     Firestore/core/src/local/persistence.h, remote_document_cache.h,
+//            mutation_queue.h, target_cache.h
+//   Android: firebase-firestore/.../local/Persistence.java, RemoteDocumentCache.java,
+//            TargetCache.java
 //   Web:     packages/firestore/src/local/persistence.ts
 // Swift divergence: synchronous protocols isolated to `FirestoreClient`'s serial actor executor.
 
@@ -98,12 +114,22 @@ protocol RemoteDocumentCache: AnyObject {
                                 sinceReadTime: SnapshotVersion,
                                 wirePredicate: WireFieldPredicate?) throws
     -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceOffset: IndexOffset,
+                                wirePredicate: WireFieldPredicate?,
+                                scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument]
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument]
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion,
                                      wirePredicate: WireFieldPredicate?) throws
+    -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceOffset: IndexOffset,
+                                     wirePredicate: WireFieldPredicate?,
+                                     scannedRowCount: inout Int) throws
     -> [DocumentKey: MutableDocument]
   func allKeys() throws -> [DocumentKey]
 }
@@ -120,11 +146,39 @@ extension RemoteDocumentCache {
     try getDocumentsInCollection(path, sinceReadTime: sinceReadTime)
   }
 
+  func getDocumentsInCollection(_ path: ResourcePath,
+                                sinceOffset: IndexOffset,
+                                wirePredicate: WireFieldPredicate?,
+                                scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument] {
+    let docs = try getDocumentsInCollection(
+      path,
+      sinceReadTime: sinceOffset.readTime,
+      wirePredicate: wirePredicate
+    )
+    scannedRowCount += docs.count
+    return docs
+  }
+
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion,
                                      wirePredicate: WireFieldPredicate?) throws
     -> [DocumentKey: MutableDocument] {
     try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime)
+  }
+
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     sinceOffset: IndexOffset,
+                                     wirePredicate: WireFieldPredicate?,
+                                     scannedRowCount: inout Int) throws
+    -> [DocumentKey: MutableDocument] {
+    let docs = try getDocumentsInCollectionGroup(
+      collectionGroup,
+      sinceReadTime: sinceOffset.readTime,
+      wirePredicate: wirePredicate
+    )
+    scannedRowCount += docs.count
+    return docs
   }
 }
 
@@ -195,14 +249,24 @@ protocol PersistenceBackend: AnyObject {
   func configureFieldIndexes(_ indexes: [FieldIndex]) throws
   func deleteAllFieldIndexes() throws
   func setIndexAutoCreationEnabled(_ enabled: Bool)
+  func createTargetIndexes(for target: Target) throws
   func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex]
   func updateIndexEntries(for docs: [MutableDocument], user: User) throws
+  func indexType(for target: Target, user: User) throws -> IndexType
   func indexOffset(for target: Target, user: User) throws -> IndexOffset?
   func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]?
-  func backfillIndexes(for user: User) throws -> Int
+  func backfillIndexes(for user: User, maxDocuments: Int) throws -> Int
+  func touchDocumentKeys(_ keys: [DocumentKey]) throws
+  func removeDocumentSentinels(for keys: [DocumentKey]) throws
   func allPendingMutationKeys() throws -> Set<DocumentKey>
   func triggerLruGC(params: LruParams,
                     activeTargets: Set<Int32>,
                     pinnedKeys: Set<DocumentKey>) throws -> Int
   func close()
+}
+
+extension PersistenceBackend {
+  func backfillIndexes(for user: User) throws -> Int {
+    try backfillIndexes(for: user, maxDocuments: IndexBackfiller.defaultMaxDocumentsToProcess)
+  }
 }

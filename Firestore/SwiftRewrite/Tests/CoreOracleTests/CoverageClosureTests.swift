@@ -1,3 +1,17 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 @testable import FirebaseFirestore
 @testable import FirestoreCore
 import FirestoreTestSupport
@@ -54,8 +68,8 @@ final class CoverageClosureTests: XCTestCase {
     let ascEncoded = orderedValues.map { IndexByteEncoder.encode($0, descending: false) }
     let descEncoded = orderedValues.map { IndexByteEncoder.encode($0, descending: true) }
 
-    for i in 0..<orderedValues.count {
-      for j in (i + 1)..<orderedValues.count {
+    for i in 0 ..< orderedValues.count {
+      for j in (i + 1) ..< orderedValues.count {
         if FirestoreValue.compare(orderedValues[i], orderedValues[j]) == .ascending {
           XCTAssertTrue(
             ascEncoded[i].lexicographicallyPrecedes(ascEncoded[j]),
@@ -69,7 +83,8 @@ final class CoverageClosureTests: XCTestCase {
       }
     }
 
-    // Verify TargetIndexMatcher matches/rejects OR, arrayContains, in, notIn, notEqual, and multi-inequality targets
+    // Verify TargetIndexMatcher matches/rejects OR, arrayContains, in, notIn, notEqual, and
+    // multi-inequality targets
     let idx = FieldIndex(
       indexID: 1,
       collectionGroup: "items",
@@ -90,7 +105,10 @@ final class CoverageClosureTests: XCTestCase {
 
     let orTarget = Query(
       path: ResourcePath(["items"]),
-      filters: [.or([.field(FieldPath(["a"]), .equal, .integer(1)), .field(FieldPath(["b"]), .equal, .integer(2))])]
+      filters: [.or([
+        .field(FieldPath(["a"]), .equal, .integer(1)),
+        .field(FieldPath(["b"]), .equal, .integer(2)),
+      ])]
     ).toTarget()
     XCTAssertFalse(TargetIndexMatcher.matches(target: orTarget, index: idx))
 
@@ -127,19 +145,21 @@ final class CoverageClosureTests: XCTestCase {
     let reader = BundleReader(databaseID: db)
     let docRoot = "projects/p1/databases/(default)/documents"
 
-    // 1. Valid comprehensive bundle with metadata, namedQuery (subcollection + collectionGroup + all filter ops + bounds),
-    //    existing document with ALL REST value types, and non-existent documentMetadata (exists: false).
+    // 1. Valid comprehensive bundle with metadata, namedQuery (subcollection + collectionGroup +
+    // all filter ops + bounds),
+    //    existing document with ALL REST value types, and non-existent documentMetadata (exists:
+    //    false).
     var bundle = Data()
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "metadata": [
         "id": "bundle-full-1",
         "createTime": "2025-06-15T12:30:45.123456Z",
         "version": 1,
         "totalDocuments": 2,
         "totalBytes": 100,
-      ]
+      ],
     ]))
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "namedQuery": [
         "name": "complex-query",
         "readTime": "2025-06-15T12:30:45+02:30",
@@ -160,21 +180,31 @@ final class CoverageClosureTests: XCTestCase {
                     "compositeFilter": [
                       "op": "OR",
                       "filters": [
-                        ["fieldFilter": ["field": ["fieldPath": "a"], "op": "LESS_THAN", "value": ["integerValue": "10"]]],
-                        ["fieldFilter": ["field": ["fieldPath": "b"], "op": "LESS_THAN_OR_EQUAL", "value": ["integerValue": 20]]],
-                        ["fieldFilter": ["field": ["fieldPath": "c"], "op": "EQUAL", "value": ["booleanValue": true]]],
-                        ["fieldFilter": ["field": ["fieldPath": "d"], "op": "NOT_EQUAL", "value": ["nullValue": NSNull()]]],
-                        ["fieldFilter": ["field": ["fieldPath": "e"], "op": "GREATER_THAN", "value": ["doubleValue": "NaN"]]],
-                        ["fieldFilter": ["field": ["fieldPath": "f"], "op": "GREATER_THAN_OR_EQUAL", "value": ["doubleValue": "Infinity"]]],
-                        ["fieldFilter": ["field": ["fieldPath": "g"], "op": "ARRAY_CONTAINS", "value": ["doubleValue": "-Infinity"]]],
-                        ["fieldFilter": ["field": ["fieldPath": "h"], "op": "IN", "value": ["arrayValue": ["values": [["stringValue": "x"]]]]]],
-                        ["fieldFilter": ["field": ["fieldPath": "i"], "op": "ARRAY_CONTAINS_ANY", "value": ["arrayValue": ["values": [["stringValue": "y"]]]]]],
-                        ["fieldFilter": ["field": ["fieldPath": "j"], "op": "NOT_IN", "value": ["arrayValue": ["values": [["stringValue": "z"]]]]]],
+                        ["fieldFilter": ["field": ["fieldPath": "a"], "op": "LESS_THAN",
+                                         "value": ["integerValue": "10"]]],
+                        ["fieldFilter": ["field": ["fieldPath": "b"], "op": "LESS_THAN_OR_EQUAL",
+                                         "value": ["integerValue": 20]]],
+                        ["fieldFilter": ["field": ["fieldPath": "c"], "op": "EQUAL",
+                                         "value": ["booleanValue": true]]],
+                        ["fieldFilter": ["field": ["fieldPath": "d"], "op": "NOT_EQUAL",
+                                         "value": ["nullValue": NSNull()]]],
+                        ["fieldFilter": ["field": ["fieldPath": "e"], "op": "GREATER_THAN",
+                                         "value": ["doubleValue": "NaN"]]],
+                        ["fieldFilter": ["field": ["fieldPath": "f"], "op": "GREATER_THAN_OR_EQUAL",
+                                         "value": ["doubleValue": "Infinity"]]],
+                        ["fieldFilter": ["field": ["fieldPath": "g"], "op": "ARRAY_CONTAINS",
+                                         "value": ["doubleValue": "-Infinity"]]],
+                        ["fieldFilter": ["field": ["fieldPath": "h"], "op": "IN",
+                                         "value": ["arrayValue": ["values": [["stringValue": "x"]]]]]],
+                        ["fieldFilter": ["field": ["fieldPath": "i"], "op": "ARRAY_CONTAINS_ANY",
+                                         "value": ["arrayValue": ["values": [["stringValue": "y"]]]]]],
+                        ["fieldFilter": ["field": ["fieldPath": "j"], "op": "NOT_IN",
+                                         "value": ["arrayValue": ["values": [["stringValue": "z"]]]]]],
                       ],
-                    ]
+                    ],
                   ],
                 ],
-              ]
+              ],
             ],
             "orderBy": [
               ["field": ["fieldPath": "score"], "direction": "DESCENDING"],
@@ -185,10 +215,10 @@ final class CoverageClosureTests: XCTestCase {
             "limit": 25,
           ],
         ],
-      ]
+      ],
     ]))
     // Single-filter namedQuery (non-AND root where) + no parent suffix
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "namedQuery": [
         "name": "single-filter-query",
         "readTime": "2025-06-15T12:30:45-05:00",
@@ -197,22 +227,24 @@ final class CoverageClosureTests: XCTestCase {
           "structuredQuery": [
             "from": [["collectionId": "items"]],
             "where": [
-              "fieldFilter": ["field": ["fieldPath": "k"], "op": "EQUAL", "value": ["stringValue": "v"]]
+              "fieldFilter": ["field": ["fieldPath": "k"], "op": "EQUAL",
+                              "value": ["stringValue": "v"]],
             ],
           ],
         ],
-      ]
+      ],
     ]))
-    // Document 1: exists = true with all REST value types (including vector map, bytes, ref, geopoint, array, map)
-    bundle.append(try Self.makeBundleChunk([
+    // Document 1: exists = true with all REST value types (including vector map, bytes, ref,
+    // geopoint, array, map)
+    try bundle.append(Self.makeBundleChunk([
       "documentMetadata": [
         "name": "\(docRoot)/items/d1",
         "readTime": "2025-06-15T12:30:45Z",
         "exists": true,
         "queries": ["single-filter-query"],
-      ]
+      ],
     ]))
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "document": [
         "name": "\(docRoot)/items/d1",
         "updateTime": "2025-06-15T12:30:45.5Z",
@@ -226,20 +258,20 @@ final class CoverageClosureTests: XCTestCase {
               "fields": [
                 "__type__": ["stringValue": "__vector__"],
                 "value": ["arrayValue": ["values": [["doubleValue": 1.5], ["integerValue": "2"]]]],
-              ]
-            ]
+              ],
+            ],
           ],
           "ts": ["timestampValue": "2025-06-15T12:30:45Z"],
         ],
-      ]
+      ],
     ]))
     // Document 2: exists = false (emits .noDocument)
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "documentMetadata": [
         "name": "\(docRoot)/items/missing1",
         "readTime": "2025-06-15T12:30:45Z",
         "exists": false,
-      ]
+      ],
     ]))
 
     let parsed = try reader.parse(bundle)
@@ -254,21 +286,26 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(parsed.documents.count, 2)
     XCTAssertEqual(parsed.documents[0].state, .found)
     XCTAssertEqual(parsed.documents[0].data.fields[RawUTF8Key("bytes")], .bytes(Data([1, 2, 3])))
-    XCTAssertEqual(parsed.documents[0].data.fields[RawUTF8Key("vec")], .vector(VectorValue([1.5, 2.0])))
+    XCTAssertEqual(
+      parsed.documents[0].data.fields[RawUTF8Key("vec")],
+      .vector(VectorValue([1.5, 2.0]))
+    )
     XCTAssertEqual(parsed.documents[1].state, .noDocument)
     XCTAssertEqual(parsed.documents[1].key, DocumentKey(canonical: "items/missing1"))
 
     // 2. Malformed bundle error paths
-    let badBundles: [Data] = [
-      Data("not-a-length".utf8),  // missing/malformed length prefix
-      Data("999{}".utf8),  // length exceeds remaining bytes
-      Data("2[]".utf8),  // not a JSON object
-      try Self.makeBundleChunk(["unknownKey": [:]]),  // unknown element key
-      try Self.makeBundleChunk(["document": ["name": "\(docRoot)/a/b"]]),  // doc without preceding metadata
-      try Self.makeBundleChunk(["metadata": ["version": 1]]),  // missing metadata.id
-      try Self.makeBundleChunk(["namedQuery": ["name": "only-name"]]),  // missing bundledQuery
-      try Self.makeBundleChunk(["documentMetadata": ["exists": false]]),  // missing documentMetadata.name
-      Data(),  // empty bundle -> missing metadata
+    let badBundles: [Data] = try [
+      Data("not-a-length".utf8), // missing/malformed length prefix
+      Data("999{}".utf8), // length exceeds remaining bytes
+      Data("2[]".utf8), // not a JSON object
+      Self.makeBundleChunk(["unknownKey": [:]]), // unknown element key
+      Self.makeBundleChunk(["document": ["name": "\(docRoot)/a/b"]]),
+      // doc without preceding metadata
+      Self.makeBundleChunk(["metadata": ["version": 1]]), // missing metadata.id
+      Self.makeBundleChunk(["namedQuery": ["name": "only-name"]]), // missing bundledQuery
+      Self.makeBundleChunk(["documentMetadata": ["exists": false]]),
+      // missing documentMetadata.name
+      Data(), // empty bundle -> missing metadata
     ]
     for bad in badBundles {
       XCTAssertThrowsError(try reader.parse(bad))
@@ -276,23 +313,35 @@ final class CoverageClosureTests: XCTestCase {
 
     // Mismatched document key vs metadata key
     var mismatch = Data()
-    mismatch.append(try Self.makeBundleChunk(["metadata": ["id": "m1", "createTime": "2025-01-01T00:00:00Z"]]))
-    mismatch.append(try Self.makeBundleChunk(["documentMetadata": ["name": "\(docRoot)/a/1", "exists": true]]))
-    mismatch.append(try Self.makeBundleChunk(["document": ["name": "\(docRoot)/a/2", "fields": [:]]]))
+    try mismatch
+      .append(Self
+        .makeBundleChunk(["metadata": ["id": "m1", "createTime": "2025-01-01T00:00:00Z"]]))
+    try mismatch
+      .append(Self
+        .makeBundleChunk(["documentMetadata": ["name": "\(docRoot)/a/1", "exists": true]]))
+    try mismatch
+      .append(Self.makeBundleChunk(["document": ["name": "\(docRoot)/a/2", "fields": [:]]]))
     XCTAssertThrowsError(try reader.parse(mismatch))
 
     // Missing document.name after metadata
     var missingDocName = Data()
-    missingDocName.append(try Self.makeBundleChunk(["metadata": ["id": "m2", "createTime": "2025-01-01T00:00:00Z"]]))
-    missingDocName.append(try Self.makeBundleChunk(["documentMetadata": ["name": "\(docRoot)/a/1", "exists": true]]))
-    missingDocName.append(try Self.makeBundleChunk(["document": ["fields": [:]]]))
+    try missingDocName
+      .append(Self
+        .makeBundleChunk(["metadata": ["id": "m2", "createTime": "2025-01-01T00:00:00Z"]]))
+    try missingDocName
+      .append(Self
+        .makeBundleChunk(["documentMetadata": ["name": "\(docRoot)/a/1", "exists": true]]))
+    try missingDocName.append(Self.makeBundleChunk(["document": ["fields": [:]]]))
     XCTAssertThrowsError(try reader.parse(missingDocName))
 
-    // Unknown unaryFilter op, unknown fieldFilter op, unsupported filter, bad ref, bad REST value, bad timestamp
+    // Unknown unaryFilter op, unknown fieldFilter op, unsupported filter, bad ref, bad REST value,
+    // bad timestamp
     XCTAssertThrowsError(try reader.decodeRESTValue(["referenceValue": "bad/ref"] as NSDictionary))
     XCTAssertThrowsError(try reader.decodeRESTValue(["unsupportedType": 123] as NSDictionary))
-    XCTAssertThrowsError(try reader.decodeRESTValue(["timestampValue": "not-a-timestamp"] as NSDictionary))
-    XCTAssertThrowsError(try reader.decodeRESTValue(["timestampValue": "bad-dateT00:00:00Z"] as NSDictionary))
+    XCTAssertThrowsError(try reader
+      .decodeRESTValue(["timestampValue": "not-a-timestamp"] as NSDictionary))
+    XCTAssertThrowsError(try reader
+      .decodeRESTValue(["timestampValue": "bad-dateT00:00:00Z"] as NSDictionary))
 
     for badFilter in [
       ["unaryFilter": ["op": "BOGUS", "field": ["fieldPath": "a"]]],
@@ -300,15 +349,17 @@ final class CoverageClosureTests: XCTestCase {
       ["bogusFilter": [:]],
     ] as [[String: Any]] {
       var badQ = Data()
-      badQ.append(try Self.makeBundleChunk(["metadata": ["id": "bf", "createTime": "2025-01-01T00:00:00Z"]]))
-      badQ.append(try Self.makeBundleChunk([
+      try badQ
+        .append(Self
+          .makeBundleChunk(["metadata": ["id": "bf", "createTime": "2025-01-01T00:00:00Z"]]))
+      try badQ.append(Self.makeBundleChunk([
         "namedQuery": [
           "name": "q",
           "bundledQuery": [
             "parent": docRoot,
             "structuredQuery": ["from": [["collectionId": "c"]], "where": badFilter],
           ],
-        ]
+        ],
       ]))
       XCTAssertThrowsError(try reader.parse(badQ))
     }
@@ -323,7 +374,7 @@ final class CoverageClosureTests: XCTestCase {
 
     let clock = SystemFirestoreClock()
     let before = clock.now()
-    try await clock.sleep(nanoseconds: 1_000)
+    try await clock.sleep(nanoseconds: 1000)
     XCTAssertGreaterThanOrEqual(clock.now().timeIntervalSince1970, before.timeIntervalSince1970)
 
     let rng = SystemFirestoreRandomSource()
@@ -393,16 +444,12 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(settings.hash, copiedSettings.hash)
     XCTAssertFalse(settings.isEqual("x"))
 
-    // PersistentCacheIndexManager & Empty providers
+    // PersistentCacheIndexManager
     let fs = Firestore(projectID: "cov-settings", settings: settings)
     let idxMgr = PersistentCacheIndexManager(firestore: fs)
     idxMgr.enableIndexAutoCreation()
     idxMgr.disableIndexAutoCreation()
     idxMgr.deleteAllIndexes()
-    let emptyAuth = try await EmptyAuthCredentialsProvider().token(forceRefresh: true)
-    XCTAssertNil(emptyAuth)
-    let emptyAC = try await EmptyAppCheckTokenProvider().token(forceRefresh: true)
-    XCTAssertNil(emptyAC)
     try await fs.terminate()
   }
 
@@ -425,8 +472,8 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(b3.compare(b1), .orderedDescending)
     XCTAssertEqual(b1.compare(bSub), .orderedAscending)
     XCTAssertEqual(bSub.compare(b1), .orderedDescending)
-    let decB1 = try decoder.decode(Blob.self, from: try encoder.encode(b1))
-    let decBSub = try decoder.decode(Blob.self, from: try encoder.encode(bSub))
+    let decB1 = try decoder.decode(Blob.self, from: encoder.encode(b1))
+    let decBSub = try decoder.decode(Blob.self, from: encoder.encode(bSub))
     XCTAssertEqual(decB1, b1)
     XCTAssertEqual(decBSub, bSub)
 
@@ -434,7 +481,10 @@ final class CoverageClosureTests: XCTestCase {
       var minKey: MinKey
       var maxKey: MaxKey
     }
-    let sentinelBytes = try encoder.encode(SentinelBox(minKey: MinKey.shared, maxKey: MaxKey.shared))
+    let sentinelBytes = try encoder.encode(SentinelBox(
+      minKey: MinKey.shared,
+      maxKey: MaxKey.shared
+    ))
     let decodedSentinels = try decoder.decode(SentinelBox.self, from: sentinelBytes)
     XCTAssertEqual(decodedSentinels.minKey, MinKey.shared)
     XCTAssertEqual(decodedSentinels.minKey.hash, 1)
@@ -442,13 +492,13 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(decodedSentinels.maxKey.hash, 2)
 
     let rx = RegexValue(pattern: "^abc$", options: "i")
-    let decRx = try decoder.decode(RegexValue.self, from: try encoder.encode(rx))
+    let decRx = try decoder.decode(RegexValue.self, from: encoder.encode(rx))
     XCTAssertEqual(decRx, rx)
     XCTAssertEqual(decRx.hash, rx.hash)
     XCTAssertFalse(rx.isEqual("x"))
 
     let i32 = Int32Value(77)
-    let decI32 = try decoder.decode(Int32Value.self, from: try encoder.encode(i32))
+    let decI32 = try decoder.decode(Int32Value.self, from: encoder.encode(i32))
     XCTAssertEqual(decI32, i32)
     XCTAssertEqual(decI32.hash, i32.hash)
     XCTAssertFalse(i32.isEqual("x"))
@@ -473,18 +523,18 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertNotEqual(dOther, d1)
     XCTAssertEqual(dOther.hash, dOther.value.hashValue)
     XCTAssertFalse(d1.isEqual("x"))
-    let decD = try decoder.decode(Decimal128Value.self, from: try encoder.encode(d1))
+    let decD = try decoder.decode(Decimal128Value.self, from: encoder.encode(d1))
     XCTAssertEqual(decD, d1)
 
     let oid = BSONObjectId("507f1f77bcf86cd799439011")
     XCTAssertEqual(oid.hexString, oid.value)
-    let decOid = try decoder.decode(BSONObjectId.self, from: try encoder.encode(oid))
+    let decOid = try decoder.decode(BSONObjectId.self, from: encoder.encode(oid))
     XCTAssertEqual(decOid, oid)
     XCTAssertEqual(decOid.hash, oid.hash)
     XCTAssertFalse(oid.isEqual("x"))
 
     let bts = BSONTimestamp(seconds: 100, increment: 2)
-    let decBts = try decoder.decode(BSONTimestamp.self, from: try encoder.encode(bts))
+    let decBts = try decoder.decode(BSONTimestamp.self, from: encoder.encode(bts))
     XCTAssertEqual(decBts, bts)
     XCTAssertEqual(decBts.hash, bts.hash)
     XCTAssertFalse(bts.isEqual("x"))
@@ -505,7 +555,8 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertNotEqual(fCount, fSum)
     XCTAssertFalse(fCount.isEqual("x"))
 
-    // Firestore bundle loading via Data, InputStream, completion callbacks, observers, and named queries
+    // Firestore bundle loading via Data, InputStream, completion callbacks, observers, and named
+    // queries
     let tmpDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("cov-facade-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -521,10 +572,11 @@ final class CoverageClosureTests: XCTestCase {
     // Load valid bundle via Data + completion + observer (including late observer after completion)
     let docRoot = "projects/cov-proj/databases/(default)/documents"
     var bundle = Data()
-    bundle.append(try Self.makeBundleChunk([
-      "metadata": ["id": "facade-b1", "createTime": "2025-01-01T00:00:00Z", "version": 1, "totalDocuments": 1, "totalBytes": 50]
+    try bundle.append(Self.makeBundleChunk([
+      "metadata": ["id": "facade-b1", "createTime": "2025-01-01T00:00:00Z", "version": 1,
+                   "totalDocuments": 1, "totalBytes": 50],
     ]))
-    bundle.append(try Self.makeBundleChunk([
+    try bundle.append(Self.makeBundleChunk([
       "namedQuery": [
         "name": "all-books",
         "readTime": "2025-01-01T00:00:00Z",
@@ -532,13 +584,15 @@ final class CoverageClosureTests: XCTestCase {
           "parent": docRoot,
           "structuredQuery": ["from": [["collectionId": "books"]]],
         ],
-      ]
+      ],
     ]))
-    bundle.append(try Self.makeBundleChunk([
-      "documentMetadata": ["name": "\(docRoot)/books/b1", "readTime": "2025-01-01T00:00:00Z", "exists": true]
+    try bundle.append(Self.makeBundleChunk([
+      "documentMetadata": ["name": "\(docRoot)/books/b1", "readTime": "2025-01-01T00:00:00Z",
+                           "exists": true],
     ]))
-    bundle.append(try Self.makeBundleChunk([
-      "document": ["name": "\(docRoot)/books/b1", "updateTime": "2025-01-01T00:00:00Z", "fields": ["title": ["stringValue": "Swift"]]]
+    try bundle.append(Self.makeBundleChunk([
+      "document": ["name": "\(docRoot)/books/b1", "updateTime": "2025-01-01T00:00:00Z",
+                   "fields": ["title": ["stringValue": "Swift"]]],
     ]))
 
     let loadExp = expectation(description: "loadBundle Data completion")
@@ -593,7 +647,8 @@ final class CoverageClosureTests: XCTestCase {
     }
     await fulfillment(of: [errExp], timeout: 5.0)
 
-    // Network disable/enable, waitForPendingWrites, snapshotsInSync, clearPersistence while running (error) + after terminate (success)
+    // Network disable/enable, waitForPendingWrites, snapshotsInSync, clearPersistence while running
+    // (error) + after terminate (success)
     let netOff = expectation(description: "disableNetwork")
     fs.disableNetwork { err in XCTAssertNil(err); netOff.fulfill() }
     await fulfillment(of: [netOff], timeout: 5.0)
@@ -695,10 +750,17 @@ final class CoverageClosureTests: XCTestCase {
       var raw: Data
       var special: Double
     }
-    let sb = StratBox(when: Date(timeIntervalSince1970: 1_700_000_123), raw: Data([9, 8]), special: .infinity)
+    let sb = StratBox(
+      when: Date(timeIntervalSince1970: 1_700_000_123),
+      raw: Data([9, 8]),
+      special: .infinity
+    )
 
     for (dateEnc, dateDec) in [
-      (Firestore.Encoder.DateEncodingStrategy.millisecondsSince1970, Firestore.Decoder.DateDecodingStrategy.millisecondsSince1970),
+      (
+        Firestore.Encoder.DateEncodingStrategy.millisecondsSince1970,
+        Firestore.Decoder.DateDecodingStrategy.millisecondsSince1970
+      ),
       (.iso8601, .iso8601),
       (.deferredToDate, .deferredToDate),
       (.timestamp, .timestamp),
@@ -706,13 +768,21 @@ final class CoverageClosureTests: XCTestCase {
       let e = Firestore.Encoder()
       e.dateEncodingStrategy = dateEnc
       e.dataEncodingStrategy = .deferredToData
-      e.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "+inf", negativeInfinity: "-inf", nan: "nan")
+      e.nonConformingFloatEncodingStrategy = .convertToString(
+        positiveInfinity: "+inf",
+        negativeInfinity: "-inf",
+        nan: "nan"
+      )
       let dict = try e.encode(sb)
 
       let d = Firestore.Decoder()
       d.dateDecodingStrategy = dateDec
       d.dataDecodingStrategy = .deferredToData
-      d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "+inf", negativeInfinity: "-inf", nan: "nan")
+      d.nonConformingFloatDecodingStrategy = .convertFromString(
+        positiveInfinity: "+inf",
+        negativeInfinity: "-inf",
+        nan: "nan"
+      )
       let out = try d.decode(StratBox.self, from: dict)
       XCTAssertEqual(out.raw, sb.raw)
       XCTAssertEqual(out.special, .infinity)
@@ -723,7 +793,8 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertThrowsError(try Firestore.Encoder().encode("not-a-map"))
     XCTAssertThrowsError(try Firestore.Encoder().encode(["x": Double.nan, "y": Double.infinity]))
 
-    // 4. Native Firestore types (Timestamp, GeoPoint, VectorValue, DocumentReference) & typeMismatch errors
+    // 4. Native Firestore types (Timestamp, GeoPoint, VectorValue, DocumentReference) &
+    // typeMismatch errors
     struct NativeBox: Codable {
       var ts: FirebaseFirestore.Timestamp
       var gp: FirebaseFirestore.GeoPoint
@@ -749,10 +820,21 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(tsFromJSON, Timestamp(seconds: 77, nanoseconds: 88))
 
     // Type mismatches on decode
-    XCTAssertThrowsError(try Firestore.Decoder().decode(NativeBox.self, from: ["ts": "bad", "gp": "bad", "vec": "bad", "ref": "bad"], in: docRef))
+    XCTAssertThrowsError(try Firestore.Decoder().decode(
+      NativeBox.self,
+      from: ["ts": "bad", "gp": "bad", "vec": "bad", "ref": "bad"],
+      in: docRef
+    ))
 
-    // 5. Property wrappers: @DocumentID, @ServerTimestamp, @ExplicitNull (valid + unsupported outside Firestore)
-    let wm = WrapperModel(id: "ignored-on-encode", createdAt: nil, updatedAt: Timestamp(seconds: 5, nanoseconds: 0), nickname: nil, label: "hi")
+    // 5. Property wrappers: @DocumentID, @ServerTimestamp, @ExplicitNull (valid + unsupported
+    // outside Firestore)
+    let wm = WrapperModel(
+      id: "ignored-on-encode",
+      createdAt: nil,
+      updatedAt: Timestamp(seconds: 5, nanoseconds: 0),
+      nickname: nil,
+      label: "hi"
+    )
     let wmEncoded = try Firestore.Encoder().encode(wm)
     XCTAssertNil(wmEncoded["id"])
     XCTAssertTrue(wmEncoded["nickname"] is NSNull)
@@ -786,13 +868,15 @@ final class CoverageClosureTests: XCTestCase {
     let db = fs.databaseID
     let docRef = fs.collection("enc").document("d1")
 
-    // 1. Custom Encodable exercising encodeNil, nestedUnkeyedContainer, superEncoder, DocumentReference, FieldValue transforms
+    // 1. Custom Encodable exercising encodeNil, nestedUnkeyedContainer, superEncoder,
+    // DocumentReference, FieldValue transforms
     struct CustomEncodable: Encodable {
       let ref: DocumentReference
       let includeDelete: Bool
 
       enum CodingKeys: String, CodingKey {
-        case nilField, arrField, superField, refField, incDouble, arrRem, delField, tsField, emptyMap
+        case nilField, arrField, superField, refField, incDouble, arrRem, delField, tsField,
+             emptyMap
       }
 
       func encode(to encoder: any Encoder) throws {
@@ -822,7 +906,10 @@ final class CoverageClosureTests: XCTestCase {
       collectMask: true
     )
     XCTAssertEqual(parsed.data.fields[RawUTF8Key("nilField")], .null)
-    XCTAssertEqual(parsed.data.fields[RawUTF8Key("arrField")], .array([.integer(1), .string("two")]))
+    XCTAssertEqual(
+      parsed.data.fields[RawUTF8Key("arrField")],
+      .array([.integer(1), .string("two")])
+    )
     XCTAssertEqual(parsed.data.fields[RawUTF8Key("superField")], .string("super-val"))
     XCTAssertTrue(parsed.transforms.count >= 2)
     XCTAssertTrue(parsed.fieldMask?.contains(FirestoreCore.FieldPath(["delField"])) == true)
@@ -844,19 +931,26 @@ final class CoverageClosureTests: XCTestCase {
         var arr = c.nestedUnkeyedContainer(forKey: AnyKey("bad"))
         try arr.encode(FieldValue.serverTimestamp())
       }
+
       struct AnyKey: CodingKey {
         var stringValue: String
         var intValue: Int? { nil }
-        init(_ s: String) { self.stringValue = s }
+        init(_ s: String) { stringValue = s }
         init?(stringValue: String) { self.stringValue = stringValue }
         init?(intValue: Int) { nil }
       }
     }
     XCTAssertThrowsError(
-      try enc.encodeToParsedData(BadArrayFieldValue(), databaseID: db, allowDelete: true, collectMask: false)
+      try enc.encodeToParsedData(
+        BadArrayFieldValue(),
+        databaseID: db,
+        allowDelete: true,
+        collectMask: false
+      )
     )
 
-    // Empty encodable (encodes nothing) throws EncodingError matching shipping FirebaseDataEncoder (P1-56)
+    // Empty encodable (encodes nothing) throws EncodingError matching shipping FirebaseDataEncoder
+    // (P1-56)
     struct EmptyEnc: Encodable {
       func encode(to encoder: any Encoder) throws {}
     }
@@ -871,12 +965,13 @@ final class CoverageClosureTests: XCTestCase {
     )
 
     // UInt / UInt64 overflow (> Int64.max) throws EncodingError
-    struct OverflowUInt: Encodable { var v: UInt = UInt.max }
-    struct OverflowUInt64: Encodable { var v: UInt64 = UInt64.max }
+    struct OverflowUInt: Encodable { var v: UInt = .max }
+    struct OverflowUInt64: Encodable { var v: UInt64 = .max }
     XCTAssertThrowsError(try enc.encode(OverflowUInt()))
     XCTAssertThrowsError(try enc.encode(OverflowUInt64()))
 
-    // Custom keyEncodingStrategy, formatted & custom dateEncodingStrategy, custom dataEncodingStrategy
+    // Custom keyEncodingStrategy, formatted & custom dateEncodingStrategy, custom
+    // dataEncodingStrategy
     struct CustomKey: CodingKey {
       var stringValue: String
       var intValue: Int? { nil }
@@ -891,13 +986,19 @@ final class CoverageClosureTests: XCTestCase {
     fmt.dateFormat = "yyyy-MM-dd"
     fmt.timeZone = TimeZone(secondsFromGMT: 0)
     let fmtEnc = Firestore.Encoder()
-    fmtEnc.keyEncodingStrategy = .custom { path in CustomKey(stringValue: "p_" + (path.last?.stringValue ?? "")) }
+    fmtEnc
+      .keyEncodingStrategy = .custom { path in
+        CustomKey(stringValue: "p_" + (path.last?.stringValue ?? ""))
+      }
     fmtEnc.dateEncodingStrategy = .formatted(fmt)
     fmtEnc.dataEncodingStrategy = .custom { data, encoder in
       var s = encoder.singleValueContainer()
       try s.encode(data.count)
     }
-    let fmtDict = try fmtEnc.encode(CustomStratModel(when: Date(timeIntervalSince1970: 0), payload: Data([1, 2, 3])))
+    let fmtDict = try fmtEnc.encode(CustomStratModel(
+      when: Date(timeIntervalSince1970: 0),
+      payload: Data([1, 2, 3])
+    ))
     XCTAssertEqual(fmtDict["p_when"] as? String, "1970-01-01")
     XCTAssertEqual(fmtDict["p_payload"] as? Int64, 3)
 
@@ -906,7 +1007,10 @@ final class CoverageClosureTests: XCTestCase {
       var s = encoder.singleValueContainer()
       try s.encode(Int(date.timeIntervalSince1970))
     }
-    let cdDict = try customDateEnc.encode(CustomStratModel(when: Date(timeIntervalSince1970: 1234), payload: Data()))
+    let cdDict = try customDateEnc.encode(CustomStratModel(
+      when: Date(timeIntervalSince1970: 1234),
+      payload: Data()
+    ))
     XCTAssertEqual(cdDict["when"] as? Int64, 1234)
   }
 }
