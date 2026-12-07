@@ -433,8 +433,11 @@ extension HTTP2Connection {
       throw TransportError.protocolViolation("Invalid DATA padding")
     }
 
-    // Replenish flow control windows without blocking `runReadLoop`; skip stream-level
-    // `WINDOW_UPDATE` once `END_STREAM` arrives because the peer cannot send more bytes.
+    // Replenish connection and stream flow-control windows eagerly without waiting on
+    // `AsyncStream` consumption so single gRPC messages up to 17 MiB can exceed the 4 MiB initial
+    // stream window and full-duplex Watch/Write streams cannot deadlock while the client actor is
+    // busy in SQLite. Skip stream-level `WINDOW_UPDATE` once `END_STREAM` arrives because the peer
+    // cannot send more bytes.
     if rawLen > 0 {
       connUnackedRecvBytes += rawLen
       if connUnackedRecvBytes >= 32768 {

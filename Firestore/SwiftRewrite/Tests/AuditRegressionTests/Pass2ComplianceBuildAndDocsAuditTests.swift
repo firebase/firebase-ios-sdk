@@ -1445,38 +1445,14 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
     )
   }
 
-  // MARK: - P2-53 (TB-10 / TR-14): DECISIONS.md & README.md Technical Accuracy
+  // MARK: - P2-53 (TB-10 / TR-14): README.md Technical Accuracy
 
-  // EPHEMERAL: Documentation accuracy check for DECISIONS.md and README.md (P2-53); remove once
-  // docs are corrected.
-  func testP2_53_DecisionsAndReadmeAreAccurateAndUpToDate() throws {
+  // EPHEMERAL: Documentation accuracy check for README.md (P2-53); remove once docs are stabilized.
+  func testP2_53_ReadmeIsAccurateAndUpToDate() throws {
     let root = AuditPaths.swiftRewriteRoot
-    let decisions = try String(
-      contentsOf: root.appendingPathComponent("DECISIONS.md"),
-      encoding: .utf8
-    )
     let readme = try String(
       contentsOf: root.appendingPathComponent("README.md"),
       encoding: .utf8
-    )
-
-    XCTAssertFalse(
-      decisions.contains("ProxySupport.swift"),
-      "DECISIONS.md must not reference nonexistent Sources/FirestoreTransport/ProxySupport.swift "
-        + "(P2-53)"
-    )
-    XCTAssertFalse(
-      decisions.contains("Example/Tally"),
-      "DECISIONS.md must not describe moved Example/Tally as landed in-repo (P2-53 / Directive 1)"
-    )
-    XCTAssertTrue(
-      decisions.contains("macCatalyst") && decisions.contains("visionOS"),
-      "DECISIONS.md must list macCatalyst and visionOS in package deployment platforms (P2-53)"
-    )
-    XCTAssertFalse(
-      decisions.contains("iOS 15 / macOS 11 / tvOS 15."),
-      "DECISIONS.md ADR-02 must include macCatalyst 15 and visionOS 1 alongside iOS/macOS/tvOS "
-        + "(P2-53)"
     )
 
     XCTAssertTrue(
@@ -1904,14 +1880,9 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
   }
 
   // EPHEMERAL: Guard for P2-46 (ObjC bridging wrappers in CollectionReference/DocumentReference
-  // narrowing static parameter types or documenting the Swift-thunk-trap trade-off in
-  // DECISIONS.md).
-  func testP2_46_ObjCWrapperParameterTypesOrDecisionsTradeoffDocumented() throws {
+  // narrowing static parameter types).
+  func testP2_46_ObjCWrapperParameterTypesNarrowed() throws {
     let root = AuditPaths.swiftRewriteRoot
-    let decisions = try String(
-      contentsOf: root.appendingPathComponent("DECISIONS.md"),
-      encoding: .utf8
-    )
     let colSource = try String(
       contentsOf: root
         .appendingPathComponent("Sources/FirebaseFirestore/CollectionReference.swift"),
@@ -1923,30 +1894,10 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
     )
     let narrowedInCode =
       !colSource.contains("_ rawData: Any?") && !docSource.contains("_ rawData: Any?")
-    let documentedInDecisions =
-      decisions.contains("id _Nullable")
-        || decisions.contains("_objcSetData")
-        || decisions.contains("NSDictionary")
-        || decisions.contains("P2-46")
     XCTAssertTrue(
-      narrowedInCode || documentedInDecisions,
-      "CollectionReference/DocumentReference ObjC wrappers must either narrow rawData to "
-        + "NSDictionary? or explicitly document the Swift-thunk-trap trade-off in DECISIONS.md "
+      narrowedInCode,
+      "CollectionReference/DocumentReference ObjC wrappers must narrow rawData to NSDictionary? "
         + "(P2-46)"
-    )
-  }
-
-  // EPHEMERAL: Guard for P3-22 (standalone `!canImport(FirebaseCore)` `Timestamp(date:)` clamping
-  // divergence documented in DECISIONS.md).
-  func testP3_22_StandaloneTimestampClampingDocumentedInDecisions() throws {
-    let decisions = try String(
-      contentsOf: AuditPaths.swiftRewriteRoot.appendingPathComponent("DECISIONS.md"),
-      encoding: .utf8
-    )
-    XCTAssertTrue(
-      decisions.contains("Timestamp(date:)"),
-      "DECISIONS.md must explicitly document standalone `!canImport(FirebaseCore)` "
-        + "`Timestamp(date:)` clamping divergence from `FirebaseCore.Timestamp` (P3-22)"
     )
   }
 
@@ -1972,10 +1923,6 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
       contentsOf: root.appendingPathComponent("Sources/FirebaseFirestore/Snapshots.swift"),
       encoding: .utf8
     )
-    let decisions = try String(
-      contentsOf: root.appendingPathComponent("DECISIONS.md"),
-      encoding: .utf8
-    )
 
     XCTAssertFalse(
       docSource.contains("@discardableResult\n  public func getDocument(")
@@ -1988,37 +1935,17 @@ final class Pass2ComplianceBuildAndDocsAuditTests: XCTestCase {
         || queryExecSource.contains("@discardableResult\n  open func getDocuments("),
       "Async Query.getDocuments(source:) must not be @discardableResult (P3-23)"
     )
-    let auditedSnapshotsFirestore =
-      !snapshotsSource.contains("public let firestore: Firestore")
-        || decisions.contains("DocumentSnapshot.firestore")
-    XCTAssertTrue(
-      auditedSnapshotsFirestore,
-      "DocumentSnapshot.firestore must either be internal or documented in DECISIONS.md (P3-23)"
+    XCTAssertFalse(
+      snapshotsSource.contains("public let firestore: Firestore"),
+      "DocumentSnapshot.firestore must remain internal (P3-23)"
     )
-    let auditedGeoPointCompare =
-      !valueTypesSource.contains("public func compare(_ other: GeoPoint)")
-        || decisions.contains("GeoPoint.compare")
-    XCTAssertTrue(
-      auditedGeoPointCompare,
-      "GeoPoint.compare(_:) must either be internal/removed or documented in DECISIONS.md (P3-23)"
+    XCTAssertFalse(
+      valueTypesSource.contains("public func compare(_ other: GeoPoint)"),
+      "GeoPoint.compare(_:) must remain internal or removed (P3-23)"
     )
     XCTAssertFalse(
       valueTypesSource.contains("defensively copy mutable Foundation collections"),
       "UncheckedSendableBox SAFETY comment must accurately describe its actual callers (P3-23)"
-    )
-  }
-
-  // EPHEMERAL: Guard for P3-25 (document Codable strategy enum divergence from
-  // `FirebaseDataEncoder`/`Decoder` in DECISIONS.md).
-  func testP3_25_CodableStrategyDivergenceDocumentedInDecisions() throws {
-    let decisions = try String(
-      contentsOf: AuditPaths.swiftRewriteRoot.appendingPathComponent("DECISIONS.md"),
-      encoding: .utf8
-    )
-    XCTAssertTrue(
-      decisions.contains("FirebaseDataEncoder") || decisions.contains("KeyEncodingStrategy"),
-      "DECISIONS.md must document Firestore.Encoder/Decoder strategy enum divergence from "
-        + "FirebaseDataEncoder/Decoder (P3-25)"
     )
   }
 }

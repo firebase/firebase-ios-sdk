@@ -19,7 +19,7 @@ import Foundation
 
 // TODO: Clean up `@_exported import XCTest` once the 8 shipping Swift integration test files under
 // `Firestore/Swift/Tests/Integration/` add explicit `import XCTest` statements instead of relying
-// on the Xcode/CocoaPods ObjC bridging header (see Firestore/SwiftRewrite/DECISIONS.md ADR-04).
+// on the Xcode/CocoaPods ObjC bridging header.
 @_exported import XCTest
 
 enum FSTBackendEdition: Int {

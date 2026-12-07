@@ -516,8 +516,8 @@ public final class SQLitePersistence {
     try execute("PRAGMA auto_vacuum = INCREMENTAL;")
     if !isInMemory {
       // Use NORMAL locking mode so POSIX file locks are released after each transaction rather
-      // than held across background suspension (preventing iOS 0xdead10cc terminations in shared
-      // containers; see DECISIONS.md ADR-01).
+      // than held across background suspension, preventing iOS 0xdead10cc terminations in shared
+      // containers.
       try execute("PRAGMA locking_mode = NORMAL;")
       let mode = try querySingleString("PRAGMA journal_mode = WAL;")?.lowercased() ?? ""
       guard mode == "wal" else {
