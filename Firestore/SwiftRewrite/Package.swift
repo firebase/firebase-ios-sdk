@@ -25,6 +25,8 @@ let package = Package(
       ],
       linkerSettings: [
         .linkedLibrary("z"),
+        .linkedFramework("Network"),
+        .linkedFramework("Security"),
       ]
     ),
     .target(
@@ -52,7 +54,7 @@ let package = Package(
         "FirebaseFirestoreObjCShim",
       ],
       resources: [
-        .copy("Resources/PrivacyInfo.xcprivacy"),
+        .process("Resources/PrivacyInfo.xcprivacy"),
       ],
       swiftSettings: [
         .swiftLanguageMode(.v6),
@@ -64,6 +66,24 @@ let package = Package(
         "FirestoreTransport",
       ],
       path: "Tests/FirestoreTestSupport",
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+      ]
+    ),
+    .target(
+      name: "SwiftRewriteExceptionCatcher",
+      dependencies: [],
+      path: "Tests/ShippingExceptionCatcher",
+      publicHeadersPath: "include"
+    ),
+    .executableTarget(
+      name: "AuditCrashProbe",
+      dependencies: [
+        "FirestoreTransport",
+        "FirestoreCore",
+        "FirebaseFirestore",
+      ],
+      path: "Tests/AuditCrashProbe",
       swiftSettings: [
         .swiftLanguageMode(.v6),
       ]
@@ -99,6 +119,20 @@ let package = Package(
       ],
       exclude: [
         "Fixtures",
+      ],
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+      ]
+    ),
+    .testTarget(
+      name: "AuditRegressionTests",
+      dependencies: [
+        "FirestoreTransport",
+        "FirestoreCore",
+        "FirebaseFirestore",
+        "FirestoreTestSupport",
+        "SwiftRewriteExceptionCatcher",
+        "AuditCrashProbe",
       ],
       swiftSettings: [
         .swiftLanguageMode(.v6),

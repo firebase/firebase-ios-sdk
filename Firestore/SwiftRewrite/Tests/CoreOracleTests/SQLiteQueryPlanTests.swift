@@ -50,10 +50,9 @@ final class SQLiteQueryPlanTests: XCTestCase {
     let dbURL = tmpDir.appendingPathComponent("firestore.sqlite3")
     let persistence = try SQLitePersistence(fileURL: dbURL)
 
-    // Verify all runtime PRAGMAs on the live handle (before closing exclusive lock),
-    // plus iCloud backup exclusion.
+    // Verify all runtime PRAGMAs on the live handle, plus iCloud backup exclusion.
     XCTAssertEqual(try persistence.querySingleString("PRAGMA journal_mode;")?.lowercased(), "wal")
-    XCTAssertEqual(try persistence.querySingleString("PRAGMA locking_mode;")?.lowercased(), "exclusive")
+    XCTAssertEqual(try persistence.querySingleString("PRAGMA locking_mode;")?.lowercased(), "normal")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA synchronous;"), "1")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA temp_store;"), "2")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA cache_size;"), "-4000")

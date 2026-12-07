@@ -215,10 +215,11 @@ final class CppDifferentialOracleTests: XCTestCase {
         )
       case "restart":
         await engine.terminate()
-        // Anti-gaming check: verify rows actually landed in SQLite remote_documents & mutations!
-        var rawDB: OpaquePointer?
-        XCTAssertEqual(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
-        if let db = rawDB {
+        // Verify rows landed in SQLite remote_documents before reopening.
+        do {
+          var rawDB: OpaquePointer?
+          XCTAssertEqual(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+          let db = try XCTUnwrap(rawDB)
           defer { sqlite3_close_v2(db) }
           var st: OpaquePointer?
           XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil), SQLITE_OK)
@@ -263,10 +264,63 @@ final class CppDifferentialOracleTests: XCTestCase {
     }
     await engine.terminate()
 
-    // Anti-gaming check: verify at least one SELECT actually ran against SQLite
-    // and that no runtime query performed a full-table SCAN.
+    // Verify at least one SELECT ran against SQLite and confirm via EXPLAIN QUERY PLAN
+    // that every traced runtime query used an indexed SEARCH plan rather than a full-table SCAN.
     let executedSelects = tracedSelects.withLock { $0 }
     XCTAssertFalse(executedSelects.isEmpty, "LocalStore executed zero SELECT statements against SQLite!")
+
+    var explainDB: OpaquePointer?
+    XCTAssertEqual(sqlite3_open_v2(dbURL.path, &explainDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+    let db = try XCTUnwrap(explainDB)
+    defer { sqlite3_close_v2(db) }
+
+    var verifiedCollectionOrRangeQueries = 0
+    for sql in executedSelects.sorted() {
+      // Singleton metadata table `target_globals` has one unindexed row by design.
+      if sql.contains("FROM target_globals") {
+        continue
+      }
+      var planStmt: OpaquePointer?
+      let explainSQL = "EXPLAIN QUERY PLAN \(sql)"
+      XCTAssertEqual(
+        sqlite3_prepare_v2(db, explainSQL, -1, &planStmt, nil),
+        SQLITE_OK,
+        "Failed to prepare EXPLAIN QUERY PLAN for traced SQL: \(sql)"
+      )
+      defer { sqlite3_finalize(planStmt) }
+
+      var planDetails: [String] = []
+      while sqlite3_step(planStmt) == SQLITE_ROW {
+        if let detailPtr = sqlite3_column_text(planStmt, 3) {
+          planDetails.append(String(cString: detailPtr))
+        }
+      }
+      let joinedPlan = planDetails.joined(separator: " | ")
+      XCTAssertFalse(planDetails.isEmpty, "Empty EXPLAIN QUERY PLAN for traced SQL: \(sql)")
+      XCTAssertFalse(
+        joinedPlan.contains("SCAN "),
+        "Traced query performed a full-table SCAN (\(joinedPlan)): \(sql)"
+      )
+      let usesIndexLookup =
+        joinedPlan.contains("USING INDEX")
+        || joinedPlan.contains("USING COVERING INDEX")
+        || joinedPlan.contains("USING PRIMARY KEY")
+        || joinedPlan.contains("USING INTEGER PRIMARY KEY")
+      XCTAssertTrue(
+        joinedPlan.contains("SEARCH ") && usesIndexLookup,
+        "Traced query did not use an indexed SEARCH lookup (\(joinedPlan)): \(sql)"
+      )
+      if sql.contains("FROM remote_documents")
+        && (sql.contains("collection_path") || sql.contains("collection_group"))
+      {
+        verifiedCollectionOrRangeQueries += 1
+      }
+    }
+    XCTAssertGreaterThan(
+      verifiedCollectionOrRangeQueries,
+      0,
+      "Expected at least one traced remote_documents collection or collection-group query"
+    )
 
     XCTAssertEqual(actualLines.count, workload.expectedLines.count)
     for (idx, (actual, expected)) in zip(actualLines, workload.expectedLines).enumerated() {

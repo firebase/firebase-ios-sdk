@@ -339,7 +339,11 @@ final class HTTP2FaultServerTests: XCTestCase {
       if case .closed(let s) = ev { floodStatus = s }
     }
     let unwrappedFlood = try XCTUnwrap(floodStatus, "Stream closed without emitting .closed error status")
-    XCTAssertNotEqual(unwrappedFlood.code, .ok, "Uncapped client accepted >2 MiB header flood")
+    XCTAssertEqual(
+      unwrappedFlood.code,
+      .resourceExhausted,
+      "Expected >2 MiB header flood to fail with .resourceExhausted, got \(unwrappedFlood)"
+    )
 
     // 4. /burst5000 (5,000 x 1 KiB frames = 5,120,000 bytes)
     let burst = try await transport.openServerStream(
@@ -418,14 +422,32 @@ final class HTTP2FaultServerTests: XCTestCase {
       ("wrong_san", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsWrongHostPort, useTLS: true, customRootCADER: server.certDER)),
       ("alpn_http1_downgrade", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsH1Port, useTLS: true, customRootCADER: server.certDER)),
       ("aia_canary_untrusted", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsAIACanaryPort, useTLS: true, customRootCADER: server.certDER)),
+      ("malformed_root_ca_der", HTTP2TransportConfiguration(host: "127.0.0.1", port: server.tlsH2Port, useTLS: true, customRootCADER: Data([0xDE, 0xAD, 0xBE, 0xEF]))),
     ]
     for (label, cfg) in negativeConfigs {
       let t = NWConnectionHTTP2Transport(configuration: cfg)
       do {
         _ = try await t.unaryCall(path: "/trailers-only", request: Data(), metadata: GRPCMetadata())
         XCTFail("Negative TLS/ALPN case '\(label)' must fail")
+      } catch let transportErr as TransportError {
+        if label == "alpn_http1_downgrade" {
+          switch transportErr {
+          case .alpnNegotiationFailed(let negotiated):
+            XCTAssertNotEqual(negotiated, "h2", "ALPN downgrade case must not negotiate h2")
+          case .tlsFailed:
+            break
+          default:
+            XCTFail("ALPN downgrade case '\(label)' threw unexpected TransportError: \(transportErr)")
+          }
+        } else {
+          guard case .tlsFailed = transportErr else {
+            XCTFail("Negative TLS case '\(label)' must throw TransportError.tlsFailed, got \(transportErr)")
+            await t.shutdown()
+            continue
+          }
+        }
       } catch {
-        // Expected TLS / ALPN failure
+        XCTFail("Negative TLS/ALPN case '\(label)' threw non-TransportError: \(error)")
       }
       await t.shutdown()
     }
@@ -443,20 +465,44 @@ final class HTTP2FaultServerTests: XCTestCase {
       configuration: HTTP2TransportConfiguration(host: "127.0.0.1", port: server.rawH2Port, useTLS: false)
     )
     let pingResp = try await rawTransport.unaryCall(path: "/raw-ping", request: Data(), metadata: GRPCMetadata())
-    XCTAssertNotNil(pingResp.headers)
+    XCTAssertEqual(pingResp.headers.firstValue(for: "x-raw-ping-ack"), "1")
+    XCTAssertEqual(pingResp.response, Data("pong".utf8))
+    XCTAssertEqual(pingResp.trailers.firstValue(for: "grpc-status"), "0")
 
     do {
       _ = try await rawTransport.unaryCall(path: "/raw-rst-stream", request: Data(), metadata: GRPCMetadata())
       XCTFail("/raw-rst-stream must fail with non-OK status")
-    } catch {}
+    } catch let status as GRPCStatus {
+      XCTAssertEqual(
+        status.code,
+        .internal,
+        "/raw-rst-stream (INTERNAL_ERROR) must map to GRPCStatus(.internal), got \(status)"
+      )
+    } catch {
+      XCTFail("/raw-rst-stream must fail with GRPCStatus(.internal), got \(error)")
+    }
 
     do {
       _ = try await rawTransport.unaryCall(path: "/raw-enhance-your-calm", request: Data(), metadata: GRPCMetadata())
       XCTFail("/raw-enhance-your-calm must fail cleanly")
-    } catch {}
+    } catch let status as GRPCStatus {
+      XCTAssertEqual(
+        status.code,
+        .resourceExhausted,
+        "/raw-enhance-your-calm must map to GRPCStatus(.resourceExhausted), got \(status)"
+      )
+      XCTAssertTrue(
+        status.message.contains("too_many_pings"),
+        "Expected GOAWAY debug data 'too_many_pings' in status message, got '\(status.message)'"
+      )
+    } catch {
+      XCTFail("/raw-enhance-your-calm must fail with GRPCStatus(.resourceExhausted), got \(error)")
+    }
 
     let flowPayload = Data(repeating: 0x42, count: 256 * 1024)
-    _ = try await rawTransport.unaryCall(path: "/raw-flow-control-256k", request: flowPayload, metadata: GRPCMetadata())
+    let flowResp = try await rawTransport.unaryCall(path: "/raw-flow-control-256k", request: flowPayload, metadata: GRPCMetadata())
+    XCTAssertEqual(flowResp.response, Data("ok".utf8))
+    XCTAssertEqual(flowResp.trailers.firstValue(for: "grpc-status"), "0")
     await rawTransport.shutdown()
   }
 }

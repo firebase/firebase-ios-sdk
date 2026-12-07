@@ -29,6 +29,7 @@ type connIDKey struct{}
 
 var (
 	globalConnCounter atomic.Int64
+	activeConnCounter atomic.Int64
 	aiaCanaryHits     atomic.Int64
 	sharedOneKBFrame  []byte
 	sharedBigPayload  []byte
@@ -382,6 +383,20 @@ func makeHandler(goawaySrv **http.Server, mountGoaway bool) http.Handler {
 		w.Header().Set("grpc-status", "0")
 	})
 
+	mux.HandleFunc("/conn-telemetry", func(w http.ResponseWriter, r *http.Request) {
+		setConnIDHeader(w, r)
+		total := globalConnCounter.Load()
+		active := activeConnCounter.Load()
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("x-total-conns", strconv.FormatInt(total, 10))
+		w.Header().Set("x-active-conns", strconv.FormatInt(active, 10))
+		w.Header().Add("Trailer", "grpc-status")
+		w.WriteHeader(http.StatusOK)
+		body := fmt.Sprintf("total=%d,active=%d", total, active)
+		_, _ = w.Write(grpcFrame([]byte(body)))
+		w.Header().Set("grpc-status", "0")
+	})
+
 	if mountGoaway {
 		mux.HandleFunc("/goaway", func(w http.ResponseWriter, r *http.Request) {
 			setConnIDHeader(w, r)
@@ -447,9 +462,11 @@ const (
 	h2FrameHeaders      = 0x1
 	h2FrameRstStream    = 0x3
 	h2FrameSettings     = 0x4
+	h2FramePushPromise  = 0x5
 	h2FramePing         = 0x6
 	h2FrameGoaway       = 0x7
 	h2FrameWindowUpdate = 0x8
+	h2FrameContinuation = 0x9
 
 	h2FlagAck        = 0x1
 	h2FlagEndStream  = 0x1
@@ -503,6 +520,23 @@ func encodeLiteralHeader(name, value string) []byte {
 	return out
 }
 
+func writeRawGRPCUnaryOK(w io.Writer, streamID uint32, extraHeaders [][2]string, payload []byte) error {
+	var out bytes.Buffer
+	var hbuf bytes.Buffer
+	hbuf.WriteByte(0x88) // :status 200
+	hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+	for _, kv := range extraHeaders {
+		hbuf.Write(encodeLiteralHeader(kv[0], kv[1]))
+	}
+	_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+	_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame(payload))
+	var tbuf bytes.Buffer
+	tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+	_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+	_, err := w.Write(out.Bytes())
+	return err
+}
+
 func handleRawH2Conn(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
@@ -547,12 +581,9 @@ func handleRawH2Conn(c net.Conn) {
 			if fl&h2FlagAck != 0 && bytes.Equal(payload, pingNonce) {
 				gotPingAck = true
 				if mode == "ping" && streamID != 0 {
-					var hbuf bytes.Buffer
-					hbuf.WriteByte(0x88) // :status 200
-					hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
-					hbuf.Write(encodeLiteralHeader("grpc-status", "0"))
-					_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
-					return
+					_ = writeRawGRPCUnaryOK(c, streamID, [][2]string{{"x-raw-ping-ack", "1"}}, []byte("pong"))
+					mode = ""
+					streamID = 0
 				}
 			} else if fl&h2FlagAck == 0 {
 				_ = writeH2Frame(c, h2FramePing, h2FlagAck, 0, payload)
@@ -563,12 +594,9 @@ func handleRawH2Conn(c net.Conn) {
 			case bytes.Contains(payload, []byte("/raw-ping")):
 				mode = "ping"
 				if gotPingAck {
-					var hbuf bytes.Buffer
-					hbuf.WriteByte(0x88)
-					hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
-					hbuf.Write(encodeLiteralHeader("grpc-status", "0"))
-					_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
-					return
+					_ = writeRawGRPCUnaryOK(c, streamID, [][2]string{{"x-raw-ping-ack", "1"}}, []byte("pong"))
+					mode = ""
+					streamID = 0
 				}
 			case bytes.Contains(payload, []byte("/raw-rst-stream")):
 				var hbuf bytes.Buffer
@@ -578,7 +606,16 @@ func handleRawH2Conn(c net.Conn) {
 				var rst [4]byte
 				binary.BigEndian.PutUint32(rst[:], 0x2) // INTERNAL_ERROR
 				_ = writeH2Frame(c, h2FrameRstStream, 0, streamID, rst[:])
-				return
+				// Keep the HTTP/2 connection open so TCP FIN/RST does not race RST_STREAM.
+			case bytes.Contains(payload, []byte("/raw-rst-inadequate-security")):
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				var rst [4]byte
+				binary.BigEndian.PutUint32(rst[:], 0xc) // INADEQUATE_SECURITY
+				_ = writeH2Frame(c, h2FrameRstStream, 0, streamID, rst[:])
+				// Keep the HTTP/2 connection open so TCP FIN/RST does not race RST_STREAM.
 			case bytes.Contains(payload, []byte("/raw-enhance-your-calm")):
 				var goaway bytes.Buffer
 				var fixed [8]byte
@@ -587,9 +624,152 @@ func handleRawH2Conn(c net.Conn) {
 				goaway.Write(fixed[:])
 				goaway.WriteString("too_many_pings")
 				_ = writeH2Frame(c, h2FrameGoaway, 0, 0, goaway.Bytes())
+				time.Sleep(50 * time.Millisecond)
 				return
 			case bytes.Contains(payload, []byte("/raw-flow-control-256k")):
 				mode = "flow"
+			case bytes.Contains(payload, []byte("/raw-truncated-grpc-ok")):
+				var out bytes.Buffer
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				// 5-byte gRPC header declaring 10 bytes followed by only 3 bytes.
+				trunc := []byte{0, 0, 0, 0, 10, 'a', 'b', 'c'}
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, trunc)
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				_, _ = c.Write(out.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-interim-100")):
+				var out bytes.Buffer
+				var h100 bytes.Buffer
+				h100.Write(encodeLiteralHeader(":status", "100"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, h100.Bytes())
+				var h200 bytes.Buffer
+				h200.WriteByte(0x88)
+				h200.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, h200.Bytes())
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame([]byte("after-100")))
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				_, _ = c.Write(out.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-uppercase-header")):
+				_ = writeRawGRPCUnaryOK(c, streamID, [][2]string{{"X-Bad-Upper", "1"}}, []byte("upper"))
+				return
+			case bytes.Contains(payload, []byte("/raw-missing-status")):
+				var out bytes.Buffer
+				var hbuf bytes.Buffer
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame([]byte("no-status")))
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				_, _ = c.Write(out.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-bad-content-type")):
+				var out bytes.Buffer
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "text/html"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame([]byte("<html>portal</html>")))
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				_, _ = c.Write(out.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-unknown-grpc-status")):
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				hbuf.Write(encodeLiteralHeader("grpc-status", "99"))
+				hbuf.Write(encodeLiteralHeader("grpc-message", "Custom%20Unknown"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-multi-message-unary")):
+				var out bytes.Buffer
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame([]byte("msg-1")))
+				_ = writeH2Frame(&out, h2FrameData, 0, streamID, grpcFrame([]byte("msg-2")))
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(&out, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				_, _ = c.Write(out.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-zero-message-unary")):
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				hbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-push-promise")):
+				var pp bytes.Buffer
+				var promised [4]byte
+				binary.BigEndian.PutUint32(promised[:], 2)
+				pp.Write(promised[:])
+				pp.WriteByte(0x82) // :method GET
+				_ = writeH2Frame(c, h2FramePushPromise, h2FlagEndHeaders, streamID, pp.Bytes())
+				_ = writeRawGRPCUnaryOK(c, streamID, nil, []byte("pushed"))
+				return
+			case bytes.Contains(payload, []byte("/raw-oversized-frame")):
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				oversized := make([]byte, 16385) // Exceeds advertised 16384 MAX_FRAME_SIZE
+				binary.BigEndian.PutUint32(oversized[1:5], uint32(len(oversized)-5))
+				_ = writeH2Frame(c, h2FrameData, 0, streamID, oversized)
+				var tbuf bytes.Buffer
+				tbuf.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, tbuf.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-interleaved-continuation")):
+				var part1 bytes.Buffer
+				part1.WriteByte(0x88)
+				_ = writeH2Frame(c, h2FrameHeaders, 0, streamID, part1.Bytes())
+				_ = writeH2Frame(c, h2FramePing, 0, 0, []byte("INTRLEAV"))
+				var part2 bytes.Buffer
+				part2.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				part2.Write(encodeLiteralHeader("grpc-status", "0"))
+				_ = writeH2Frame(c, h2FrameContinuation, h2FlagEndHeaders|h2FlagEndStream, streamID, part2.Bytes())
+				return
+			case bytes.Contains(payload, []byte("/raw-settings-max-frame-overflow")):
+				var badSet [6]byte
+				binary.BigEndian.PutUint16(badSet[0:2], 0x5)        // MAX_FRAME_SIZE
+				binary.BigEndian.PutUint32(badSet[2:6], 0x02000000) // Exceeds 2^24 - 1
+				_ = writeH2Frame(c, h2FrameSettings, 0, 0, badSet[:])
+				_ = writeRawGRPCUnaryOK(c, streamID, nil, []byte("ok"))
+				return
+			case bytes.Contains(payload, []byte("/raw-window-update-zero")):
+				var zero [4]byte
+				_ = writeH2Frame(c, h2FrameWindowUpdate, 0, 0, zero[:])
+				_ = writeRawGRPCUnaryOK(c, streamID, nil, []byte("ok"))
+				return
+			case bytes.Contains(payload, []byte("/raw-window-update-overflow")):
+				var maxInc [4]byte
+				binary.BigEndian.PutUint32(maxInc[:], 0x7fffffff)
+				_ = writeH2Frame(c, h2FrameWindowUpdate, 0, 0, maxInc[:])
+				_ = writeRawGRPCUnaryOK(c, streamID, nil, []byte("ok"))
+				return
+			case bytes.Contains(payload, []byte("/raw-goaway-hold")):
+				var hbuf bytes.Buffer
+				hbuf.WriteByte(0x88)
+				hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+				_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders, streamID, hbuf.Bytes())
+				var fixed [8]byte
+				binary.BigEndian.PutUint32(fixed[0:4], streamID)
+				binary.BigEndian.PutUint32(fixed[4:8], 0) // NO_ERROR
+				_ = writeH2Frame(c, h2FrameGoaway, 0, 0, fixed[:])
+				mode = "hold"
 			}
 		case h2FrameData:
 			if mode == "flow" && sid == streamID {
@@ -611,14 +791,16 @@ func handleRawH2Conn(c net.Conn) {
 						status = "3"
 						msg = fmt.Sprintf("expected%%20%d%%20got%%20%d", 5+256*1024, len(raw))
 					}
-					var hbuf bytes.Buffer
-					hbuf.WriteByte(0x88)
-					hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
-					hbuf.Write(encodeLiteralHeader("grpc-status", status))
-					if msg != "" {
+					if status == "0" {
+						_ = writeRawGRPCUnaryOK(c, streamID, nil, []byte("ok"))
+					} else {
+						var hbuf bytes.Buffer
+						hbuf.WriteByte(0x88)
+						hbuf.Write(encodeLiteralHeader("content-type", "application/grpc"))
+						hbuf.Write(encodeLiteralHeader("grpc-status", status))
 						hbuf.Write(encodeLiteralHeader("grpc-message", msg))
+						_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
 					}
-					_ = writeH2Frame(c, h2FrameHeaders, h2FlagEndHeaders|h2FlagEndStream, streamID, hbuf.Bytes())
 					return
 				}
 			}
@@ -634,6 +816,14 @@ func makeServer(handler http.Handler, protos *http.Protocols, tlsCfg *tls.Config
 		ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
 			id := globalConnCounter.Add(1)
 			return context.WithValue(ctx, connIDKey{}, id)
+		},
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				activeConnCounter.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				activeConnCounter.Add(-1)
+			}
 		},
 	}
 }
@@ -742,7 +932,7 @@ func main() {
 	var h2cSrv *http.Server
 	h2cSrv = makeServer(makeHandler(&h2cSrv, false), pH2C, nil)
 
-	// 6. Raw HTTP/2 frame fault server (PING ACK, RST_STREAM, ENHANCE_YOUR_CALM, 16 KiB flow control)
+	// 6. Raw HTTP/2 frame fault server (PING ACK, RST_STREAM, ENHANCE_YOUR_CALM, 16 KiB flow control, audit faults)
 	rawH2Ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	go func() {
 		for {
@@ -754,6 +944,44 @@ func main() {
 		}
 	}()
 
+	// 7. Non-HTTP/2 plain HTTP/1.1 listener (verifies client rejects non-SETTINGS server preface)
+	rawNonH2Ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	go func() {
+		for {
+			c, err := rawNonH2Ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+				var drain [64]byte
+				_, _ = conn.Read(drain[:])
+			}(c)
+		}
+	}()
+
+	// 8. Optional IPv6 loopback ([::1]) h2c and TLS h2 listeners
+	h2cIPv6Port := 0
+	if h2cIPv6Ln, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		h2cIPv6Port = h2cIPv6Ln.Addr().(*net.TCPAddr).Port
+		var h2cIPv6Srv *http.Server
+		h2cIPv6Srv = makeServer(makeHandler(&h2cIPv6Srv, false), pH2C, nil)
+		go h2cIPv6Srv.Serve(h2cIPv6Ln)
+	}
+	tlsIPv6Port := 0
+	if tlsIPv6Ln, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		tlsIPv6Port = tlsIPv6Ln.Addr().(*net.TCPAddr).Port
+		var tlsIPv6Srv *http.Server
+		tlsIPv6Srv = makeServer(makeHandler(&tlsIPv6Srv, false), pTLS, &tls.Config{
+			Certificates: []tls.Certificate{certs.validTLS},
+			NextProtos:   []string{"h2"},
+			MinVersion:   tls.VersionTLS13,
+		})
+		go tlsIPv6Srv.ServeTLS(tlsIPv6Ln, "", "")
+	}
+
 	go tlsSrv.ServeTLS(tlsLn, "", "")
 	go h1Srv.ServeTLS(h1Ln, "", "")
 	go expiredSrv.ServeTLS(expiredLn, "", "")
@@ -762,7 +990,7 @@ func main() {
 
 	// Atomic write of ports.env AFTER all listeners are bound & serving!
 	ports := fmt.Sprintf(
-		"TLS_H2_PORT=%d\nGOAWAY_PORT=%d\nTLS_H1_PORT=%d\nTLS_EXPIRED_PORT=%d\nTLS_WRONG_HOST_PORT=%d\nTLS_AIA_CANARY_PORT=%d\nH2C_PORT=%d\nRAW_H2_PORT=%d\nBIG17MB_SHA256=%s\n",
+		"TLS_H2_PORT=%d\nGOAWAY_PORT=%d\nTLS_H1_PORT=%d\nTLS_EXPIRED_PORT=%d\nTLS_WRONG_HOST_PORT=%d\nTLS_AIA_CANARY_PORT=%d\nH2C_PORT=%d\nRAW_H2_PORT=%d\nRAW_NON_H2_PORT=%d\nH2C_IPV6_PORT=%d\nTLS_H2_IPV6_PORT=%d\nBIG17MB_SHA256=%s\n",
 		tlsLn.Addr().(*net.TCPAddr).Port,
 		goawayLn.Addr().(*net.TCPAddr).Port,
 		h1Ln.Addr().(*net.TCPAddr).Port,
@@ -771,6 +999,9 @@ func main() {
 		aiaTLSLn.Addr().(*net.TCPAddr).Port,
 		h2cLn.Addr().(*net.TCPAddr).Port,
 		rawH2Ln.Addr().(*net.TCPAddr).Port,
+		rawNonH2Ln.Addr().(*net.TCPAddr).Port,
+		h2cIPv6Port,
+		tlsIPv6Port,
 		sharedBigSHA256,
 	)
 	tmpPorts := portFile + ".tmp"

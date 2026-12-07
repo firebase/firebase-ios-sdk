@@ -378,13 +378,13 @@ final class CoverageClosureTests: XCTestCase {
     XCTAssertEqual(ListenSource.cache.coreSource, .cache)
 
     let settings = FirestoreSettings()
-    settings._objcHost = "127.0.0.1:8080"
+    settings.host = "127.0.0.1:8080"
     let q = DispatchQueue(label: "test.settings.queue")
-    settings._objcDispatchQueue = q
-    XCTAssertEqual(settings._objcHost, "127.0.0.1:8080")
-    XCTAssertTrue(settings._objcDispatchQueue === q)
-    XCTAssertTrue(settings._objcIsSSLEnabled())
-    XCTAssertTrue(settings._objcIsPersistenceEnabled())
+    settings.dispatchQueue = q
+    XCTAssertEqual(settings.host, "127.0.0.1:8080")
+    XCTAssertTrue(settings.dispatchQueue === q)
+    XCTAssertTrue(settings.isSSLEnabled)
+    XCTAssertTrue(settings.usesPersistentCache)
     settings.cacheSettings = mem2
     XCTAssertFalse(settings.usesPersistentCache)
     XCTAssertTrue(settings.usesMemoryEagerGC)
@@ -413,9 +413,9 @@ final class CoverageClosureTests: XCTestCase {
     let decoder = JSONDecoder()
 
     let b1 = Blob(bsonBinary: Data([1, 2]))
-    let b2 = Blob._objcBlob(bsonBinary: Data([1, 2]))
-    let b3 = Blob._objcBlob(bytes: Data([1, 2, 3]))
-    let bSub = Blob._objcBlob(bsonBinary: Data([1, 2]), subtype: 5)
+    let b2 = Blob(bsonBinary: Data([1, 2]))
+    let b3 = Blob(bytes: Data([1, 2, 3]))
+    let bSub = Blob(bsonBinary: Data([1, 2]), subtype: 5)
     XCTAssertEqual(b1, b2)
     XCTAssertEqual(b1.hash, b2.hash)
     XCTAssertEqual(bSub.copy() as? Blob, bSub)
@@ -527,6 +527,7 @@ final class CoverageClosureTests: XCTestCase {
     bundle.append(try Self.makeBundleChunk([
       "namedQuery": [
         "name": "all-books",
+        "readTime": "2025-01-01T00:00:00Z",
         "bundledQuery": [
           "parent": docRoot,
           "structuredQuery": ["from": [["collectionId": "books"]]],
@@ -718,11 +719,9 @@ final class CoverageClosureTests: XCTestCase {
       XCTAssertEqual(out.when.timeIntervalSince1970, sb.when.timeIntervalSince1970, accuracy: 1.0)
     }
 
-    // 3. Top-level non-keyed encoding error + native NaN/Inf preservation
+    // 3. Top-level non-keyed encoding error + default .throw non-conforming float strategy (P0-32)
     XCTAssertThrowsError(try Firestore.Encoder().encode("not-a-map"))
-    let nanDict = try Firestore.Encoder().encode(["x": Double.nan, "y": Double.infinity])
-    XCTAssertTrue((nanDict["x"] as? Double)?.isNaN == true)
-    XCTAssertEqual(nanDict["y"] as? Double, .infinity)
+    XCTAssertThrowsError(try Firestore.Encoder().encode(["x": Double.nan, "y": Double.infinity]))
 
     // 4. Native Firestore types (Timestamp, GeoPoint, VectorValue, DocumentReference) & typeMismatch errors
     struct NativeBox: Codable {
@@ -857,14 +856,14 @@ final class CoverageClosureTests: XCTestCase {
       try enc.encodeToParsedData(BadArrayFieldValue(), databaseID: db, allowDelete: true, collectMask: false)
     )
 
-    // Empty encodable (encodes nothing) -> empty ObjectValue and empty [String: Any]
+    // Empty encodable (encodes nothing) throws EncodingError matching shipping FirebaseDataEncoder (P1-56)
     struct EmptyEnc: Encodable {
       func encode(to encoder: any Encoder) throws {}
     }
-    let emptyParsed = try enc.encodeToParsedData(EmptyEnc(), databaseID: db, allowDelete: false, collectMask: true)
-    XCTAssertTrue(emptyParsed.data.fields.isEmpty)
-    let emptyDict = try enc.encode(EmptyEnc())
-    XCTAssertTrue(emptyDict.isEmpty)
+    XCTAssertThrowsError(
+      try enc.encodeToParsedData(EmptyEnc(), databaseID: db, allowDelete: false, collectMask: true)
+    )
+    XCTAssertThrowsError(try enc.encode(EmptyEnc()))
 
     // Top-level scalar rejected in encodeToParsedData
     XCTAssertThrowsError(

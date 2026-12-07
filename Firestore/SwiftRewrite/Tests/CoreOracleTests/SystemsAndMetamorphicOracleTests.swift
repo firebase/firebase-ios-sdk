@@ -92,12 +92,6 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       persistenceMode: .sqlite(fileURL: dbIndexed),
       transport: MockFirestoreTransport()
     )
-    defer {
-      Task {
-        await engNoIdx.terminate()
-        await engIdx.terminate()
-      }
-    }
 
     var docs: [MutableDocument] = []
     for i in 0..<100 {
@@ -189,20 +183,21 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     for q in queries {
       let baseline = try await engNoIdx.executeQuery(q)
       let indexed = try await engIdx.executeQuery(q)
+      XCTAssertFalse(baseline.isEmpty, "NoREC baseline query returned zero documents: \(q.canonicalID)")
       XCTAssertEqual(indexed, baseline, "Indexed query diverged from full-scan baseline!")
     }
 
+    await engNoIdx.terminate()
     await engIdx.terminate()
     var rawDB: OpaquePointer?
     XCTAssertEqual(sqlite3_open_v2(dbIndexed.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
-    if let db = rawDB {
-      defer { sqlite3_close_v2(db) }
-      var st: OpaquePointer?
-      XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM index_entries;", -1, &st, nil), SQLITE_OK)
-      XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
-      XCTAssertGreaterThan(sqlite3_column_int64(st, 0), 0, "index_entries table is empty!")
-      sqlite3_finalize(st)
-    }
+    let db = try XCTUnwrap(rawDB)
+    defer { sqlite3_close_v2(db) }
+    var st: OpaquePointer?
+    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM index_entries;", -1, &st, nil), SQLITE_OK)
+    XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
+    XCTAssertGreaterThan(sqlite3_column_int64(st, 0), 0, "index_entries table is empty!")
+    sqlite3_finalize(st)
   }
 
   /// No-Eager-Load + SQLite Durability (`PRAGMA quick_check(1)`) + LRU GC oracle.
@@ -213,51 +208,106 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: tmpDir) }
     let dbURL = tmpDir.appendingPathComponent("durable.sqlite3")
 
-    // Seed 1,000 ~4 KB documents (~4 MB on disk) and close cleanly.
+    // Build an incompressible 8 KB ASCII payload so LZ4 compression keeps the seeded
+    // dataset (~16 MB across 2,000 documents) genuinely large on disk and in RAM if eagerly loaded.
+    var rng: UInt64 = 0x517C_C1B7_2722_0A95
+    var randomASCII = [UInt8]()
+    randomASCII.reserveCapacity(8192)
+    for _ in 0..<8192 {
+      rng = rng &* 6364136223846793005 &+ 1442695040888963407
+      let byte = UInt8(33 + ((rng >> 33) % 94))
+      randomASCII.append(byte)
+    }
+    let payload = String(decoding: randomASCII, as: UTF8.self)
+    let seededCount = 2000
+
+    // Seed 2,000 ~8 KB documents (~16 MB on disk) and close cleanly.
     do {
       let engine = try FirestoreEngine(
         databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
         persistenceMode: .sqlite(fileURL: dbURL),
         transport: MockFirestoreTransport()
       )
-      let payload = String(repeating: "X", count: 4096)
       var docs: [MutableDocument] = []
-      for i in 0..<1000 {
+      docs.reserveCapacity(seededCount)
+      for i in 0..<seededCount {
         let key = DocumentKey(canonical: "bulk/doc_\(i)")
         let ver = Timestamp(seconds: Int64(1_700_000_000 + i), nanoseconds: 0)
-        docs.append(MutableDocument(key: key, state: .found, version: ver, readTime: ver, data: ObjectValue(stringKeyed: ["blob": .string(payload)])))
+        docs.append(
+          MutableDocument(
+            key: key,
+            state: .found,
+            version: ver,
+            readTime: ver,
+            data: ObjectValue(stringKeyed: ["blob": .string(payload)])
+          )
+        )
       }
       try await engine.applyRemoteDocuments(docs, snapshotVersion: Timestamp(seconds: 1_700_010_000, nanoseconds: 0))
       await engine.terminate()
     }
 
+    let persistedBytes: Int64 = ["", "-wal"].reduce(0) { sum, suffix in
+      let path = dbURL.path + suffix
+      let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+      return sum + size
+    }
+    XCTAssertGreaterThanOrEqual(
+      persistedBytes,
+      12 * 1024 * 1024,
+      "Expected at least 12 MB on disk for 2,000 incompressible 8 KB documents (actual=\(persistedBytes))"
+    )
+
     // Verify PRAGMA quick_check(1) == "ok" via raw libsqlite3.
-    var rawDB: OpaquePointer?
-    XCTAssertEqual(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
-    if let db = rawDB {
+    do {
+      var rawDB: OpaquePointer?
+      XCTAssertEqual(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+      let db = try XCTUnwrap(rawDB)
       defer { sqlite3_close_v2(db) }
       var st: OpaquePointer?
       XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA quick_check(1);", -1, &st, nil), SQLITE_OK)
       XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
-      XCTAssertEqual(String(cString: sqlite3_column_text(st, 0)), "ok")
+      let checkPtr = try XCTUnwrap(sqlite3_column_text(st, 0))
+      XCTAssertEqual(String(cString: checkPtr), "ok")
       sqlite3_finalize(st)
     }
 
-    // Reopen cold and verify phys_footprint delta stays bounded (catches eager-loading whole DB into RAM).
+    // Reopen cold and verify phys_footprint delta stays strictly below 4 MB (< 25% of the
+    // 16 MB database size) so any eager full-table load regression fails immediately.
     let beforeFP = Self.currentPhysFootprintBytes()
+    XCTAssertGreaterThan(beforeFP, 0, "Failed to read phys_footprint before cold reopen")
     let reopened = try FirestoreEngine(
       databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
       persistenceMode: .sqlite(fileURL: dbURL),
       transport: MockFirestoreTransport()
     )
     let afterFP = Self.currentPhysFootprintBytes()
-    if afterFP > beforeFP {
-      XCTAssertLessThan(afterFP - beforeFP, 12 * 1024 * 1024, "Cold reopen eagerly loaded DB into RAM!")
-    }
+    XCTAssertGreaterThan(afterFP, 0, "Failed to read phys_footprint after cold reopen")
+    let deltaFP = afterFP > beforeFP ? (afterFP - beforeFP) : 0
+    let maxAllowedReopenDelta: UInt64 = 4 * 1024 * 1024
+    XCTAssertLessThan(
+      deltaFP,
+      maxAllowedReopenDelta,
+      "Cold reopen increased phys_footprint by \(deltaFP) bytes on a \(persistedBytes)-byte DB (limit \(maxAllowedReopenDelta))"
+    )
 
     let removed = try await reopened.triggerLruGC(targetByteSize: 1)
     XCTAssertGreaterThan(removed, 0, "LRU GC removed 0 unreferenced documents")
     await reopened.terminate()
+
+    // Confirm on-disk row count decreased by the exact number of evicted documents.
+    do {
+      var rawDB: OpaquePointer?
+      XCTAssertEqual(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+      let db = try XCTUnwrap(rawDB)
+      defer { sqlite3_close_v2(db) }
+      var st: OpaquePointer?
+      XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM remote_documents;", -1, &st, nil), SQLITE_OK)
+      XCTAssertEqual(sqlite3_step(st), SQLITE_ROW)
+      let remaining = Int(sqlite3_column_int64(st, 0))
+      sqlite3_finalize(st)
+      XCTAssertEqual(remaining, seededCount - removed)
+    }
   }
 
   /// TSan Concurrency, Reentrancy, and Retain-Cycle Teardown Oracle.
@@ -271,15 +321,17 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       )
       weakEngine = engine
 
-      await withTaskGroup(of: Void.self) { group in
+      try await withThrowingTaskGroup(of: Void.self) { group in
         for i in 0..<16 {
           group.addTask {
-            _ = try? await engine.listen(to: FirestoreCore.Query(path: ResourcePath(["c\(i)"])))
+            let token = try await engine.listen(to: FirestoreCore.Query(path: ResourcePath(["c\(i)"])))
+            XCTAssertGreaterThan(token, 0)
           }
           group.addTask {
-            _ = try? await engine.handleUserChange(User(uid: "u\(i % 3)"))
+            try await engine.handleUserChange(User(uid: "u\(i % 3)"))
           }
         }
+        try await group.waitForAll()
       }
       await engine.terminate()
     }

@@ -1,4 +1,4 @@
-import FirestoreCore
+@testable import FirestoreCore
 import FirestoreTestSupport
 import FirestoreTransport
 import Foundation
@@ -59,6 +59,40 @@ final class JSONSpecOracleTests: XCTestCase {
     let tags: Set<String>
     let config: [String: Any]
     let steps: [[String: Any]]
+  }
+
+  private struct ExpectedDocumentChange {
+    let type: DocumentChange.ChangeType
+    let key: DocumentKey
+    let data: ObjectValue
+    let version: SnapshotVersion
+    let hasLocalMutations: Bool
+    let hasCommittedMutations: Bool
+    let syncState: MutableDocument.DocumentSyncState
+  }
+
+  private struct ExpectedActiveTarget {
+    let queries: [Query]
+    let resumeToken: Data
+    let readTime: SnapshotVersion?
+    let targetPurpose: String
+    let expectedCount: Int32?
+  }
+
+  private struct WireListenTarget: Equatable {
+    let targetID: Int32
+    let queryBytes: Data?
+    let documentsBytes: Data?
+    let resumeToken: Data
+    let readTime: SnapshotVersion?
+    let expectedCount: Int32?
+    let targetPurpose: String
+  }
+
+  private enum DecodedListenRequest {
+    case addTarget(WireListenTarget)
+    case removeTarget(Int32)
+    case empty
   }
 
   private final class SpecWriteAckObserver: WriteAcknowledgementObserver, Sendable {
@@ -245,6 +279,180 @@ final class JSONSpecOracleTests: XCTestCase {
     Timestamp(seconds: micros / 1_000_000, nanoseconds: Int32((micros % 1_000_000) * 1_000))
   }
 
+  private static func parseExpectedDocumentChange(
+    _ jsonDoc: [String: Any],
+    type: DocumentChange.ChangeType
+  ) -> ExpectedDocumentChange {
+    let keyStr = (jsonDoc["key"] as? String) ?? ""
+    let key = DocumentKey(canonical: keyStr)
+    let rawVal = jsonDoc["value"] as Any
+    let parsedVal = parseSpecValue(rawVal)
+    let fields: [RawUTF8Key: FirestoreValue]
+    if case .map(let map) = parsedVal {
+      fields = map
+    } else {
+      fields = [:]
+    }
+    let options = (jsonDoc["options"] as? [String: Any]) ?? [:]
+    let hasLocal = (options["hasLocalMutations"] as? Bool) ?? false
+    let hasCommitted = (options["hasCommittedMutations"] as? Bool) ?? false
+    let versionMicros = (jsonDoc["version"] as? NSNumber)?.int64Value ?? 0
+    // Mirrors FSTSpecTests.mm:502-508: SetHasLocalMutations resets version to zero.
+    let expectedVersion: SnapshotVersion = hasLocal ? .zero : timestampFromMicros(versionMicros)
+    let expectedSyncState: MutableDocument.DocumentSyncState
+    if hasLocal {
+      expectedSyncState = .hasLocalMutations
+    } else if hasCommitted {
+      expectedSyncState = .hasCommittedMutations
+    } else {
+      expectedSyncState = .synced
+    }
+    return ExpectedDocumentChange(
+      type: type,
+      key: key,
+      data: ObjectValue(fields),
+      version: expectedVersion,
+      hasLocalMutations: hasLocal,
+      hasCommittedMutations: hasCommitted,
+      syncState: expectedSyncState
+    )
+  }
+
+  private static func targetPurposeFromWireLabel(_ label: String?) -> String {
+    guard let label, !label.isEmpty else {
+      return "TargetPurposeListen"
+    }
+    switch label {
+    case "existence-filter-mismatch":
+      return "TargetPurposeExistenceFilterMismatch"
+    case "existence-filter-mismatch-bloom":
+      return "TargetPurposeExistenceFilterMismatchBloom"
+    case "limbo-document":
+      return "TargetPurposeLimboResolution"
+    default:
+      return "UnknownWireLabel(\(label))"
+    }
+  }
+
+  private static func extractTargetQueryOrDocumentsPayload(
+    from targetBytes: Data
+  ) throws -> (queryBytes: Data?, documentsBytes: Data?) {
+    var r = ProtobufReader(targetBytes)
+    var queryBytes: Data? = nil
+    var documentsBytes: Data? = nil
+    while let (fn, wt) = try r.nextTag() {
+      switch fn {
+      case 2:
+        try r.expectWireType(wt, .lengthDelimited)
+        queryBytes = try r.readBytes()
+      case 3:
+        try r.expectWireType(wt, .lengthDelimited)
+        documentsBytes = try r.readBytes()
+      default:
+        try r.skip(wireType: wt)
+      }
+    }
+    return (queryBytes, documentsBytes)
+  }
+
+  private static func decodeListenRequestBytes(_ data: Data) throws -> DecodedListenRequest {
+    var r = ProtobufReader(data)
+    var targetID: Int32? = nil
+    var queryBytes: Data? = nil
+    var documentsBytes: Data? = nil
+    var resumeToken = Data()
+    var readTime: SnapshotVersion? = nil
+    var expectedCount: Int32? = nil
+    var removeTargetID: Int32? = nil
+    var labels: [String: String] = [:]
+
+    while let (fn, wt) = try r.nextTag() {
+      switch fn {
+      case 2:  // add_target (google.firestore.v1.Target)
+        try r.expectWireType(wt, .lengthDelimited)
+        var t = try r.readSubmessage()
+        var tid: Int32 = 0
+        while let (tfn, twt) = try t.nextTag() {
+          switch tfn {
+          case 2:
+            try t.expectWireType(twt, .lengthDelimited)
+            queryBytes = try t.readBytes()
+          case 3:
+            try t.expectWireType(twt, .lengthDelimited)
+            documentsBytes = try t.readBytes()
+          case 4:
+            try t.expectWireType(twt, .lengthDelimited)
+            resumeToken = try t.readBytes()
+          case 5:
+            try t.expectWireType(twt, .varint)
+            tid = try t.readInt32()
+          case 11:
+            try t.expectWireType(twt, .lengthDelimited)
+            var ts = try t.readSubmessage()
+            readTime = try serializer.readTimestamp(from: &ts)
+          case 12:
+            try t.expectWireType(twt, .lengthDelimited)
+            var ec = try t.readSubmessage()
+            var count: Int32 = 0
+            while let (efn, ewt) = try ec.nextTag() {
+              if efn == 1 {
+                try ec.expectWireType(ewt, .varint)
+                count = try ec.readInt32()
+              } else {
+                try ec.skip(wireType: ewt)
+              }
+            }
+            expectedCount = count
+          default:
+            try t.skip(wireType: twt)
+          }
+        }
+        targetID = tid
+      case 3:  // remove_target
+        try r.expectWireType(wt, .varint)
+        removeTargetID = try r.readInt32()
+      case 4:  // labels (map<string, string>)
+        try r.expectWireType(wt, .lengthDelimited)
+        var entry = try r.readSubmessage()
+        var key = ""
+        var val = ""
+        while let (lfn, lwt) = try entry.nextTag() {
+          switch lfn {
+          case 1:
+            try entry.expectWireType(lwt, .lengthDelimited)
+            key = try entry.readString()
+          case 2:
+            try entry.expectWireType(lwt, .lengthDelimited)
+            val = try entry.readString()
+          default:
+            try entry.skip(wireType: lwt)
+          }
+        }
+        labels[key] = val
+      default:
+        try r.skip(wireType: wt)
+      }
+    }
+
+    if let tid = targetID {
+      return .addTarget(
+        WireListenTarget(
+          targetID: tid,
+          queryBytes: queryBytes,
+          documentsBytes: documentsBytes,
+          resumeToken: resumeToken,
+          readTime: readTime,
+          expectedCount: expectedCount,
+          targetPurpose: targetPurposeFromWireLabel(labels["goog-listen-tags"])
+        )
+      )
+    }
+    if let rem = removeTargetID {
+      return .removeTarget(rem)
+    }
+    return .empty
+  }
+
   private static func encodeTargetChangeListenResponse(
     typeRaw: Int32,
     targetIDs: [Int32] = [],
@@ -394,7 +602,25 @@ final class JSONSpecOracleTests: XCTestCase {
     // Sticky expected state across steps (mirrors FSTSpecTests.mm:1034-1108, reset on restart).
     var expectedActiveLimbo: Set<DocumentKey> = []
     var expectedEnqueuedLimbo: Set<DocumentKey> = []
-    var expectedActiveTargets: [Int32: (resumeToken: Data, readTime: SnapshotVersion?)] = [:]
+    var expectedActiveTargets: [Int32: ExpectedActiveTarget] = [:]
+    var sentWireTargets: [Int32: WireListenTarget] = [:]
+    var processedListenRequestCount = 0
+
+    func drainSentListenRequests() async throws {
+      let requests = (await transport.sentRequestsByPath[Self.listenRPCPath]) ?? []
+      guard processedListenRequestCount < requests.count else { return }
+      for i in processedListenRequestCount..<requests.count {
+        switch try Self.decodeListenRequestBytes(requests[i]) {
+        case .addTarget(let wireTarget):
+          sentWireTargets[wireTarget.targetID] = wireTarget
+        case .removeTarget(let tid):
+          sentWireTargets.removeValue(forKey: tid)
+        case .empty:
+          break
+        }
+      }
+      processedListenRequestCount = requests.count
+    }
 
     func pushListenBytes(_ bytes: Data) async throws {
       let maybeStream = await transport.latestStream(forPath: Self.listenRPCPath)
@@ -583,12 +809,14 @@ final class JSONSpecOracleTests: XCTestCase {
         try await pushListenBytes(bytes)
       }
       if let closeSpec = step["watchStreamClose"] as? [String: Any] {
+        try await drainSentListenRequests()
         let err = (closeSpec["error"] as? [String: Any]) ?? [:]
         let code = GRPCStatusCode(rawValue: (err["code"] as? NSNumber)?.int32Value ?? 14) ?? .unavailable
         let msg = (err["message"] as? String) ?? ""
         if let stream = await transport.latestStream(forPath: Self.listenRPCPath) {
           await stream.pushAndWaitProcessed(.closed(GRPCStatus(code: code, message: msg)))
         }
+        sentWireTargets.removeAll()
         if (closeSpec["runBackoffTimer"] as? Bool) ?? true {
           try await engine.runTimer("listen_stream_connection_backoff")
         }
@@ -614,10 +842,18 @@ final class JSONSpecOracleTests: XCTestCase {
         }
       }
       if let enabled = step["enableNetwork"] as? Bool {
+        try await drainSentListenRequests()
         networkEnabled = enabled
-        if enabled { try await engine.enableNetwork() } else { try await engine.disableNetwork() }
+        if enabled {
+          try await engine.enableNetwork()
+        } else {
+          try await engine.disableNetwork()
+          sentWireTargets.removeAll()
+        }
       }
       if let uid = step["changeUser"] {
+        try await drainSentListenRequests()
+        sentWireTargets.removeAll()
         currentUser = User(uid: uid as? String)
         try await engine.handleUserChange(currentUser)
       }
@@ -625,9 +861,12 @@ final class JSONSpecOracleTests: XCTestCase {
         await engine.terminate()
         transport = MockFirestoreTransport()
         activeListenerTokensByQuery.removeAll()
+        inSyncTokens.removeAll()
         expectedActiveLimbo.removeAll()
         expectedEnqueuedLimbo.removeAll()
         expectedActiveTargets.removeAll()
+        sentWireTargets.removeAll()
+        processedListenRequestCount = 0
         _ = ackObserver.drain()
         networkEnabled = true
         engine = try FirestoreEngine(
@@ -661,7 +900,7 @@ final class JSONSpecOracleTests: XCTestCase {
         }
       }
 
-      // --- Strict per-step validation (mirrors FSTSpecTests.mm:956-1200) ---
+      // --- Strict per-step validation (mirrors FSTSpecTests.mm:869-1245) ---
       let expectedSnaps = ((step["expectedSnapshotEvents"] as? [[String: Any]]) ?? []).sorted {
         Self.parseSpecQuery($0["query"] as Any).canonicalID < Self.parseSpecQuery($1["query"] as Any).canonicalID
       }
@@ -675,47 +914,102 @@ final class JSONSpecOracleTests: XCTestCase {
         "[\(spec.name)] step \(stepIdx) snapshot count mismatch"
       )
       for (actual, exp) in zip(actualSnaps, expectedSnaps) {
+        let expectedQuery = Self.parseSpecQuery(exp["query"] as Any)
+        XCTAssertEqual(
+          actual.0.canonicalID, expectedQuery.canonicalID,
+          "[\(spec.name)] step \(stepIdx) event query canonicalID mismatch"
+        )
         let expectedErr = (exp["errorCode"] as? NSNumber)?.int32Value ?? 0
         switch actual.1 {
         case .failure(let st):
           XCTAssertEqual(st.code.rawValue, expectedErr, "[\(spec.name)] step \(stepIdx) errorCode mismatch")
         case .success(let snap):
           XCTAssertEqual(expectedErr, 0, "[\(spec.name)] step \(stepIdx) expected error \(expectedErr)")
-          if let fc = exp["fromCache"] as? Bool {
-            XCTAssertEqual(snap.isFromCache, fc, "[\(spec.name)] step \(stepIdx) fromCache mismatch")
+          XCTAssertEqual(
+            snap.query.canonicalID, expectedQuery.canonicalID,
+            "[\(spec.name)] step \(stepIdx) snapshot query canonicalID mismatch"
+          )
+
+          let expectedFromCache = (exp["fromCache"] as? Bool) ?? false
+          let expectedHasPendingWrites = (exp["hasPendingWrites"] as? Bool) ?? false
+          XCTAssertEqual(
+            snap.isFromCache, expectedFromCache,
+            "[\(spec.name)] step \(stepIdx) fromCache mismatch"
+          )
+          XCTAssertEqual(
+            snap.hasPendingWrites, expectedHasPendingWrites,
+            "[\(spec.name)] step \(stepIdx) hasPendingWrites mismatch"
+          )
+
+          var expectedChanges: [ExpectedDocumentChange] = []
+          for item in (exp["removed"] as? [[String: Any]]) ?? [] {
+            expectedChanges.append(Self.parseExpectedDocumentChange(item, type: .removed))
           }
-          if let hpw = exp["hasPendingWrites"] as? Bool {
-            XCTAssertEqual(snap.hasPendingWrites, hpw, "[\(spec.name)] step \(stepIdx) hasPendingWrites mismatch")
+          for item in (exp["added"] as? [[String: Any]]) ?? [] {
+            expectedChanges.append(Self.parseExpectedDocumentChange(item, type: .added))
           }
-          if let expAdded = exp["added"] as? [[String: Any]] {
-            let actualAdded = snap.documentChanges.filter { $0.type == .added }.map { $0.document.key.canonicalString }.sorted()
-            XCTAssertEqual(actualAdded, expAdded.compactMap { $0["key"] as? String }.sorted(), "[\(spec.name)] step \(stepIdx) added mismatch")
+          for item in (exp["modified"] as? [[String: Any]]) ?? [] {
+            expectedChanges.append(Self.parseExpectedDocumentChange(item, type: .modified))
           }
-          if let expMod = exp["modified"] as? [[String: Any]] {
-            let actualMod = snap.documentChanges.filter { $0.type == .modified }.map { $0.document.key.canonicalString }.sorted()
-            XCTAssertEqual(actualMod, expMod.compactMap { $0["key"] as? String }.sorted(), "[\(spec.name)] step \(stepIdx) modified mismatch")
+          for item in (exp["metadata"] as? [[String: Any]]) ?? [] {
+            expectedChanges.append(Self.parseExpectedDocumentChange(item, type: .metadata))
           }
-          if let expRem = exp["removed"] as? [[String: Any]] {
-            let actualRem = snap.documentChanges.filter { $0.type == .removed }.map { $0.document.key.canonicalString }.sorted()
-            XCTAssertEqual(actualRem, expRem.compactMap { $0["key"] as? String }.sorted(), "[\(spec.name)] step \(stepIdx) removed mismatch")
+
+          XCTAssertEqual(
+            snap.documentChanges.count, expectedChanges.count,
+            "[\(spec.name)] step \(stepIdx) documentChanges count mismatch"
+          )
+          let actualChangesSorted = snap.documentChanges.sorted {
+            if $0.document.key != $1.document.key { return $0.document.key < $1.document.key }
+            return $0.type.rawValue < $1.type.rawValue
           }
-          if let expMeta = exp["metadata"] as? [[String: Any]] {
-            let actualMeta = snap.documentChanges.filter { $0.type == .metadata }.map { $0.document.key.canonicalString }.sorted()
-            XCTAssertEqual(actualMeta, expMeta.compactMap { $0["key"] as? String }.sorted(), "[\(spec.name)] step \(stepIdx) metadata mismatch")
+          let expectedChangesSorted = expectedChanges.sorted {
+            if $0.key != $1.key { return $0.key < $1.key }
+            return $0.type.rawValue < $1.type.rawValue
+          }
+          for (actualChange, expectedChange) in zip(actualChangesSorted, expectedChangesSorted) {
+            let ctx = "[\(spec.name)] step \(stepIdx) doc \(expectedChange.key.canonicalString)"
+            XCTAssertEqual(actualChange.type, expectedChange.type, "\(ctx) change type mismatch")
+            XCTAssertEqual(actualChange.document.key, expectedChange.key, "\(ctx) key mismatch")
+            XCTAssertEqual(actualChange.document.state, .found, "\(ctx) state mismatch")
+            XCTAssertEqual(actualChange.document.data, expectedChange.data, "\(ctx) data mismatch")
+            XCTAssertEqual(actualChange.document.version, expectedChange.version, "\(ctx) version mismatch")
+            XCTAssertEqual(
+              actualChange.document.hasLocalMutations, expectedChange.hasLocalMutations,
+              "\(ctx) hasLocalMutations mismatch"
+            )
+            XCTAssertEqual(
+              actualChange.document.hasCommittedMutations, expectedChange.hasCommittedMutations,
+              "\(ctx) hasCommittedMutations mismatch"
+            )
+            XCTAssertEqual(
+              actualChange.document.syncState, expectedChange.syncState,
+              "\(ctx) syncState mismatch"
+            )
           }
         }
       }
 
-      if let expectedInSync = (step["expectedSnapshotsInSyncEvents"] as? NSNumber)?.intValue {
-        let actualInSync = inSyncCount.withLock { c -> Int in let v = c; c = 0; return v }
-        XCTAssertEqual(actualInSync, expectedInSync, "[\(spec.name)] step \(stepIdx) snapshotsInSync mismatch")
+      let expectedInSync = (step["expectedSnapshotsInSyncEvents"] as? NSNumber)?.intValue ?? 0
+      let actualInSync = inSyncCount.withLock { c -> Int in
+        let v = c
+        c = 0
+        return v
       }
-      if let expectedPending = (step["expectedWaitForPendingWritesEvents"] as? NSNumber)?.intValue {
-        let actualPending = pendingWritesCount.withLock { c -> Int in let v = c; c = 0; return v }
-        XCTAssertEqual(actualPending, expectedPending, "[\(spec.name)] step \(stepIdx) waitForPendingWrites mismatch")
-      }
+      XCTAssertEqual(actualInSync, expectedInSync, "[\(spec.name)] step \(stepIdx) snapshotsInSync mismatch")
 
+      let expectedPending = (step["expectedWaitForPendingWritesEvents"] as? NSNumber)?.intValue ?? 0
+      let actualPending = pendingWritesCount.withLock { c -> Int in
+        let v = c
+        c = 0
+        return v
+      }
+      XCTAssertEqual(actualPending, expectedPending, "[\(spec.name)] step \(stepIdx) waitForPendingWrites mismatch")
+
+      try await drainSentListenRequests()
       let diag = await engine.diagnostics()
+      sentWireTargets = sentWireTargets.filter { diag.activeTargets[$0.key] != nil }
+
       let expState = (step["expectedState"] as? [String: Any]) ?? [:]
       if let rawActiveLimbo = expState["activeLimboDocs"] as? [String] {
         expectedActiveLimbo = Set(rawActiveLimbo.map { DocumentKey(canonical: $0) })
@@ -724,14 +1018,24 @@ final class JSONSpecOracleTests: XCTestCase {
         expectedEnqueuedLimbo = Set(rawEnqueuedLimbo.map { DocumentKey(canonical: $0) })
       }
       if let expTargets = expState["activeTargets"] as? [String: [String: Any]] {
-        var nextTargets: [Int32: (resumeToken: Data, readTime: SnapshotVersion?)] = [:]
+        var nextTargets: [Int32: ExpectedActiveTarget] = [:]
         for (tidStr, tObj) in expTargets {
           if let tid = Int32(tidStr) {
             let tokStr = (tObj["resumeToken"] as? String) ?? ""
             let rt: SnapshotVersion? = (tObj["readTime"] as? NSNumber).map {
               Self.timestampFromMicros($0.int64Value)
             }
-            nextTargets[tid] = (Data(tokStr.utf8), rt)
+            let rawQueries = (tObj["queries"] as? [Any]) ?? []
+            let queries = rawQueries.map { Self.parseSpecQuery($0) }
+            let purpose = (tObj["targetPurpose"] as? String) ?? "TargetPurposeListen"
+            let expectedCount = (tObj["expectedCount"] as? NSNumber)?.int32Value
+            nextTargets[tid] = ExpectedActiveTarget(
+              queries: queries,
+              resumeToken: Data(tokStr.utf8),
+              readTime: rt,
+              targetPurpose: purpose,
+              expectedCount: expectedCount
+            )
           }
         }
         expectedActiveTargets = nextTargets
@@ -755,6 +1059,42 @@ final class JSONSpecOracleTests: XCTestCase {
           XCTAssertEqual(diag.activeTargets[tid], expInfo.resumeToken, "[\(spec.name)] step \(stepIdx) target \(tid) resumeToken mismatch")
           if let expRT = expInfo.readTime {
             XCTAssertEqual(diag.activeTargetReadTimes[tid], expRT, "[\(spec.name)] step \(stepIdx) target \(tid) readTime mismatch")
+          }
+          guard let wireTarget = sentWireTargets[tid] else {
+            XCTFail("[\(spec.name)] step \(stepIdx) target \(tid) missing from sent ListenRequest wire targets")
+            continue
+          }
+          XCTAssertEqual(
+            wireTarget.resumeToken, expInfo.resumeToken,
+            "[\(spec.name)] step \(stepIdx) target \(tid) wire resumeToken mismatch"
+          )
+          if let expRT = expInfo.readTime {
+            XCTAssertEqual(
+              wireTarget.readTime, expRT,
+              "[\(spec.name)] step \(stepIdx) target \(tid) wire readTime mismatch"
+            )
+          }
+          for expectedQuery in expInfo.queries {
+            let encodedExpected = try Self.serializer.encodeTargetBytes(query: expectedQuery, targetID: tid)
+            let expectedPayload = try Self.extractTargetQueryOrDocumentsPayload(from: encodedExpected)
+            XCTAssertEqual(
+              wireTarget.queryBytes, expectedPayload.queryBytes,
+              "[\(spec.name)] step \(stepIdx) target \(tid) QueryTarget mismatch for \(expectedQuery.canonicalID)"
+            )
+            XCTAssertEqual(
+              wireTarget.documentsBytes, expectedPayload.documentsBytes,
+              "[\(spec.name)] step \(stepIdx) target \(tid) DocumentsTarget mismatch for \(expectedQuery.canonicalID)"
+            )
+          }
+          XCTAssertEqual(
+            wireTarget.targetPurpose, expInfo.targetPurpose,
+            "[\(spec.name)] step \(stepIdx) target \(tid) targetPurpose mismatch"
+          )
+          if let expCount = expInfo.expectedCount {
+            XCTAssertEqual(
+              wireTarget.expectedCount, expCount,
+              "[\(spec.name)] step \(stepIdx) target \(tid) expectedCount mismatch"
+            )
           }
         }
       }

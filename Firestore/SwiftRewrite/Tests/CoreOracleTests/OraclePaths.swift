@@ -69,12 +69,25 @@ enum OracleCodecError: Error {
 }
 
 /// Strict canonical JSON encoder/decoder matching `cpp-diff-oracle/main.cc`.
-/// Uses `en_US_POSIX` locale for floating-point formatting and throws on any malformed data.
+/// Uses the POSIX `"C"` numeric locale for floating-point formatting and throws on any malformed data.
 enum DiffOracleCodec {
   private static func formatCppDouble(_ d: Double) -> String {
     var buf = [CChar](repeating: 0, count: 64)
+    let cLocale = newlocale(LC_NUMERIC_MASK, "C", nil)
+    defer {
+      if let cLocale {
+        freelocale(cLocale)
+      }
+    }
+    let previousLocale = cLocale.flatMap { uselocale($0) }
+    defer {
+      if let previousLocale {
+        _ = uselocale(previousLocale)
+      }
+    }
     let len = withVaList([d]) { vsnprintf(&buf, buf.count, "%.17g", $0) }
-    let bytes = buf.prefix(max(0, Int(len))).map { UInt8(bitPattern: $0) }
+    let clamped = max(0, min(buf.count - 1, Int(len)))
+    let bytes = buf.prefix(clamped).map { UInt8(bitPattern: $0) }
     return String(decoding: bytes, as: UTF8.self)
   }
 

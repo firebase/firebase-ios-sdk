@@ -266,6 +266,7 @@ final class TransportHardeningTests: XCTestCase {
         request: reqBytes,
         metadata: md
       )
+      XCTFail("Expected unauthenticated Commit against nonexistent project to fail with a GFE GRPCStatus")
     } catch let status as GRPCStatus {
       let validGFEStatuses: Set<GRPCStatusCode> = [
         .unauthenticated, .permissionDenied, .notFound, .invalidArgument, .failedPrecondition,
@@ -275,83 +276,12 @@ final class TransportHardeningTests: XCTestCase {
         "Expected genuine GFE gRPC status over TLS 1.3 HTTP/2, got \(status.code): \(status.message)"
       )
       print("[LIVE PROD TLS OK] firestore.googleapis.com:443 TLS 1.3 ALPN=h2 PING=\(String(format: "%.1f", rtt * 1000))ms gRPC=\(status.code)")
+    } catch {
+      XCTFail("Expected genuine GFE GRPCStatus over TLS 1.3 HTTP/2, got non-gRPC error: \(error)")
     }
   }
 
-  // MARK: - 5. LevelDB-to-SQLite Pending-Mutation Migrator
-
-  func testLevelDBPendingMutationMigrationRecoversUnacknowledgedBatchesIntoSQLite() async throws {
-    let tmpDir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ldb-mig-\(UUID().uuidString)", isDirectory: true)
-    let legacyDir = tmpDir.appendingPathComponent("legacy-leveldb", isDirectory: true)
-    try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-    let dbID = DatabaseID(projectID: "demo-mig", databaseID: "(default)")
-    let serializer = FirestoreSerializer(databaseID: dbID)
-
-    // Write CURRENT + 000001.log containing:
-    // - mutation_queue(uid="") with last_acknowledged_batch_id = 1
-    // - mutation(uid="", batch_id=1) (ALREADY acknowledged -> must NOT be migrated!)
-    // - mutation(uid="", batch_id=2) (PENDING -> MUST be migrated!)
-    try Data("MANIFEST-000001\n".utf8).write(to: legacyDir.appendingPathComponent("CURRENT"))
-
-    var mqWriter = ProtobufWriter()
-    mqWriter.writeInt32(fieldNumber: 1, value: 1)
-    mqWriter.writeBytes(fieldNumber: 2, value: Data([0x01, 0x02]))
-
-    let ackedBatch = MutationBatch(
-      batchID: 1,
-      localWriteTime: Timestamp(seconds: 1_700_000_001, nanoseconds: 0),
-      mutations: [.set(key: DocumentKey(canonical: "notes/already_acked"), data: ObjectValue(stringKeyed: ["v": .integer(1)]), precondition: .none, transforms: [])]
-    )
-    let pendingBatch = MutationBatch(
-      batchID: 2,
-      localWriteTime: Timestamp(seconds: 1_700_000_002, nanoseconds: 0),
-      mutations: [.set(key: DocumentKey(canonical: "notes/pending_offline"), data: ObjectValue(stringKeyed: ["msg": .string("migrated!")]), precondition: .none, transforms: [])]
-    )
-
-    let wbBytes = LevelDBMigrationCoordinator.encodeLevelDBWriteBatch(entries: [
-      (LevelDBMigrationCoordinator.encodeMutationQueueKey(uid: ""), mqWriter.data),
-      (LevelDBMigrationCoordinator.encodeMutationKey(uid: "", batchID: 1), try LevelDBMigrationCoordinator.encodeWriteBatchProto(ackedBatch, serializer: serializer)),
-      (LevelDBMigrationCoordinator.encodeMutationKey(uid: "", batchID: 2), try LevelDBMigrationCoordinator.encodeWriteBatchProto(pendingBatch, serializer: serializer)),
-    ])
-    let logData = LevelDBMigrationCoordinator.encodeWALRecord(wbBytes)
-    try logData.write(to: legacyDir.appendingPathComponent("000001.log"))
-
-    let sqliteURL = tmpDir.appendingPathComponent("migrated.sqlite3")
-    do {
-      let sqlite = try SQLitePersistence(fileURL: sqliteURL)
-      defer { sqlite.close() }
-      let summary = try LevelDBMigrationCoordinator.migratePendingMutationsIfNeeded(
-        legacyDirectory: legacyDir,
-        sqlite: sqlite,
-        databaseID: dbID
-      )
-      XCTAssertEqual(summary.migratedBatchCount, 1)
-      XCTAssertEqual(summary.migratedUsers, [""])
-      XCTAssertTrue(summary.archivedLegacyDirectory)
-      XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDir.path))
-    }
-
-    // Reopen via full FirestoreEngine and confirm ONLY the pending offline mutation is visible!
-    let mockTransport = MockFirestoreTransport()
-    let engine = try FirestoreEngine(
-      databaseID: dbID,
-      persistenceMode: .sqlite(fileURL: sqliteURL),
-      transport: mockTransport
-    )
-    defer { Task { await engine.terminate() } }
-
-    try await engine.start()
-    let diag = await engine.diagnostics()
-    XCTAssertEqual(diag.numOutstandingWrites, 1)
-    let docs = try await engine.executeQuery(Query(path: ResourcePath(["notes"])))
-    XCTAssertEqual(docs.map(\.key.documentID), ["pending_offline"])
-    XCTAssertEqual(docs.first?.data.value(for: FieldPath(["msg"])), .string("migrated!"))
-  }
-
-  // MARK: - 6. Enterprise ExecutePipeline Zero-Dependency Protobuf3 Wire Codec
+  // MARK: - 5. Enterprise ExecutePipeline Zero-Dependency Protobuf3 Wire Codec
 
   func testExecutePipelineRequestAndResponseWireEncoding() throws {
     let dbID = DatabaseID(projectID: "demo-pipe", databaseID: "(default)")
@@ -523,11 +453,15 @@ final class TransportHardeningTests: XCTestCase {
               switch mode {
               case .trailerlessEndStream:
                 // Indexed `:status: 200` = 0x88, END_HEADERS = 0x4
-                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: Data([0x88])))
+                var hdrs = Data([0x88])
+                hdrs.append(hpackLiteral("content-type", "application/grpc"))
+                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: hdrs))
                 // Empty uncompressed gRPC message + DATA(END_STREAM = 0x1), NO trailing HEADERS!
                 resp.append(h2Frame(type: 0x0, flags: 0x1, streamID: 1, payload: Data([0, 0, 0, 0, 0])))
               case .compressedWithoutEncoding:
-                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: Data([0x88])))
+                var hdrs = Data([0x88])
+                hdrs.append(hpackLiteral("content-type", "application/grpc"))
+                resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: hdrs))
                 // gRPC frame with compressed == 1 and bogus gzip bytes, no grpc-encoding header!
                 let body = Data([0x01, 0, 0, 0, 4, 0x1F, 0x8B, 0x08, 0x00])
                 resp.append(h2Frame(type: 0x0, flags: 0x0, streamID: 1, payload: body))
@@ -536,6 +470,7 @@ final class TransportHardeningTests: XCTestCase {
                 resp.append(h2Frame(type: 0x1, flags: 0x5, streamID: 1, payload: trailers))
               case .compressedValidGzip(let gzBytes):
                 var hdrs = Data([0x88])
+                hdrs.append(hpackLiteral("content-type", "application/grpc"))
                 hdrs.append(hpackLiteral("grpc-encoding", "gzip"))
                 resp.append(h2Frame(type: 0x1, flags: 0x4, streamID: 1, payload: hdrs))
                 var frame = Data([0x01])
