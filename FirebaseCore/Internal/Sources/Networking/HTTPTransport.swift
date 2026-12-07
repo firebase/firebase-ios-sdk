@@ -97,6 +97,7 @@ public final class URLSessionTransport: HTTPTransport {
   public func bytes(for request: URLRequest,
                     policy: HTTPRequestPolicy) async throws
     -> (URLSession.AsyncBytes, HTTPURLResponse) {
+    try Task.checkCancellation()
     // `URLSession` creates this task itself, so its redirects go through a task delegate.
     let redirects = TaskRedirects(request: request, policy: policy)
     let bytes: URLSession.AsyncBytes

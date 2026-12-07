@@ -94,6 +94,23 @@ import XCTest
       }
     }
 
+    func testCancelledTaskDoesNotSendTheRequest() async {
+      let transport = makeTransport()
+      let url = startURL
+      let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        _ = try await transport.bytes(for: URLRequest(url: url), policy: HTTPRequestPolicy())
+      }
+
+      do {
+        try await task.value
+        XCTFail("Expected cancellation")
+      } catch {
+        XCTAssertTrue(error is CancellationError, "\(error)")
+      }
+      XCTAssertTrue(HTTPWireRecorder.requests.isEmpty)
+    }
+
     func testCrossOriginRedirectReplaysTheRequestWithoutCredentials() async throws {
       let requests = try await followRedirect(to: "https://other.example/moved")
 
