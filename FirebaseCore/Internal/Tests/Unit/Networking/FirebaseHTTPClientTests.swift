@@ -177,8 +177,37 @@ class FirebaseHTTPClientTests: XCTestCase {
     XCTAssertTrue(application.endedIdentifiers.isEmpty)
   }
 
+  func testTaskThatExpiresBeforeBeginReturnsIsEndedOnce() async throws {
+    let application = FakeBackgroundTaskApplication(expiresDuringBegin: true)
+    let transport = RecordingTransport { _ in
+      XCTAssertEqual(application.endedIdentifiers, [1],
+                     "The task must end as soon as its identifier is known")
+    }
+
+    _ = try await makeClient(transport: transport, application: application)
+      .data(for: URLRequest(url: url))
+
+    XCTAssertEqual(application.endedIdentifiers, [1], "The task is only ended once")
+  }
+
   func testOnlyIOSTVOSAndMacCatalystHaveBackgroundTasks() {
     #if !os(iOS) && !os(tvOS)
+      XCTAssertNil(SystemBackgroundTaskApplication.current())
+    #endif
+  }
+
+  func testSystemApplicationGrantsABackgroundTask() throws {
+    #if os(iOS) || os(tvOS)
+      // Unit tests run in an app host under CocoaPods. SwiftPM test bundles have no app.
+      guard let application = SystemBackgroundTaskApplication.current() else {
+        throw XCTSkip("This test needs an app host.")
+      }
+
+      let identifier = application.beginBackgroundTask(withName: "test") {}
+
+      XCTAssertNotEqual(identifier, BackgroundTaskIdentifier.invalid)
+      application.endBackgroundTask(identifier)
+    #else
       XCTAssertNil(SystemBackgroundTaskApplication.current())
     #endif
   }
@@ -239,13 +268,17 @@ final class FakeBackgroundTaskApplication: BackgroundTaskApplication,
   @unchecked Sendable {
   private let lock = NSLock()
   private let grantsTasks: Bool
+  private let expiresDuringBegin: Bool
   private var nextIdentifier = 1
   private var begun: [Int] = []
   private var ended: [Int] = []
   private var expirationHandlers: [@Sendable () -> Void] = []
 
-  init(grantsTasks: Bool = true) {
+  /// - Parameter expiresDuringBegin: Whether `beginBackgroundTask` calls the expiration handler
+  ///   before it returns.
+  init(grantsTasks: Bool = true, expiresDuringBegin: Bool = false) {
     self.grantsTasks = grantsTasks
+    self.expiresDuringBegin = expiresDuringBegin
   }
 
   var begunIdentifiers: [Int] {
@@ -258,13 +291,17 @@ final class FakeBackgroundTaskApplication: BackgroundTaskApplication,
 
   func beginBackgroundTask(withName name: String,
                            expirationHandler: @escaping @Sendable () -> Void) -> Int {
-    lock.withLock {
-      let identifier = grantsTasks ? nextIdentifier : invalidBackgroundTaskIdentifier
+    let identifier = lock.withLock {
+      let identifier = grantsTasks ? nextIdentifier : BackgroundTaskIdentifier.invalid
       nextIdentifier += 1
       begun.append(identifier)
       expirationHandlers.append(expirationHandler)
       return identifier
     }
+    if expiresDuringBegin {
+      expirationHandler()
+    }
+    return identifier
   }
 
   func endBackgroundTask(_ identifier: Int) {

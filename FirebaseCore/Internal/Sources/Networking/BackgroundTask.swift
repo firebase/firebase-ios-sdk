@@ -17,21 +17,28 @@ import Foundation
 /// The `UIApplication` methods that `FirebaseHTTPClient` uses to finish requests after the app
 /// moves to the background.
 protocol BackgroundTaskApplication: Sendable {
-  /// Returns the task identifier, or `invalidBackgroundTaskIdentifier` if the system didn't grant
-  /// a task.
+  /// Returns the task identifier, or `BackgroundTaskIdentifier.invalid` if the system didn't
+  /// grant a task.
   func beginBackgroundTask(withName name: String,
                            expirationHandler: @escaping @Sendable () -> Void) -> Int
 
   func endBackgroundTask(_ identifier: Int)
 }
 
-/// The value of `UIBackgroundTaskIdentifier.invalid`.
-let invalidBackgroundTaskIdentifier = 0
+enum BackgroundTaskIdentifier {
+  /// The value of `UIBackgroundTaskIdentifier.invalid`.
+  static let invalid = 0
+}
 
 /// Holds a background task until `end()` is called or the system expires the task.
 final class BackgroundTaskAssertion: Sendable {
+  private struct State {
+    var identifier = BackgroundTaskIdentifier.invalid
+    var isEnded = false
+  }
+
   private let application: any BackgroundTaskApplication
-  private let identifier = UnfairLock(invalidBackgroundTaskIdentifier)
+  private let state = UnfairLock(State())
 
   init(application: any BackgroundTaskApplication, name: String) {
     self.application = application
@@ -40,16 +47,28 @@ final class BackgroundTaskAssertion: Sendable {
       // out. Ending the task keeps the system from terminating the app. The request continues.
       self?.end()
     }
-    self.identifier.withLock { $0 = identifier }
+    // The expiration handler can run before `beginBackgroundTask` returns. Then `end()` has
+    // already run without an identifier, so end the task now.
+    let endsNow = state.withLock { state -> Bool in
+      if state.isEnded {
+        return true
+      }
+      state.identifier = identifier
+      return false
+    }
+    if endsNow, identifier != BackgroundTaskIdentifier.invalid {
+      application.endBackgroundTask(identifier)
+    }
   }
 
   /// Ends the task. Later calls do nothing.
   func end() {
-    let identifier = self.identifier.withLock { identifier -> Int in
-      defer { identifier = invalidBackgroundTaskIdentifier }
-      return identifier
+    let identifier = state.withLock { state -> Int in
+      state.isEnded = true
+      defer { state.identifier = BackgroundTaskIdentifier.invalid }
+      return state.identifier
     }
-    if identifier != invalidBackgroundTaskIdentifier {
+    if identifier != BackgroundTaskIdentifier.invalid {
       application.endBackgroundTask(identifier)
     }
   }
@@ -99,7 +118,7 @@ enum SystemBackgroundTaskApplication {
     func beginBackgroundTask(withName name: String,
                              expirationHandler: @escaping @Sendable () -> Void) -> Int {
       application.beginBackgroundTask?(withName: name, expirationHandler: expirationHandler)
-        ?? invalidBackgroundTaskIdentifier
+        ?? BackgroundTaskIdentifier.invalid
     }
 
     func endBackgroundTask(_ identifier: Int) {
