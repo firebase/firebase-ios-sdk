@@ -795,6 +795,7 @@ static FIRApp *sDefaultApp;
   NSDictionary<NSString *, NSString *> *swiftComponents = @{
     @"FIRSessions" : @"fire-ses",
     @"FIRAuthComponent" : @"fire-auth",
+    @"FSTFirestoreComponent" : @"fire-fst",
   };
   for (NSString *className in swiftComponents.allKeys) {
     Class klass = NSClassFromString(className);
