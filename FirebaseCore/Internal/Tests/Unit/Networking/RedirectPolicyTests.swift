@@ -25,6 +25,7 @@ class RedirectPolicyTests: XCTestCase {
     "Cookie": "session=1",
     "Cookie2": "legacy=1",
     "X-Firebase-AppCheck": "app-check-token",
+    "X-Goog-Firebase-Installations-Auth": "installations-token",
     "Firebase-Instance-ID-Token": "fcm-token",
     "Sec-Token-Binding": "binding",
     "Sec-Provided-Token-Binding-ID": "provided",
@@ -90,6 +91,21 @@ class RedirectPolicyTests: XCTestCase {
     XCTAssertEqual(redirect.url?.absoluteString, "https://localhost:9099/moved")
   }
 
+  func testRedirectTargetMustPassTheSchemeRules() {
+    // With arbitrary loads allowed, the policy's scheme rules are what keep requests on `https`.
+    let loopback = HTTPRequestPolicy(allowsLoopbackHTTP: true)
+
+    XCTAssertNil(follow(postRequest("http://localhost:9099/start"),
+                        to: "http://www.googleapis.com/moved", policy: loopback,
+                        appAllowsArbitraryLoads: true))
+    XCTAssertNotNil(follow(postRequest("http://localhost:9099/start"),
+                           to: "http://127.0.0.1:9099/moved", policy: loopback,
+                           appAllowsArbitraryLoads: true))
+    XCTAssertNotNil(follow(postRequest("http://localhost:9099/start"),
+                           to: "https://www.googleapis.com/moved", policy: loopback,
+                           appAllowsArbitraryLoads: true))
+  }
+
   // MARK: - Credentials
 
   func testSameOriginRedirectKeepsCredentials() throws {
@@ -146,6 +162,19 @@ class RedirectPolicyTests: XCTestCase {
     }
   }
 
+  func testTrustedHostOnlyKeepsCredentialsOverHTTPS() throws {
+    let insecure = HTTPRequestPolicy(allowsInsecureHTTP: true)
+
+    let redirect = try XCTUnwrap(follow(postRequest("http://localhost:9099/start"),
+                                        to: "http://www.googleapis.com/moved", policy: insecure,
+                                        appAllowsArbitraryLoads: true))
+
+    XCTAssertEqual(redirect.url?.absoluteString, "http://www.googleapis.com/moved")
+    for name in credentialHeaders.keys {
+      XCTAssertNil(redirect.value(forHTTPHeaderField: name), "\(name) must be removed")
+    }
+  }
+
   func testLookalikeHostIsNotTrusted() throws {
     for target in ["https://evilgoogleapis.com/v1", "https://googleapis.com.evil.example/v1"] {
       let redirect = try XCTUnwrap(follow(postRequest("https://example.com/start"), to: target))
@@ -173,6 +202,7 @@ class RedirectPolicyTests: XCTestCase {
     XCTAssertTrue(RedirectPolicy.isCredentialHeader("AUTHORIZATION"))
     XCTAssertTrue(RedirectPolicy.isCredentialHeader("x-firebase-appcheck"))
     XCTAssertTrue(RedirectPolicy.isCredentialHeader("X-GOOG-API-KEY"))
+    XCTAssertTrue(RedirectPolicy.isCredentialHeader("x-goog-firebase-installations-auth"))
     XCTAssertFalse(RedirectPolicy.isCredentialHeader("X-Firebase-GMPID"))
     XCTAssertFalse(RedirectPolicy.isCredentialHeader("Keyboard"))
   }
@@ -191,9 +221,10 @@ class RedirectPolicyTests: XCTestCase {
 
   /// Follows a redirect the way `URLSession` proposes it: a `GET` with no body or headers.
   private func follow(_ request: URLRequest, to target: String,
-                      policy: HTTPRequestPolicy = HTTPRequestPolicy()) -> URLRequest? {
+                      policy: HTTPRequestPolicy = HTTPRequestPolicy(),
+                      appAllowsArbitraryLoads: Bool = false) -> URLRequest? {
     RedirectPolicy.request(redirecting: request, to: URLRequest(url: URL(string: target)!),
-                           policy: policy)
+                           policy: policy, appAllowsArbitraryLoads: appAllowsArbitraryLoads)
   }
 
   private func assertHeaders(of request: URLRequest, include headers: [String: String],

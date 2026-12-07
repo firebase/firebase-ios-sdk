@@ -27,6 +27,7 @@ enum RedirectPolicy {
     "sec-referred-token-binding-id",
     "sec-token-binding",
     "x-firebase-appcheck",
+    "x-goog-firebase-installations-auth",
   ]
 
   /// Suffixes of header names that carry credentials, such as `X-Goog-Api-Key`.
@@ -35,22 +36,31 @@ enum RedirectPolicy {
   /// Returns the request to send to the redirect target, or `nil` to not follow the redirect.
   ///
   /// - The request keeps the method, body, and headers of `request`, so a `POST` stays a `POST`.
-  ///   `URLSession` drops the body from the redirect request that it proposes.
+  ///   This applies to every redirect status, including `303`, and to every target, including
+  ///   targets on other origins. `URLSession` drops the body from the redirect request that it
+  ///   proposes.
   /// - Headers in `proposed` replace headers with the same name.
   /// - An `https` request is never redirected to `http`. Its scheme stays `https`.
-  /// - If the target has a different origin, credential headers are removed unless the target's
-  ///   host is one of `policy.trustedRedirectHosts`.
+  /// - The redirect isn't followed if `policy` wouldn't allow a request to the target's URL, as
+  ///   `FirebaseHTTPClient` checks for the first request.
+  /// - If the target has a different origin, credential headers are removed unless the target is
+  ///   an `https` URL whose host is one of `policy.trustedRedirectHosts`.
   ///
   /// - Parameters:
   ///   - request: The request that received the redirect response.
   ///   - proposed: The redirect request that `URLSession` proposes.
   ///   - policy: The policy of the original request.
+  ///   - appAllowsArbitraryLoads: Whether the app's Info.plist sets `NSAllowsArbitraryLoads`.
   static func request(redirecting request: URLRequest, to proposed: URLRequest,
-                      policy: HTTPRequestPolicy) -> URLRequest? {
+                      policy: HTTPRequestPolicy,
+                      appAllowsArbitraryLoads: Bool = AppTransportSecurity.allowsArbitraryLoads)
+    -> URLRequest? {
     guard let originalURL = request.url, let proposedURL = proposed.url else {
       return proposed
     }
-    guard let targetURL = redirectURL(from: originalURL, to: proposedURL) else {
+    guard let targetURL = redirectURL(from: originalURL, to: proposedURL),
+          FirebaseHTTPClient.allowsScheme(of: targetURL, policy: policy,
+                                          appAllowsArbitraryLoads: appAllowsArbitraryLoads) else {
       return nil
     }
     var redirect = request
@@ -58,8 +68,9 @@ enum RedirectPolicy {
     for (name, value) in proposed.allHTTPHeaderFields ?? [:] {
       redirect.setValue(value, forHTTPHeaderField: name)
     }
-    if !isSameOrigin(originalURL, targetURL),
-       !isTrusted(host: targetURL.host, trustedHosts: policy.trustedRedirectHosts) {
+    let isTrustedTarget = targetURL.scheme?.lowercased() == "https" &&
+      isTrusted(host: targetURL.host, trustedHosts: policy.trustedRedirectHosts)
+    if !isSameOrigin(originalURL, targetURL), !isTrustedTarget {
       for name in (redirect.allHTTPHeaderFields ?? [:]).keys where isCredentialHeader(name) {
         redirect.setValue(nil, forHTTPHeaderField: name)
       }
