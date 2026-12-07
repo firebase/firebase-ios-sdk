@@ -44,7 +44,7 @@ public final class FirebaseHTTPClient: Sendable {
   /// Sends `request` and returns the response body and the response, whatever the status code.
   /// Callers turn unsuccessful status codes into errors with `HTTPStatusError`.
   ///
-  /// If `request` has no `User-Agent` header, the client sends `FirebaseUserAgent.standard`.
+  /// If `request` has no `User-Agent` header, the client sends `HTTPUserAgent.standard`.
   ///
   /// - Throws: A `URLError` for requests that `policy` doesn't allow, the transport's error for
   ///   transport failures (usually a `URLError`), or `CancellationError` if the calling task is
@@ -102,7 +102,7 @@ public final class FirebaseHTTPClient: Sendable {
     }
     var request = request
     if request.value(forHTTPHeaderField: "User-Agent") == nil {
-      request.setValue(FirebaseUserAgent.standard, forHTTPHeaderField: "User-Agent")
+      request.setValue(HTTPUserAgent.standard, forHTTPHeaderField: "User-Agent")
     }
     return request
   }

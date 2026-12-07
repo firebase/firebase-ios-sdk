@@ -354,8 +354,8 @@ import XCTest
     /// The User-Agent that FirebaseCoreInternal builds for the SDKs that no longer use
     /// GTMSessionFetcher must match GTMSessionFetcher's on every platform. Remove this test when
     /// Storage stops depending on GTMSessionFetcher.
-    func testFirebaseUserAgentMatchesGTMSessionFetcher() {
-      XCTAssertEqual(FirebaseUserAgent.standard, standardUserAgent)
+    func testHTTPUserAgentMatchesGTMSessionFetcher() {
+      XCTAssertEqual(HTTPUserAgent.standard, standardUserAgent)
     }
 
     // MARK: - Helpers

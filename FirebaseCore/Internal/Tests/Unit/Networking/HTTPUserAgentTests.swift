@@ -17,7 +17,7 @@ import XCTest
 
 /// The expected strings match what `GTMFetcherStandardUserAgentString(nil)` returns on each
 /// platform. The Storage wire compatibility tests compare the two strings on the test platform.
-class FirebaseUserAgentTests: XCTestCase {
+class HTTPUserAgentTests: XCTestCase {
   func testSystemPartForEachPlatform() {
     let rows: [(platform: String, system: String, expected: String)] = [
       ("iOS device",
@@ -45,12 +45,12 @@ class FirebaseUserAgentTests: XCTestCase {
        deviceSystem("iPod touch", "15.8", hardware: (isSimulator: false, machine: nil)),
        "iPod_touch/15.8 hw/unk"),
       ("macOS",
-       FirebaseUserAgent.macSystem(version: OperatingSystemVersion(majorVersion: 15,
-                                                                   minorVersion: 2,
-                                                                   patchVersion: 0)),
+       HTTPUserAgent.macSystem(version: OperatingSystemVersion(majorVersion: 15,
+                                                               minorVersion: 2,
+                                                               patchVersion: 0)),
        "MacOSX/15.2.0"),
       ("visionOS",
-       FirebaseUserAgent.kernelSystem(name: "Darwin", release: "24.2.0"),
+       HTTPUserAgent.kernelSystem(name: "Darwin", release: "24.2.0"),
        "Darwin/24.2.0"),
     ]
     for row in rows {
@@ -87,7 +87,7 @@ class FirebaseUserAgentTests: XCTestCase {
        "com.example.app"),
     ]
     for row in rows {
-      let identifier = FirebaseUserAgent.applicationIdentifier(
+      let identifier = HTTPUserAgent.applicationIdentifier(
         bundleIdentifier: row.bundleIdentifier, processName: "xctest",
         infoValue: { row.info[$0] }
       )
@@ -108,23 +108,23 @@ class FirebaseUserAgentTests: XCTestCase {
       ("Café", "Café"),
     ]
     for row in rows {
-      XCTAssertEqual(FirebaseUserAgent.cleaned(row.input), row.expected,
+      XCTAssertEqual(HTTPUserAgent.cleaned(row.input), row.expected,
                      String(describing: row.input))
     }
   }
 
   func testStandardUserAgentJoinsTheAppAndSystemParts() {
     XCTAssertEqual(
-      FirebaseUserAgent.userAgent(applicationIdentifier: "com.example.app/1.0",
-                                  system: "iPhone/18.3 hw/sim"),
+      HTTPUserAgent.userAgent(applicationIdentifier: "com.example.app/1.0",
+                              system: "iPhone/18.3 hw/sim"),
       "com.example.app/1.0 iPhone/18.3 hw/sim"
     )
   }
 
   func testStandardUserAgentOnThisPlatform() {
-    let standard = FirebaseUserAgent.standard
+    let standard = HTTPUserAgent.standard
 
-    XCTAssertTrue(standard.hasPrefix(FirebaseUserAgent.applicationIdentifier(bundle: .main) + " "),
+    XCTAssertTrue(standard.hasPrefix(HTTPUserAgent.applicationIdentifier(bundle: .main) + " "),
                   standard)
     #if os(macOS)
       XCTAssertTrue(standard.contains(" MacOSX/"), standard)
@@ -135,16 +135,16 @@ class FirebaseUserAgentTests: XCTestCase {
     #elseif targetEnvironment(simulator)
       XCTAssertTrue(standard.hasSuffix(" hw/sim"), standard)
     #endif
-    XCTAssertEqual(FirebaseUserAgent.standard, standard, "The User-Agent is computed once")
+    XCTAssertEqual(HTTPUserAgent.standard, standard, "The User-Agent is computed once")
   }
 
   private func deviceSystem(_ model: String, _ systemVersion: String,
                             hardware: (isSimulator: Bool, machine: String?)) -> String {
-    FirebaseUserAgent.deviceSystem(
+    HTTPUserAgent.deviceSystem(
       model: model,
       systemVersion: systemVersion,
-      hardwareModel: FirebaseUserAgent.hardwareModel(isSimulator: hardware.isSimulator,
-                                                     machine: hardware.machine)
+      hardwareModel: HTTPUserAgent.hardwareModel(isSimulator: hardware.isSimulator,
+                                                 machine: hardware.machine)
     )
   }
 }

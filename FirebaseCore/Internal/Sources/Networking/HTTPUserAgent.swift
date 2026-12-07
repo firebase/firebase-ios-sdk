@@ -22,7 +22,7 @@ import Foundation
 ///
 /// It's the same string that `GTMFetcherStandardUserAgentString(nil)` from GTMSessionFetcher
 /// returns, so the User-Agent doesn't change when an SDK stops using GTMSessionFetcher.
-public enum FirebaseUserAgent {
+public enum HTTPUserAgent {
   /// `<app>/<version> <system>`, for example `com.example.app/1.2 iPhone/18.3 hw/iPhone17_1`.
   ///
   /// - On iOS, tvOS, watchOS, and Mac Catalyst, the system part is

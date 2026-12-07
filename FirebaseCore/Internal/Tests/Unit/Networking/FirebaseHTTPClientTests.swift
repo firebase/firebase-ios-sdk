@@ -36,7 +36,7 @@ class FirebaseHTTPClientTests: XCTestCase {
     _ = try await makeClient(transport: transport).data(for: URLRequest(url: url))
 
     XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "User-Agent"),
-                   FirebaseUserAgent.standard)
+                   HTTPUserAgent.standard)
   }
 
   func testKeepsTheRequestUserAgent() async throws {

@@ -149,7 +149,7 @@ import XCTest
       _ = try await makeClient().bytes(for: URLRequest(url: startURL))
 
       XCTAssertEqual(try HTTPWireRecorder.singleRequest().header("User-Agent"),
-                     FirebaseUserAgent.standard)
+                     HTTPUserAgent.standard)
     }
 
     func testClientRejectsInsecureRequestsWhenTheAppAllowsArbitraryLoads() async {
