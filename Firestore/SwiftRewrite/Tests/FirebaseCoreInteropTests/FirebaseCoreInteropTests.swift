@@ -1,10 +1,123 @@
+import FirebaseAppCheckInterop
 import FirebaseAuthInterop
 import FirebaseCore
 import FirebaseCoreExtension
 @testable import FirebaseFirestore
 import Foundation
 import Network
+import ObjectiveC
 import XCTest
+
+private struct InteropUncheckedBox<T>: @unchecked Sendable {
+  let value: T
+}
+
+private final class LockedValues<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var items: [T] = []
+
+  func append(_ item: T) {
+    lock.lock()
+    items.append(item)
+    lock.unlock()
+  }
+
+  func snapshot() -> [T] {
+    lock.lock()
+    defer { lock.unlock() }
+    return items
+  }
+}
+
+/// Controllable `AuthInterop` test double supporting custom per-call `getToken` hooks.
+private final class ControllableAuthInterop: NSObject, AuthInterop, @unchecked Sendable {
+  typealias TokenHandler = @Sendable (_ callIndex: Int, _ forceRefresh: Bool) -> (String?, (any Error)?)
+
+  private let lock = NSLock()
+  private var uid: String?
+  private var callCount: Int = 0
+  private var handler: TokenHandler
+
+  init(uid: String?, handler: @escaping TokenHandler) {
+    self.uid = uid
+    self.handler = handler
+    super.init()
+  }
+
+  func setUID(_ nextUID: String?) {
+    lock.lock()
+    uid = nextUID
+    lock.unlock()
+  }
+
+  func getToken(forcingRefresh forceRefresh: Bool, completion: @escaping (String?, (any Error)?) -> Void) {
+    let (idx, currentHandler): (Int, TokenHandler) = {
+      lock.lock()
+      defer { lock.unlock() }
+      let i = callCount
+      callCount += 1
+      return (i, handler)
+    }()
+    let (tok, err) = currentHandler(idx, forceRefresh)
+    completion(tok, err)
+  }
+
+  func getUserID() -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return uid
+  }
+}
+
+private final class InteropAppCheckTokenResult: NSObject, FIRAppCheckTokenResultInterop {
+  let token: String
+  let error: (any Error)?
+
+  init(token: String, error: (any Error)? = nil) {
+    self.token = token
+    self.error = error
+    super.init()
+  }
+}
+
+/// `AppCheckInterop` test double that records whether `tokenDidChangeNotificationName()` is observed.
+private final class ObservingMockAppCheckInterop: NSObject, AppCheckInterop, @unchecked Sendable {
+  private let lock = NSLock()
+  private var tokenValue: String
+  private var notificationNameQueryCount = 0
+  private let notificationName: String
+
+  init(token: String, notificationName: String = "FIRAppCheckAppCheckTokenDidChangeNotification") {
+    self.tokenValue = token
+    self.notificationName = notificationName
+    super.init()
+  }
+
+  var tokenDidChangeNameQueryCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return notificationNameQueryCount
+  }
+
+  func getToken(forcingRefresh: Bool, completion: @escaping AppCheckTokenHandlerInterop) {
+    let tok: String = {
+      lock.lock()
+      defer { lock.unlock() }
+      return tokenValue
+    }()
+    completion(InteropAppCheckTokenResult(token: tok))
+  }
+
+  func tokenDidChangeNotificationName() -> String {
+    lock.lock()
+    notificationNameQueryCount += 1
+    lock.unlock()
+    return notificationName
+  }
+
+  func notificationTokenKey() -> String { "FIRAppCheckTokenNotificationKey" }
+  func notificationAppNameKey() -> String { "FIRAppCheckAppNameNotificationKey" }
+}
 
 /// Minimal in-process `AuthInterop` test double to verify `FIRAuthStateDidChangeInternalNotification`
 /// and initial `getUserID()` isolation without depending on full `FirebaseAuth`.
@@ -79,24 +192,36 @@ final class FirebaseCoreInteropTests: XCTestCase {
     XCTAssertEqual(fs1.databaseID.projectID, projectID)
     XCTAssertEqual(fs1.databaseID.databaseID, "(default)")
     XCTAssertEqual(fsOther.databaseID.databaseID, "analytics")
+  }
 
-    if let raw = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty {
-      let parts = raw.split(separator: ":")
-      let host = String(parts[0])
-      let port = parts.count == 2 ? (Int(parts[1]) ?? 8088) : 8088
-      let settings = FirestoreSettings()
-      settings.isPersistenceEnabled = false
-      fs1.settings = settings
-      fs1.useEmulator(withHost: host, port: port)
-
-      let doc = fs1.collection("core_interop").document("d1")
-      try await doc.setData(["via": "FirebaseApp", "ok": true])
-      let snap = try await doc.getDocument(source: .server)
-      XCTAssertTrue(snap.exists)
-      XCTAssertEqual(snap["via"] as? String, "FirebaseApp")
-      XCTAssertEqual(snap["ok"] as? Bool, true)
-      try await fs1.terminate()
+  func testP2_45_FirebaseAppEmulatorRoundTrip() async throws {
+    guard let raw = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
+      throw XCTSkip("FIRESTORE_EMULATOR_HOST is not set; skipping FirebaseApp emulator round-trip test.")
     }
+    let appName = "swift-fs-emu-\(UUID().uuidString.prefix(8).lowercased())"
+    let projectID = "demo-emu-\(UUID().uuidString.prefix(8).lowercased())"
+    FirebaseApp.configure(name: appName, options: makeOptions(projectID: projectID))
+    let app = try XCTUnwrap(FirebaseApp.app(name: appName))
+    defer {
+      app.delete { _ in }
+    }
+
+    let fs1 = Firestore.firestore(app: app)
+    let parts = raw.split(separator: ":")
+    let host = String(parts[0])
+    let port = parts.count == 2 ? (Int(parts[1]) ?? 8088) : 8088
+    let settings = FirestoreSettings()
+    settings.isPersistenceEnabled = false
+    fs1.settings = settings
+    fs1.useEmulator(withHost: host, port: port)
+
+    let doc = fs1.collection("core_interop").document("d1")
+    try await doc.setData(["via": "FirebaseApp", "ok": true])
+    let snap = try await doc.getDocument(source: .server)
+    XCTAssertTrue(snap.exists)
+    XCTAssertEqual(snap["via"] as? String, "FirebaseApp")
+    XCTAssertEqual(snap["ok"] as? Bool, true)
+    try await fs1.terminate()
   }
 
   // MARK: - R1.8: Swift `FirestoreErrorCode` runtime catching (all 3 idioms)
@@ -390,7 +515,7 @@ final class FirebaseCoreInteropTests: XCTestCase {
 
   func testR1_ConcurrentTransactionsStress() async throws {
     guard let raw = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"], !raw.isEmpty else {
-      return
+      throw XCTSkip("FIRESTORE_EMULATOR_HOST is not set; skipping concurrent transactions stress test.")
     }
     let parts = raw.split(separator: ":")
     let host = String(parts[0])
@@ -432,5 +557,294 @@ final class FirebaseCoreInteropTests: XCTestCase {
       XCTAssertEqual(results.sorted(), (0..<16).map { $0 + 100 })
     }
     try await db.terminate()
+  }
+
+  // MARK: - Audit Regression Tests (P0-26, P1-43, P1-47, P2-38)
+
+  func testP0_26_ConcurrentFirestoreLookupAndAppDeleteDoesNotDeadlock() throws {
+    let appName = "swift-fs-p026-\(UUID().uuidString.prefix(8).lowercased())"
+    let projectID = "demo-p026-\(UUID().uuidString.prefix(8).lowercased())"
+    FirebaseApp.configure(name: appName, options: makeOptions(projectID: projectID))
+    let app = try XCTUnwrap(FirebaseApp.app(name: appName))
+
+    // Resolve or construct the FSTFirestoreComponent bound to this app so we can exercise the
+    // exact AB-BA lock order between `FSTFirestoreComponent.lock` and `@synchronized(app.container)`
+    // without locking global `@synchronized([FIRApp class])` if a deadlock occurs.
+    let resolvedComponent = ComponentType<FSTFirestoreMultiDBProvider>.instance(
+      for: FSTFirestoreMultiDBProvider.self,
+      in: app.container
+    ) as? FSTFirestoreComponent
+    let component = resolvedComponent ?? FSTFirestoreComponent(app: app)
+    _ = component.firestore(forDatabase: "(default)")
+
+    let appBox = InteropUncheckedBox(value: app)
+    let containerBox = InteropUncheckedBox(value: app.container)
+    let componentBox = InteropUncheckedBox(value: component)
+
+    let group = DispatchGroup()
+    let containerLockedSem = DispatchSemaphore(value: 0)
+
+    // Thread A holds `@synchronized(app.container)` (matching `FIRComponentContainer.removeAllCachedInstances`)
+    // and then invokes `appWillBeDeleted(_:)`, which acquires `FSTFirestoreComponent.lock`.
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      defer { group.leave() }
+      objc_sync_enter(containerBox.value)
+      defer { objc_sync_exit(containerBox.value) }
+      containerLockedSem.signal()
+      Thread.sleep(forTimeInterval: 0.05)
+      componentBox.value.appWillBeDeleted(appBox.value)
+    }
+
+    // Thread B waits until Thread A holds `@synchronized(app.container)`, then looks up a new
+    // database. If `firestore(forDatabase:)` holds `FSTFirestoreComponent.lock` while querying
+    // `app.container` for AuthInterop/AppCheckInterop, both threads enter an AB-BA deadlock.
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      defer { group.leave() }
+      _ = containerLockedSem.wait(timeout: .now() + 1.0)
+      _ = componentBox.value.firestore(forDatabase: "db-deadlock-probe")
+    }
+
+    let waitResult = group.wait(timeout: .now() + 2.0)
+    if waitResult == .timedOut {
+      XCTFail(
+        "AB-BA deadlock detected between FSTFirestoreComponent.lock and FIRComponentContainer @synchronized(self) during concurrent lookup and app deletion (P0-26)"
+      )
+      return
+    }
+
+    let cleanupSem = DispatchSemaphore(value: 0)
+    app.delete { _ in cleanupSem.signal() }
+    XCTAssertEqual(cleanupSem.wait(timeout: .now() + 2.0), .success)
+
+    // Follow up with a bounded real concurrent stress loop of `Firestore.firestore(app:database:)`
+    // racing against `app.delete(...)`.
+    for iteration in 0..<8 {
+      let iterAppName = "swift-fs-p026-race-\(iteration)-\(UUID().uuidString.prefix(6).lowercased())"
+      FirebaseApp.configure(name: iterAppName, options: makeOptions(projectID: projectID))
+      let iterApp = try XCTUnwrap(FirebaseApp.app(name: iterAppName))
+      _ = Firestore.firestore(app: iterApp)
+      let iterAppBox = InteropUncheckedBox(value: iterApp)
+
+      let raceGroup = DispatchGroup()
+      raceGroup.enter()
+      DispatchQueue.global(qos: .userInitiated).async {
+        defer { raceGroup.leave() }
+        for dbIdx in 0..<12 {
+          _ = Firestore.firestore(app: iterAppBox.value, database: "race-\(dbIdx)")
+        }
+      }
+
+      raceGroup.enter()
+      DispatchQueue.global(qos: .userInitiated).async {
+        let delSem = DispatchSemaphore(value: 0)
+        iterAppBox.value.delete { _ in
+          delSem.signal()
+        }
+        _ = delSem.wait(timeout: .now() + 2.0)
+        raceGroup.leave()
+      }
+
+      let raceWait = raceGroup.wait(timeout: .now() + 2.0)
+      if raceWait == .timedOut {
+        XCTFail("Concurrent Firestore.firestore(app:database:) and app.delete() deadlocked on iteration \(iteration) (P0-26)")
+        return
+      }
+    }
+  }
+
+  func testP1_43_SwiftComponentRegisteredInFirebaseCore() async throws {
+    let appName = "swift-fs-p143-\(UUID().uuidString.prefix(8).lowercased())"
+    let projectID = "demo-p143-\(UUID().uuidString.prefix(8).lowercased())"
+    FirebaseApp.configure(name: appName, options: makeOptions(projectID: projectID))
+    let app = try XCTUnwrap(FirebaseApp.app(name: appName))
+    defer {
+      app.delete { _ in }
+    }
+
+    let userAgent = FirebaseApp.firebaseUserAgent()
+    XCTAssertTrue(
+      userAgent.contains("fire-fst/"),
+      "FirebaseApp.firebaseUserAgent() must include fire-fst component registration (P1-43); got: \(userAgent)"
+    )
+
+    let provider = ComponentType<FSTFirestoreMultiDBProvider>.instance(
+      for: FSTFirestoreMultiDBProvider.self,
+      in: app.container
+    )
+    XCTAssertNotNil(
+      provider,
+      "FSTFirestoreComponent must be registered in FIRComponentContainer instead of falling back to FallbackFirestoreRegistry (P1-43)"
+    )
+    if let provider {
+      let fromFacade = Firestore.firestore(app: app, database: "(default)")
+      let fromContainer = provider.firestore(forDatabase: "(default)")
+      XCTAssertTrue(
+        fromFacade === fromContainer,
+        "Firestore.firestore(app:database:) must return the instance managed by FSTFirestoreComponent (P1-43)"
+      )
+    }
+
+    // Verify FirebaseCore registers FSTFirestoreComponent in FIRApp.m's `swiftComponents`
+    // dictionary so dynamic frameworks and XCFrameworks do not silently drop `+load` registration.
+    let firAppURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("FirebaseCore/Sources/FIRApp.m")
+    let firAppSource = try String(contentsOf: firAppURL, encoding: .utf8)
+    let regex = try NSRegularExpression(pattern: #"@"FSTFirestoreComponent"\s*:\s*@"fire-fst""#)
+    let range = NSRange(firAppSource.startIndex..<firAppSource.endIndex, in: firAppSource)
+    XCTAssertNotNil(
+      regex.firstMatch(in: firAppSource, range: range),
+      "FirebaseCore/Sources/FIRApp.m swiftComponents must register FSTFirestoreComponent as fire-fst (P1-43)"
+    )
+  }
+
+  func testP1_47_FirebaseAuthTokenAdapterConcurrencyAndSwitchExhaustion() async throws {
+    let appName = "swift-fs-p147-\(UUID().uuidString.prefix(8).lowercased())"
+    let projectID = "demo-p147-\(UUID().uuidString.prefix(8).lowercased())"
+    FirebaseApp.configure(name: appName, options: makeOptions(projectID: projectID))
+    let app = try XCTUnwrap(FirebaseApp.app(name: appName))
+    defer {
+      app.delete { _ in }
+    }
+
+    let appBox = InteropUncheckedBox(value: app)
+
+    // 1. Five rapid user switches during in-flight `getToken` calls must not silently return nil
+    //    (unauthenticated) for a signed-in user.
+    let switchAuth = ControllableAuthInterop(uid: "u0") { callIndex, _ in
+      if callIndex < 5 {
+        let nextUID = "u\(callIndex + 1)"
+        NotificationCenter.default.post(
+          name: Notification.Name("FIRAuthStateDidChangeInternalNotification"),
+          object: nil,
+          userInfo: [
+            "FIRAuthStateDidChangeInternalNotificationAppKey": appBox.value,
+            "FIRAuthStateDidChangeInternalNotificationUIDKey": nextUID,
+          ]
+        )
+        return ("stale-tok-\(callIndex)", nil)
+      }
+      return ("tok-u5", nil)
+    }
+    let switchAdapter = FirebaseAuthTokenAdapter(app: app, auth: switchAuth)
+    defer { switchAdapter.stopObserving() }
+
+    do {
+      let token = try await switchAdapter.token(forceRefresh: false)
+      XCTAssertNotNil(
+        token,
+        "FirebaseAuthTokenAdapter.token(forceRefresh:) must not silently return nil (unauthenticated) after 5 concurrent user switches (P1-47)"
+      )
+      XCTAssertEqual(token, "tok-u5")
+    } catch {
+      // Aborting/throwing an error on retry exhaustion is acceptable; degrading to nil is not.
+    }
+
+    // 2. When User A's in-flight `getToken` fails with an error after User B has already signed in,
+    //    the adapter must retry for User B rather than propagating User A's stale error.
+    let staleError = NSError(domain: "FIRAuthStaleUserError", code: 17020)
+    let staleErrorAuth = ControllableAuthInterop(uid: "userA") { callIndex, _ in
+      if callIndex == 0 {
+        NotificationCenter.default.post(
+          name: Notification.Name("FIRAuthStateDidChangeInternalNotification"),
+          object: nil,
+          userInfo: [
+            "FIRAuthStateDidChangeInternalNotificationAppKey": appBox.value,
+            "FIRAuthStateDidChangeInternalNotificationUIDKey": "userB",
+          ]
+        )
+        return (nil, staleError)
+      }
+      return ("tok-userB", nil)
+    }
+    let staleAdapter = FirebaseAuthTokenAdapter(app: app, auth: staleErrorAuth)
+    defer { staleAdapter.stopObserving() }
+
+    do {
+      let recoveredToken = try await staleAdapter.token(forceRefresh: false)
+      XCTAssertEqual(
+        recoveredToken,
+        "tok-userB",
+        "Stale-user getToken error after user switch must be retried for the new user (P1-47)"
+      )
+    } catch {
+      XCTFail(
+        "Stale-user getToken error after user switch must be retried instead of throwing \(error) (P1-47)"
+      )
+    }
+
+    // 3. Startup notification race: an auth user switch posted between `init` and `setChangeHandler`
+    //    must not be dropped when `setChangeHandler` is installed.
+    let startupAuth = MockAuthInterop(uid: "startup-initial", token: "tok-initial")
+    let startupAdapter = FirebaseAuthTokenAdapter(app: app, auth: startupAuth)
+    defer { startupAdapter.stopObserving() }
+
+    startupAuth.setUser(uid: "startup-switched", token: "tok-switched")
+    NotificationCenter.default.post(
+      name: Notification.Name("FIRAuthStateDidChangeInternalNotification"),
+      object: nil,
+      userInfo: [
+        "FIRAuthStateDidChangeInternalNotificationAppKey": app,
+        "FIRAuthStateDidChangeInternalNotificationUIDKey": "startup-switched",
+      ]
+    )
+
+    let observedUIDs = LockedValues<String?>()
+    startupAdapter.setChangeHandler { nextUser in
+      observedUIDs.append(nextUser.uid)
+    }
+    XCTAssertTrue(
+      observedUIDs.snapshot().contains("startup-switched"),
+      "setChangeHandler must deliver the latest user when an auth notification fired before installation (P1-47)"
+    )
+  }
+
+  func testP2_38_AppCheckTokenChangeNotificationAndFallbackRegistryTermination() async throws {
+    // 1. FirebaseAppCheckTokenAdapter must observe App Check's `tokenDidChangeNotificationName()`.
+    let mockAppCheck = ObservingMockAppCheckInterop(token: "ac-tok-initial")
+    let appCheckAdapter = FirebaseAppCheckTokenAdapter(appCheck: mockAppCheck)
+    _ = try await appCheckAdapter.token(forceRefresh: false)
+    XCTAssertGreaterThan(
+      mockAppCheck.tokenDidChangeNameQueryCount,
+      0,
+      "FirebaseAppCheckTokenAdapter must observe AppCheckInterop.tokenDidChangeNotificationName() (P2-38)"
+    )
+
+    // 2. Displacing an existing entry in FallbackFirestoreRegistry must terminate the old instance.
+    let appName = "swift-fs-p238-\(UUID().uuidString.prefix(8).lowercased())"
+    let projectID = "demo-p238-\(UUID().uuidString.prefix(8).lowercased())"
+    FirebaseApp.configure(name: appName, options: makeOptions(projectID: projectID))
+    let app = try XCTUnwrap(FirebaseApp.app(name: appName))
+
+    // Remove registered components from this isolated app's container so lookup routes through
+    // FallbackFirestoreRegistry.
+    let removeAllSel = NSSelectorFromString("removeAllComponents")
+    XCTAssertTrue(app.container.responds(to: removeAllSel))
+    _ = app.container.perform(removeAllSel)
+
+    let fs1 = Firestore.firestore(app: app, database: "fallback-db")
+    XCTAssertFalse(fs1.isTerminated)
+
+    // Simulate a previous app instance under the same app name being replaced before
+    // FIRAppDeleteNotification delivered, causing `existing._firebaseApp !== app`.
+    let placeholderOwner = NSObject()
+    fs1._firebaseApp = placeholderOwner
+
+    let fs2 = Firestore.firestore(app: app, database: "fallback-db")
+    XCTAssertFalse(fs1 === fs2, "FallbackFirestoreRegistry must create a fresh instance when app identity changed")
+    XCTAssertTrue(
+      fs1.isTerminated,
+      "FallbackFirestoreRegistry must terminate the displaced Firestore instance when overwriting an entry (P2-38)"
+    )
+
+    withExtendedLifetime(placeholderOwner) {}
+    try await fs2.terminate()
+    await deleteApp(app)
   }
 }

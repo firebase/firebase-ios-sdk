@@ -183,6 +183,7 @@ final class InteropAndSwiftUICoverageTests: XCTestCase {
     return fs
   }
 
+  @MainActor
   func testQueryPredicateFactoriesAndFirestoreQueryConfiguration() {
     _ = ensureDefaultFirestore()
 
@@ -245,6 +246,7 @@ final class InteropAndSwiftUICoverageTests: XCTestCase {
     }
   }
 
+  @MainActor
   func testFirestoreQueryObservableDecodingStrategiesAndPredicates() async throws {
     let fs = ensureDefaultFirestore()
 

@@ -207,7 +207,7 @@ func packageProducts() -> [Product] {
 }
 
 func packageDependencies() -> [Package.Dependency] {
-  return [
+  var dependencies: [Package.Dependency] = [
     .package(
       url: "https://github.com/google/promises.git",
       "2.4.1" ..< "3.0.0"
@@ -229,8 +229,6 @@ func packageDependencies() -> [Package.Dependency] {
       url: "https://github.com/firebase/nanopb.git",
       "2.30910.1" ..< "2.30911.0"
     ),
-    abseilDependency(),
-    grpcDependency(),
     .package(
       url: "https://github.com/erikdoe/ocmock.git",
       revision: "2c0bfd373289f4a7716db5d6db471640f91a6507"
@@ -249,6 +247,13 @@ func packageDependencies() -> [Package.Dependency] {
     ),
     appCheckDependency(),
   ]
+  if !shouldUseSwiftFirestore {
+    dependencies.append(contentsOf: [
+      abseilDependency(),
+      grpcDependency(),
+    ])
+  }
+  return dependencies
 }
 
 func packageTargets() -> [Target] {
@@ -1361,16 +1366,7 @@ func packageTargets() -> [Target] {
 
     // MARK: Testing support
 
-    .target(
-      name: "FirebaseFirestoreTestingSupport",
-      dependencies: ["FirebaseFirestoreTarget"],
-      path: "FirebaseTestingSupport/Firestore/Sources",
-      publicHeadersPath: "./",
-      cSettings: [
-        .headerSearchPath("../../.."),
-        .headerSearchPath("../../../Firestore/Source/Public/FirebaseFirestore"),
-      ]
-    ),
+    firebaseFirestoreTestingSupportTarget(),
     .testTarget(
       name: "FirestoreTestingSupportTests",
       dependencies: ["FirebaseFirestoreTestingSupport"],
@@ -1512,6 +1508,29 @@ func grpcDependency() -> Package.Dependency {
   return .package(url: packageInfo.url, packageInfo.range)
 }
 
+func firebaseFirestoreTestingSupportTarget() -> Target {
+  if shouldUseSwiftFirestore {
+    return .target(
+      name: "FirebaseFirestoreTestingSupport",
+      dependencies: ["FirebaseFirestore"],
+      path: "FirebaseTestingSupport/Firestore/SwiftSources",
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+      ]
+    )
+  }
+  return .target(
+    name: "FirebaseFirestoreTestingSupport",
+    dependencies: ["FirebaseFirestoreTarget"],
+    path: "FirebaseTestingSupport/Firestore/Sources",
+    publicHeadersPath: "./",
+    cSettings: [
+      .headerSearchPath("../../.."),
+      .headerSearchPath("../../../Firestore/Source/Public/FirebaseFirestore"),
+    ]
+  )
+}
+
 func firestoreWrapperTarget() -> Target {
   if shouldUseSwiftFirestore {
     return .target(
@@ -1607,7 +1626,7 @@ func firestoreTargets() -> [Target] {
         ],
         path: "Firestore/SwiftRewrite/Sources/FirebaseFirestore",
         resources: [
-          .copy("Resources/PrivacyInfo.xcprivacy"),
+          .process("Resources/PrivacyInfo.xcprivacy"),
         ],
         swiftSettings: [
           .swiftLanguageMode(.v6),
@@ -1667,9 +1686,13 @@ func firestoreTargets() -> [Target] {
           "Swift/Tests/Integration",
           "Swift/Tests/TestHelper",
           "Swift/Tests/Unit",
+          "SwiftRewrite/DECISIONS.md",
+          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",
+          "SwiftRewrite/Tests/AuditCrashProbe",
+          "SwiftRewrite/Tests/AuditRegressionTests",
           "SwiftRewrite/Tests/CoreOracleTests",
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/FirestoreTestSupport",
@@ -1730,12 +1753,15 @@ func firestoreTargets() -> [Target] {
           "Swift/Tests/Integration/PipelineWindowTests.swift",
           "Swift/Tests/Integration/QueryToPipelineTests.swift",
           "Swift/Tests/Integration/SearchIntegrationTests.swift",
-          "Swift/Tests/Integration/TypeTest.swift",
           "Swift/Tests/TestHelper",
           "Swift/Tests/Unit",
+          "SwiftRewrite/DECISIONS.md",
+          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",
+          "SwiftRewrite/Tests/AuditCrashProbe",
+          "SwiftRewrite/Tests/AuditRegressionTests",
           "SwiftRewrite/Tests/CoreOracleTests",
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/FirestoreTestSupport",
@@ -1763,6 +1789,7 @@ func firestoreTargets() -> [Target] {
           "Swift/Tests/Integration/LargeDocIntegrationTests.swift",
           "Swift/Tests/Integration/QueryIntegrationTests.swift",
           "Swift/Tests/Integration/SnapshotListenerSourceTests.swift",
+          "Swift/Tests/Integration/TypeTest.swift",
           "Swift/Tests/Integration/VectorIntegrationTests.swift",
           "SwiftRewrite/Tests/ShippingIntegrationSupport/FSTIntegrationTestCase.swift",
         ],
@@ -1771,11 +1798,6 @@ func firestoreTargets() -> [Target] {
         ],
         swiftSettings: [
           .swiftLanguageMode(.v5),
-          .unsafeFlags([
-            "-import-objc-header",
-            Context.packageDirectory
-              + "/Firestore/SwiftRewrite/Tests/ShippingExceptionCatcher/include/FSTSwiftExceptionCatcher.h",
-          ]),
         ]
       ),
       .target(
@@ -1835,9 +1857,13 @@ func firestoreTargets() -> [Target] {
           "README.md",
           "Source",
           "Swift",
+          "SwiftRewrite/DECISIONS.md",
+          "SwiftRewrite/Example",
           "SwiftRewrite/Package.swift",
           "SwiftRewrite/README.md",
           "SwiftRewrite/Sources",
+          "SwiftRewrite/Tests/AuditCrashProbe",
+          "SwiftRewrite/Tests/AuditRegressionTests",
           "SwiftRewrite/Tests/CoreOracleTests",
           "SwiftRewrite/Tests/FirebaseCoreInteropTests",
           "SwiftRewrite/Tests/FirestoreTestSupport",

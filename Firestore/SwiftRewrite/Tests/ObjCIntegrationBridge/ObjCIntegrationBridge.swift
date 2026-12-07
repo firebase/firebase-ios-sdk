@@ -13,7 +13,10 @@ public func _fstCreateSwiftTestFirestore(
   let settings = FirestoreSettings()
   settings.host = String(cString: host)
   settings.isSSLEnabled = sslEnabled
-  settings.persistenceDirectoryURL = URL(fileURLWithPath: String(cString: persistenceDir), isDirectory: true)
+  let dirPath = String(cString: persistenceDir)
+  if !dirPath.isEmpty {
+    settings.persistenceDirectoryURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+  }
   return Firestore(
     projectID: String(cString: projectID),
     databaseID: String(cString: databaseID),
@@ -30,6 +33,60 @@ public func _fstTriggerSwiftUserChange(_ firestore: Firestore, _ uid: UnsafePoin
 @_cdecl("FSTIsSwiftFirestoreTerminated")
 public func _fstIsSwiftFirestoreTerminated(_ firestore: Firestore) -> Bool {
   firestore.isTerminated
+}
+
+private func runTimerOperation(_ firestore: Firestore, timerID: Int32) {
+  let semaphore = DispatchSemaphore(value: 0)
+  Task.detached {
+    defer { semaphore.signal() }
+    await firestore.drainPendingOperations()
+    guard !firestore.isTerminated, let engine = try? firestore.ensureEngine() else {
+      return
+    }
+    switch timerID {
+    case 0:  // TimerId::All
+      try? await engine.runTimer("all")
+      _ = try? await engine.backfillIndexes()
+    case 1:  // TimerId::ListenStreamConnectionBackoff
+      try? await engine.runTimer("listen_stream_connection_backoff")
+    case 2:  // TimerId::ListenStreamIdle
+      try? await engine.runTimer("listen_stream_idle")
+    case 3:  // TimerId::WriteStreamConnectionBackoff
+      try? await engine.runTimer("write_stream_connection_backoff")
+    case 4:  // TimerId::WriteStreamIdle
+      try? await engine.runTimer("write_stream_idle")
+    case 6:  // TimerId::OnlineStateTimeout
+      try? await engine.runTimer("online_state_timeout")
+    case 7:  // TimerId::GarbageCollection
+      _ = try? await engine.triggerLruGC(targetByteSize: engine.cacheSizeBytes)
+    case 9:  // TimerId::IndexBackfill
+      _ = try? await engine.backfillIndexes()
+    default:
+      break
+    }
+  }
+  _ = semaphore.wait(timeout: .now() + 10.0)
+}
+
+@_cdecl("FSTRunScheduledOperationsUntil")
+public func _fstRunScheduledOperationsUntil(_ firestore: Firestore, _ timerID: Int32) {
+  runTimerOperation(firestore, timerID: timerID)
+}
+
+@_cdecl("FSTSkipDelaysForTimerId")
+public func _fstSkipDelaysForTimerId(_ firestore: Firestore, _ timerID: Int32) {
+  if timerID == 8 || timerID == 0 {
+    let semaphore = DispatchSemaphore(value: 0)
+    Task.detached {
+      defer { semaphore.signal() }
+      if !firestore.isTerminated, let engine = try? firestore.ensureEngine() {
+        await engine.setSkipTransactionRetryDelays(true)
+      }
+    }
+    _ = semaphore.wait(timeout: .now() + 10.0)
+    if timerID == 8 { return }
+  }
+  runTimerOperation(firestore, timerID: timerID)
 }
 
 private final class MismatchCaptureBox: @unchecked Sendable {

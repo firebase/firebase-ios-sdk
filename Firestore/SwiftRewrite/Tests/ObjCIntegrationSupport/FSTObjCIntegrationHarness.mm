@@ -2,6 +2,7 @@
 #import <FirebaseCore/FirebaseCore.h>
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
+#import <objc/runtime.h>
 
 #import "FirebaseCore/Extension/FIRAppInternal.h"
 #import "Firestore/Example/Tests/API/FSTAPIHelpers.h"
@@ -242,6 +243,7 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 
 @implementation FSTIntegrationTestCase {
   NSString *_tempRootPath;
+  NSMutableSet<NSString *> *_trackedAppNames;
 }
 
 + (NSString *)projectID {
@@ -310,6 +312,7 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
                             withIntermediateDirectories:YES
                                              attributes:nil
                                                   error:nil];
+  _trackedAppNames = [NSMutableSet set];
   self.firestores = [NSMutableArray array];
   self.db = [self firestore];
   self.eventAccumulator = [FSTEventAccumulator accumulatorForTest:self];
@@ -325,9 +328,25 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
   self.db = nil;
   self.eventAccumulator = nil;
 #pragma clang diagnostic pop
-  if (_tempRootPath) {
+  if (_tempRootPath.length > 0) {
     [[NSFileManager defaultManager] removeItemAtPath:_tempRootPath error:nil];
     _tempRootPath = nil;
+  }
+  if (_trackedAppNames.count > 0) {
+    NSURL *appSupport =
+        [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
+                                               inDomains:NSUserDomainMask]
+            .firstObject;
+    if (appSupport) {
+      NSURL *firestoreRoot = [appSupport URLByAppendingPathComponent:@"firestore" isDirectory:YES];
+      for (NSString *appName in _trackedAppNames) {
+        if (appName.length > 0) {
+          NSURL *appDir = [firestoreRoot URLByAppendingPathComponent:appName isDirectory:YES];
+          [[NSFileManager defaultManager] removeItemAtURL:appDir error:nil];
+        }
+      }
+    }
+    [_trackedAppNames removeAllObjects];
   }
   [super tearDown];
 }
@@ -351,8 +370,21 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 - (FIRFirestore *)firestoreWithApp:(FIRApp *)app {
   FIRFirestore *fs = [FIRFirestore firestoreForApp:app
                                           database:[FSTIntegrationTestCase databaseID]];
-  fs.settings = [FSTIntegrationTestCase settings];
+  FIRFirestoreSettings *settings = [FSTIntegrationTestCase settings];
+  NSString *persistenceDir = (_tempRootPath.length > 0) ? _tempRootPath : nil;
+  SEL setPersistenceDirSel = NSSelectorFromString(@"setPersistenceDirectoryURL:");
+  if (persistenceDir != nil && [settings respondsToSelector:setPersistenceDirSel]) {
+    NSURL *dirURL = [NSURL fileURLWithPath:persistenceDir isDirectory:YES];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [settings performSelector:setPersistenceDirSel withObject:dirURL];
+#pragma clang diagnostic pop
+  }
+  fs.settings = settings;
   [self.firestores addObject:fs];
+  if (app.name.length > 0) {
+    [_trackedAppNames addObject:app.name];
+  }
   return fs;
 }
 
@@ -648,7 +680,15 @@ FIRFirestore *FSTTestFirestore(void) {
   static FIRFirestore *shared = nil;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    shared = FSTCreateSwiftTestFirestore("test-project", "(default)", "127.0.0.1:8080", false, "");
+    NSString *tempDir = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"fst-objc-unit-%@",
+                                                                  [[NSUUID UUID] UUIDString]]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:tempDir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    shared = FSTCreateSwiftTestFirestore("test-project", "(default)", "127.0.0.1:8080", false,
+                                         tempDir.UTF8String);
   });
   return shared;
 }
@@ -767,11 +807,12 @@ extern "C" bool FSTBloomFilterMightContain(NSData *bitmap,
 + (NSArray<FSTTestingHooksExistenceFilterMismatchInfo *> *)
     captureExistenceFilterMismatchesDuringBlock:(void (^)())block {
   uint64_t captureID = FSTStartCapturingExistenceFilterMismatches();
+  NSArray<NSDictionary *> *rawEvents = nil;
   @try {
     if (block) block();
   } @finally {
+    rawEvents = FSTStopCapturingExistenceFilterMismatches(captureID);
   }
-  NSArray<NSDictionary *> *rawEvents = FSTStopCapturingExistenceFilterMismatches(captureID);
   NSMutableArray<FSTTestingHooksExistenceFilterMismatchInfo *> *result =
       [NSMutableArray arrayWithCapacity:rawEvents.count];
   for (NSDictionary *dict in rawEvents) {
@@ -801,15 +842,35 @@ extern "C" bool FSTBloomFilterMightContain(NSData *bitmap,
 @implementation FIRPersistentCacheSettings (TestInternal)
 - (firebase::firestore::api::TestInternalCacheSettings)internalSettings {
   NSNumber *num = [self valueForKey:@"sizeBytes"];
-  int64_t sz = num ? num.longLongValue : 100LL * 1024LL * 1024LL;
-  return firebase::firestore::api::TestInternalCacheSettings{sz};
+  if (!num) {
+    [NSException raise:NSInternalInconsistencyException
+                format:@"FIRPersistentCacheSettings did not expose a resolved sizeBytes value."];
+  }
+  return firebase::firestore::api::TestInternalCacheSettings{num.longLongValue};
 }
+@end
+
+@interface FSTTestWorkerQueueBox : NSObject {
+ @public
+  firebase::firestore::util::TestWorkerQueueProxy proxy;
+}
+@end
+
+@implementation FSTTestWorkerQueueBox
 @end
 
 @implementation FIRFirestore (TestWorkerQueue)
 - (firebase::firestore::util::TestWorkerQueueProxy *)workerQueue {
-  static firebase::firestore::util::TestWorkerQueueProxy proxy;
-  return &proxy;
+  static const void *kWorkerQueueBoxKey = &kWorkerQueueBoxKey;
+  @synchronized(self) {
+    FSTTestWorkerQueueBox *box = objc_getAssociatedObject(self, kWorkerQueueBoxKey);
+    if (!box) {
+      box = [[FSTTestWorkerQueueBox alloc] init];
+      box->proxy.firestorePtr = (__bridge void *)self;
+      objc_setAssociatedObject(self, kWorkerQueueBoxKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return &box->proxy;
+  }
 }
 
 - (std::shared_ptr<firebase::firestore::api::TestFirestoreWrappedProxy>)wrapped {

@@ -2,7 +2,10 @@ import FirebaseCore
 import FirebaseFirestore
 import FirebaseSwiftFirestoreObjCExceptionCatcher
 import Foundation
-import XCTest
+// TODO: Clean up `@_exported import XCTest` once the 8 shipping Swift integration test files under
+// `Firestore/Swift/Tests/Integration/` add explicit `import XCTest` statements instead of relying
+// on the Xcode/CocoaPods ObjC bridging header (see Firestore/SwiftRewrite/DECISIONS.md ADR-04).
+@_exported import XCTest
 
 enum FSTBackendEdition: Int {
   case standard
@@ -295,11 +298,8 @@ open class FSTIntegrationTestCase: XCTestCase {
     let s = Self.settings()
     let instanceDir = tempRootURL.appendingPathComponent("db\(firestores.count)", isDirectory: true)
     s.persistenceDirectoryURL = instanceDir
-    let fs = Firestore(
-      projectID: app.options.projectID ?? Self.projectID(),
-      databaseID: Self.databaseID(),
-      settings: s
-    )
+    let fs = Firestore.firestore(app: app, database: Self.databaseID())
+    fs.settings = s
     firestores.append(fs)
     return fs
   }
@@ -430,7 +430,7 @@ open class FSTIntegrationTestCase: XCTestCase {
   func readSnapshot(forAggregate query: AggregateQuery) -> AggregateQuerySnapshot {
     var result: AggregateQuerySnapshot?
     let exp = XCTestExpectation(description: "aggregate")
-    query.aggregation(source: .server) { snap, err in
+    query.getAggregation(source: .server) { snap, err in
       XCTAssertNil(err)
       result = snap
       exp.fulfill()

@@ -302,6 +302,14 @@ class CodableIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testBlob() throws {
+    // Non-zero BSON binary subtypes (subtype: 128) are wire-encoded inside a reserved
+    // `{"__binary__": ...}` map sentinel that only the Enterprise backend accepts; the Standard
+    // edition rejects reserved `__*__` map fields with INVALID_ARGUMENT, matching the other
+    // Enterprise-only BSON tests in this suite.
+    try XCTSkipIf(
+      FSTIntegrationTestCase.backendEdition() == .standard,
+      "BSON Blob subtypes are not supported on standard backend."
+    )
     try assertCanWriteAndReadCodableValueWithAllFlavors(
       value: Blob(bsonBinary: Data([1, 2, 3]), subtype: 128)
     )
