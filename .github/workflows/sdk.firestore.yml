@@ -677,18 +677,22 @@ jobs:
 
   xcodetest_nightly:
     needs: [check, build_xcodetest]
-    # TODO(b/577081204): Re-enable nightly tests once backend connectivity issues are resolved.
-    # To re-enable: uncomment the original `if:` block below, remove `if: false`,
-    # and re-add `xcodetest_nightly` to `check-required-tests.needs` below.
-    # Either a scheduled run from public repo, or a pull request with firestore changes.
-    # if: |
-    #   (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
-    #   (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
-    if: false
+    # TODO(b/577081204): Configure repo variable FIRESTORE_NIGHTLY_WIF_PROVIDER once
+    # the firestore-sdk-ci WIF exemption is approved, then re-add `xcodetest_nightly`
+    # to `check-required-tests.needs` below once verified green.
+    if: |
+      vars.FIRESTORE_NIGHTLY_WIF_PROVIDER != '' && (
+        (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
+      )
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
 
     strategy:
+      fail-fast: false
       matrix:
         target: [iOS, macOS, tvOS]
         scheme: [Firestore, FirestoreEnterprise]
@@ -777,8 +781,88 @@ jobs:
           timeout_minutes: 60
           command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
+      - name: Mint Firestore Nightly OAuth2 Token
+        id: nightly-auth
+        if: vars.FIRESTORE_NIGHTLY_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.FIRESTORE_NIGHTLY_WIF_PROVIDER }}
+          service_account: firestore-nightly-ci@firestore-sdk-ci.iam.gserviceaccount.com
+          token_format: 'access_token'
+          access_token_scopes: 'https://www.googleapis.com/auth/datastore'
+          access_token_lifetime: '3600s'
+          export_environment_variables: false
+
+      - name: Inject Nightly Auth Token into xctestrun
+        if: steps.nightly-auth.outputs.access_token != ''
+        env:
+          FIRESTORE_ACCESS_TOKEN: ${{ steps.nightly-auth.outputs.access_token }}
+        run: |
+          python3 - << 'PYEOF'
+          import glob, os, plistlib, sys
+
+          token = os.environ["FIRESTORE_ACCESS_TOKEN"]
+
+          def iter_env_dicts(obj):
+              if isinstance(obj, dict):
+                  if isinstance(obj.get("EnvironmentVariables"), dict):
+                      yield obj["EnvironmentVariables"]
+                  for v in obj.values():
+                      yield from iter_env_dicts(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_env_dicts(item)
+
+          updated = 0
+          for p in glob.glob("Firestore/Example/DerivedData/Build/Products/*.xctestrun"):
+              with open(p, "rb") as file:
+                  data = plistlib.load(file)
+              for env_dict in iter_env_dicts(data):
+                  env_dict["FIRESTORE_ACCESS_TOKEN"] = token
+                  updated += 1
+              with open(p, "wb") as file:
+                  plistlib.dump(data, file)
+
+          if updated == 0:
+              sys.stderr.write("ERROR: No .xctestrun EnvironmentVariables entries found to inject FIRESTORE_ACCESS_TOKEN\n")
+              sys.exit(1)
+          PYEOF
+
+      # Fail a hung test after 5 minutes (XCTest attaches a spindump to the
+      # xcresult) instead of hanging until the job timeout.
       - name: Test
-        run: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
+        run: |
+          scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300
+
+      - name: Scrub and Revoke Firestore Nightly OAuth2 Token
+        if: always() && steps.nightly-auth.outputs.access_token != ''
+        env:
+          FIRESTORE_ACCESS_TOKEN: ${{ steps.nightly-auth.outputs.access_token }}
+        run: |
+          python3 - << 'PYEOF'
+          import glob, plistlib
+
+          def iter_env_dicts(obj):
+              if isinstance(obj, dict):
+                  if isinstance(obj.get("EnvironmentVariables"), dict):
+                      yield obj["EnvironmentVariables"]
+                  for v in obj.values():
+                      yield from iter_env_dicts(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_env_dicts(item)
+
+          for p in glob.glob("Firestore/Example/DerivedData/Build/Products/*.xctestrun"):
+              with open(p, "rb") as file:
+                  data = plistlib.load(file)
+              for env_dict in iter_env_dicts(data):
+                  env_dict.pop("FIRESTORE_ACCESS_TOKEN", None)
+              with open(p, "wb") as file:
+                  plistlib.dump(data, file)
+          PYEOF
+          curl -s -X POST "https://oauth2.googleapis.com/revoke" -d "token=${FIRESTORE_ACCESS_TOKEN}" >/dev/null || true
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ failure() }}
         with:

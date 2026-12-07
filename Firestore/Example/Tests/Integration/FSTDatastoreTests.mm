@@ -26,6 +26,7 @@
 #import "Firestore/Source/API/FIRDocumentReference+Internal.h"
 #import "Firestore/Source/API/FSTUserDataReader.h"
 
+#import "Firestore/Example/Tests/Util/FIRFirestore+Testing.h"
 #import "Firestore/Example/Tests/Util/FSTIntegrationTestCase.h"
 
 #include "Firestore/core/src/core/database_info.h"
@@ -59,7 +60,6 @@ using firebase::Timestamp;
 using firebase::firestore::google_firestore_v1_Value;
 using firebase::firestore::core::DatabaseInfo;
 using firebase::firestore::credentials::EmptyAppCheckCredentialsProvider;
-using firebase::firestore::credentials::EmptyAuthCredentialsProvider;
 using firebase::firestore::credentials::User;
 using firebase::firestore::local::LocalStore;
 using firebase::firestore::local::MemoryPersistence;
@@ -249,10 +249,10 @@ class RemoteStoreEventCapture : public RemoteStoreCallback {
   _testWorkerQueue = AsyncQueueForTesting();
   _connectivityMonitor = CreateNoOpConnectivityMonitor();
   _firebaseMetadataProvider = CreateFirebaseMetadataProviderNoOp();
-  _datastore = std::make_shared<Datastore>(
-      _databaseInfo, _testWorkerQueue, std::make_shared<EmptyAuthCredentialsProvider>(),
-      std::make_shared<EmptyAppCheckCredentialsProvider>(), _connectivityMonitor.get(),
-      _firebaseMetadataProvider.get());
+  _datastore =
+      std::make_shared<Datastore>(_databaseInfo, _testWorkerQueue, FSTTestAuthCredentialsProvider(),
+                                  std::make_shared<EmptyAppCheckCredentialsProvider>(),
+                                  _connectivityMonitor.get(), _firebaseMetadataProvider.get());
 
   _persistence = MemoryPersistence::WithEagerGarbageCollector();
   _localStore =
