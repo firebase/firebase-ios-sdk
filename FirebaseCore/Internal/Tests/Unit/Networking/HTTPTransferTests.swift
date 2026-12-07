@@ -488,7 +488,7 @@ import XCTest
   /// Answers a request with the first part of `body` and then stalls, so that the download stays
   /// in flight until it's cancelled. Answers a request for a range, as a resumed download sends,
   /// with the rest of `body`.
-  private final class PartialContentURLProtocol: URLProtocol, @unchecked Sendable {
+  private final class PartialContentURLProtocol: URLProtocol {
     static let body = Data((0 ..< 50000).map { UInt8($0 % 251) })
     static let firstPartLength = 20000
     private static let etag = "\"version-1\""
