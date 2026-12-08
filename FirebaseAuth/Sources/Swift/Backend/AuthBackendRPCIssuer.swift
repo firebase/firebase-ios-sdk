@@ -22,8 +22,6 @@ protocol AuthBackendRPCIssuerProtocol: Sendable {
   /// - Parameter request: The request to be made.
   /// - Parameter body: Request body.
   /// - Parameter contentType: Content type of the body.
-  /// - Parameter completionHandler: Handles HTTP response. Invoked asynchronously
-  ///  on the auth global  work queue in the future.
   func asyncCallToURL<T: AuthRPCRequest>(with request: T,
                                          body: Data?,
                                          contentType: String) async -> (Data?, Error?)
@@ -55,18 +53,23 @@ final class AuthBackendRPCIssuer: AuthBackendRPCIssuerProtocol {
     urlRequest.setValue(AuthBackend.authUserAgent(), forHTTPHeaderField: "User-Agent")
     // The emulator can be reached over `http`.
     let usesEmulator = requestConfiguration.emulatorHostAndPort != nil
-    let policy = HTTPRequestPolicy(allowsInsecureHTTP: usesEmulator,
-                                   allowsLoopbackHTTP: usesEmulator)
-    do {
-      let (data, response) = try await httpClient.data(for: urlRequest, policy: policy)
-      guard let statusError = HTTPStatusError.error(for: response, body: data) else {
-        return (data, nil)
+    let policy = HTTPRequestPolicy(allowsInsecureHTTP: usesEmulator)
+    let httpClient = self.httpClient
+    let requestToSend = urlRequest
+    // Keep Auth requests running to completion if the calling task is cancelled, matching the
+    // previous behavior and the completion-handler Auth APIs.
+    return await Task<(Data?, Error?), Never> {
+      do {
+        let (data, response) = try await httpClient.data(for: requestToSend, policy: policy)
+        guard let statusError = HTTPStatusError.error(for: response, body: data) else {
+          return (data, nil)
+        }
+        // `AuthBackend` decodes the server's error message from the body, and reports an error
+        // without a body as a network error.
+        return (data.isEmpty ? nil : data, statusError)
+      } catch {
+        return (nil, error)
       }
-      // `AuthBackend` decodes the server's error message from the body, and reports an error
-      // without a body as a network error.
-      return (data.isEmpty ? nil : data, statusError)
-    } catch {
-      return (nil, error)
-    }
+    }.value
   }
 }

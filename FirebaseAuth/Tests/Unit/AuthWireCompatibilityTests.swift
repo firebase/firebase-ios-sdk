@@ -29,9 +29,10 @@ import XCTest
   /// Pins the HTTP behavior of `AuthBackendRPCIssuer`: what it sends, and the `(Data?, Error?)`
   /// contract that `AuthBackend` relies on to decode responses and errors.
   ///
-  /// The expectations were recorded against the GTMSessionFetcher-based implementation, and the
-  /// `FirebaseHTTPClient`-based implementation keeps meeting them. An intentional behavior change
-  /// must update its expectation and explain why.
+  /// Most expectations were recorded against the GTMSessionFetcher-based implementation, and the
+  /// `FirebaseHTTPClient`-based implementation keeps meeting them. The cross-origin redirect test
+  /// pins `FirebaseHTTPClient`'s redirect policy. An intentional behavior change must update its
+  /// expectation and explain why.
   class AuthWireCompatibilityTests: XCTestCase {
     private let apiKey = "FAKE_API_KEY"
     private let appID = "1:123456789:ios:abcdef"
@@ -176,18 +177,9 @@ import XCTest
     /// A redirect to the same host replays the original method, body, and headers, and keeps the
     /// original scheme instead of downgrading to HTTP.
     func testSameHostRedirectReplaysTheRequestWithoutDowngradingTheScheme() async throws {
-      HTTPWireRecorder.reset { request in
-        if request.url.path.hasSuffix("/getProjectConfig") {
-          return .redirect(
-            status: 302,
-            location: URL(string: "http://www.googleapis.com/identitytoolkit/v3/moved")!
-          )
-        }
-        return .json(status: 200, "{}")
-      }
-      let body = Data(#"{"returnSecureToken":true}"#.utf8)
+      stubRedirect(to: URL(string: "http://www.googleapis.com/identitytoolkit/v3/moved")!)
 
-      let (_, error) = await call(body: body)
+      let (_, error) = await call(body: sampleBody)
 
       XCTAssertNil(error)
       let requests = HTTPWireRecorder.requests
@@ -197,7 +189,7 @@ import XCTest
         replayed.url.absoluteString, "https://www.googleapis.com/identitytoolkit/v3/moved"
       )
       XCTAssertEqual(replayed.method, "POST")
-      XCTAssertEqual(replayed.body, body)
+      XCTAssertEqual(replayed.body, sampleBody)
       XCTAssertEqual(replayed.header("X-Firebase-GMPID"), appID)
       XCTAssertEqual(replayed.header("User-Agent"), expectedUserAgent)
     }
@@ -210,17 +202,11 @@ import XCTest
         ("https://example.com/moved", false),
       ] {
         let targetURL = try XCTUnwrap(URL(string: target))
-        HTTPWireRecorder.reset { request in
-          if request.url.path.hasSuffix("/getProjectConfig") {
-            return .redirect(status: 302, location: targetURL)
-          }
-          return .json(status: 200, "{}")
-        }
+        stubRedirect(to: targetURL)
         let configuration = AuthRequestConfiguration(apiKey: apiKey, appID: appID,
                                                      appCheck: FakeAppCheck())
-        let body = Data(#"{"returnSecureToken":true}"#.utf8)
 
-        let (_, error) = await call(configuration: configuration, body: body)
+        let (_, error) = await call(configuration: configuration, body: sampleBody)
 
         XCTAssertNil(error, target)
         let requests = HTTPWireRecorder.requests
@@ -229,14 +215,123 @@ import XCTest
         let replayed = try XCTUnwrap(requests.last)
         XCTAssertEqual(replayed.url, targetURL)
         XCTAssertEqual(replayed.method, "POST", target)
-        XCTAssertEqual(replayed.body, body, target)
+        XCTAssertEqual(replayed.body, sampleBody, target)
         XCTAssertEqual(replayed.header("X-Firebase-GMPID"), appID, target)
         XCTAssertEqual(replayed.header("X-Firebase-AppCheck") != nil, keepsCredentials,
                        "App Check token sent to \(target)")
       }
     }
 
+    /// Pins the User-Agent shape independently of `HTTPUserAgent.standard`:
+    /// `FirebaseAuth.iOS/<FirebaseVersion> <app>[/<version>] <system>`.
+    func testUserAgentShape() async throws {
+      HTTPWireRecorder.reset(replies: [.json(status: 200, "{}")])
+
+      _ = await call()
+
+      let userAgent = try XCTUnwrap(HTTPWireRecorder.singleRequest().header("User-Agent"))
+      let parts = userAgent.split(separator: " ")
+      XCTAssertEqual(parts.first, Substring("FirebaseAuth.iOS/\(FirebaseVersion())"))
+      #if os(iOS) || os(tvOS) || os(watchOS)
+        XCTAssertEqual(parts.count, 4, "Unexpected User-Agent: \(userAgent)")
+        XCTAssertTrue(parts[2].contains("/"), "Expected <device>/<version>: \(userAgent)")
+        XCTAssertTrue(parts[3].hasPrefix("hw/"), "Expected hw/<model>: \(userAgent)")
+      #elseif os(macOS)
+        XCTAssertEqual(parts.count, 3, "Unexpected User-Agent: \(userAgent)")
+        XCTAssertTrue(parts[2].hasPrefix("MacOSX/"), "Expected MacOSX/<version>: \(userAgent)")
+      #else
+        XCTAssertEqual(parts.count, 3, "Unexpected User-Agent: \(userAgent)")
+        XCTAssertTrue(parts[2].contains("/"), "Expected <kernel>/<release>: \(userAgent)")
+      #endif
+    }
+
+    /// Records the `HTTPRequestPolicy` directly, independent of `NSAllowsArbitraryLoads`, for both
+    /// default and non-loopback emulator requests.
+    func testRequestPolicyMatchesEmulatorConfiguration() async throws {
+      let transport = RecordingTransport()
+      let issuer = AuthBackendRPCIssuer(httpClient: FirebaseHTTPClient(transport: transport))
+
+      let defaultRequest = GetProjectConfigRequest(requestConfiguration: makeConfiguration())
+      let (_, defaultError) = await issuer.asyncCallToURL(
+        with: defaultRequest, body: nil, contentType: "application/json"
+      )
+      XCTAssertNil(defaultError)
+      let defaultPolicy = try XCTUnwrap(transport.lastPolicy)
+      XCTAssertFalse(defaultPolicy.allowsInsecureHTTP)
+      XCTAssertFalse(defaultPolicy.allowsLoopbackHTTP)
+      XCTAssertEqual(defaultPolicy.trustedRedirectHosts,
+                     HTTPRequestPolicy.defaultTrustedRedirectHosts)
+
+      let emulatorConfiguration = makeConfiguration()
+      emulatorConfiguration.emulatorHostAndPort = "10.0.0.1:9099"
+      let emulatorRequest = GetProjectConfigRequest(requestConfiguration: emulatorConfiguration)
+      let (_, emulatorError) = await issuer.asyncCallToURL(
+        with: emulatorRequest, body: nil, contentType: "application/json"
+      )
+      XCTAssertNil(emulatorError)
+      let emulatorPolicy = try XCTUnwrap(transport.lastPolicy)
+      XCTAssertTrue(emulatorPolicy.allowsInsecureHTTP)
+      XCTAssertFalse(emulatorPolicy.allowsLoopbackHTTP)
+    }
+
+    /// Auth requests run to completion even if the calling task is cancelled before or during the
+    /// request.
+    func testCancelledTaskStillCompletesRequest() async throws {
+      let body = #"{"projectId":"my-project"}"#
+      HTTPWireRecorder.reset(replies: [.json(status: 200, body)])
+      let issuer = makeIssuer()
+      let configuration = makeConfiguration()
+
+      let alreadyCancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        let request = GetProjectConfigRequest(requestConfiguration: configuration)
+        return await issuer.asyncCallToURL(with: request, body: nil,
+                                           contentType: "application/json")
+      }
+      let (data1, error1) = await alreadyCancelled.value
+      XCTAssertEqual(data1, Data(body.utf8))
+      XCTAssertNil(error1)
+
+      let (startedStream, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+      let (proceedStream, proceedContinuation) = AsyncStream.makeStream(of: Void.self)
+      let holdingTransport = RecordingTransport { request in
+        startedContinuation.yield()
+        startedContinuation.finish()
+        for await _ in proceedStream {}
+        try Task.checkCancellation()
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        return (Data(body.utf8), response)
+      }
+      let holdingIssuer = AuthBackendRPCIssuer(
+        httpClient: FirebaseHTTPClient(transport: holdingTransport)
+      )
+      let inFlight = Task {
+        let request = GetProjectConfigRequest(requestConfiguration: configuration)
+        return await holdingIssuer.asyncCallToURL(with: request, body: nil,
+                                                  contentType: "application/json")
+      }
+      for await _ in startedStream {}
+      inFlight.cancel()
+      proceedContinuation.finish()
+
+      let (data2, error2) = await inFlight.value
+      XCTAssertEqual(data2, Data(body.utf8))
+      XCTAssertNil(error2)
+    }
+
     // MARK: - Helpers
+
+    private let sampleBody = Data(#"{"returnSecureToken":true}"#.utf8)
+
+    private func stubRedirect(to targetURL: URL) {
+      HTTPWireRecorder.reset { request in
+        if request.url.path.hasSuffix("/getProjectConfig") {
+          return .redirect(status: 302, location: targetURL)
+        }
+        return .json(status: 200, "{}")
+      }
+    }
 
     /// Auth's prefix followed by the standard User-Agent. The Storage wire tests check that
     /// `HTTPUserAgent.standard` is the User-Agent that GTMSessionFetcher sends.
@@ -262,6 +357,34 @@ import XCTest
     private func makeIssuer() -> AuthBackendRPCIssuer {
       let transport = URLSessionTransport { HTTPWireRecorder.install(in: $0) }
       return AuthBackendRPCIssuer(httpClient: FirebaseHTTPClient(transport: transport))
+    }
+  }
+
+  /// Records the `HTTPRequestPolicy` passed to `FirebaseHTTPClient` and answers each request.
+  private final class RecordingTransport: HTTPTransport, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+    private let lock = NSLock()
+    private var _lastPolicy: HTTPRequestPolicy?
+    private let handler: Handler?
+
+    var lastPolicy: HTTPRequestPolicy? {
+      lock.withLock { _lastPolicy }
+    }
+
+    init(handler: Handler? = nil) {
+      self.handler = handler
+    }
+
+    func data(for request: URLRequest,
+              policy: HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse) {
+      lock.withLock { _lastPolicy = policy }
+      if let handler {
+        return try await handler(request)
+      }
+      let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                     headerFields: ["Content-Type": "application/json"])!
+      return (Data("{}".utf8), response)
     }
   }
 
