@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/document_key.{h,cc}, database_id.{h,cc}
-//   Android: firebase-firestore/.../model/DocumentKey.java, DatabaseId.java
-//   Web:     packages/firestore/src/model/document_key.ts, database_info.ts
-// Swift divergence: value types with raw UTF-8 hashing and ordering via `ResourcePath`.
-
 import Foundation
 
 public struct DocumentKey: Sendable, Equatable, Hashable, Comparable {
@@ -60,26 +54,6 @@ public struct DocumentKey: Sendable, Equatable, Hashable, Comparable {
 
   public static func < (lhs: DocumentKey, rhs: DocumentKey) -> Bool {
     lhs.path < rhs.path
-  }
-}
-
-public struct DatabaseID: Sendable, Equatable, Hashable {
-  public let projectID: String
-  public let databaseID: String
-
-  public init(projectID: String, databaseID: String = "(default)") {
-    self.projectID = projectID
-    self.databaseID = databaseID
-  }
-
-  public static func == (lhs: DatabaseID, rhs: DatabaseID) -> Bool {
-    FirestoreCompare.utf8Equal(lhs.projectID, rhs.projectID)
-      && FirestoreCompare.utf8Equal(lhs.databaseID, rhs.databaseID)
-  }
-
-  public func hash(into hasher: inout Hasher) {
-    FirestoreCompare.hashUTF8(projectID, into: &hasher)
-    FirestoreCompare.hashUTF8(databaseID, into: &hasher)
   }
 }
 

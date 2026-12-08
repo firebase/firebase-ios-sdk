@@ -12,16 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/value_util.{h,cc}, object_value.{h,cc}
-//   Android: firebase-firestore/.../model/Values.java, ObjectValue.java
-//   Web:     packages/firestore/src/model/values.ts, object_value.ts
-// Swift divergence: native unboxed `enum FirestoreValue` (with `indirect` only on
-// `.serverTimestamp`) rather than raw protobuf structs, preserving exact C++
-// `DoubleBitwiseEquals`, raw UTF-8 key equality (`RawUTF8Key`), and Firestore canonical total
-// ordering. `FirestoreValue.==` also compares `previousValue` on `.serverTimestamp` so snapshot
-// listeners configured with `.previous` observe local sentinel changes.
-
 import Foundation
 
 /// Safe Swift enum representation of a Firestore value.
@@ -490,45 +480,5 @@ enum Decimal128Number: Sendable {
       return lhs.count < rhs.count ? .ascending : .descending
     }
     return .same
-  }
-}
-
-public struct ObjectValue: Sendable, Equatable {
-  public var fields: [RawUTF8Key: FirestoreValue]
-
-  public init(_ fields: [RawUTF8Key: FirestoreValue] = [:]) {
-    self.fields = fields
-  }
-
-  public init(stringKeyed: [String: FirestoreValue]) {
-    var out: [RawUTF8Key: FirestoreValue] = [:]
-    out.reserveCapacity(stringKeyed.count)
-    for (k, v) in stringKeyed {
-      out[RawUTF8Key(k)] = v
-    }
-    fields = out
-  }
-
-  public func value(for fieldPath: FieldPath) -> FirestoreValue? {
-    let segs = fieldPath.segments
-    let count = segs.count
-    if count == 0 {
-      return .map(fields)
-    }
-    guard var current = fields[RawUTF8Key(segs[0])] else {
-      return nil
-    }
-    if count == 1 {
-      return current
-    }
-    var i = 1
-    while i < count {
-      guard case let .map(dict) = current, let next = dict[RawUTF8Key(segs[i])] else {
-        return nil
-      }
-      current = next
-      i &+= 1
-    }
-    return current
   }
 }

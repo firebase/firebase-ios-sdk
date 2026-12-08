@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/resource_path.{h,cc}, timestamp_internal.{h,cc}, geo_point.{h,cc}
-//   Android: firebase-firestore/.../model/ResourcePath.java, SnapshotVersion.java
-//   Web:     packages/firestore/src/model/path.ts, snapshot_version.ts
-// Swift divergence: `RawUTF8Key` wraps `String` with raw UTF-8 byte equality/ordering so NFD and
-// NFC sibling map keys never collapse under Swift's canonical Unicode `String` equality.
-
 import Foundation
 
 /// Wrapper around `String` whose `Equatable`, `Hashable`, and `Comparable` conformances
@@ -49,82 +42,6 @@ public struct RawUTF8Key: Sendable, Equatable, Hashable, Comparable, Expressible
 
   public static func < (lhs: RawUTF8Key, rhs: RawUTF8Key) -> Bool {
     FirestoreCompare.utf8Less(lhs.rawValue, rhs.rawValue)
-  }
-}
-
-public struct Timestamp: Sendable, Equatable, Hashable, Comparable {
-  public let seconds: Int64
-  public let nanoseconds: Int32
-
-  public static let zero = Timestamp(seconds: 0, nanoseconds: 0)
-
-  public init(seconds: Int64, nanoseconds: Int32) {
-    self.seconds = seconds
-    self.nanoseconds = nanoseconds
-  }
-
-  public static func < (lhs: Timestamp, rhs: Timestamp) -> Bool {
-    if lhs.seconds != rhs.seconds { return lhs.seconds < rhs.seconds }
-    return lhs.nanoseconds < rhs.nanoseconds
-  }
-}
-
-public typealias SnapshotVersion = Timestamp
-
-public struct GeoPoint: Sendable, Equatable, Hashable, Comparable {
-  public let latitude: Double
-  public let longitude: Double
-
-  public init(latitude: Double, longitude: Double) {
-    self.latitude = latitude
-    self.longitude = longitude
-  }
-
-  public static func == (lhs: GeoPoint, rhs: GeoPoint) -> Bool {
-    let lLat = lhs.latitude == 0.0 ? 0.0 : lhs.latitude
-    let rLat = rhs.latitude == 0.0 ? 0.0 : rhs.latitude
-    let lLng = lhs.longitude == 0.0 ? 0.0 : lhs.longitude
-    let rLng = rhs.longitude == 0.0 ? 0.0 : rhs.longitude
-    return FirestoreCompare.doubleBitwiseEqual(lLat, rLat)
-      && FirestoreCompare.doubleBitwiseEqual(lLng, rLng)
-  }
-
-  public func hash(into hasher: inout Hasher) {
-    let normLat = latitude == 0.0 ? 0.0 : latitude
-    let normLng = longitude == 0.0 ? 0.0 : longitude
-    FirestoreCompare.hashDoubleBitwise(normLat, into: &hasher)
-    FirestoreCompare.hashDoubleBitwise(normLng, into: &hasher)
-  }
-
-  public static func < (lhs: GeoPoint, rhs: GeoPoint) -> Bool {
-    let lat = FirestoreCompare.double(lhs.latitude, rhs.latitude)
-    if lat != .same { return lat == .ascending }
-    return FirestoreCompare.double(lhs.longitude, rhs.longitude) == .ascending
-  }
-}
-
-public struct VectorValue: Sendable, Equatable, Hashable {
-  public let values: [Double]
-
-  public init(_ values: [Double]) {
-    self.values = values
-  }
-
-  public static func == (lhs: VectorValue, rhs: VectorValue) -> Bool {
-    guard lhs.values.count == rhs.values.count else { return false }
-    for i in 0 ..< lhs.values.count {
-      if !FirestoreCompare.doubleBitwiseEqual(lhs.values[i], rhs.values[i]) {
-        return false
-      }
-    }
-    return true
-  }
-
-  public func hash(into hasher: inout Hasher) {
-    hasher.combine(values.count)
-    for v in values {
-      FirestoreCompare.hashDoubleBitwise(v, into: &hasher)
-    }
   }
 }
 

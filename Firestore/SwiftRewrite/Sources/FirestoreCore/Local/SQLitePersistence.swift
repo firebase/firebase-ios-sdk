@@ -717,3 +717,371 @@ public final class SQLitePersistence {
     return nil
   }
 }
+
+/// Errors raised by `SQLitePersistence` and SQLite-backed caches.
+public enum SQLiteError: Error, Sendable, Equatable {
+  case openFailed(code: Int32, message: String)
+  case execFailed(code: Int32, message: String, sql: String)
+  case prepareFailed(code: Int32, message: String, sql: String)
+  case bindFailed(code: Int32, message: String, index: Int32)
+  case stepFailed(code: Int32, message: String)
+  case walNotEnabled(actual: String)
+  case invalidEncodedPath(String)
+  case unsupportedSchemaVersion(existing: Int32, supported: Int32)
+}
+
+// MARK: - Explicit-Length UTF-8, BLOB, and Step Helpers
+
+extension SQLitePersistence {
+  @inline(__always)
+  private static func checkBind(_ rc: Int32, stmt: OpaquePointer, index: Int32) throws {
+    guard rc == SQLITE_OK else {
+      let msg = sqlite3_db_handle(stmt).map { String(cString: sqlite3_errmsg($0)) }
+        ?? "SQLite bind failed"
+      throw SQLiteError.bindFailed(code: rc, message: msg, index: index)
+    }
+  }
+
+  /// Binds a 32-bit signed integer parameter and throws `SQLiteError.bindFailed` on error.
+  @inline(__always)
+  static func bindInt(_ stmt: OpaquePointer, index: Int32, _ value: Int32) throws {
+    try checkBind(sqlite3_bind_int(stmt, index, value), stmt: stmt, index: index)
+  }
+
+  /// Binds a 64-bit signed integer parameter and throws `SQLiteError.bindFailed` on error.
+  @inline(__always)
+  static func bindInt64(_ stmt: OpaquePointer, index: Int32, _ value: Int64) throws {
+    try checkBind(sqlite3_bind_int64(stmt, index, value), stmt: stmt, index: index)
+  }
+
+  /// Binds a UTF-8 string using its exact byte length so embedded NUL (`\u{0000}`) bytes are
+  /// preserved verbatim rather than truncated at the first NUL byte.
+  @inline(__always)
+  static func bindUTF8(_ stmt: OpaquePointer, index: Int32, _ value: String) throws {
+    if value.isEmpty {
+      try checkBind(
+        sqlite3_bind_text(stmt, index, "", 0, staticDestructor),
+        stmt: stmt,
+        index: index
+      )
+      return
+    }
+    let bound: Bool? = try value.utf8.withContiguousStorageIfAvailable { buf in
+      guard let base = buf.baseAddress else { return false }
+      guard let byteCount = Int32(exactly: buf.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "UTF-8 bind length \(buf.count) exceeds Int32.max",
+          index: index
+        )
+      }
+      // SAFETY: `base` points to `buf.count` valid UTF-8 bytes for the duration of this closure;
+      // `transientDestructor` instructs SQLite to copy the bytes immediately before returning.
+      let rawPtr = UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self)
+      let rc = sqlite3_bind_text(stmt, index, rawPtr, byteCount, transientDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
+      return true
+    }
+    if bound != true {
+      let bytes = Array(value.utf8)
+      try bytes.withUnsafeBufferPointer { buf in
+        guard let base = buf.baseAddress else { return }
+        guard let byteCount = Int32(exactly: buf.count) else {
+          throw SQLiteError.bindFailed(
+            code: SQLITE_TOOBIG,
+            message: "UTF-8 bind length \(buf.count) exceeds Int32.max",
+            index: index
+          )
+        }
+        // SAFETY: `base` points to `buf.count` bytes in `bytes`; `transientDestructor` copies
+        // them before returning.
+        let rawPtr = UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self)
+        let rc = sqlite3_bind_text(stmt, index, rawPtr, byteCount, transientDestructor)
+        try checkBind(rc, stmt: stmt, index: index)
+      }
+    }
+  }
+
+  /// Binds a `Data` BLOB using `sqlite3_bind_zeroblob` for empty data and `transientDestructor`
+  /// for non-empty data so SQLite never binds `SQLITE_NULL` for empty BLOBs.
+  @inline(__always)
+  static func bindBlob(_ stmt: OpaquePointer, index: Int32, _ value: Data) throws {
+    if value.isEmpty {
+      try checkBind(sqlite3_bind_zeroblob(stmt, index, 0), stmt: stmt, index: index)
+      return
+    }
+    try value.withUnsafeBytes { raw in
+      guard let byteCount = Int32(exactly: raw.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "BLOB bind length \(raw.count) exceeds Int32.max",
+          index: index
+        )
+      }
+      let rc = sqlite3_bind_blob(stmt, index, raw.baseAddress, byteCount, transientDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
+    }
+  }
+
+  /// Binds a `Data` BLOB with `staticDestructor` for the duration of `body` to avoid copying
+  /// multi-KB document payloads, clearing the binding via `sqlite3_bind_null` in `defer` before
+  /// leaving `withUnsafeBytes` so SQLite never retains a dangling pointer.
+  @inline(__always)
+  static func withStaticBlob<R>(_ stmt: OpaquePointer,
+                                index: Int32,
+                                _ value: Data,
+                                _ body: () throws -> R) throws -> R {
+    if value.isEmpty {
+      try checkBind(sqlite3_bind_zeroblob(stmt, index, 0), stmt: stmt, index: index)
+      defer { _ = sqlite3_bind_null(stmt, index) }
+      return try body()
+    }
+    return try value.withUnsafeBytes { raw in
+      guard let byteCount = Int32(exactly: raw.count) else {
+        throw SQLiteError.bindFailed(
+          code: SQLITE_TOOBIG,
+          message: "Static BLOB bind length \(raw.count) exceeds Int32.max",
+          index: index
+        )
+      }
+      let rc = sqlite3_bind_blob(stmt, index, raw.baseAddress, byteCount, staticDestructor)
+      try checkBind(rc, stmt: stmt, index: index)
+      defer { _ = sqlite3_bind_null(stmt, index) }
+      return try body()
+    }
+  }
+
+  /// Reads a TEXT column by calling `sqlite3_column_text` before `sqlite3_column_bytes` per the
+  /// SQLite C API contract, preserving embedded NUL bytes and surfacing `SQLITE_NOMEM` errors.
+  @inline(__always)
+  static func columnUTF8(_ stmt: OpaquePointer, index: Int32) throws -> String? {
+    guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    let ptr = sqlite3_column_text(stmt, index)
+    let byteCount = Int(sqlite3_column_bytes(stmt, index))
+    if let ptr {
+      if byteCount == 0 { return "" }
+      // SAFETY: SQLite keeps `ptr` valid for `byteCount` bytes until the next step or reset.
+      return String(decoding: UnsafeBufferPointer(start: ptr, count: byteCount), as: UTF8.self)
+    }
+    let db = sqlite3_db_handle(stmt)
+    if byteCount == 0 {
+      if let db, sqlite3_errcode(db) == SQLITE_NOMEM {
+        throw SQLiteError.stepFailed(
+          code: SQLITE_NOMEM,
+          message: String(cString: sqlite3_errmsg(db))
+        )
+      }
+      return ""
+    }
+    let code = db.map { sqlite3_errcode($0) } ?? SQLITE_NOMEM
+    let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite column_text failed"
+    throw SQLiteError.stepFailed(code: code, message: msg)
+  }
+
+  /// Reads a BLOB column by calling `sqlite3_column_blob` before `sqlite3_column_bytes`, returning
+  /// `Data()` for zero-byte BLOBs, `nil` for `SQLITE_NULL`, and throwing on OOM allocation errors.
+  @inline(__always)
+  static func columnBlob(_ stmt: OpaquePointer, index: Int32) throws -> Data? {
+    guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+    let ptr = sqlite3_column_blob(stmt, index)
+    let byteCount = Int(sqlite3_column_bytes(stmt, index))
+    if let ptr {
+      if byteCount == 0 { return Data() }
+      return Data(bytes: ptr, count: byteCount)
+    }
+    let db = sqlite3_db_handle(stmt)
+    if byteCount == 0 {
+      if let db, sqlite3_errcode(db) == SQLITE_NOMEM {
+        throw SQLiteError.stepFailed(
+          code: SQLITE_NOMEM,
+          message: String(cString: sqlite3_errmsg(db))
+        )
+      }
+      return Data()
+    }
+    let code = db.map { sqlite3_errcode($0) } ?? SQLITE_NOMEM
+    let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite column_blob failed"
+    throw SQLiteError.stepFailed(code: code, message: msg)
+  }
+
+  /// Steps a statement expected to complete with `SQLITE_DONE`, throwing on any SQLite error.
+  @inline(__always)
+  func stepDone(_ stmt: OpaquePointer, isWrite: Bool = true) throws {
+    let rc = sqlite3_step(stmt)
+    guard rc == SQLITE_DONE else {
+      let msg = rawDB.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite step failed"
+      throw SQLiteError.stepFailed(code: rc, message: msg)
+    }
+    if isWrite {
+      ensureSidecarsExcludedFromBackupIfNeeded()
+    }
+  }
+
+  /// Steps a single-row query statement, returning `true` for `SQLITE_ROW`, `false` for
+  /// `SQLITE_DONE`, and throwing `SQLiteError.stepFailed` for any error status.
+  @inline(__always)
+  func stepRow(_ stmt: OpaquePointer) throws -> Bool {
+    let rc = sqlite3_step(stmt)
+    if rc == SQLITE_ROW { return true }
+    if rc == SQLITE_DONE { return false }
+    let msg = rawDB.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite step failed"
+    throw SQLiteError.stepFailed(code: rc, message: msg)
+  }
+
+  /// Steps through all result rows of a statement, invoking `onRow` for each `SQLITE_ROW` and
+  /// throwing `SQLiteError.stepFailed` if iteration terminates with anything other than
+  /// `SQLITE_DONE`.
+  @inline(__always)
+  func stepRows(_ stmt: OpaquePointer, _ onRow: () throws -> Void) throws {
+    while true {
+      let rc = sqlite3_step(stmt)
+      if rc == SQLITE_ROW {
+        try onRow()
+      } else if rc == SQLITE_DONE {
+        return
+      } else {
+        let msg = rawDB.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite step failed"
+        throw SQLiteError.stepFailed(code: rc, message: msg)
+      }
+    }
+  }
+}
+
+/// Coordinates all SQLite cache implementations, atomic transactions, and
+/// `SQLiteLruReferenceDelegate`
+/// behind the `Persistence` protocol (mirrors Android `SQLitePersistence.java`).
+final class SQLitePersistenceBackend: Persistence {
+  let sqlite: SQLitePersistence
+  let serializer: FirestoreSerializer
+  let localSerializer: LocalSerializer
+  let sqliteRemoteCache: SQLiteRemoteDocumentCache
+  let sqliteTargetCache: SQLiteTargetCache
+  private let sqliteBundleCache: SQLiteBundleCache
+  private let sqliteGlobalsCache: SQLiteGlobalsCache
+  private let sharedIndexConfigCache: SQLiteIndexConfigurationCache
+  private var sqliteLruDelegate: SQLiteLruReferenceDelegate!
+
+  var remoteDocumentCache: any RemoteDocumentCache { sqliteRemoteCache }
+  var targetCache: any TargetCache { sqliteTargetCache }
+  var bundleCache: any BundleCache { sqliteBundleCache }
+  var globalsCache: any GlobalsCache { sqliteGlobalsCache }
+  var referenceDelegate: any ReferenceDelegate { sqliteLruDelegate }
+
+  private var queues: [RawUTF8Key: SQLiteMutationQueue] = [:]
+  private var overlays: [RawUTF8Key: SQLiteDocumentOverlayCache] = [:]
+  private var indexManagers: [RawUTF8Key: SQLiteIndexManager] = [:]
+  private var transactionDepth: Int = 0
+
+  init(sqlite: SQLitePersistence, serializer: FirestoreSerializer) {
+    self.sqlite = sqlite
+    self.serializer = serializer
+    let localSer = LocalSerializer(remoteSerializer: serializer)
+    localSerializer = localSer
+    sqliteRemoteCache = SQLiteRemoteDocumentCache(sqlite: sqlite, localSerializer: localSer)
+    sqliteTargetCache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
+    sqliteBundleCache = SQLiteBundleCache(sqlite: sqlite, localSerializer: localSer)
+    sqliteGlobalsCache = SQLiteGlobalsCache(sqlite: sqlite)
+    sharedIndexConfigCache = SQLiteIndexConfigurationCache(sqlite: sqlite)
+    sqliteLruDelegate = SQLiteLruReferenceDelegate(backend: self)
+  }
+
+  func mutationQueue(for user: User) -> any MutationQueue {
+    let uid = user.uid ?? ""
+    let key = RawUTF8Key(uid)
+    if let q = queues[key] { return q }
+    let q = SQLiteMutationQueue(sqlite: sqlite, uid: uid, localSerializer: localSerializer)
+    queues[key] = q
+    return q
+  }
+
+  func overlayCache(for user: User) -> any DocumentOverlayCache {
+    let uid = user.uid ?? ""
+    let key = RawUTF8Key(uid)
+    if let ov = overlays[key] { return ov }
+    let ov = SQLiteDocumentOverlayCache(sqlite: sqlite, uid: uid, serializer: serializer)
+    overlays[key] = ov
+    return ov
+  }
+
+  func indexManager(for user: User) -> any IndexManager {
+    let uid = user.uid ?? ""
+    let key = RawUTF8Key(uid)
+    if let mgr = indexManagers[key] { return mgr }
+    let mgr = SQLiteIndexManager(
+      sqlite: sqlite,
+      localSerializer: localSerializer,
+      uid: uid,
+      configCache: sharedIndexConfigCache
+    )
+    indexManagers[key] = mgr
+    return mgr
+  }
+
+  func removeIndexEntriesAcrossAllUsers(for keys: [DocumentKey]) throws {
+    guard !keys.isEmpty else { return }
+    let mgr = indexManagers.values.first ?? SQLiteIndexManager(
+      sqlite: sqlite,
+      localSerializer: localSerializer,
+      uid: "",
+      configCache: sharedIndexConfigCache
+    )
+    try mgr.removeIndexEntries(for: keys)
+  }
+
+  func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    let isOutermost = (transactionDepth == 0)
+    transactionDepth += 1
+    if isOutermost {
+      sqliteLruDelegate.onTransactionStarted()
+    }
+    do {
+      let result = try sqlite.runTransaction(label) {
+        let value = try block()
+        if isOutermost {
+          try sqliteLruDelegate.onTransactionCommitted()
+        }
+        return value
+      }
+      transactionDepth -= 1
+      return result
+    } catch {
+      transactionDepth -= 1
+      if isOutermost {
+        sqliteLruDelegate.onTransactionRolledBack()
+      }
+      throw error
+    }
+  }
+
+  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
+    try sqlite.runReadTransaction(label, block)
+  }
+
+  func allPendingMutationKeys() throws -> Set<DocumentKey> {
+    guard sqlite.rawDB != nil else { return [] }
+    let sql = "SELECT DISTINCT path FROM document_mutations WHERE path >= '';"
+    return try sqlite.withPreparedStatement(sql) { stmt in
+      var out: Set<DocumentKey> = []
+      try sqlite.stepRows(stmt) {
+        guard let rawPtr = sqlite3_column_text(stmt, 0) else { return }
+        let len = Int(sqlite3_column_bytes(stmt, 0))
+        // SAFETY: SQLite keeps `rawPtr` valid for `len` bytes until the next `sqlite3_step`.
+        let path = try EncodedPath.decodeUTF8(UnsafeBufferPointer(start: rawPtr, count: len))
+        out.insert(DocumentKey(path: path))
+      }
+      return out
+    }
+  }
+
+  func close() {
+    sqliteRemoteCache.clearHotCache()
+    sqliteTargetCache.clearInMemoryCaches()
+    sqliteBundleCache.clearInMemoryCaches()
+    sqliteGlobalsCache.clearInMemoryCaches()
+    sharedIndexConfigCache.clearInMemoryCaches()
+    indexManagers.removeAll(keepingCapacity: false)
+    queues.removeAll(keepingCapacity: false)
+    overlays.removeAll(keepingCapacity: false)
+    sqlite.close()
+  }
+}

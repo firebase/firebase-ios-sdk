@@ -709,3 +709,781 @@ public extension FirestoreClient {
     return try localStore.namedQuery(named: name)?.bundledQuery.toQuery()
   }
 }
+
+extension FirestoreClient {
+  // MARK: - One-Shot Document & Query Reads (Default / Server / Cache)
+
+  public func getDocument(key: DocumentKey,
+                          source: GetSource = .default) async throws -> (
+    document: MutableDocument,
+    isFromCache: Bool,
+    hasPendingWrites: Bool
+  ) {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
+      return try readLocalOneShotDocument(key: key, source: source)
+    }
+    if source == .server, !remoteStore.networkEnabled {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get document from server because the client is offline."
+      )
+    }
+    let snap = try await getOneShotSnapshot(
+      query: Query(path: key.path),
+      source: source,
+      isDocumentQuery: true
+    )
+    return try resolveOneShotDocument(key: key, snap: snap)
+  }
+
+  public func startGetDocument(
+    key: DocumentKey,
+    source: GetSource = .default,
+    completion: @escaping @Sendable (Result<
+      (document: MutableDocument, isFromCache: Bool, hasPendingWrites: Bool),
+      any Error
+    >) -> Void
+  ) async {
+    guard !isTerminated else {
+      completion(.failure(EngineError.failedPrecondition("Engine terminated")))
+      return
+    }
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
+      do {
+        try completion(.success(readLocalOneShotDocument(key: key, source: source)))
+      } catch {
+        completion(.failure(error))
+      }
+      return
+    }
+    if source == .server, !remoteStore.networkEnabled {
+      completion(.failure(GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get document from server because the client is offline."
+      )))
+      return
+    }
+    await startOneShotSnapshot(
+      query: Query(path: key.path),
+      source: source,
+      isDocumentQuery: true
+    ) { [weak self] result in
+      switch result {
+      case let .failure(error):
+        completion(.failure(error))
+      case let .success(snap):
+        if let found = snap.documents.first(where: { $0.key == key }) {
+          completion(.success((found, snap.isFromCache, snap.mutatedKeys.contains(key))))
+        } else if snap.isFromCache {
+          Task { [weak self] in
+            guard let self else {
+              completion(.failure(EngineError.failedPrecondition("Engine terminated")))
+              return
+            }
+            let resolved = await self.resolveCachedMissingDocument(key: key)
+            completion(resolved)
+          }
+        } else {
+          completion(.success((
+            MutableDocument(key: key, state: .noDocument, version: .zero),
+            false,
+            false
+          )))
+        }
+      }
+    }
+  }
+
+  private func readLocalOneShotDocument(key: DocumentKey,
+                                        source: GetSource) throws -> (
+    document: MutableDocument,
+    isFromCache: Bool,
+    hasPendingWrites: Bool
+  ) {
+    let doc = try localStore.readDocument(key)
+    if source == .cache {
+      if doc.state == .invalid || doc.state == .unknownDocument {
+        throw GRPCStatus(
+          code: .unavailable,
+          message:
+          "Failed to get document from cache. (However, this document may exist on the server. Run again without setting 'source' to 'cache' to attempt to retrieve the document from the server.)"
+        )
+      }
+      return (doc, true, doc.isFoundDocument && doc.hasLocalMutations)
+    }
+    // TODO: (b/112267729) Align strictly with legacy C++ `DocumentReference::GetDocument` and
+    // Android/Web SDKs, which fail offline `source: .default` reads with `UNAVAILABLE` whenever
+    // the cached document does not exist (including cached `.noDocument` tombstones and locally
+    // deleted documents). Revisit this legacy constraint once cross-SDK semantics change.
+    if doc.state != .found {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get document because the client is offline."
+      )
+    }
+    return (doc, true, doc.hasLocalMutations)
+  }
+
+  private func resolveOneShotDocument(key: DocumentKey,
+                                      snap: ViewSnapshot) throws -> (
+    document: MutableDocument,
+    isFromCache: Bool,
+    hasPendingWrites: Bool
+  ) {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("Engine terminated")
+    }
+    if let found = snap.documents.first(where: { $0.key == key }) {
+      return (found, snap.isFromCache, snap.mutatedKeys.contains(key))
+    }
+    if snap.isFromCache {
+      // TODO: (b/112267729) Match legacy C++ `DocumentReference::GetDocument` by failing offline
+      // `source: .default` reads with `UNAVAILABLE` whenever a cached snapshot has no document,
+      // even when a `.noDocument` tombstone exists locally.
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get document because the client is offline."
+      )
+    }
+    return (MutableDocument(key: key, state: .noDocument, version: .zero), false, false)
+  }
+
+  private func resolveCachedMissingDocument(key: DocumentKey) -> Result<(
+    document: MutableDocument,
+    isFromCache: Bool,
+    hasPendingWrites: Bool
+  ), any Error> {
+    guard !isTerminated else {
+      return .failure(EngineError.failedPrecondition("Engine terminated"))
+    }
+    // TODO: (b/112267729) Match legacy C++ `DocumentReference::GetDocument` by failing offline
+    // `source: .default` reads with `UNAVAILABLE` when a cached document is missing or deleted.
+    return .failure(GRPCStatus(
+      code: .unavailable,
+      message: "Failed to get document because the client is offline."
+    ))
+  }
+
+  public func getDocuments(query: Query,
+                           source: GetSource = .default) async throws -> ViewSnapshot {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
+      return try readLocalOneShotDocuments(query: query)
+    }
+    if source == .server && !remoteStore.networkEnabled {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get documents from server because the client is offline."
+      )
+    }
+    let snap = try await getOneShotSnapshot(
+      query: query,
+      source: source,
+      isDocumentQuery: false
+    )
+    return Self.wrapOneShotQuerySnapshot(snap)
+  }
+
+  public func startGetDocuments(
+    query: Query,
+    source: GetSource = .default,
+    completion: @escaping @Sendable (Result<ViewSnapshot, any Error>) -> Void
+  ) async {
+    guard !isTerminated else {
+      completion(.failure(EngineError.failedPrecondition("Engine terminated")))
+      return
+    }
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
+      do {
+        try completion(.success(readLocalOneShotDocuments(query: query)))
+      } catch {
+        completion(.failure(error))
+      }
+      return
+    }
+    if source == .server, !remoteStore.networkEnabled {
+      completion(.failure(GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get documents from server because the client is offline."
+      )))
+      return
+    }
+    await startOneShotSnapshot(query: query, source: source, isDocumentQuery: false) { result in
+      completion(result.map(Self.wrapOneShotQuerySnapshot))
+    }
+  }
+
+  private func readLocalOneShotDocuments(query: Query) throws -> ViewSnapshot {
+    let activeTD = activeTargetData(for: query.toTarget())
+    let docs = try localStore.executeQuery(
+      query,
+      usePreviousResults: true,
+      activeTargetData: activeTD
+    )
+    var mutated: Set<DocumentKey> = []
+    for doc in docs where doc.hasLocalMutations {
+      mutated.insert(doc.key)
+    }
+    return ViewSnapshot(
+      query: query,
+      documents: docs,
+      documentChanges: [],
+      isFromCache: true,
+      hasPendingWrites: !mutated.isEmpty,
+      syncStateChanged: true,
+      hasCachedResults: !docs.isEmpty,
+      mutatedKeys: mutated,
+      synthesizeInitialAddedChanges: true
+    )
+  }
+
+  private static func wrapOneShotQuerySnapshot(_ snap: ViewSnapshot) -> ViewSnapshot {
+    ViewSnapshot(
+      query: snap.query,
+      documents: snap.documents,
+      documentChanges: [],
+      isFromCache: snap.isFromCache,
+      hasPendingWrites: snap.hasPendingWrites,
+      syncStateChanged: true,
+      hasCachedResults: snap.hasCachedResults,
+      mutatedKeys: snap.mutatedKeys,
+      synthesizeInitialAddedChanges: true
+    )
+  }
+
+  private func getOneShotSnapshot(query: Query,
+                                  source: GetSource,
+                                  isDocumentQuery: Bool) async throws -> ViewSnapshot {
+    try Task.checkCancellation()
+    let readID = syncEngine.nextListenerToken
+    syncEngine.nextListenerToken += 1
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { cont in
+        if isTerminated {
+          cont.resume(throwing: EngineError.failedPrecondition("Engine terminated"))
+          return
+        }
+        if Task.isCancelled {
+          cont.resume(throwing: CancellationError())
+          return
+        }
+        syncEngine.oneShotPendingMeta[readID] = SyncEngine.OneShotPendingMeta(
+          source: source,
+          isDocumentQuery: isDocumentQuery
+        )
+        syncEngine.oneShotPendingCallbacks[readID] = { result in
+          cont.resume(with: result)
+        }
+        Task {
+          await self.runPendingOneShotSnapshot(
+            readID: readID,
+            query: query,
+            source: source,
+            isDocumentQuery: isDocumentQuery
+          )
+        }
+      }
+    } onCancel: {
+      Task {
+        await self.cancelOneShotSnapshot(readID: readID)
+      }
+    }
+  }
+
+  private func startOneShotSnapshot(
+    query: Query,
+    source: GetSource,
+    isDocumentQuery: Bool,
+    onComplete: @escaping @Sendable (Result<ViewSnapshot, any Error>) -> Void
+  ) async {
+    let readID = syncEngine.nextListenerToken
+    syncEngine.nextListenerToken += 1
+    syncEngine.oneShotPendingMeta[readID] = SyncEngine.OneShotPendingMeta(
+      source: source,
+      isDocumentQuery: isDocumentQuery
+    )
+    syncEngine.oneShotPendingCallbacks[readID] = onComplete
+    await runPendingOneShotSnapshot(
+      readID: readID,
+      query: query,
+      source: source,
+      isDocumentQuery: isDocumentQuery
+    )
+  }
+
+  private func runPendingOneShotSnapshot(
+    readID: Int32,
+    query: Query,
+    source: GetSource,
+    isDocumentQuery: Bool
+  ) async {
+    guard syncEngine.oneShotPendingMeta[readID] != nil else { return }
+    // INVARIANT: `listenInternal(...)` may suspend across Watch stream setup and fire
+    // `handleOneShotSnapshot` before returning; `earlyOneShotResults` captures any resolution
+    // that arrives before `oneShotReads` is registered.
+    let token: Int32
+    do {
+      token = try await listenInternal(
+        to: query,
+        includeMetadataChanges: true,
+        source: .default,
+        waitForSyncWhenOnline: true
+      ) { [weak self] result in
+        Task {
+          await self?.handleOneShotSnapshot(readID: readID, result: result)
+        }
+      }
+    } catch {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
+      if let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) {
+        callback(.failure(error))
+      }
+      return
+    }
+
+    guard let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) else {
+      // Cancelled or terminated while `listenInternal` was suspended.
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
+      return
+    }
+    if let early = syncEngine.earlyOneShotResults.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
+      callback(early)
+      return
+    }
+    if isTerminated {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: token)
+      Task { await self.flushDetachedWatchWork(work) }
+      callback(.failure(EngineError.failedPrecondition("Engine terminated")))
+      return
+    }
+    syncEngine.oneShotReads[readID] = SyncEngine.OneShotRead(
+      source: source,
+      isDocumentQuery: isDocumentQuery,
+      token: token,
+      onComplete: callback
+    )
+  }
+
+  private func cancelOneShotSnapshot(readID: Int32) async {
+    if let entry = syncEngine.oneShotReads.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: entry.token)
+      entry.onComplete(.failure(CancellationError()))
+      await flushDetachedWatchWork(work)
+      return
+    }
+    if let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
+      callback(.failure(CancellationError()))
+    }
+  }
+
+  private func handleOneShotSnapshot(readID: Int32, result: Result<ViewSnapshot, GRPCStatus>) {
+    let source: GetSource
+    let isDocumentQuery: Bool
+    if let active = syncEngine.oneShotReads[readID] {
+      source = active.source
+      isDocumentQuery = active.isDocumentQuery
+    } else if let pending = syncEngine.oneShotPendingMeta[readID] {
+      source = pending.source
+      isDocumentQuery = pending.isDocumentQuery
+    } else {
+      return
+    }
+
+    // Because one-shot listeners register with `waitForSyncWhenOnline = true`, any cached
+    // snapshot delivered here was raised specifically due to `OnlineState.offline`.
+    let resolved: Result<ViewSnapshot, any Error>
+    switch result {
+    case let .failure(status):
+      resolved = .failure(status)
+    case let .success(snap):
+      if !snap.isFromCache {
+        resolved = .success(snap)
+      } else if source == .server {
+        let msg = isDocumentQuery
+          ? "Failed to get document from server because the client is offline."
+          : "Failed to get documents from server because the client is offline."
+        resolved = .failure(GRPCStatus(code: .unavailable, message: msg))
+      } else {
+        resolved = .success(snap)
+      }
+    }
+
+    if let entry = syncEngine.oneShotReads.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      let work = detachOneShotListenerLocally(token: entry.token)
+      Task { await self.flushDetachedWatchWork(work) }
+      entry.onComplete(resolved)
+    } else if syncEngine.earlyOneShotResults[readID] == nil {
+      syncEngine.earlyOneShotResults[readID] = resolved
+    }
+  }
+}
+
+extension FirestoreClient {
+  // MARK: - Watch Snapshot Application & Limbo Tracking
+
+  func commitWatchSnapshot(version: SnapshotVersion) async {
+    let remoteEvent = remoteStore.watchStream.aggregator.createRemoteEvent(
+      snapshotVersion: version,
+      targetDataProvider: { self.targetDataForAggregator($0) },
+      isLimboTarget: { self.syncEngine.limboResolutionsByTarget[$0] != nil },
+      hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
+    )
+
+    let resolvedDocs: [DocumentKey: MutableDocument]
+    let updatedTargets: [Int32: TargetData]
+    do {
+      (resolvedDocs, updatedTargets) = try localStore.applyRemoteEvent(remoteEvent)
+    } catch {
+      await closeWatchStream(cancelReader: true)
+      if transport.supportsAutoReconnect,
+         remoteStore.networkEnabled,
+         !isTerminated,
+         !syncEngine.activeTargetDataByID.isEmpty || !syncEngine.limboResolutionsByTarget.isEmpty {
+        scheduleWatchReconnect()
+      }
+      return
+    }
+
+    updateLimboResolutionReceipts(for: remoteEvent)
+    for (tid, td) in updatedTargets {
+      syncEngine.activeTargetDataByID[tid] = td
+    }
+
+    let (emittedAny, removedLimboTIDs, freedLimboSlot) = recomputeViewsForRemoteEvent(
+      remoteEvent,
+      resolvedDocs: resolvedDocs
+    )
+    if emittedAny {
+      notifySnapshotsInSync()
+    }
+    await flushRemovedLimboTargets(removedLimboTIDs)
+    await resendMismatchedTargets(
+      remoteEvent.targetMismatches,
+      purposes: remoteEvent.targetMismatchPurposes
+    )
+    if freedLimboSlot || !syncEngine.enqueuedLimboDocs.isEmpty {
+      await pumpEnqueuedLimboDocs()
+    }
+  }
+
+  private func updateLimboResolutionReceipts(for remoteEvent: RemoteEvent) {
+    // Limbo targets are removed only when `View.updateLimboDocuments()` emits removal.
+    for (tid, tc) in remoteEvent.targetChanges {
+      guard var limbo = syncEngine.limboResolutionsByTarget[tid] else { continue }
+      if !tc.addedDocuments.isEmpty {
+        limbo.documentReceived = true
+        syncEngine.limboResolutionsByTarget[tid] = limbo
+      } else if !tc.removedDocuments.isEmpty {
+        limbo.documentReceived = false
+        syncEngine.limboResolutionsByTarget[tid] = limbo
+      }
+    }
+  }
+
+  /// Synchronously recomputes all active query views, notifies `LocalStore` of local view
+  /// changes, updates in-memory limbo bookkeeping, and delivers snapshots with zero `await`
+  /// suspension points (`sync_engine.cc:515-568`).
+  private func recomputeViewsForRemoteEvent(_ remoteEvent: RemoteEvent,
+                                            resolvedDocs: [DocumentKey: MutableDocument])
+    -> (emittedAny: Bool, removedLimboTargetIDs: [Int32], freedLimboSlot: Bool) {
+    var emittedAny = false
+    var removedLimboTargetIDs: [Int32] = []
+    var freedLimboSlot = false
+    var localViewChanges: [LocalViewChanges] = []
+    let orderedQueries = syncEngine.queryViewsByQuery.keys
+      .sorted { $0.canonicalID < $1.canonicalID }
+    for query in orderedQueries {
+      guard let qv = syncEngine.queryViewsByQuery[query] else { continue }
+      let tid = qv.targetID
+      let tc = tid.flatMap { remoteEvent.targetChanges[$0] }
+      let isPendingReset = tid.map { remoteEvent.targetMismatches.contains($0) } ?? false
+
+      var docChanges = qv.view.computeDocumentChanges(resolvedDocs)
+      if docChanges.needsRefill {
+        do {
+          let refilled = try localStore.executeQuery(qv.view.query, usePreviousResults: false)
+          let refillMap = Dictionary(uniqueKeysWithValues: refilled.map { ($0.key, $0) })
+          docChanges = qv.view.computeDocumentChanges(refillMap, previousChanges: docChanges)
+        } catch {
+          let status = GRPCStatus(
+            code: .internal,
+            message: "Failed to refill limit query from local cache: \(error)"
+          )
+          eventManager.deliverError(for: query, status: status)
+          continue
+        }
+      }
+      let res = qv.view.applyChanges(
+        docChanges,
+        targetChange: tc,
+        targetIsPendingReset: isPendingReset
+      )
+
+      if let tid {
+        for (key, isAdded) in res.limboChanges {
+          if isAdded {
+            recordAddLimboRef(key: key, targetID: tid)
+          } else {
+            let outcome = recordRemoveLimboRefOutcome(key: key, targetID: tid)
+            if outcome.freedSlot {
+              freedLimboSlot = true
+            }
+            if let limboTID = outcome.wireTargetID {
+              removedLimboTargetIDs.append(limboTID)
+            }
+          }
+        }
+      }
+
+      if let snap = res.snapshot {
+        if let tid {
+          var addedKeys: Set<DocumentKey> = []
+          var removedKeys: Set<DocumentKey> = []
+          for change in snap.documentChanges {
+            switch change.type {
+            case .added: addedKeys.insert(change.document.key)
+            case .removed: removedKeys.insert(change.document.key)
+            case .modified, .metadata: break
+            }
+          }
+          let isSyncedLimboFree =
+            !isPendingReset && !snap.isFromCache && qv.view.syncState == .synced
+              && qv.view.limboDocuments.isEmpty
+          if !addedKeys.isEmpty || !removedKeys.isEmpty || isSyncedLimboFree {
+            localViewChanges.append(LocalViewChanges(
+              targetID: tid,
+              fromCache: !isSyncedLimboFree,
+              addedKeys: addedKeys,
+              removedKeys: removedKeys
+            ))
+          }
+        }
+        if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
+          emittedAny = true
+        }
+      }
+      syncEngine.queryViewsByQuery[query] = qv
+    }
+
+    if !localViewChanges.isEmpty,
+       let updatedLimboFreeTargets = try? localStore.notifyLocalViewChanges(localViewChanges) {
+      for (tid, td) in updatedLimboFreeTargets where syncEngine.activeTargetDataByID[tid] != nil {
+        syncEngine.activeTargetDataByID[tid] = td
+      }
+    }
+    return (emittedAny, removedLimboTargetIDs, freedLimboSlot)
+  }
+
+  private func resendMismatchedTargets(
+    _ mismatches: Set<Int32>,
+    purposes: [Int32: QueryPurpose]
+  ) async {
+    for tid in mismatches.sorted() {
+      guard !isTerminated,
+            remoteStore.networkEnabled,
+            var td = syncEngine.activeTargetDataByID[tid],
+            let ws = remoteStore.watchStream.stream
+      else {
+        continue
+      }
+      let startStreamGen = remoteStore.watchStream.generation
+      let purpose = purposes[tid] ?? .existenceFilterMismatch
+      td.resumeToken = Data()
+      td.snapshotVersion = .zero
+      td.lastLimboFreeSnapshotVersion = .zero
+      td.expectedCount = nil
+      syncEngine.activeTargetDataByID[tid] = td
+      localStore.setActiveTargetData(td)
+      remoteStore.watchStream.sentTargets[tid] = Data()
+      remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
+      try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
+
+      // Re-verify stream and target liveness after `await` so targets unlistened during
+      // `ws.send(removeTarget)` never emit a zombie `addTarget`.
+      guard !isTerminated,
+            remoteStore.networkEnabled,
+            remoteStore.watchStream.generation == startStreamGen,
+            let liveWS = remoteStore.watchStream.stream,
+            let liveTD = syncEngine.activeTargetDataByID[tid]
+      else {
+        continue
+      }
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
+      remoteStore.watchStream.requestCount += 1
+      if let add = try? serializer
+        .encodeListenAddTargetBytes(targetData: liveTD, purpose: purpose) {
+        try? await liveWS.send(add)
+      }
+    }
+  }
+
+  func recordAddLimboRef(key: DocumentKey, targetID: Int32) {
+    syncEngine.limboRefCountByKey[key, default: []].insert(targetID)
+    if syncEngine.limboTargetsByKey[key] == nil, !syncEngine.enqueuedLimboDocs.contains(key) {
+      syncEngine.enqueuedLimboDocs.append(key)
+    }
+  }
+
+  func recordRemoveLimboRefOutcome(key: DocumentKey,
+                                   targetID: Int32) -> (freedSlot: Bool, wireTargetID: Int32?) {
+    syncEngine.limboRefCountByKey[key]?.remove(targetID)
+    guard syncEngine.limboRefCountByKey[key]?.isEmpty ?? true else { return (false, nil) }
+    syncEngine.limboRefCountByKey.removeValue(forKey: key)
+    syncEngine.enqueuedLimboDocs.removeAll(where: { $0 == key })
+    guard let tid = syncEngine.limboTargetsByKey.removeValue(forKey: key)
+    else { return (false, nil) }
+    syncEngine.limboResolutionsByTarget.removeValue(forKey: tid)
+    let wasSent = remoteStore.watchStream.sentTargets.removeValue(forKey: tid) != nil
+    remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
+    return (true, wasSent ? tid : nil)
+  }
+
+  func recordRemoveLimboRef(key: DocumentKey, targetID: Int32) -> Int32? {
+    recordRemoveLimboRefOutcome(key: key, targetID: targetID).wireTargetID
+  }
+
+  private func flushRemovedLimboTargets(_ limboTargetIDs: [Int32]) async {
+    guard !limboTargetIDs.isEmpty else { return }
+    let startStreamGen = remoteStore.watchStream.generation
+    for tid in limboTargetIDs {
+      guard !isTerminated,
+            remoteStore.watchStream.generation == startStreamGen,
+            syncEngine.limboResolutionsByTarget[tid] == nil,
+            let ws = remoteStore.watchStream.stream
+      else {
+        return
+      }
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
+      try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
+    }
+  }
+
+  func addLimboRef(key: DocumentKey, targetID: Int32) async {
+    recordAddLimboRef(key: key, targetID: targetID)
+    await pumpEnqueuedLimboDocs()
+  }
+
+  func removeLimboRef(key: DocumentKey, targetID: Int32) async {
+    let outcome = recordRemoveLimboRefOutcome(key: key, targetID: targetID)
+    if let tid = outcome.wireTargetID {
+      await flushRemovedLimboTargets([tid])
+    }
+    if outcome.freedSlot {
+      await pumpEnqueuedLimboDocs()
+    }
+  }
+
+  func pumpEnqueuedLimboDocs() async {
+    while !isTerminated, syncEngine.limboTargetsByKey.count < maxConcurrentLimboResolutions,
+          !syncEngine.enqueuedLimboDocs.isEmpty {
+      let key = syncEngine.enqueuedLimboDocs.removeFirst()
+      guard !(syncEngine.limboRefCountByKey[key]?.isEmpty ?? true) else { continue }
+      let tid = syncEngine.limboTargetIDGenerator.nextTargetID()
+      syncEngine.limboTargetsByKey[key] = tid
+      syncEngine.limboResolutionsByTarget[tid] = LimboResolution(key: key, documentReceived: false)
+      let td = TargetData(target: Target(path: key.path), targetID: tid)
+      if remoteStore.networkEnabled {
+        try? await ensureWatchStreamAndSendTarget(td)
+      }
+    }
+  }
+
+  func emitLocalDocChanges(_ docs: [DocumentKey: MutableDocument]) async {
+    guard !docs.isEmpty, !isTerminated else { return }
+    var emitted = false
+    var removedLimboTargetIDs: [Int32] = []
+    var addedLimbo = false
+    var freedLimboSlot = false
+
+    var localViewChanges: [LocalViewChanges] = []
+    let orderedQueries = syncEngine.queryViewsByQuery.keys
+      .sorted { $0.canonicalID < $1.canonicalID }
+    for query in orderedQueries {
+      guard let qv = syncEngine.queryViewsByQuery[query] else { continue }
+      var docChanges = qv.view.computeDocumentChanges(docs)
+      if docChanges.needsRefill {
+        do {
+          let refilled = try localStore.executeQuery(qv.view.query, usePreviousResults: false)
+          let refillMap = Dictionary(uniqueKeysWithValues: refilled.map { ($0.key, $0) })
+          docChanges = qv.view.computeDocumentChanges(refillMap, previousChanges: docChanges)
+        } catch {
+          let status = GRPCStatus(
+            code: .internal,
+            message: "Failed to refill limit query from local cache: \(error)"
+          )
+          eventManager.deliverError(for: query, status: status)
+          continue
+        }
+      }
+      let res = qv.view.applyChanges(docChanges)
+      if let tid = qv.targetID {
+        for (key, isAdded) in res.limboChanges {
+          if isAdded {
+            recordAddLimboRef(key: key, targetID: tid)
+            addedLimbo = true
+          } else {
+            let outcome = recordRemoveLimboRefOutcome(key: key, targetID: tid)
+            if outcome.freedSlot {
+              freedLimboSlot = true
+            }
+            if let limboTID = outcome.wireTargetID {
+              removedLimboTargetIDs.append(limboTID)
+            }
+          }
+        }
+      }
+      if let snap = res.snapshot {
+        if let tid = qv.targetID {
+          var addedKeys: Set<DocumentKey> = []
+          var removedKeys: Set<DocumentKey> = []
+          for change in snap.documentChanges {
+            switch change.type {
+            case .added: addedKeys.insert(change.document.key)
+            case .removed: removedKeys.insert(change.document.key)
+            case .modified, .metadata: break
+            }
+          }
+          if !addedKeys.isEmpty || !removedKeys.isEmpty {
+            localViewChanges.append(LocalViewChanges(
+              targetID: tid,
+              fromCache: true,
+              addedKeys: addedKeys,
+              removedKeys: removedKeys
+            ))
+          }
+        }
+        if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
+          emitted = true
+        }
+      }
+      syncEngine.queryViewsByQuery[query] = qv
+    }
+
+    if !localViewChanges.isEmpty {
+      _ = try? localStore.notifyLocalViewChanges(localViewChanges)
+    }
+
+    if emitted {
+      notifySnapshotsInSync()
+    }
+    await flushRemovedLimboTargets(removedLimboTargetIDs)
+    if addedLimbo || freedLimboSlot || !removedLimboTargetIDs.isEmpty {
+      await pumpEnqueuedLimboDocs()
+    }
+  }
+}

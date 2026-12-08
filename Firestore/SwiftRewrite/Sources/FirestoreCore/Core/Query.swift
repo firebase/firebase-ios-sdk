@@ -300,3 +300,37 @@ public struct Query: Sendable, Equatable, Hashable {
     return .same
   }
 }
+
+extension Query {
+  /// Converts this query to an aggregation target mirroring `Query::CalculateAggregateTarget`
+  /// (`core/query.cc:303-334`). Explicit order-bys are preserved without adding the implicit
+  /// `__name__` tiebreaker, while `limitType == .last` reverses order-by directions and swaps
+  /// `startAt` and `endAt` to match `Query.toTarget()`.
+  func toAggregateTarget() -> Target {
+    if limit != nil && limitType == .last {
+      let flippedOrders = orderBy.map {
+        OrderBy(field: $0.field, direction: $0.direction == .descending ? .ascending : .descending)
+      }
+      let newStartAt = endAt.map { Bound(position: $0.position, inclusive: $0.inclusive) }
+      let newEndAt = startAt.map { Bound(position: $0.position, inclusive: $0.inclusive) }
+      return Target(
+        path: path,
+        collectionGroup: collectionGroup,
+        filters: filters,
+        orderBy: flippedOrders,
+        limit: limit,
+        startAt: newStartAt,
+        endAt: newEndAt
+      )
+    }
+    return Target(
+      path: path,
+      collectionGroup: collectionGroup,
+      filters: filters,
+      orderBy: orderBy,
+      limit: limit,
+      startAt: startAt,
+      endAt: endAt
+    )
+  }
+}
