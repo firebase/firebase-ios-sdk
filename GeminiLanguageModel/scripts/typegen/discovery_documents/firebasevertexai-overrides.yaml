@@ -229,7 +229,6 @@ generatorConfig:
     - RagRetrievalConfig
     - Retrieval
     - RetrievedContextChunk
-    - Schema
     - TranslationConfig
   excludedProperties:
     Candidate:
@@ -248,6 +247,10 @@ generatorConfig:
       - parallelAiSearch
   manualOverrideSchemas:
     - Shared.ResponseFormatConfig
+    # `Schema` is self-recursive (`items`, `properties`, `anyOf`, `defs`), which
+    # the generator rejects for value types, so it is hand-written in
+    # `Manual/Manual+Schema.swift`.
+    - Shared.Schema
   renameMappings:
     CitationSource: Citation
     ResponseFormat: Shared.ResponseFormatConfig
@@ -278,4 +281,5 @@ generatorConfig:
     GroundingChunkMapsPlaceAnswerSourcesReviewSnippet: ReviewSnippet
     GroundingChunkMapsRoute: MapsRoute
     Type: DataType
+    Schema: Shared.Schema
     Date: CalendarDate

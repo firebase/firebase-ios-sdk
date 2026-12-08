@@ -51,14 +51,16 @@ extension Core {
 extension Core.JSONValue: Decodable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.singleValueContainer()
+    // Try `Bool` before `Double` to guard against `NSNumber`-backed decoders that coerce
+    // booleans to numbers (standard `JSONDecoder` distinguishes them regardless of order).
     if container.decodeNil() {
       self = .null
+    } else if let boolValue = try? container.decode(Bool.self) {
+      self = .bool(boolValue)
     } else if let numberValue = try? container.decode(Double.self) {
       self = .number(numberValue)
     } else if let stringValue = try? container.decode(String.self) {
       self = .string(stringValue)
-    } else if let boolValue = try? container.decode(Bool.self) {
-      self = .bool(boolValue)
     } else if let objectValue = try? container.decode(Core.JSONObject.self) {
       self = .object(objectValue)
     } else if let arrayValue = try? container.decode([Core.JSONValue].self) {
@@ -79,9 +81,30 @@ extension Core.JSONValue: Encodable {
     case .null:
       try container.encodeNil()
     case .number(let numberValue):
-      // Convert to `Decimal` before encoding for consistent floating-point
-      // serialization across platforms.
-      try container.encode(Decimal(numberValue))
+      // JSON has no representation for NaN or infinity, so fail instead of converting them to
+      // `Decimal` below.
+      guard numberValue.isFinite else {
+        throw EncodingError.invalidValue(
+          numberValue,
+          EncodingError.Context(
+            codingPath: container.codingPath,
+            debugDescription: "Unable to encode non-finite floating-point value \(numberValue)."
+          )
+        )
+      }
+      // Encode the shortest decimal representation that round-trips (`Double.description`) as a
+      // `Decimal` for consistent floating-point serialization across platforms. `Decimal(_:)` is
+      // not used because its binary-to-decimal loop is inexact (e.g., `13.846` becomes
+      // `13.846000000000002048`, which decodes to a different `Double`). Fall back to `Double`
+      // when `Decimal` overflows, underflows, or loses precision (e.g., gradual underflow past
+      // `10^-128`).
+      if let decimal = Decimal(string: "\(numberValue)"),
+        Double(decimal.description) == numberValue
+      {
+        try container.encode(decimal)
+      } else {
+        try container.encode(numberValue)
+      }
     case .string(let stringValue):
       try container.encode(stringValue)
     case .bool(let boolValue):

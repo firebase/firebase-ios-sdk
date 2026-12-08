@@ -35,7 +35,7 @@ extension Shared {
     /// The duration for the video output.
     ///
     /// > Important: This property is not supported in the Gemini Developer API.
-    public var duration: String?
+    public var duration: TimeSpan?
 
     /// The Google Cloud Storage URI to store the video output. Required for Vertex if delivery is
     /// URI.

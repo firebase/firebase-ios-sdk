@@ -347,6 +347,60 @@ class TestUpgradeSpec(unittest.TestCase):
         ["MODALITY_UNSPECIFIED", "TEXT"],
     )
 
+  def test_extract_standalone_enums_hoists_schema_type_enum(self):
+    schemas = {
+        "GoogleAiGenerativelanguageV1betaSchema": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+                }
+            },
+        },
+    }
+    upgrade_spec.extract_standalone_enums(schemas, prefixes=PREFIXES)
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaType"]["enum"],
+        ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+    )
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaSchema"]["properties"]["type"],
+        {"$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaType"},
+    )
+
+  def test_extract_standalone_enums_skips_non_schema_type_enum(self):
+    schemas = {
+        "GoogleAiGenerativelanguageV1betaType": {
+            "type": "string",
+            "enum": ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+        },
+        "GoogleAiGenerativelanguageV1betaVoiceActivity": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "TYPE_UNSPECIFIED",
+                        "ACTIVITY_START",
+                        "ACTIVITY_END",
+                    ],
+                }
+            },
+        },
+    }
+    upgrade_spec.extract_standalone_enums(schemas, prefixes=PREFIXES)
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaType"]["enum"],
+        ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+    )
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaVoiceActivity"]["properties"][
+            "type"
+        ]["enum"],
+        ["TYPE_UNSPECIFIED", "ACTIVITY_START", "ACTIVITY_END"],
+    )
+
   def test_extract_standalone_enums_prefixes_tool_type(self):
     schemas = {
         "GoogleAiGenerativelanguageV1betaToolCall": {

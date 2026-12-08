@@ -43,8 +43,12 @@ def get_primitive_type(prop_data: dict[str, Any]) -> str | None:
 
   fmt = prop_data.get("format")
   if t == "string":
-    # Other formats, including dates and durations, stay strings.
-    return "Data" if fmt == "byte" else "String"
+    if fmt == "byte":
+      return "Data"
+    if fmt == "google-duration":
+      return "TimeSpan"
+    # Other formats, including timestamps and int64, stay strings.
+    return "String"
   elif t == "integer":
     return "Int"
   elif t == "number":
