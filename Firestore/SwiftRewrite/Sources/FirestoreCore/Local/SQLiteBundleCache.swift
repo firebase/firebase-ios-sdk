@@ -23,27 +23,23 @@ import Foundation
 import SQLite3
 
 /// SQLite implementation of `BundleCache`.
-final class SQLiteBundleCache: BundleCache {
+final class SQLiteBundleCache: BundleCache, SQLiteRollbackObserver {
   private let sqlite: SQLitePersistence
   private let localSerializer: LocalSerializer
-  private var cachedRollbackGen: Int
   private var inMemoryNamedQueries: [RawUTF8Key: NamedQuery] = [:]
 
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
-    cachedRollbackGen = sqlite.rollbackGeneration
+    sqlite.registerRollbackObserver(self)
   }
 
   func clearInMemoryCaches() {
     inMemoryNamedQueries.removeAll(keepingCapacity: false)
   }
 
-  private func syncCacheWithRollbackGeneration() {
-    if cachedRollbackGen != sqlite.rollbackGeneration {
-      cachedRollbackGen = sqlite.rollbackGeneration
-      inMemoryNamedQueries.removeAll()
-    }
+  func invalidateInMemoryCacheAfterRollback() {
+    inMemoryNamedQueries.removeAll()
   }
 
   func bundleMetadata(forBundleID bundleID: String) throws -> BundleMetadata? {
@@ -98,7 +94,6 @@ final class SQLiteBundleCache: BundleCache {
 
   func namedQuery(forName name: String) throws -> NamedQuery? {
     guard sqlite.rawDB != nil else { return nil }
-    syncCacheWithRollbackGeneration()
     let cacheKey = RawUTF8Key(name)
     if let cached = inMemoryNamedQueries[cacheKey] { return cached }
     let sql = """
@@ -126,7 +121,6 @@ final class SQLiteBundleCache: BundleCache {
   }
 
   func saveNamedQuery(_ query: NamedQuery) throws {
-    syncCacheWithRollbackGeneration()
     let protoBytes = try localSerializer.encodeBundledQuery(query.bundledQuery)
     let sql = """
     INSERT INTO named_queries (name, read_time_seconds, read_time_nanos, bundled_query_proto)

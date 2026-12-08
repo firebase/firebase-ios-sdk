@@ -60,27 +60,6 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceOffset: IndexOffset,
-                                wirePredicate: WireFieldPredicate?,
-                                scannedRowCount: inout Int) throws
-    -> [DocumentKey: MutableDocument] {
-    _ = wirePredicate
-    var out: [DocumentKey: MutableDocument] = [:]
-    let isFullScan = (sinceOffset == .none)
-    for (k, d) in docs where k.collectionPath == path {
-      if isFullScan {
-        scannedRowCount += 1
-        out[k] = d
-      } else if d.readTime > sinceOffset.readTime
-        || (d.readTime == sinceOffset.readTime && k > sinceOffset.documentKey) {
-        scannedRowCount += 1
-        out[k] = d
-      }
-    }
-    return out
-  }
-
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument] {
@@ -93,21 +72,24 @@ final class MemoryRemoteDocumentCache: RemoteDocumentCache {
     return out
   }
 
-  func getDocumentsInCollectionGroup(_ collectionGroup: String,
-                                     sinceOffset: IndexOffset,
-                                     wirePredicate: WireFieldPredicate?,
-                                     scannedRowCount: inout Int) throws
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 offset: IndexOffset,
+                                 context: QueryContext?) throws
     -> [DocumentKey: MutableDocument] {
-    _ = wirePredicate
     var out: [DocumentKey: MutableDocument] = [:]
-    let isFullScan = (sinceOffset == .none)
-    for (k, d) in docs where FirestoreCompare.utf8Equal(k.collectionGroup, collectionGroup) {
-      if isFullScan {
-        scannedRowCount += 1
-        out[k] = d
-      } else if d.readTime > sinceOffset.readTime
-        || (d.readTime == sinceOffset.readTime && k > sinceOffset.documentKey) {
-        scannedRowCount += 1
+    let isFullScan = (offset == .none)
+    let matchesScope: (DocumentKey) -> Bool
+    if let cg = query.collectionGroup {
+      matchesScope = { FirestoreCompare.utf8Equal($0.collectionGroup, cg) }
+    } else {
+      let path = query.path
+      matchesScope = { $0.collectionPath == path }
+    }
+    for (k, d) in docs where matchesScope(k) {
+      if isFullScan
+        || d.readTime > offset.readTime
+        || (d.readTime == offset.readTime && k > offset.documentKey) {
+        context?.incrementDocumentReadCount()
         out[k] = d
       }
     }

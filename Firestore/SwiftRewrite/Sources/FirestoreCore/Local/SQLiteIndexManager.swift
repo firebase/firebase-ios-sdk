@@ -24,7 +24,7 @@ import Foundation
 import SQLite3
 
 /// SQLite composite index manager (`index_configuration`, `index_state`, `index_entries`).
-final class SQLiteIndexManager {
+final class SQLiteIndexManager: SQLiteRollbackObserver {
   private struct FieldIndexConfigKey: Hashable {
     let group: RawUTF8Key
     let segments: [FieldIndexSegment]
@@ -38,7 +38,6 @@ final class SQLiteIndexManager {
 
   let sqlite: SQLitePersistence
   let localSerializer: LocalSerializer
-  private var cachedRollbackGen: Int = -1
   private var hasAnyIndexesCache: Bool?
   private var indexesByGroupCache: [RawUTF8Key: [FieldIndex]] = [:]
   private var nextIndexSequenceNumber: Int64?
@@ -47,7 +46,7 @@ final class SQLiteIndexManager {
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
-    cachedRollbackGen = sqlite.rollbackGeneration
+    sqlite.registerRollbackObserver(self)
   }
 
   func setIndexAutoCreationEnabled(_ enabled: Bool) {
@@ -60,13 +59,10 @@ final class SQLiteIndexManager {
     nextIndexSequenceNumber = nil
   }
 
-  private func syncCacheWithRollbackGeneration() {
-    if cachedRollbackGen != sqlite.rollbackGeneration {
-      cachedRollbackGen = sqlite.rollbackGeneration
-      hasAnyIndexesCache = nil
-      indexesByGroupCache.removeAll()
-      nextIndexSequenceNumber = nil
-    }
+  func invalidateInMemoryCacheAfterRollback() {
+    hasAnyIndexesCache = nil
+    indexesByGroupCache.removeAll()
+    nextIndexSequenceNumber = nil
   }
 
   private func requireOpenDB(sql: String) throws {
@@ -76,7 +72,6 @@ final class SQLiteIndexManager {
   }
 
   private func allocateIndexSequenceNumber() throws -> Int64 {
-    syncCacheWithRollbackGeneration()
     if let next = nextIndexSequenceNumber {
       nextIndexSequenceNumber = next + 1
       return next
@@ -93,7 +88,6 @@ final class SQLiteIndexManager {
   }
 
   private func hasAnyIndexes() throws -> Bool {
-    syncCacheWithRollbackGeneration()
     if let cached = hasAnyIndexesCache {
       return cached
     }
@@ -120,7 +114,6 @@ final class SQLiteIndexManager {
         try sqlite.stepDone(stmt)
       }
     }
-    syncCacheWithRollbackGeneration()
     hasAnyIndexesCache = true
     indexesByGroupCache.removeValue(forKey: RawUTF8Key(index.collectionGroup))
   }
@@ -137,7 +130,6 @@ final class SQLiteIndexManager {
       try sqlite.execute("DELETE FROM index_state;")
       try sqlite.execute("DELETE FROM index_configuration;")
     }
-    syncCacheWithRollbackGeneration()
     hasAnyIndexesCache = false
     indexesByGroupCache.removeAll(keepingCapacity: false)
   }
@@ -211,7 +203,6 @@ final class SQLiteIndexManager {
         }
       }
     }
-    syncCacheWithRollbackGeneration()
     hasAnyIndexesCache = !deduplicated.isEmpty
     indexesByGroupCache.removeAll(keepingCapacity: false)
   }

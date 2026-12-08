@@ -25,12 +25,11 @@ import Foundation
 import SQLite3
 
 /// SQLite implementation of `TargetCache`.
-final class SQLiteTargetCache: TargetCache {
+final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
   private static let maxInMemoryTargets = 256
 
   private let sqlite: SQLitePersistence
   private let localSerializer: LocalSerializer
-  private var cachedRollbackGen: Int
   private var globalsLoaded: Bool = false
   private var inMemoryTargetsByTarget: [ExactTargetKey: TargetData] = [:]
   private var highestTargetID: Int32 = 0
@@ -41,15 +40,12 @@ final class SQLiteTargetCache: TargetCache {
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
-    cachedRollbackGen = sqlite.rollbackGeneration
+    sqlite.registerRollbackObserver(self)
   }
 
-  private func syncWithRollbackGeneration() {
-    if cachedRollbackGen != sqlite.rollbackGeneration {
-      cachedRollbackGen = sqlite.rollbackGeneration
-      inMemoryTargetsByTarget.removeAll()
-      globalsLoaded = false
-    }
+  func invalidateInMemoryCacheAfterRollback() {
+    inMemoryTargetsByTarget.removeAll()
+    globalsLoaded = false
   }
 
   private func cacheTargetInMemory(_ targetData: TargetData, forKey key: ExactTargetKey) {
@@ -61,7 +57,6 @@ final class SQLiteTargetCache: TargetCache {
   }
 
   private func ensureGlobalsLoaded() throws {
-    syncWithRollbackGeneration()
     if globalsLoaded { return }
     guard sqlite.rawDB != nil else { return }
     let sql = """

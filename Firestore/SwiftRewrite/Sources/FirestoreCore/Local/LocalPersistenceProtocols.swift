@@ -79,6 +79,18 @@ struct ExactTargetKey: Hashable {
   }
 }
 
+/// Classifies how completely a composite `FieldIndex` covers a `Target`
+/// (mirrors `IndexManager::IndexType` in C++/Android/Web).
+enum IndexType: Sendable, Equatable {
+  /// No configured index can serve the target.
+  case none
+  /// An index covers a prefix of the target's filters or ordering, so results must be
+  /// re-filtered and sorted in memory without SQL `LIMIT` pushdown.
+  case partial
+  /// An index covers every filter and explicit ordering segment of the target in order.
+  case full
+}
+
 /// Tracks the highest `(readTime, documentKey, largestBatchID)` processed by a composite index
 /// for a given user (`index_state`), matching Android `FieldIndex.IndexOffset`.
 struct IndexOffset: Sendable, Equatable, Comparable {
@@ -99,6 +111,16 @@ struct IndexOffset: Sendable, Equatable, Comparable {
   }
 }
 
+/// Tracks per-query document read counts for index auto-creation heuristics, mirroring
+/// Android `local/QueryContext.java` and C++ `local/query_context.h`.
+final class QueryContext {
+  private(set) var documentReadCount: Int = 0
+
+  func incrementDocumentReadCount(by delta: Int = 1) {
+    documentReadCount += delta
+  }
+}
+
 /// Persistence cache interfaces mirroring Android `local/` (`RemoteDocumentCache`,
 /// `DocumentOverlayCache`, `MutationQueue`, `TargetCache`, `IndexManager`).
 protocol RemoteDocumentCache: AnyObject {
@@ -110,26 +132,12 @@ protocol RemoteDocumentCache: AnyObject {
   func getDocumentsInCollection(_ path: ResourcePath,
                                 sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceReadTime: SnapshotVersion,
-                                wirePredicate: WireFieldPredicate?) throws
-    -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceOffset: IndexOffset,
-                                wirePredicate: WireFieldPredicate?,
-                                scannedRowCount: inout Int) throws
-    -> [DocumentKey: MutableDocument]
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollectionGroup(_ collectionGroup: String,
-                                     sinceReadTime: SnapshotVersion,
-                                     wirePredicate: WireFieldPredicate?) throws
-    -> [DocumentKey: MutableDocument]
-  func getDocumentsInCollectionGroup(_ collectionGroup: String,
-                                     sinceOffset: IndexOffset,
-                                     wirePredicate: WireFieldPredicate?,
-                                     scannedRowCount: inout Int) throws
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 offset: IndexOffset,
+                                 context: QueryContext?) throws
     -> [DocumentKey: MutableDocument]
   func allKeys() throws -> [DocumentKey]
 }
@@ -139,45 +147,17 @@ extension RemoteDocumentCache {
     try getAll(keys)
   }
 
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceReadTime: SnapshotVersion,
-                                wirePredicate: WireFieldPredicate?) throws
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 offset: IndexOffset,
+                                 context: QueryContext?) throws
     -> [DocumentKey: MutableDocument] {
-    try getDocumentsInCollection(path, sinceReadTime: sinceReadTime)
-  }
-
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceOffset: IndexOffset,
-                                wirePredicate: WireFieldPredicate?,
-                                scannedRowCount: inout Int) throws
-    -> [DocumentKey: MutableDocument] {
-    let docs = try getDocumentsInCollection(
-      path,
-      sinceReadTime: sinceOffset.readTime,
-      wirePredicate: wirePredicate
-    )
-    scannedRowCount += docs.count
-    return docs
-  }
-
-  func getDocumentsInCollectionGroup(_ collectionGroup: String,
-                                     sinceReadTime: SnapshotVersion,
-                                     wirePredicate: WireFieldPredicate?) throws
-    -> [DocumentKey: MutableDocument] {
-    try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: sinceReadTime)
-  }
-
-  func getDocumentsInCollectionGroup(_ collectionGroup: String,
-                                     sinceOffset: IndexOffset,
-                                     wirePredicate: WireFieldPredicate?,
-                                     scannedRowCount: inout Int) throws
-    -> [DocumentKey: MutableDocument] {
-    let docs = try getDocumentsInCollectionGroup(
-      collectionGroup,
-      sinceReadTime: sinceOffset.readTime,
-      wirePredicate: wirePredicate
-    )
-    scannedRowCount += docs.count
+    let docs: [DocumentKey: MutableDocument]
+    if let cg = query.collectionGroup {
+      docs = try getDocumentsInCollectionGroup(cg, sinceReadTime: offset.readTime)
+    } else {
+      docs = try getDocumentsInCollection(query.path, sinceReadTime: offset.readTime)
+    }
+    context?.incrementDocumentReadCount(by: docs.count)
     return docs
   }
 }

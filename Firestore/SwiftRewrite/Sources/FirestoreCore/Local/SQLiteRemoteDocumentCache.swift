@@ -24,7 +24,7 @@ import Foundation
 import SQLite3
 
 /// SQLite implementation of `RemoteDocumentCache`.
-final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
+final class SQLiteRemoteDocumentCache: RemoteDocumentCache, SQLiteRollbackObserver {
   struct RawRowMeta: Sendable {
     let pathOffset: Int
     let pathLength: Int
@@ -172,19 +172,15 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
   let sqlite: SQLitePersistence
   let localSerializer: LocalSerializer
   private let hotCache = HotDocumentLRU()
-  private var cachedRollbackGen: Int
 
   init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
     self.sqlite = sqlite
     self.localSerializer = localSerializer
-    cachedRollbackGen = sqlite.rollbackGeneration
+    sqlite.registerRollbackObserver(self)
   }
 
-  private func syncHotCacheWithRollbackGeneration() {
-    if cachedRollbackGen != sqlite.rollbackGeneration {
-      cachedRollbackGen = sqlite.rollbackGeneration
-      hotCache.removeAll()
-    }
+  func invalidateInMemoryCacheAfterRollback() {
+    hotCache.removeAll()
   }
 
   func clearHotCache() {
@@ -228,7 +224,6 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
         try sqlite.stepDone(stmt)
       }
     }
-    syncHotCacheWithRollbackGeneration()
     let uncompressedLen: Int = payload.withUnsafeBytes { raw in
       LocalBlobCompression.uncompressedByteCount(raw.bindMemory(to: UInt8.self))
     }
@@ -249,7 +244,6 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
       )
     }
     guard !keys.isEmpty else { return }
-    syncHotCacheWithRollbackGeneration()
     let chunkSize = SQLitePersistence.maxBatchChunkSize
     var start = 0
     while start < keys.count {
@@ -274,7 +268,6 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
   func get(_ key: DocumentKey) throws -> MutableDocument {
     guard sqlite.rawDB != nil else { return MutableDocument(key: key, state: .invalid) }
-    syncHotCacheWithRollbackGeneration()
     if let cached = hotCache.get(key) {
       return cached
     }
@@ -329,7 +322,6 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
 
     var out: [DocumentKey: MutableDocument] = [:]
     out.reserveCapacity(keys.count)
-    syncHotCacheWithRollbackGeneration()
     var missingKeys: [DocumentKey] = []
     missingKeys.reserveCapacity(keys.count)
     for k in keys {
@@ -381,15 +373,60 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
   }
 
+  func getDocumentsMatchingQuery(_ query: Query,
+                                 offset: IndexOffset,
+                                 context: QueryContext?) throws
+    -> [DocumentKey: MutableDocument] {
+    let isFullScan = (offset == .none)
+    let wirePredicate = isFullScan ? WireFieldPredicate.extract(from: query) : nil
+    var scannedRowCount = 0
+    let docs: [DocumentKey: MutableDocument]
+    if let cg = query.collectionGroup {
+      if isFullScan || !offset.documentKey.path.segments.isEmpty {
+        docs = try getDocumentsInCollectionGroup(
+          cg,
+          sinceOffset: offset,
+          wirePredicate: wirePredicate,
+          scannedRowCount: &scannedRowCount
+        )
+      } else {
+        docs = try getDocumentsInCollectionGroup(
+          cg,
+          sinceReadTime: offset.readTime,
+          wirePredicate: nil
+        )
+        scannedRowCount = docs.count
+      }
+    } else {
+      if isFullScan || !offset.documentKey.path.segments.isEmpty {
+        docs = try getDocumentsInCollection(
+          query.path,
+          sinceOffset: offset,
+          wirePredicate: wirePredicate,
+          scannedRowCount: &scannedRowCount
+        )
+      } else {
+        docs = try getDocumentsInCollection(
+          query.path,
+          sinceReadTime: offset.readTime,
+          wirePredicate: nil
+        )
+        scannedRowCount = docs.count
+      }
+    }
+    context?.incrementDocumentReadCount(by: scannedRowCount)
+    return docs
+  }
+
   func getDocumentsInCollection(_ path: ResourcePath,
                                 sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument] {
     try getDocumentsInCollection(path, sinceReadTime: sinceReadTime, wirePredicate: nil)
   }
 
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceReadTime: SnapshotVersion,
-                                wirePredicate: WireFieldPredicate?) throws
+  private func getDocumentsInCollection(_ path: ResourcePath,
+                                        sinceReadTime: SnapshotVersion,
+                                        wirePredicate: WireFieldPredicate?) throws
     -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let colEnc = EncodedPath.encode(path)
@@ -428,10 +465,10 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache {
     }
   }
 
-  func getDocumentsInCollection(_ path: ResourcePath,
-                                sinceOffset: IndexOffset,
-                                wirePredicate: WireFieldPredicate?,
-                                scannedRowCount: inout Int) throws
+  private func getDocumentsInCollection(_ path: ResourcePath,
+                                        sinceOffset: IndexOffset,
+                                        wirePredicate: WireFieldPredicate?,
+                                        scannedRowCount: inout Int) throws
     -> [DocumentKey: MutableDocument] {
     guard sqlite.rawDB != nil else { return [:] }
     let colEnc = EncodedPath.encode(path)

@@ -82,16 +82,16 @@ final class QueryEngine {
       return incremental
     }
 
-    var scannedRowCount = 0
+    let context = QueryContext()
     let fullScanResult = try executeFullCollectionScan(
       query,
       localDocuments: localDocuments,
-      scannedRowCount: &scannedRowCount
+      context: context
     )
     if indexAutoCreationEnabled,
        !Self.matchesAllDocuments(query),
-       scannedRowCount >= Self.indexAutoCreationMinCollectionSize,
-       Double(scannedRowCount) > Self
+       context.documentReadCount >= Self.indexAutoCreationMinCollectionSize,
+       Double(context.documentReadCount) > Self
        .relativeIndexReadCostPerDocument * Double(fullScanResult.count) {
       autoCreateTarget = query.toTarget()
     }
@@ -286,12 +286,12 @@ final class QueryEngine {
   /// remote-key execution is applicable.
   private func executeFullCollectionScan(_ query: Query,
                                          localDocuments: LocalDocumentsView,
-                                         scannedRowCount: inout Int) throws
+                                         context: QueryContext) throws
     -> [MutableDocument] {
     let fetched = try localDocuments.getDocumentsMatchingQuery(
       query,
       sinceReadTime: .zero,
-      scannedRowCount: &scannedRowCount
+      context: context
     )
     return sortAndLimit(Array(fetched.values), query: query)
   }

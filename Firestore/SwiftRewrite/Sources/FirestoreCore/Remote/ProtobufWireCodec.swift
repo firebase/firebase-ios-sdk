@@ -321,101 +321,71 @@ public struct ProtobufReader: Sendable {
     end - cursor
   }
 
-  // MARK: - Tag & Primitive Reads
+  // MARK: - Tag & Primitive Reads (delegated to UnsafeProtobufReader)
+
+  @inline(__always)
+  private mutating func withUnsafeReader<T>(_ body: (inout UnsafeProtobufReader) throws
+    -> T) throws -> T {
+    let start = cursor
+    let end = end
+    let depth = remainingDepth
+    let prevField = lastFieldNumber
+    var updatedCursor = start
+    var updatedField = prevField
+    let result: T = try buffer.withUnsafeBufferPointer { buf in
+      var reader = UnsafeProtobufReader(
+        base: buf.baseAddress,
+        start: start,
+        end: end,
+        maxDepth: depth,
+        lastFieldNumber: prevField
+      )
+      defer {
+        updatedCursor = reader.currentCursor
+        updatedField = reader.currentLastFieldNumber
+      }
+      return try body(&reader)
+    }
+    cursor = updatedCursor
+    lastFieldNumber = updatedField
+    return result
+  }
 
   /// Reads the next `(fieldNumber, wireType)` pair, or `nil` at end of message.
   public mutating func nextTag() throws -> (fieldNumber: Int, wireType: ProtobufWireType)? {
-    guard cursor < end else { return nil }
-    let raw = try readVarint()
-    if raw == 0 { throw ProtobufWireError.invalidTag }
-    let fieldNum64 = raw >> 3
-    if fieldNum64 == 0 || fieldNum64 > 0x1FFF_FFFF {
-      throw ProtobufWireError.invalidTag
-    }
-    let wtRaw = UInt8(raw & 0x7)
-    guard let wt = ProtobufWireType(rawValue: wtRaw) else {
-      throw ProtobufWireError.invalidWireType(wtRaw)
-    }
-    let fieldNumber = Int(fieldNum64)
-    lastFieldNumber = fieldNumber
-    return (fieldNumber, wt)
+    try withUnsafeReader { try $0.nextTag() }
   }
 
   public mutating func readVarint() throws -> UInt64 {
-    guard cursor < end else { throw ProtobufWireError.truncated }
-    let first = buffer[cursor]
-    if first < 0x80 {
-      cursor &+= 1
-      return UInt64(first)
-    }
-    var result = UInt64(first & 0x7F)
-    cursor &+= 1
-    var shift: UInt64 = 7
-    for byteIndex in 1 ..< 10 {
-      guard cursor < end else { throw ProtobufWireError.truncated }
-      let b = buffer[cursor]
-      cursor &+= 1
-      if byteIndex == 9 && b > 0x01 {
-        throw ProtobufWireError.invalidVarint
-      }
-      result |= UInt64(b & 0x7F) << shift
-      if (b & 0x80) == 0 {
-        return result
-      }
-      shift &+= 7
-    }
-    throw ProtobufWireError.invalidVarint
+    try withUnsafeReader { try $0.readVarint() }
   }
 
   public mutating func readInt32() throws -> Int32 {
-    let raw = try readVarint()
-    return Int32(truncatingIfNeeded: Int64(bitPattern: raw))
+    try withUnsafeReader { try $0.readInt32() }
   }
 
   public mutating func readInt64() throws -> Int64 {
-    try Int64(bitPattern: readVarint())
+    try withUnsafeReader { try $0.readInt64() }
   }
 
   public mutating func readBool() throws -> Bool {
-    try (readVarint()) != 0
+    try withUnsafeReader { try $0.readBool() }
   }
 
   public mutating func readFixed64() throws -> UInt64 {
-    guard end - cursor >= 8 else { throw ProtobufWireError.truncated }
-    var val: UInt64 = 0
-    for i in 0 ..< 8 {
-      val |= UInt64(buffer[cursor + i]) << UInt64(i * 8)
-    }
-    cursor += 8
-    return val
+    try withUnsafeReader { try $0.readFixed64() }
   }
 
   public mutating func readFixed32() throws -> UInt32 {
-    guard end - cursor >= 4 else { throw ProtobufWireError.truncated }
-    var val: UInt32 = 0
-    for i in 0 ..< 4 {
-      val |= UInt32(buffer[cursor + i]) << UInt32(i * 8)
-    }
-    cursor += 4
-    return val
+    try withUnsafeReader { try $0.readFixed32() }
   }
 
   public mutating func readDouble() throws -> Double {
-    try Double(bitPattern: readFixed64())
+    try withUnsafeReader { try $0.readDouble() }
   }
 
   public mutating func readLengthDelimitedRange() throws -> Range<Int> {
-    let len64 = try readVarint()
-    guard len64 <= UInt64(Int.max) else {
-      throw ProtobufWireError.invalidLength(-1)
-    }
-    let len = Int(len64)
-    guard len >= 0, len <= end - cursor else {
-      throw ProtobufWireError.truncated
-    }
-    let start = cursor
-    cursor += len
-    return start ..< (start + len)
+    try withUnsafeReader { try $0.readLengthDelimitedRange() }
   }
 
   public mutating func readBytes() throws -> Data {
@@ -429,14 +399,7 @@ public struct ProtobufReader: Sendable {
   }
 
   public mutating func readString() throws -> String {
-    let range = try readLengthDelimitedRange()
-    if range.isEmpty { return "" }
-    // SAFETY: `range` is non-empty and bounds-checked against `cursor ..< end <= buffer.count`,
-    // so `[base + range.lowerBound, base + range.upperBound)` lies within `buffer`.
-    return try buffer.withUnsafeBufferPointer { buf in
-      guard let base = buf.baseAddress else { throw ProtobufWireError.truncated }
-      return try FastUTF8.decodeValidString(base + range.lowerBound, count: range.count)
-    }
+    try withUnsafeReader { try $0.readString() }
   }
 
   /// Reads a UTF-8 string into a `RawUTF8Key`, preserving exact NFD/NFC byte sequences.
@@ -478,34 +441,7 @@ public struct ProtobufReader: Sendable {
 
   /// Skips an unknown field cleanly according to its wire type.
   public mutating func skip(wireType: ProtobufWireType, fieldNumber: Int? = nil) throws {
-    switch wireType {
-    case .varint:
-      _ = try readVarint()
-    case .fixed64:
-      _ = try readFixed64()
-    case .lengthDelimited:
-      _ = try readLengthDelimitedRange()
-    case .fixed32:
-      _ = try readFixed32()
-    case .startGroup:
-      guard remainingDepth > 0 else { throw ProtobufWireError.recursionLimitExceeded }
-      let expectedGroupField = fieldNumber ?? lastFieldNumber
-      // Skip legacy protobuf group until matching endGroup with the same field number.
-      var sub = ProtobufReader(buffer, start: cursor, end: end, maxDepth: remainingDepth - 1)
-      while let (subFieldNumber, wt) = try sub.nextTag() {
-        if wt == .endGroup {
-          guard expectedGroupField == 0 || subFieldNumber == expectedGroupField else {
-            throw ProtobufWireError.invalidTag
-          }
-          cursor = sub.cursor
-          return
-        }
-        try sub.skip(wireType: wt, fieldNumber: subFieldNumber)
-      }
-      throw ProtobufWireError.truncated
-    case .endGroup:
-      throw ProtobufWireError.unsupportedGroupWireType
-    }
+    try withUnsafeReader { try $0.skip(wireType: wireType, fieldNumber: fieldNumber) }
   }
 
   public func expectWireType(_ actual: ProtobufWireType, _ expected: ProtobufWireType) throws {

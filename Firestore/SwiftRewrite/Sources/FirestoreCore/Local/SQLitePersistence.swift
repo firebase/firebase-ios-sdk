@@ -30,6 +30,10 @@ private final class TraceBox {
   }
 }
 
+protocol SQLiteRollbackObserver: AnyObject {
+  func invalidateInMemoryCacheAfterRollback()
+}
+
 /// Core SQLite persistence layer wrapping `libsqlite3` with WAL mode, savepoint-isolated nested
 /// write transactions, re-entrant prepared statement caching, and O(1) user tracking caches.
 public final class SQLitePersistence {
@@ -59,9 +63,14 @@ public final class SQLitePersistence {
   private var statementCache: [String: OpaquePointer] = [:]
   private var transactionDepth: Int = 0
   private var transactionMode: ActiveTransactionMode = .none
+  private struct WeakRollbackObserver {
+    weak var value: (any SQLiteRollbackObserver)?
+  }
+
   private var pendingPassiveCheckpoint: Bool = false
   private var needsSidecarBackupCheck: Bool = false
   private(set) var rollbackGeneration: Int = 0
+  private var rollbackObservers: [WeakRollbackObserver] = []
   private var cachedNextGlobalBatchID: Int32?
   private var overlayStateByUser: [RawUTF8Key: TrackingState] = [:]
   private var mutationStateByUser: [RawUTF8Key: TrackingState] = [:]
@@ -137,6 +146,7 @@ public final class SQLitePersistence {
       transactionMode = .none
       pendingPassiveCheckpoint = false
       rollbackGeneration &+= 1
+      notifyRollbackObservers()
       let previousTraceBox = traceBox
       withExtendedLifetime(previousTraceBox) {
         _ = sqlite3_trace_v2(db, 0, nil, nil)
@@ -273,11 +283,24 @@ public final class SQLitePersistence {
     }
   }
 
+  func registerRollbackObserver(_ observer: any SQLiteRollbackObserver) {
+    rollbackObservers.removeAll { $0.value == nil }
+    rollbackObservers.append(WeakRollbackObserver(value: observer))
+  }
+
+  private func notifyRollbackObservers() {
+    rollbackObservers.removeAll { $0.value == nil }
+    for entry in rollbackObservers {
+      entry.value?.invalidateInMemoryCacheAfterRollback()
+    }
+  }
+
   private func invalidateTrackingAfterRollback() {
     rollbackGeneration &+= 1
     cachedNextGlobalBatchID = nil
     overlayStateByUser.removeAll()
     mutationStateByUser.removeAll()
+    notifyRollbackObservers()
   }
 
   // MARK: - Global Monotonic Batch ID Allocation (mirrors SQLiteMutationQueue.java:122-152)

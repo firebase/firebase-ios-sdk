@@ -24,11 +24,10 @@ import Foundation
 import SQLite3
 
 /// SQLite implementation of `MutationQueue`.
-final class SQLiteMutationQueue: MutationQueue {
+final class SQLiteMutationQueue: MutationQueue, SQLiteRollbackObserver {
   private let sqlite: SQLitePersistence
   private let uid: String
   private let localSerializer: LocalSerializer
-  private var cachedRollbackGen: Int
   private var queueRowEnsured = false
   private var cachedLastAckedBatchID: Int32?
   private var cachedLastStreamToken: Data?
@@ -37,16 +36,13 @@ final class SQLiteMutationQueue: MutationQueue {
     self.sqlite = sqlite
     self.uid = uid
     self.localSerializer = localSerializer
-    cachedRollbackGen = sqlite.rollbackGeneration
+    sqlite.registerRollbackObserver(self)
   }
 
-  private func syncCacheWithRollbackGeneration() {
-    if cachedRollbackGen != sqlite.rollbackGeneration {
-      cachedRollbackGen = sqlite.rollbackGeneration
-      queueRowEnsured = false
-      cachedLastAckedBatchID = nil
-      cachedLastStreamToken = nil
-    }
+  func invalidateInMemoryCacheAfterRollback() {
+    queueRowEnsured = false
+    cachedLastAckedBatchID = nil
+    cachedLastStreamToken = nil
   }
 
   func hasPendingMutations() throws -> Bool {
@@ -54,7 +50,6 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   private func ensureQueueRow() throws {
-    syncCacheWithRollbackGeneration()
     if queueRowEnsured { return }
     let sql = """
     INSERT OR IGNORE INTO mutation_queues (uid, last_acknowledged_batch_id, last_stream_token)
@@ -258,7 +253,6 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   func highestAcknowledgedBatchID() throws -> Int32 {
-    syncCacheWithRollbackGeneration()
     if let cached = cachedLastAckedBatchID {
       return cached
     }
@@ -294,7 +288,6 @@ final class SQLiteMutationQueue: MutationQueue {
   }
 
   func lastStreamToken() throws -> Data {
-    syncCacheWithRollbackGeneration()
     if let cached = cachedLastStreamToken {
       return cached
     }

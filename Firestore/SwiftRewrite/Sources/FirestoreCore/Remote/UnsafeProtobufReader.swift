@@ -48,13 +48,21 @@ public struct UnsafeProtobufReader {
     remainingDepth = max(0, maxDepth)
   }
 
-  // SAFETY: Internal submessage initializer preserving the parent's validated `[start, end)` bounds.
-  private init(base: UnsafePointer<UInt8>?, start: Int, end: Int, maxDepth: Int) {
+  // SAFETY: Internal initializer preserving validated `[start, end)` bounds for submessages and `ProtobufReader` delegation.
+  init(base: UnsafePointer<UInt8>?,
+       start: Int,
+       end: Int,
+       maxDepth: Int,
+       lastFieldNumber: Int = 0) {
     self.base = base
     cursor = start
     self.end = end
     remainingDepth = max(0, maxDepth)
+    self.lastFieldNumber = lastFieldNumber
   }
+
+  var currentCursor: Int { cursor }
+  var currentLastFieldNumber: Int { lastFieldNumber }
 
   public var hasMore: Bool {
     cursor < end

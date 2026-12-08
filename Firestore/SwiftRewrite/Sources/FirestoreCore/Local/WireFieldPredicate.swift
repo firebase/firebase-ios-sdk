@@ -133,7 +133,7 @@ public struct WireFieldPredicate: Sendable {
       var outer = UnsafeProtobufReader(maybeDocumentBytes)
       var docReader: UnsafeProtobufReader? = nil
       while let (fn, wt) = try outer.nextTag() {
-        if fn == 4 {
+        if fn == LocalSerializer.maybeDocumentDocumentFieldNumber {
           try outer.expectWireType(wt, .lengthDelimited)
           docReader = try outer.readSubmessage()
         } else {

@@ -34,6 +34,8 @@ public struct LocalSerializer: Sendable {
 
   // MARK: - MaybeDocument (`remote_documents.contents`)
 
+  static let maybeDocumentDocumentFieldNumber = 4
+
   /// Encodes a `MutableDocument` as a local `MaybeDocument` protobuf payload, transparently
   /// wrapping compressible payloads exceeding 256 bytes in a `0x01`-prefixed LZ4 frame via
   /// `LocalBlobCompression.compressIfBeneficial`.
@@ -56,7 +58,7 @@ public struct LocalSerializer: Sendable {
     }
     w.writeEnum(fieldNumber: 3, rawValue: syncCode)
     if doc.isFoundDocument {
-      try w.writeMessage(fieldNumber: 4) { docWriter in
+      try w.writeMessage(fieldNumber: Self.maybeDocumentDocumentFieldNumber) { docWriter in
         try remoteSerializer.writeDocumentFieldsLocal(data: doc.data, to: &docWriter)
       }
     }

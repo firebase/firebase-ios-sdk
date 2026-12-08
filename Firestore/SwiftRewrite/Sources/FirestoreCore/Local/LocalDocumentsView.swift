@@ -85,139 +85,54 @@ final class LocalDocumentsView {
   /// Returns matching local documents for `query`, optionally restricted to documents whose
   /// remote `readTime > sinceReadTime` (plus any locally overlaid documents in the collection).
   func getDocumentsMatchingQuery(_ query: Query,
-                                 sinceReadTime: SnapshotVersion = .zero) throws
+                                 sinceReadTime: SnapshotVersion = .zero,
+                                 context: QueryContext? = nil) throws
     -> [DocumentKey: MutableDocument] {
-    var unusedCount = 0
-    return try getDocumentsMatchingQuery(
-      query,
-      sinceReadTime: sinceReadTime,
-      scannedRowCount: &unusedCount
+    let offset = IndexOffset(
+      readTime: sinceReadTime,
+      documentKey: DocumentKey(path: ResourcePath([])),
+      largestBatchID: -1
     )
-  }
-
-  /// Returns matching local documents for `query` restricted to documents strictly newer than
-  /// `sinceReadTime`, recording the total number of scanned remote/overlay rows in
-  /// `scannedRowCount` (counting rows before `WireFieldPredicate` rejection for index
-  /// auto-creation heuristics).
-  func getDocumentsMatchingQuery(_ query: Query,
-                                 sinceReadTime: SnapshotVersion,
-                                 scannedRowCount: inout Int) throws
-    -> [DocumentKey: MutableDocument] {
-    if query.isDocumentQuery {
-      let key = DocumentKey(path: query.path)
-      let doc = try getDocument(key)
-      scannedRowCount += 1
-      return doc.isFoundDocument ? [key: doc] : [:]
-    } else if let cg = query.collectionGroup {
-      let overlays = try overlayCache.getOverlays(inCollectionGroup: cg, sinceBatchID: -1)
-      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
-      let offset = IndexOffset(
-        readTime: sinceReadTime,
-        documentKey: DocumentKey(path: ResourcePath([])),
-        largestBatchID: -1
-      )
-      var docs: [DocumentKey: MutableDocument]
-      if sinceReadTime == .zero {
-        docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
-          cg,
-          sinceOffset: offset,
-          wirePredicate: wirePredicate,
-          scannedRowCount: &scannedRowCount
-        )
-      } else {
-        docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
-          cg,
-          sinceReadTime: sinceReadTime,
-          wirePredicate: nil
-        )
-        scannedRowCount += docs.count
-      }
-      if !overlays.isEmpty {
-        let beforeCount = docs.count
-        try populateMissingBaseDocuments(for: overlays, into: &docs)
-        applyOverlays(overlays, into: &docs)
-        scannedRowCount += max(0, docs.count - beforeCount)
-      }
-      return docs.filter { query.matches($0.value) }
-    } else {
-      let overlays = try overlayCache.getOverlays(inCollection: query.path, sinceBatchID: -1)
-      let wirePredicate = (sinceReadTime == .zero) ? WireFieldPredicate.extract(from: query) : nil
-      let offset = IndexOffset(
-        readTime: sinceReadTime,
-        documentKey: DocumentKey(path: ResourcePath([])),
-        largestBatchID: -1
-      )
-      var docs: [DocumentKey: MutableDocument]
-      if sinceReadTime == .zero {
-        docs = try remoteDocumentCache.getDocumentsInCollection(
-          query.path,
-          sinceOffset: offset,
-          wirePredicate: wirePredicate,
-          scannedRowCount: &scannedRowCount
-        )
-      } else {
-        docs = try remoteDocumentCache.getDocumentsInCollection(
-          query.path,
-          sinceReadTime: sinceReadTime,
-          wirePredicate: nil
-        )
-        scannedRowCount += docs.count
-      }
-      if !overlays.isEmpty {
-        let beforeCount = docs.count
-        try populateMissingBaseDocuments(for: overlays, into: &docs)
-        applyOverlays(overlays, into: &docs)
-        scannedRowCount += max(0, docs.count - beforeCount)
-      }
-      return docs.filter { query.matches($0.value) }
-    }
+    return try getDocumentsMatchingQuery(query, sinceOffset: offset, context: context)
   }
 
   /// Returns matching local documents updated after a composite index's full `IndexOffset`
-  /// (`readTime` + `documentKey` tie-break + `largestBatchID`), mirroring C++
-  /// `LocalDocumentsView::GetDocumentsMatchingQuery(query, offset)`.
+  /// (`readTime` + `documentKey` tie-break + `largestBatchID`), recording scanned row counts in
+  /// `context` when provided, mirroring Android `LocalDocumentsView.getDocumentsMatchingQuery`.
   func getDocumentsMatchingQuery(_ query: Query,
-                                 sinceOffset: IndexOffset) throws
+                                 sinceOffset: IndexOffset,
+                                 context: QueryContext? = nil) throws
     -> [DocumentKey: MutableDocument] {
     if query.isDocumentQuery {
       let key = DocumentKey(path: query.path)
       let doc = try getDocument(key)
+      context?.incrementDocumentReadCount()
       return doc.isFoundDocument ? [key: doc] : [:]
     }
-    var unusedCount = 0
+    let overlays: [DocumentKey: Overlay]
     if let cg = query.collectionGroup {
-      let overlays = try overlayCache.getOverlays(
+      overlays = try overlayCache.getOverlays(
         inCollectionGroup: cg,
         sinceBatchID: sinceOffset.largestBatchID
       )
-      var docs = try remoteDocumentCache.getDocumentsInCollectionGroup(
-        cg,
-        sinceOffset: sinceOffset,
-        wirePredicate: nil,
-        scannedRowCount: &unusedCount
-      )
-      if !overlays.isEmpty {
-        try populateMissingBaseDocuments(for: overlays, into: &docs)
-        applyOverlays(overlays, into: &docs)
-      }
-      return docs.filter { query.matches($0.value) }
     } else {
-      let overlays = try overlayCache.getOverlays(
+      overlays = try overlayCache.getOverlays(
         inCollection: query.path,
         sinceBatchID: sinceOffset.largestBatchID
       )
-      var docs = try remoteDocumentCache.getDocumentsInCollection(
-        query.path,
-        sinceOffset: sinceOffset,
-        wirePredicate: nil,
-        scannedRowCount: &unusedCount
-      )
-      if !overlays.isEmpty {
-        try populateMissingBaseDocuments(for: overlays, into: &docs)
-        applyOverlays(overlays, into: &docs)
-      }
-      return docs.filter { query.matches($0.value) }
     }
+    var docs = try remoteDocumentCache.getDocumentsMatchingQuery(
+      query,
+      offset: sinceOffset,
+      context: context
+    )
+    if !overlays.isEmpty {
+      let beforeCount = docs.count
+      try populateMissingBaseDocuments(for: overlays, into: &docs)
+      applyOverlays(overlays, into: &docs)
+      context?.incrementDocumentReadCount(by: max(0, docs.count - beforeCount))
+    }
+    return docs.filter { query.matches($0.value) }
   }
 
   /// Ensures base remote documents are loaded for any overlaid key not returned by a delta
