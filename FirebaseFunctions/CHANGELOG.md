@@ -2,6 +2,18 @@
 - [fixed] Fixed two Swift concurrency warnings, introduced in 13.2.0, about
   `Callable` storing a non-`Sendable` `FirebaseDataEncoder` and
   `FirebaseDataDecoder`. (#17116)
+- [changed] Cloud Functions no longer depends on `GTMSessionFetcher`. Apps that
+  import `GTMSessionFetcher` directly must declare it as a dependency. (#17063)
+- [changed] If a callable function's URL is a custom domain, configure the
+  callable with the function's final URL rather than a URL that redirects to
+  it. After a redirect to a different origin, callable requests include the
+  Auth, FCM, and App Check tokens for the `Functions` instance's default
+  endpoint (`https://<region>-<project-id>.cloudfunctions.net`, where
+  `<region>` is `us-central1` for instances created with a custom domain) and
+  for `googleapis.com` and `google.com` hosts. (#17063)
+- [changed] Cancelling the task that awaits `HTTPSCallable.call(_:)`,
+  `Callable.call(_:)`, or `Callable.callAsFunction(_:)` now cancels the HTTP
+  request, and the call throws `CancellationError`. (#6077, #17063)
 
 # 13.1.0
 - [fixed] Fixed callable streams failing with "Unexpected format for streamed

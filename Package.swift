@@ -760,9 +760,9 @@ func packageTargets() -> [Target] {
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreInternal",
         "FirebaseMessagingInterop",
         "FirebaseSharedSwift",
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
       ],
       path: "FirebaseFunctions/Sources"
     ),
@@ -771,6 +771,7 @@ func packageTargets() -> [Target] {
       dependencies: ["FirebaseFunctions",
                      "FirebaseAppCheckInterop",
                      "FirebaseAuthInterop",
+                     "FirebaseCoreInternal",
                      "FirebaseMessagingInterop",
                      "FirebaseWireCompatibilityTestingSupport",
                      "SharedTestUtilities"],
@@ -811,7 +812,8 @@ func packageTargets() -> [Target] {
     ),
     .testTarget(
       name: "FunctionsCombineUnit",
-      dependencies: ["FirebaseFunctionsCombineSwift",
+      dependencies: ["FirebaseCoreInternal",
+                     "FirebaseFunctionsCombineSwift",
                      "SharedTestUtilities"],
       path: "FirebaseFunctions/Tests/CombineUnit"
     ),
