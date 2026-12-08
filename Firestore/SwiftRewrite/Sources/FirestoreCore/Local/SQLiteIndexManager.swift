@@ -16,41 +16,25 @@
 //   C++:     Firestore/core/src/local/leveldb_index_manager.{h,cc}
 //   Android: firebase-firestore/.../local/SQLiteIndexManager.java
 //   Web:     packages/firestore/src/local/indexeddb_index_manager.ts
-// Swift divergence: serializes `FieldIndex` configurations as protobuf bytes via `LocalSerializer`,
-// tracks per-(index_id, uid) backfill offsets in `index_state`, and evaluates ordered directional
-// byte-prefix ranges with SQL `LIMIT` pushdown over `index_entries`.
 
 import Foundation
 import SQLite3
 
-/// SQLite composite index manager (`index_configuration`, `index_state`, `index_entries`).
-final class SQLiteIndexManager: SQLiteRollbackObserver {
-  private struct FieldIndexConfigKey: Hashable {
-    let group: RawUTF8Key
-    let segments: [FieldIndexSegment]
-  }
+/// Shared in-memory cache of `index_configuration` metadata across per-user `SQLiteIndexManager`
+/// instances on the same `SQLitePersistence`, invalidated automatically on rollback.
+final class SQLiteIndexConfigurationCache: SQLiteRollbackObserver {
+  var hasAnyIndexesCache: Bool?
+  var indexesByGroupCache: [RawUTF8Key: [FieldIndex]] = [:]
+  var nextIndexSequenceNumber: Int64?
 
-  struct BackfilledIndexMatch {
-    let index: FieldIndex
-    let type: IndexType
-    let offset: IndexOffset
-  }
-
-  let sqlite: SQLitePersistence
-  let localSerializer: LocalSerializer
-  private var hasAnyIndexesCache: Bool?
-  private var indexesByGroupCache: [RawUTF8Key: [FieldIndex]] = [:]
-  private var nextIndexSequenceNumber: Int64?
-  private var indexAutoCreationEnabled: Bool = false
-
-  init(sqlite: SQLitePersistence, localSerializer: LocalSerializer) {
-    self.sqlite = sqlite
-    self.localSerializer = localSerializer
+  init(sqlite: SQLitePersistence) {
     sqlite.registerRollbackObserver(self)
   }
 
-  func setIndexAutoCreationEnabled(_ enabled: Bool) {
-    indexAutoCreationEnabled = enabled
+  func invalidateInMemoryCacheAfterRollback() {
+    hasAnyIndexesCache = nil
+    indexesByGroupCache.removeAll()
+    nextIndexSequenceNumber = nil
   }
 
   func clearInMemoryCaches() {
@@ -58,11 +42,44 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     indexesByGroupCache.removeAll(keepingCapacity: false)
     nextIndexSequenceNumber = nil
   }
+}
 
-  func invalidateInMemoryCacheAfterRollback() {
-    hasAnyIndexesCache = nil
-    indexesByGroupCache.removeAll()
-    nextIndexSequenceNumber = nil
+/// Per-user SQLite composite index manager (`index_configuration`, `index_state`, `index_entries`)
+/// mirroring Android `SQLiteIndexManager.java`.
+final class SQLiteIndexManager: IndexManager {
+  private struct FieldIndexConfigKey: Hashable {
+    let group: RawUTF8Key
+    let segments: [FieldIndexSegment]
+  }
+
+  struct MatchedIndex {
+    let index: FieldIndex
+    let type: IndexType
+    let offset: IndexOffset
+  }
+
+  let sqlite: SQLitePersistence
+  let localSerializer: LocalSerializer
+  let uid: String
+  let configCache: SQLiteIndexConfigurationCache
+  private var indexAutoCreationEnabled: Bool = false
+
+  init(sqlite: SQLitePersistence,
+       localSerializer: LocalSerializer,
+       uid: String = "",
+       configCache: SQLiteIndexConfigurationCache? = nil) {
+    self.sqlite = sqlite
+    self.localSerializer = localSerializer
+    self.uid = uid
+    self.configCache = configCache ?? SQLiteIndexConfigurationCache(sqlite: sqlite)
+  }
+
+  func setIndexAutoCreationEnabled(_ enabled: Bool) {
+    indexAutoCreationEnabled = enabled
+  }
+
+  func clearInMemoryCaches() {
+    configCache.clearInMemoryCaches()
   }
 
   private func requireOpenDB(sql: String) throws {
@@ -72,8 +89,8 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
   }
 
   private func allocateIndexSequenceNumber() throws -> Int64 {
-    if let next = nextIndexSequenceNumber {
-      nextIndexSequenceNumber = next + 1
+    if let next = configCache.nextIndexSequenceNumber {
+      configCache.nextIndexSequenceNumber = next + 1
       return next
     }
     let sql = "SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM index_state;"
@@ -83,12 +100,12 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
       }
       return 1
     }
-    nextIndexSequenceNumber = next + 1
+    configCache.nextIndexSequenceNumber = next + 1
     return next
   }
 
   private func hasAnyIndexes() throws -> Bool {
-    if let cached = hasAnyIndexesCache {
+    if let cached = configCache.hasAnyIndexesCache {
       return cached
     }
     guard sqlite.rawDB != nil else { return false }
@@ -96,8 +113,24 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     let exists = try sqlite.withPreparedStatement(sql) { stmt in
       try sqlite.stepRow(stmt)
     }
-    hasAnyIndexesCache = exists
+    configCache.hasAnyIndexesCache = exists
     return exists
+  }
+
+  /// Inserts an `INITIAL_STATE` row (`sequence_number = 0`, `offset = .none`) for a newly created
+  /// index so it participates immediately in query planning while waiting for backfill.
+  private func seedInitialIndexState(indexID: Int32) throws {
+    let sql = """
+    INSERT OR IGNORE INTO index_state
+      (index_id, uid, sequence_number, read_time_seconds, read_time_nanos,
+       document_key, largest_batch_id)
+    VALUES (?1, ?2, 0, 0, 0, '', -1);
+    """
+    try sqlite.withPreparedStatement(sql) { stmt in
+      try SQLitePersistence.bindInt(stmt, index: 1, indexID)
+      try SQLitePersistence.bindUTF8(stmt, index: 2, uid)
+      try sqlite.stepDone(stmt)
+    }
   }
 
   func addFieldIndex(_ index: FieldIndex) throws {
@@ -108,19 +141,30 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     }
     let blob = localSerializer.encodeFieldIndex(index)
     let sql = "INSERT INTO index_configuration (collection_group, index_proto) VALUES (?1, ?2);"
-    try sqlite.withPreparedStatement(sql) { stmt in
-      try SQLitePersistence.bindUTF8(stmt, index: 1, index.collectionGroup)
-      try SQLitePersistence.withStaticBlob(stmt, index: 2, blob) {
-        try sqlite.stepDone(stmt)
+    try sqlite.runTransaction("addFieldIndex") {
+      try sqlite.withPreparedStatement(sql) { stmt in
+        try SQLitePersistence.bindUTF8(stmt, index: 1, index.collectionGroup)
+        try SQLitePersistence.withStaticBlob(stmt, index: 2, blob) {
+          try sqlite.stepDone(stmt)
+        }
+      }
+      if let db = sqlite.rawDB {
+        let newID = Int32(sqlite3_last_insert_rowid(db))
+        try seedInitialIndexState(indexID: newID)
       }
     }
-    hasAnyIndexesCache = true
-    indexesByGroupCache.removeValue(forKey: RawUTF8Key(index.collectionGroup))
+    configCache.hasAnyIndexesCache = true
+    configCache.indexesByGroupCache.removeValue(forKey: RawUTF8Key(index.collectionGroup))
   }
 
   func createTargetIndexes(for target: Target) throws {
-    guard let index = TargetIndexMatcher.buildTargetIndex(for: target) else { return }
-    try addFieldIndex(index)
+    for subTarget in target.subTargets() {
+      let currentType = try indexType(for: subTarget)
+      if currentType == .none || currentType == .partial {
+        guard let index = TargetIndexMatcher.buildTargetIndex(for: subTarget) else { continue }
+        try addFieldIndex(index)
+      }
+    }
   }
 
   func deleteAllFieldIndexes() throws {
@@ -130,14 +174,12 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
       try sqlite.execute("DELETE FROM index_state;")
       try sqlite.execute("DELETE FROM index_configuration;")
     }
-    hasAnyIndexesCache = false
-    indexesByGroupCache.removeAll(keepingCapacity: false)
+    configCache.hasAnyIndexesCache = false
+    configCache.indexesByGroupCache.removeAll(keepingCapacity: false)
   }
 
   func configureFieldIndexes(_ indexes: [FieldIndex]) throws {
     try requireOpenDB(sql: "configureFieldIndexes")
-    // Deduplicate incoming configurations using raw UTF-8 collection group keys so NFD and NFC
-    // collection groups with identical segments remain distinct.
     var seenByGroup: [RawUTF8Key: [[FieldIndexSegment]]] = [:]
     var deduplicated: [FieldIndex] = []
     deduplicated.reserveCapacity(indexes.count)
@@ -191,6 +233,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
       if !toInsert.isEmpty {
         let insertSQL =
           "INSERT INTO index_configuration (collection_group, index_proto) VALUES (?1, ?2);"
+        var insertedIDs: [Int32] = []
         try sqlite.withPreparedStatement(insertSQL) { stmt in
           for index in toInsert {
             let blob = localSerializer.encodeFieldIndex(index)
@@ -198,13 +241,19 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
             try SQLitePersistence.withStaticBlob(stmt, index: 2, blob) {
               try sqlite.stepDone(stmt)
             }
+            if let db = sqlite.rawDB {
+              insertedIDs.append(Int32(sqlite3_last_insert_rowid(db)))
+            }
             sqlite3_reset(stmt)
           }
         }
+        for id in insertedIDs {
+          try seedInitialIndexState(indexID: id)
+        }
       }
     }
-    hasAnyIndexesCache = !deduplicated.isEmpty
-    indexesByGroupCache.removeAll(keepingCapacity: false)
+    configCache.hasAnyIndexesCache = !deduplicated.isEmpty
+    configCache.indexesByGroupCache.removeAll(keepingCapacity: false)
   }
 
   private func loadAllIndexConfigurations() throws -> [FieldIndex] {
@@ -239,7 +288,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     guard sqlite.rawDB != nil else { return [] }
     guard try hasAnyIndexes() else { return [] }
     let cacheKey = RawUTF8Key(collectionGroup)
-    if let cached = indexesByGroupCache[cacheKey] {
+    if let cached = configCache.indexesByGroupCache[cacheKey] {
       return cached
     }
     let sql = "SELECT index_id, index_proto FROM index_configuration WHERE collection_group = ?1;"
@@ -254,7 +303,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
       }
       return result
     }
-    indexesByGroupCache[cacheKey] = out
+    configCache.indexesByGroupCache[cacheKey] = out
     return out
   }
 
@@ -273,26 +322,22 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     }
   }
 
-  /// Returns the earliest backfill offset, whether every configured index in `collectionGroup`
-  /// already has an `index_state` row for `user`, and the lowest `sequence_number` across those
-  /// indexes (used for round-robin group scheduling).
-  func groupBackfillState(for collectionGroup: String,
-                          user: User) throws -> (
-    indexes: [FieldIndex],
-    offset: IndexOffset,
-    allHaveState: Bool,
-    minSequenceNumber: Int64
-  )? {
+  func groupBackfillState(for collectionGroup: String) throws -> IndexGroupBackfillState? {
     let indexes = try fieldIndexes(for: collectionGroup)
     guard !indexes.isEmpty else { return nil }
-    let uid = user.uid ?? ""
     var minOffset: IndexOffset?
     var minBatchID: Int32?
     var minSeq = Int64.max
 
     for idx in indexes {
       guard let state = try readIndexStateWithSequence(indexID: idx.indexID, uid: uid) else {
-        return (indexes, .none, false, 0)
+        return IndexGroupBackfillState(
+          group: collectionGroup,
+          indexes: indexes,
+          offset: .none,
+          allHaveState: false,
+          minSequenceNumber: 0
+        )
       }
       minSeq = min(minSeq, state.sequenceNumber)
       if let currentMin = minOffset {
@@ -314,7 +359,13 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
       documentKey: resolvedMin.documentKey,
       largestBatchID: minBatchID ?? -1
     )
-    return (indexes, combined, true, minSeq == Int64.max ? 0 : minSeq)
+    return IndexGroupBackfillState(
+      group: collectionGroup,
+      indexes: indexes,
+      offset: combined,
+      allHaveState: true,
+      minSequenceNumber: minSeq == Int64.max ? 0 : minSeq
+    )
   }
 
   private static func encodedOffsetPrecedes(_ lhs: IndexOffset, _ rhs: IndexOffset) -> Bool {
@@ -327,10 +378,17 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     )
   }
 
-  /// Persists the per-`(index_id, uid)` backfill watermark in `index_state`.
+  func updateIndexState(for indexID: Int32, offset: IndexOffset) throws {
+    try updateIndexState(for: indexID, uid: uid, offset: offset)
+  }
+
   func updateIndexState(for indexID: Int32, user: User, offset: IndexOffset) throws {
+    try updateIndexState(for: indexID, uid: user.uid ?? "", offset: offset)
+  }
+
+  private func updateIndexState(for indexID: Int32, uid targetUID: String,
+                                offset: IndexOffset) throws {
     try requireOpenDB(sql: "INSERT INTO index_state")
-    let uid = user.uid ?? ""
     let seq = try allocateIndexSequenceNumber()
     let encodedKey = EncodedPath.encode(offset.documentKey.path)
     let sql = """
@@ -347,7 +405,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     """
     try sqlite.withPreparedStatement(sql) { stmt in
       try SQLitePersistence.bindInt(stmt, index: 1, indexID)
-      try SQLitePersistence.bindUTF8(stmt, index: 2, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 2, targetUID)
       try SQLitePersistence.bindInt64(stmt, index: 3, seq)
       try SQLitePersistence.bindInt64(stmt, index: 4, offset.readTime.seconds)
       try SQLitePersistence.bindInt(stmt, index: 5, offset.readTime.nanoseconds)
@@ -357,19 +415,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     }
   }
 
-  /// Returns the coverage classification of the highest-specificity backfilled composite index
-  /// for `target` and `user`, or `.none` if no backfilled index can serve `target`.
-  func indexType(for target: Target, user: User) throws -> IndexType {
-    try bestBackfilledIndex(for: target, uid: user.uid ?? "")?.type ?? .none
-  }
-
-  /// Returns the backfilled `IndexOffset` for a matching composite index and `user`, or `nil`
-  /// when no matching index exists or the index has not been backfilled for `user`.
-  func indexOffset(for target: Target, user: User) throws -> IndexOffset? {
-    try bestBackfilledIndex(for: target, uid: user.uid ?? "")?.offset
-  }
-
-  func readIndexStateWithSequence(indexID: Int32, uid: String) throws
+  func readIndexStateWithSequence(indexID: Int32, uid targetUID: String) throws
     -> (sequenceNumber: Int64, offset: IndexOffset)? {
     guard sqlite.rawDB != nil else { return nil }
     let sql = """
@@ -378,7 +424,7 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     """
     return try sqlite.withPreparedStatement(sql) { stmt in
       try SQLitePersistence.bindInt(stmt, index: 1, indexID)
-      try SQLitePersistence.bindUTF8(stmt, index: 2, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 2, targetUID)
       guard try sqlite.stepRow(stmt) else {
         return nil
       }
@@ -408,11 +454,10 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
     }
   }
 
-  func updateIndexEntries(for docs: [MutableDocument], user: User) throws {
+  func updateIndexEntries(for docs: [MutableDocument]) throws {
     try requireOpenDB(sql: "DELETE FROM index_entries")
     guard !docs.isEmpty else { return }
     guard try hasAnyIndexes() else { return }
-    let uid = user.uid ?? ""
     var cacheByGroup: [RawUTF8Key: [FieldIndex]] = [:]
     var indexedDocs: [(doc: MutableDocument, indexes: [FieldIndex])] = []
     indexedDocs.reserveCapacity(docs.count)
@@ -527,13 +572,13 @@ final class SQLiteIndexManager: SQLiteRollbackObserver {
   }
 
   private func encodeDirectionalValue(for doc: MutableDocument, index: FieldIndex) -> Data? {
-    var dirBytes = Data()
+    let encoder = IndexByteEncoder()
     for seg in index.segments where seg.kind != .contains {
       guard let val = doc.data.value(for: seg.fieldPath) else {
         return nil
       }
-      dirBytes.append(IndexByteEncoder.encode(val, descending: seg.kind == .descending))
+      FirestoreIndexValueWriter.writeIndexValue(val, encoder: encoder.forKind(seg.kind))
     }
-    return dirBytes
+    return encoder.encodedData()
   }
 }

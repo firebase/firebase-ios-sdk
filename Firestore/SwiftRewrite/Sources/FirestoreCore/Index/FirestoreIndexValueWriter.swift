@@ -58,6 +58,29 @@ enum FirestoreIndexValueWriter {
     encoder.writeInfinity()
   }
 
+  /// Writes an index bound sentinel or concrete `FirestoreValue` into `encoder`
+  /// (mirroring `Values.INTERNAL_MIN_VALUE`, `MIN_KEY_VALUE`, `MAX_KEY_VALUE`,
+  /// `INTERNAL_MAX_VALUE` in Android `Target.java`).
+  static func writeIndexBoundValue(_ boundValue: IndexBoundValue,
+                                   encoder: any DirectionalIndexByteEncoder) {
+    switch boundValue {
+    case .internalMin:
+      writeValueTypeLabel(encoder, 0)
+      encoder.writeInfinity()
+    case .minKey:
+      writeValueTypeLabel(encoder, indexTypeMinKey)
+      encoder.writeInfinity()
+    case let .value(val):
+      writeIndexValue(val, encoder: encoder)
+    case .maxKey:
+      writeValueTypeLabel(encoder, indexTypeMaxKey)
+      encoder.writeInfinity()
+    case .internalMax:
+      writeValueTypeLabel(encoder, indexTypeInternalMax)
+      encoder.writeInfinity()
+    }
+  }
+
   private static func writeIndexValueAux(_ value: FirestoreValue,
                                          encoder: any DirectionalIndexByteEncoder) {
     switch value {

@@ -19,8 +19,8 @@
 
 import Foundation
 
-/// Checks whether a `FieldIndex` satisfies a `Target` (mirrors `model/TargetIndexMatcher.java`
-/// and `core/target_index_matcher.cc`).
+/// Checks whether a `FieldIndex` satisfies a conjunctive `Target` (mirrors Android
+/// `model/TargetIndexMatcher.java` and C++ `core/target_index_matcher.cc`).
 enum TargetIndexMatcher {
   private static func containsOr(_ filter: Filter) -> Bool {
     switch filter {
@@ -50,15 +50,21 @@ enum TargetIndexMatcher {
     var arrayContainsField: FieldPath?
     for (fp, op, _) in flat {
       switch op {
-      case .equal:
+      case .equal, .in:
         eqFields.insert(fp)
-      case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
-        if ineqField == nil { ineqField = fp } else if ineqField != fp { return nil }
-      case .arrayContains:
-        if arrayContainsField == nil { arrayContainsField = fp }
-        else if arrayContainsField != fp { return nil }
-      case .arrayContainsAny, .in, .notIn, .notEqual:
-        return nil
+      case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual, .notEqual, .notIn:
+        if ineqField == nil {
+          ineqField = fp
+        } else if ineqField != fp {
+          // Only single-field inequality queries are served by composite indexes.
+          return nil
+        }
+      case .arrayContains, .arrayContainsAny:
+        if arrayContainsField == nil {
+          arrayContainsField = fp
+        } else if arrayContainsField != fp {
+          return nil
+        }
       }
     }
     return ExtractedTargetFilters(
@@ -96,8 +102,7 @@ enum TargetIndexMatcher {
   static func indexType(target: Target, index: FieldIndex) -> IndexType {
     let targetGroup = target.collectionGroup ?? target.path.lastSegment ?? ""
     guard FirestoreCompare.utf8Equal(targetGroup, index.collectionGroup) else { return .none }
-    // Reject any query containing an OR node anywhere in its filter tree until DNF sub-target
-    // index unioning is supported.
+    // Callers with OR queries must expand into DNF sub-targets first via `target.subTargets()`.
     if target.filters.contains(where: containsOr) {
       return .none
     }
@@ -139,9 +144,7 @@ enum TargetIndexMatcher {
         break
       }
     }
-    // Partial equality prefix indexes are valid once all directional segments match distinct
-    // equality filters, matching `TargetIndexMatcher::ServedByIndex`
-    // (`target_index_matcher.cc:88`).
+
     if segIdx == nonContainsSegments.count {
       return classifyCoverage(
         target: target,
@@ -202,8 +205,9 @@ enum TargetIndexMatcher {
     )
   }
 
-  /// Builds a full composite `FieldIndex` definition for `target` when index auto-creation
-  /// decides a full collection scan is expensive (mirrors `TargetIndexMatcher::BuildTargetIndex`).
+  /// Builds a full composite `FieldIndex` definition for a conjunctive `target` when index
+  /// auto-creation decides a full collection scan is expensive (mirrors
+  /// `TargetIndexMatcher::BuildTargetIndex`).
   static func buildTargetIndex(for target: Target) -> FieldIndex? {
     let targetGroup = target.collectionGroup ?? target.path.lastSegment ?? ""
     guard !targetGroup.isEmpty else { return nil }
@@ -219,20 +223,18 @@ enum TargetIndexMatcher {
 
     for (fp, op, _) in flat {
       switch op {
-      case .equal:
+      case .equal, .in:
         if !fp.isKeyFieldPath, uniqueFields.insert(fp).inserted {
           segments.append(FieldIndexSegment(fieldPath: fp, kind: .ascending))
         }
-      case .arrayContains:
+      case .arrayContains, .arrayContainsAny:
         guard !hasArrayContains else { return nil }
         if !fp.isKeyFieldPath {
           hasArrayContains = true
           segments.append(FieldIndexSegment(fieldPath: fp, kind: .contains))
         }
-      case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
+      case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual, .notEqual, .notIn:
         if ineqField == nil { ineqField = fp } else if ineqField != fp { return nil }
-      case .arrayContainsAny, .in, .notIn, .notEqual:
-        return nil
       }
     }
 

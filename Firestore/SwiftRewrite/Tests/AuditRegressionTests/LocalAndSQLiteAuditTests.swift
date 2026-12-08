@@ -188,11 +188,11 @@ private extension FirestoreClient {
   }
 
   func auditLastStreamToken() throws -> Data {
-    try localStore.mutationQueue.lastStreamToken()
+    try localStore.getLastStreamToken()
   }
 
   func auditHighestAcknowledgedBatchID() throws -> Int32 {
-    try localStore.mutationQueue.highestAcknowledgedBatchID()
+    try localStore.getHighestAcknowledgedBatchID()
   }
 
   func auditExecuteSQL(_ sql: String) throws {
@@ -217,11 +217,11 @@ private extension FirestoreClient {
   }
 
   func auditPersistedTargetLastLimboFreeVersion(for target: Target) throws -> SnapshotVersion? {
-    try localStore.backend.targetCache.targetData(for: target)?.lastLimboFreeSnapshotVersion
+    try localStore.testingTargetData(for: target)?.lastLimboFreeSnapshotVersion
   }
 
   func auditInsertRemoteDocumentDirectly(_ doc: MutableDocument, readTime: SnapshotVersion) throws {
-    try localStore.backend.remoteDocumentCache.add(doc, readTime: readTime)
+    try localStore.testingAddRemoteDocument(doc, readTime: readTime)
   }
 }
 
@@ -453,7 +453,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       versionSeconds: 200,
       readTimeSeconds: 200
     )
-    try store.backend.remoteDocumentCache.add(newerDoc, readTime: t2)
+    try store.testingAddRemoteDocument(newerDoc, readTime: t2)
 
     let query = FirestoreCore.Query(
       path: ResourcePath(["items"]),
@@ -700,7 +700,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     try store.rejectBatch(batchID: b1)
 
     XCTAssertNil(
-      try store.overlayCache.getOverlay(for: key),
+      try store.testingOverlay(for: key),
       "Stale overlay must be deleted when recalculateAndSaveOverlays computes nil"
     )
     XCTAssertEqual(
@@ -708,7 +708,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       "0",
       "document_overlays row must be deleted from SQLite"
     )
-    let localDoc = try store.localDocuments.getDocument(key)
+    let localDoc = try store.readDocument(key)
     XCTAssertFalse(
       localDoc.isFoundDocument,
       "Reading c/d1 locally must not retain rejected fields from a stale overlay"
@@ -747,12 +747,12 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     XCTAssertNil(
-      try store.overlayCache.getOverlay(for: key),
+      try store.testingOverlay(for: key),
       "Stale patch overlay must be removed once the remote document is deleted"
     )
     XCTAssertEqual(try sqlite.querySingleString("SELECT COUNT(*) FROM document_overlays;"), "0")
 
-    let localDoc = try store.localDocuments.getDocument(key)
+    let localDoc = try store.readDocument(key)
     XCTAssertFalse(
       localDoc.isFoundDocument,
       "Local read must not resurrect a remotely deleted document via a stale overlay"
@@ -773,12 +773,12 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       docs,
       snapshotVersion: FirestoreCore.Timestamp(seconds: 100, nanoseconds: 0)
     )
-    let tid = try sqlStore.backend.targetCache.allocateTargetID()
+    let tid = try sqlStore.testingAllocateTargetID()
     let target = FirestoreCore.Query(path: ResourcePath(["items"])).toTarget()
-    try sqlStore.backend.targetCache.addTargetData(
-      TargetData(target: target, targetID: tid, sequenceNumber: 1)
+    try sqlStore.testingAddTargetData(
+      TargetData(target: target, targetID: tid, sequenceNumber: 1),
+      matchingKeys: Set(docs.map(\.key))
     )
-    try sqlStore.backend.targetCache.addMatchingKeys(Set(docs.map(\.key)), forTargetID: tid)
 
     let sqlRemoved = try sqlStore.triggerLruGC(targetByteSize: FirestoreCacheSizeUnlimited)
     XCTAssertEqual(
@@ -786,8 +786,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       0,
       "triggerLruGC with FirestoreCacheSizeUnlimited (-1) must not evict cached documents in SQLite"
     )
-    XCTAssertEqual(try sqlStore.backend.remoteDocumentCache.allKeys().count, 10)
-    XCTAssertNotNil(try sqlStore.backend.targetCache.targetData(for: target))
+    XCTAssertEqual(try sqlStore.testingAllRemoteDocumentKeys().count, 10)
+    XCTAssertNotNil(try sqlStore.testingTargetData(for: target))
 
     // Verify Memory LocalStore also respects FirestoreCacheSizeUnlimited (-1).
     let memStore = LocalStore(memoryEagerGC: false, initialUser: User(uid: "u1"))
@@ -801,7 +801,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       0,
       "triggerLruGC with FirestoreCacheSizeUnlimited (-1) must not evict cached documents in memory mode"
     )
-    XCTAssertEqual(try memStore.backend.remoteDocumentCache.allKeys().count, 10)
+    XCTAssertEqual(try memStore.testingAllRemoteDocumentKeys().count, 10)
   }
 
   func testP0_18_firestoreForwardsCacheSizeBytesDownToClient() async throws {
@@ -883,26 +883,26 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     for (idx, target) in targets.enumerated() {
-      let tid = try store.backend.targetCache.allocateTargetID()
+      let tid = try store.testingAllocateTargetID()
       let seq = Int64(idx + 1)
-      try store.backend.targetCache.addTargetData(
-        TargetData(target: target, targetID: tid, sequenceNumber: seq)
+      try store.testingAddTargetData(
+        TargetData(target: target, targetID: tid, sequenceNumber: seq),
+        matchingKeys: [docs[idx].key]
       )
-      try store.backend.targetCache.addMatchingKeys([docs[idx].key], forTargetID: tid)
     }
 
     let removed = try store.triggerLruGC(targetByteSize: 1, activeTargets: [])
     XCTAssertGreaterThan(removed, 0, "LRU GC should evict the oldest unreferenced documents")
     XCTAssertNil(
-      try store.backend.targetCache.targetData(for: targets[0]),
+      try store.testingTargetData(for: targets[0]),
       "Oldest target (sequenceNumber = 1) should be evicted first"
     )
     XCTAssertNotNil(
-      try store.backend.targetCache.targetData(for: targets[19]),
+      try store.testingTargetData(for: targets[19]),
       "Most recently used target (sequenceNumber = 20) must be retained rather than wiping all inactive targets"
     )
     XCTAssertTrue(
-      try store.backend.remoteDocumentCache.get(docs[19].key).isFoundDocument,
+      try store.testingRemoteDocument(docs[19].key).isFoundDocument,
       "Document referenced by the newest cached target must remain cached"
     )
   }
@@ -940,7 +940,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     try store.handleUserChange(User(uid: "userB"))
     _ = try store.triggerLruGC(targetByteSize: 1, activeTargets: [])
 
-    let baseAfterGC = try store.backend.remoteDocumentCache.get(key)
+    let baseAfterGC = try store.testingRemoteDocument(key)
     XCTAssertTrue(
       baseAfterGC.isFoundDocument,
       "LRU GC under User B must not evict base document c/d1 pinned by User A's pending mutation"
@@ -948,7 +948,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     // Switching back to User A must still produce the full merged local view.
     try store.handleUserChange(User(uid: "userA"))
-    let mergedDoc = try store.localDocuments.getDocument(key)
+    let mergedDoc = try store.readDocument(key)
     XCTAssertEqual(mergedDoc.data.value(for: FirestoreCore.FieldPath(["base"])), .string("keep"))
     XCTAssertEqual(mergedDoc.data.value(for: FirestoreCore.FieldPath(["patched"])), .integer(1))
   }
@@ -1033,7 +1033,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       writeTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
 
-    let batch1 = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(b1))
+    let batch1 = try XCTUnwrap(store.lookupMutationBatch(b1))
     XCTAssertEqual(
       batch1.baseMutations.count,
       1,
@@ -1077,7 +1077,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       ],
       writeTime: FirestoreCore.Timestamp(seconds: 25, nanoseconds: 0)
     )
-    let batch2 = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(b2))
+    let batch2 = try XCTUnwrap(store.lookupMutationBatch(b2))
     XCTAssertEqual(batch2.baseMutations.first?.precondition, .exists(true))
 
     let vDel = FirestoreCore.Timestamp(seconds: 30, nanoseconds: 0)
@@ -1118,7 +1118,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       writeTime: FirestoreCore.Timestamp(seconds: 20, nanoseconds: 0)
     )
 
-    let batch = try XCTUnwrap(store.mutationQueue.lookupMutationBatch(batchID))
+    let batch = try XCTUnwrap(store.lookupMutationBatch(batchID))
     XCTAssertEqual(
       batch.baseMutations.count,
       1,
@@ -1332,7 +1332,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       "CREATE TRIGGER fail_ie_ins BEFORE INSERT ON index_entries BEGIN SELECT RAISE(ABORT, 'injected_io_error'); END;"
     )
     XCTAssertThrowsError(
-      try indexManager.updateIndexEntries(for: [doc], user: User(uid: "u1")),
+      try indexManager.updateIndexEntries(for: [doc]),
       "SQLiteIndexManager.updateIndexEntries must throw when INSERT INTO index_entries fails"
     )
     try sqlite.execute("DROP TRIGGER fail_ie_ins;")
@@ -1916,7 +1916,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       mutationResults: [MutationResult(version: commitVer)]
     )
 
-    let cached = try store.backend.remoteDocumentCache.get(key)
+    let cached = try store.testingRemoteDocument(key)
     XCTAssertEqual(
       cached.state,
       .invalid,
@@ -2017,8 +2017,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     try store.applyBundledDocuments([foundDoc, missingDoc], bundleID: "bundle-tombstone")
 
     let umbrellaTarget = Target(path: ResourcePath(["__bundle__", "docs", "bundle-tombstone"]))
-    let umbrellaTD = try XCTUnwrap(store.backend.targetCache.targetData(for: umbrellaTarget))
-    let pinnedKeys = try store.backend.targetCache.matchingKeys(forTargetID: umbrellaTD.targetID)
+    let umbrellaTD = try XCTUnwrap(store.testingTargetData(for: umbrellaTarget))
+    let pinnedKeys = try store.getRemoteDocumentKeys(forTarget: umbrellaTD.targetID)
     XCTAssertTrue(pinnedKeys.contains(foundDoc.key))
     XCTAssertFalse(
       pinnedKeys.contains(missingDoc.key),
@@ -2047,7 +2047,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
     try store.applyBundledDocuments([equalVersionBundleDoc], bundleID: "bundle-equal-ver")
 
-    let storedAfter = try store.backend.remoteDocumentCache.get(existingDoc.key)
+    let storedAfter = try store.testingRemoteDocument(existingDoc.key)
     XCTAssertEqual(
       storedAfter.data.value(for: FirestoreCore.FieldPath(["source"])),
       .string("synced_cache"),
@@ -2102,7 +2102,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       [docV2, docV1],
       snapshotVersion: FirestoreCore.Timestamp(seconds: 200, nanoseconds: 0)
     )
-    let stored = try store.backend.remoteDocumentCache.get(key)
+    let stored = try store.testingRemoteDocument(key)
 
     XCTAssertEqual(
       stored.version,
@@ -2130,7 +2130,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     XCTAssertEqual(
-      try store.backend.remoteDocumentCache.get(key).state,
+      try store.testingRemoteDocument(key).state,
       .invalid,
       "Synthetic noDocument removal must delete the stale remote document from cache"
     )
@@ -2307,9 +2307,9 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       readTimeSeconds: 90
     )
 
-    try store.backend.remoteDocumentCache.add(d1, readTime: limboFreeVer)
-    try store.backend.remoteDocumentCache.add(d2, readTime: limboFreeVer)
-    try store.backend.remoteDocumentCache.add(
+    try store.testingAddRemoteDocument(d1, readTime: limboFreeVer)
+    try store.testingAddRemoteDocument(d2, readTime: limboFreeVer)
+    try store.testingAddRemoteDocument(
       d3,
       readTime: FirestoreCore.Timestamp(seconds: 90, nanoseconds: 0)
     )
@@ -2319,17 +2319,17 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       orderBy: [OrderBy(field: FirestoreCore.FieldPath(["score"]), direction: .ascending)],
       limit: 2
     )
-    let tid = try store.backend.targetCache.allocateTargetID()
-    try store.backend.targetCache.addTargetData(
+    let tid = try store.testingAllocateTargetID()
+    try store.testingAddTargetData(
       TargetData(
         target: query.toTarget(),
         targetID: tid,
         sequenceNumber: 1,
         snapshotVersion: limboFreeVer,
         lastLimboFreeSnapshotVersion: limboFreeVer
-      )
+      ),
+      matchingKeys: [d1.key, d2.key]
     )
-    try store.backend.targetCache.addMatchingKeys([d1.key, d2.key], forTargetID: tid)
 
     let results = try store.executeQuery(query)
     XCTAssertEqual(
@@ -2479,7 +2479,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       ),
       "LocalStore.writeLocally must reject an empty mutations array in SQLite mode"
     )
-    XCTAssertTrue(try sqlStore.mutationQueue.allMutationBatches().isEmpty)
+    XCTAssertTrue(try sqlStore.testingAllMutationBatches().isEmpty)
 
     let memStore = LocalStore(memoryEagerGC: false, initialUser: User(uid: "u1"))
     XCTAssertThrowsError(
@@ -2489,7 +2489,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       ),
       "LocalStore.writeLocally must reject an empty mutations array in memory mode"
     )
-    XCTAssertTrue(try memStore.mutationQueue.allMutationBatches().isEmpty)
+    XCTAssertTrue(try memStore.testingAllMutationBatches().isEmpty)
   }
 
   // MARK: - P2-33: Zero-Byte Global BLOB and Re-Entrant withPreparedStatement
@@ -2611,8 +2611,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
     // 1. Verify delta collection and collection-group scans filter document_type = 1 and skip
     // tombstones.
-    let colDelta = try store.backend.remoteDocumentCache.getDocumentsInCollection(
-      ResourcePath(["items"]),
+    let colDelta = try store.testingRemoteDocuments(
+      inCollection: ResourcePath(["items"]),
       sinceReadTime: t100
     )
     XCTAssertNil(
@@ -2628,8 +2628,8 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     trace.clear()
-    let groupDelta = try store.backend.remoteDocumentCache.getDocumentsInCollectionGroup(
-      "items",
+    let groupDelta = try store.testingRemoteDocuments(
+      inCollectionGroup: "items",
       sinceReadTime: t100
     )
     XCTAssertNil(
@@ -2664,7 +2664,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       limit: 3
     )
     let matchedKeys = try XCTUnwrap(
-      store.backend.documentsMatchingIndex(for: limitedQuery.toTarget(), user: store.currentUser)
+      store.testingDocumentsMatchingIndex(for: limitedQuery.toTarget())
     )
     let indexSelectSQL = trace.snapshot().first { $0.contains("FROM index_entries") }
     XCTAssertTrue(

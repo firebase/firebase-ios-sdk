@@ -254,7 +254,7 @@ public extension FirestoreClient {
       existingView.targetID = tid
       syncEngine.queriesByTargetID[tid, default: []].insert(query)
       isNewWatchTarget = created
-      upgradedRemoteKeys = try localStore.backend.targetCache.matchingKeys(forTargetID: tid)
+      upgradedRemoteKeys = try localStore.getRemoteDocumentKeys(forTarget: tid)
       existingView.view.hydrateSyncedDocuments(upgradedRemoteKeys)
 
       let sharedTargetIsCurrent: Bool = {
@@ -352,7 +352,7 @@ public extension FirestoreClient {
       targetID = tid
       isNewWatchTarget = created
       resumedResumeToken = syncEngine.activeTargetDataByID[tid]?.resumeToken ?? Data()
-      remoteKeys = try localStore.backend.targetCache.matchingKeys(forTargetID: tid)
+      remoteKeys = try localStore.getRemoteDocumentKeys(forTarget: tid)
     }
 
     let view = View(query: query, remoteDocuments: remoteKeys)
@@ -403,6 +403,17 @@ public extension FirestoreClient {
     )
     if let tid = targetID {
       syncEngine.queriesByTargetID[tid, default: []].insert(query)
+      let initialKeys = Set(view.documents.map(\.key))
+      if !initialKeys.isEmpty {
+        _ = try? localStore.notifyLocalViewChanges([
+          LocalViewChanges(
+            targetID: tid,
+            fromCache: snapToDeliver.isFromCache,
+            addedKeys: initialKeys,
+            removedKeys: []
+          ),
+        ])
+      }
     }
 
     var addedLimbo = false
@@ -452,27 +463,7 @@ public extension FirestoreClient {
        syncEngine.activeTargetDataByID[existingTID] != nil {
       return (existingTID, false)
     }
-    let td: TargetData = try localStore.runTransaction("allocateTarget") {
-      let seq = try localStore.backend.targetCache.nextSequenceNumber()
-      if let persisted = try localStore.backend.targetCache.targetData(for: target) {
-        let refreshed = TargetData(
-          target: persisted.target,
-          targetID: persisted.targetID,
-          sequenceNumber: seq,
-          snapshotVersion: persisted.snapshotVersion,
-          lastLimboFreeSnapshotVersion: persisted.lastLimboFreeSnapshotVersion,
-          resumeToken: persisted.resumeToken,
-          expectedCount: persisted.expectedCount
-        )
-        try localStore.backend.targetCache.updateTargetData(refreshed)
-        return refreshed
-      } else {
-        let newTID = try localStore.backend.targetCache.allocateTargetID()
-        let created = TargetData(target: target, targetID: newTID, sequenceNumber: seq)
-        try localStore.backend.targetCache.addTargetData(created)
-        return created
-      }
-    }
+    let td = try localStore.allocateTarget(target)
     syncEngine.activeTargetDataByID[td.targetID] = td
     syncEngine.targetIDByTarget[target] = td.targetID
     return (td.targetID, true)
@@ -480,14 +471,8 @@ public extension FirestoreClient {
 
   func unlisten(token: Int32) async throws {
     guard !isTerminated else { return }
-    let (removedViewKeys, work) = try detachListenerLocally(token: token)
+    let work = try detachListenerLocally(token: token)
     await flushDetachedWatchWork(work)
-    guard !isTerminated else { return }
-    if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC, !removedViewKeys.isEmpty {
-      let remainingViewKeys = Set(syncEngine.queryViewsByQuery.values
-        .flatMap { $0.view.documents.map(\.key) })
-      try localStore.collectEagerOrphans(candidates: removedViewKeys.subtracting(remainingViewKeys))
-    }
   }
 
   private func releaseTargetIfUnused(targetID: Int32,
@@ -527,33 +512,9 @@ public extension FirestoreClient {
           .removeValue(forKey: targetID) != nil
         remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: targetID)
 
-        // Perform all local target-cache and eager-GC updates synchronously inside one transaction
-        // BEFORE awaiting `ws.send`, so a re-listen interleaved during `await` never loses state.
-        if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC {
-          try localStore.runTransaction("releaseTarget") {
-            let orphaned = (try? localStore.backend.targetCache
-              .matchingKeys(forTargetID: targetID)) ?? []
-            try localStore.backend.targetCache.removeTargetData(td)
-            let viewKeys = Set(
-              syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) }
-            )
-            try localStore.collectEagerOrphans(candidates: orphaned.subtracting(viewKeys))
-          }
-        } else {
-          try? localStore.runTransaction("releaseTarget") {
-            let nextSeq = try localStore.backend.targetCache.nextSequenceNumber()
-            let updatedTD = TargetData(
-              target: td.target,
-              targetID: td.targetID,
-              sequenceNumber: nextSeq,
-              snapshotVersion: td.snapshotVersion,
-              lastLimboFreeSnapshotVersion: td.lastLimboFreeSnapshotVersion,
-              resumeToken: td.resumeToken,
-              expectedCount: td.expectedCount
-            )
-            try localStore.backend.targetCache.updateTargetData(updatedTD)
-          }
-        }
+        // Release target metadata and references atomically via `LocalStore` BEFORE awaiting
+        // `ws.send`, so a re-listen interleaved during `await` never loses state.
+        try localStore.releaseTarget(targetID, fallbackTargetData: td)
 
         if wasSentOnWatch, remoteStore.watchStream.stream != nil {
           targetRemoveID = targetID
@@ -576,14 +537,11 @@ public extension FirestoreClient {
     )
   }
 
-  internal func detachListenerLocally(token: Int32) throws -> (
-    removedViewKeys: Set<DocumentKey>,
-    watchWork: DetachedWatchWork
-  ) {
+  internal func detachListenerLocally(token: Int32) throws -> DetachedWatchWork {
     guard let removed = eventManager.removeQueryListener(token: token),
           var qv = syncEngine.queryViewsByQuery[removed.query]
     else {
-      return ([], .empty)
+      return .empty
     }
     let query = removed.query
     if removed.hasRemainingListeners {
@@ -592,45 +550,40 @@ public extension FirestoreClient {
         qv.view.detachFromRemoteStore()
         qv.targetID = nil
         syncEngine.queryViewsByQuery[query] = qv
-        let work = try releaseTargetIfUnused(
+        return try releaseTargetIfUnused(
           targetID: tid,
           query: query,
           viewLimboDocs: oldLimboDocs
         )
-        return ([], work)
       }
       syncEngine.queryViewsByQuery[query] = qv
-      return ([], .empty)
+      return .empty
     }
 
     syncEngine.queryViewsByQuery.removeValue(forKey: query)
     let removedViewKeys = Set(qv.view.documents.map(\.key))
-    let work: DetachedWatchWork
     if let targetID = qv.targetID {
-      work = try releaseTargetIfUnused(
+      return try releaseTargetIfUnused(
         targetID: targetID,
         query: query,
         viewLimboDocs: qv.view.limboDocuments
       )
-    } else {
-      work = .empty
+    } else if !removedViewKeys.isEmpty {
+      _ = try? localStore.notifyLocalViewChanges([
+        LocalViewChanges(
+          targetID: -1,
+          fromCache: true,
+          addedKeys: [],
+          removedKeys: removedViewKeys
+        ),
+      ])
     }
-    return (removedViewKeys, work)
+    return .empty
   }
 
   internal func detachOneShotListenerLocally(token: Int32) -> DetachedWatchWork {
     guard !isTerminated else { return .empty }
-    guard let (removedViewKeys, work) = try? detachListenerLocally(token: token) else {
-      return .empty
-    }
-    if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC, !removedViewKeys.isEmpty {
-      let remainingViewKeys = Set(syncEngine.queryViewsByQuery.values
-        .flatMap { $0.view.documents.map(\.key) })
-      try? localStore.collectEagerOrphans(
-        candidates: removedViewKeys.subtracting(remainingViewKeys)
-      )
-    }
-    return work
+    return (try? detachListenerLocally(token: token)) ?? .empty
   }
 
   internal func flushDetachedWatchWork(_ work: DetachedWatchWork) async {
@@ -721,7 +674,7 @@ public extension FirestoreClient {
           let keys = parsed.matchingKeysByQueryName[nq.name] ?? []
           if let liveTD = activeTargetData(for: nq.bundledQuery.target),
              nq.readTime <= liveTD.snapshotVersion {
-            try localStore.backend.bundleCache.saveNamedQuery(nq)
+            try localStore.saveNamedQueryMetadata(nq)
             continue
           }
           let savedTD = try localStore.saveNamedQueryReturningTargetData(nq, matchingKeys: keys)
@@ -736,6 +689,7 @@ public extension FirestoreClient {
       }
     for td in updatedActiveTargets where syncEngine.activeTargetDataByID[td.targetID] != nil {
       syncEngine.activeTargetDataByID[td.targetID] = td
+      localStore.setActiveTargetData(td)
     }
     await emitLocalDocChanges(updatedDocs)
 

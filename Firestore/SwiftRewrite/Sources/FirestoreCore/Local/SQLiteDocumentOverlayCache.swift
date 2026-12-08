@@ -262,26 +262,69 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
     }
   }
 
-  /// Bounded overlay lookup for incremental index backfilling, ordered by `largest_batch_id ASC`
-  /// via `idx_overlays_collection_group`.
+  /// Bounded overlay lookup for incremental index backfilling, ordered by
+  /// `(largest_batch_id, collection_path, document_id)` via `idx_overlays_collection_group`.
+  /// Completes any partial final mutation batch with a second query so backfilling never skips
+  /// documents sharing `lastLargestBatchID` (mirrors Android `SQLiteDocumentOverlayCache.java`).
   func getOverlays(inCollectionGroup group: String,
                    sinceBatchID: Int32,
                    count: Int) throws -> [DocumentKey: Overlay] {
     guard sqlite.rawDB != nil, count > 0, try hasOverlays() else { return [:] }
     let sqlLimit = Int32(clamping: count)
-    let sql = """
+    let firstSQL = """
     SELECT collection_path, document_id, largest_batch_id, overlay_mutation
     FROM document_overlays
     WHERE uid = ?1 AND collection_group = ?2 AND largest_batch_id > ?3
-    ORDER BY largest_batch_id ASC
+    ORDER BY largest_batch_id ASC, collection_path ASC, document_id ASC
     LIMIT ?4;
     """
-    return try sqlite.withPreparedStatement(sql) { stmt in
+    var out: [DocumentKey: Overlay] = [:]
+    var lastCollectionPath: String?
+    var lastDocumentID: String?
+    var lastBatchID: Int32 = -1
+    var rowCount = 0
+
+    try sqlite.withPreparedStatement(firstSQL) { stmt in
       try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
       try SQLitePersistence.bindUTF8(stmt, index: 2, group)
       try SQLitePersistence.bindInt(stmt, index: 3, sinceBatchID)
       try SQLitePersistence.bindInt(stmt, index: 4, sqlLimit)
-      var out: [DocumentKey: Overlay] = [:]
+      try sqlite.stepRows(stmt) {
+        guard let colRaw = sqlite3_column_text(stmt, 0) else { return }
+        let colLen = Int(sqlite3_column_bytes(stmt, 0))
+        // SAFETY: SQLite keeps `colRaw` valid for `colLen` bytes until the next `sqlite3_step`.
+        let colBuf = UnsafeBufferPointer(start: colRaw, count: colLen)
+        let colPath = try EncodedPath.decodeUTF8(colBuf)
+        let colEncoded = String(decoding: colBuf, as: UTF8.self)
+        guard let docID = try SQLitePersistence.columnUTF8(stmt, index: 1) else { return }
+        let batchID = sqlite3_column_int(stmt, 2)
+        lastCollectionPath = colEncoded
+        lastDocumentID = docID
+        lastBatchID = batchID
+        rowCount += 1
+        if let mut = try decodeOverlayMutation(stmt: stmt, col: 3) {
+          let key = DocumentKey(path: ResourcePath(colPath.segments + [docID]))
+          out[key] = Overlay(largestBatchID: batchID, mutation: mut)
+        }
+      }
+    }
+
+    guard rowCount >= count, let tailCol = lastCollectionPath, let tailDocID = lastDocumentID else {
+      return out
+    }
+
+    let completionSQL = """
+    SELECT collection_path, document_id, largest_batch_id, overlay_mutation
+    FROM document_overlays
+    WHERE uid = ?1 AND collection_group = ?2 AND largest_batch_id = ?3
+      AND (collection_path > ?4 OR (collection_path = ?4 AND document_id > ?5));
+    """
+    try sqlite.withPreparedStatement(completionSQL) { stmt in
+      try SQLitePersistence.bindUTF8(stmt, index: 1, uid)
+      try SQLitePersistence.bindUTF8(stmt, index: 2, group)
+      try SQLitePersistence.bindInt(stmt, index: 3, lastBatchID)
+      try SQLitePersistence.bindUTF8(stmt, index: 4, tailCol)
+      try SQLitePersistence.bindUTF8(stmt, index: 5, tailDocID)
       try sqlite.stepRows(stmt) {
         guard let colRaw = sqlite3_column_text(stmt, 0) else { return }
         let colLen = Int(sqlite3_column_bytes(stmt, 0))
@@ -296,8 +339,8 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
           out[key] = Overlay(largestBatchID: batchID, mutation: mut)
         }
       }
-      return out
     }
+    return out
   }
 
   private func decodeOverlayMutation(stmt: OpaquePointer, col: Int32) throws -> Mutation? {

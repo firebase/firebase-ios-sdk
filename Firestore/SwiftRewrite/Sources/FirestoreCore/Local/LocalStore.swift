@@ -24,6 +24,9 @@ import Foundation
 /// Core local store facade (owned inside `FirestoreClient`'s serial worker actor),
 /// mirroring `local/local_store.cc` and Android `LocalStore.java`.
 public final class LocalStore {
+  /// Minimum elapsed seconds between resume-token-only target persists (`ShouldPersistTargetData`).
+  private static let resumeTokenMaxAgeSeconds: Int64 = 5 * 60
+
   /// Backing SQLite persistence handle, or `nil` in memory-only mode.
   public let persistence: SQLitePersistence?
   /// Configured persistence mode for this local store.
@@ -35,13 +38,16 @@ public final class LocalStore {
   /// Currently active authenticated or unauthenticated user.
   public private(set) var currentUser: User
 
-  let backend: any PersistenceBackend
-  let queryEngine: QueryEngine
-  let lruGarbageCollector: LruGarbageCollector
-  let indexBackfiller: IndexBackfiller
-  private(set) var mutationQueue: any MutationQueue
-  private(set) var overlayCache: any DocumentOverlayCache
-  private(set) var localDocuments: LocalDocumentsView
+  private let persistenceStore: any Persistence
+  private let queryEngine = QueryEngine()
+  private let lruGarbageCollector: LruGarbageCollector
+  private let indexBackfiller: IndexBackfiller
+  private let localViewReferences = ReferenceSet()
+  private var queryDataByTarget: [Int32: TargetData] = [:]
+  private var mutationQueue: any MutationQueue
+  private var overlayCache: any DocumentOverlayCache
+  private var indexManager: any IndexManager
+  private var localDocuments: LocalDocumentsView
 
   /// Creates a SQLite-backed `LocalStore` for `databaseID` and `initialUser`.
   public init(persistence: SQLitePersistence,
@@ -55,14 +61,16 @@ public final class LocalStore {
     currentUser = initialUser
     let serializer = FirestoreSerializer(databaseID: databaseID)
     let sqliteBackend = SQLitePersistenceBackend(sqlite: persistence, serializer: serializer)
-    backend = sqliteBackend
-    queryEngine = QueryEngine(backend: sqliteBackend)
-    lruGarbageCollector = LruGarbageCollector(backend: sqliteBackend)
-    indexBackfiller = IndexBackfiller(backend: sqliteBackend)
+    sqliteBackend.referenceDelegate.setInMemoryPins(localViewReferences)
+    persistenceStore = sqliteBackend
+    lruGarbageCollector = LruGarbageCollector(persistence: sqliteBackend)
+    indexBackfiller = IndexBackfiller(persistence: sqliteBackend)
     let mq = sqliteBackend.mutationQueue(for: initialUser)
     let ov = sqliteBackend.overlayCache(for: initialUser)
+    let im = sqliteBackend.indexManager(for: initialUser)
     mutationQueue = mq
     overlayCache = ov
+    indexManager = im
     localDocuments = LocalDocumentsView(
       remoteDocumentCache: sqliteBackend.remoteDocumentCache,
       mutationQueue: mq,
@@ -79,31 +87,308 @@ public final class LocalStore {
     self.cacheSizeBytes = cacheSizeBytes
     lruParams = LruParams(minBytesThreshold: cacheSizeBytes)
     currentUser = initialUser
-    let memBackend = MemoryPersistence(eagerGC: memoryEagerGC)
-    backend = memBackend
-    queryEngine = QueryEngine(backend: memBackend)
-    lruGarbageCollector = LruGarbageCollector(backend: memBackend)
-    indexBackfiller = IndexBackfiller(backend: memBackend)
-    let mq = memBackend.mutationQueue(for: initialUser)
-    let ov = memBackend.overlayCache(for: initialUser)
+    let memPersistence = MemoryPersistence(eagerGC: memoryEagerGC)
+    memPersistence.referenceDelegate.setInMemoryPins(localViewReferences)
+    persistenceStore = memPersistence
+    lruGarbageCollector = LruGarbageCollector(persistence: memPersistence)
+    indexBackfiller = IndexBackfiller(persistence: memPersistence)
+    let mq = memPersistence.mutationQueue(for: initialUser)
+    let ov = memPersistence.overlayCache(for: initialUser)
+    let im = memPersistence.indexManager(for: initialUser)
     mutationQueue = mq
     overlayCache = ov
+    indexManager = im
     localDocuments = LocalDocumentsView(
-      remoteDocumentCache: memBackend.remoteDocumentCache,
+      remoteDocumentCache: memPersistence.remoteDocumentCache,
       mutationQueue: mq,
       overlayCache: ov
     )
   }
 
-  var needsPinnedViewKeys: Bool {
-    if case let .memory(eagerGC) = persistenceMode { return eagerGC }
-    return false
+  var hasSQLitePersistence: Bool {
+    persistence != nil
+  }
+
+  var hasLruGarbageCollector: Bool {
+    persistenceStore.referenceDelegate is any LruDelegate
+  }
+
+  func installSQLTrace(_ callback: (@Sendable (String) -> Void)?) {
+    persistence?.installSQLTrace(callback)
   }
 
   /// Runs `block` inside an atomic persistence write transaction (or nested savepoint).
   public func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
-    try backend.runTransaction(label, block)
+    try persistenceStore.runTransaction(label, block)
   }
+
+  // MARK: - Target & View Reference Lifecycle
+
+  /// Allocates or reuses a cached `TargetData` record for `target` and tracks it as active.
+  public func allocateTarget(_ target: Target) throws -> TargetData {
+    try persistenceStore.runTransaction("allocateTarget") {
+      let seq = persistenceStore.referenceDelegate.currentSequenceNumber
+      let effectiveSeq = try seq >= 0 ? seq : (persistenceStore.targetCache.nextSequenceNumber())
+      let resolved: TargetData
+      if let persisted = try persistenceStore.targetCache.targetData(for: target) {
+        let refreshed = TargetData(
+          target: persisted.target,
+          targetID: persisted.targetID,
+          sequenceNumber: effectiveSeq,
+          snapshotVersion: persisted.snapshotVersion,
+          lastLimboFreeSnapshotVersion: persisted.lastLimboFreeSnapshotVersion,
+          resumeToken: persisted.resumeToken,
+          expectedCount: persisted.expectedCount
+        )
+        try persistenceStore.targetCache.updateTargetData(refreshed)
+        resolved = refreshed
+      } else {
+        let newTID = try persistenceStore.targetCache.allocateTargetID()
+        let created = TargetData(target: target, targetID: newTID, sequenceNumber: effectiveSeq)
+        try persistenceStore.targetCache.addTargetData(created)
+        resolved = created
+      }
+      queryDataByTarget[resolved.targetID] = resolved
+      return resolved
+    }
+  }
+
+  /// Releases an active target by ID, dropping its in-memory view pins and delegating removal or
+  /// LRU sequence-number update to `ReferenceDelegate` (mirrors `LocalStore.releaseTarget`).
+  public func releaseTarget(_ targetID: Int32, fallbackTargetData: TargetData? = nil) throws {
+    try persistenceStore.runTransaction("releaseTarget") {
+      let removedRefs = localViewReferences.removeReferences(forTargetID: targetID)
+      for key in removedRefs {
+        try persistenceStore.referenceDelegate.removeReference(key)
+      }
+      if let td = queryDataByTarget.removeValue(forKey: targetID) ?? fallbackTargetData {
+        try persistenceStore.referenceDelegate.removeTarget(td)
+      }
+    }
+  }
+
+  /// Records view document additions/removals in `ReferenceSet`, updates `ReferenceDelegate`
+  /// sentinels/orphans, and advances `lastLimboFreeSnapshotVersion` for synced views
+  /// (mirrors `LocalStore.notifyLocalViewChanges`).
+  @discardableResult
+  public func notifyLocalViewChanges(_ viewChanges: [LocalViewChanges]) throws
+    -> [Int32: TargetData] {
+    guard !viewChanges.isEmpty else { return [:] }
+    return try persistenceStore.runTransaction("notifyLocalViewChanges") {
+      var updatedTargets: [Int32: TargetData] = [:]
+      for vc in viewChanges {
+        if !vc.addedKeys.isEmpty {
+          localViewReferences.addReferences(vc.addedKeys, forTargetID: vc.targetID)
+          for key in vc.addedKeys {
+            try persistenceStore.referenceDelegate.addReference(key)
+          }
+        }
+        if !vc.removedKeys.isEmpty {
+          localViewReferences.removeReferences(vc.removedKeys, forTargetID: vc.targetID)
+          for key in vc.removedKeys {
+            try persistenceStore.referenceDelegate.removeReference(key)
+          }
+        }
+        if !vc.fromCache,
+           let oldTD = queryDataByTarget[vc.targetID],
+           oldTD.snapshotVersion != .zero,
+           oldTD.snapshotVersion > oldTD.lastLimboFreeSnapshotVersion {
+          var newTD = oldTD
+          newTD.lastLimboFreeSnapshotVersion = oldTD.snapshotVersion
+          queryDataByTarget[vc.targetID] = newTD
+          updatedTargets[vc.targetID] = newTD
+          if Self.shouldPersistTargetData(old: oldTD, new: newTD, change: nil) {
+            try persistenceStore.targetCache.updateTargetData(newTD)
+          }
+        }
+      }
+      return updatedTargets
+    }
+  }
+
+  /// Updates an active target's in-memory `TargetData` when reset after an existence filter
+  /// mismatch or bundle load.
+  func setActiveTargetData(_ targetData: TargetData) {
+    queryDataByTarget[targetData.targetID] = targetData
+  }
+
+  /// Notifies `ReferenceDelegate` when a limbo document transitions in or out of limbo.
+  func updateLimboDocument(_ key: DocumentKey) throws {
+    try persistenceStore.runTransaction("updateLimboDocument") {
+      try persistenceStore.referenceDelegate.updateLimboDocument(key)
+    }
+  }
+
+  /// Returns cached remote document keys associated with `targetID`.
+  public func getRemoteDocumentKeys(forTarget targetID: Int32) throws -> Set<DocumentKey> {
+    try persistenceStore.targetCache.matchingKeys(forTargetID: targetID)
+  }
+
+  /// Returns the latest consistent Watch snapshot version persisted in `target_globals`.
+  public func getLastRemoteSnapshotVersion() throws -> SnapshotVersion {
+    try persistenceStore.targetCache.lastRemoteSnapshotVersion()
+  }
+
+  /// Applies a full `RemoteEvent` atomically: updates target matching keys and metadata (using the
+  /// 300-second `shouldPersistTargetData` heuristic), updates limbo document references, applies
+  /// remote document updates, advances `lastRemoteSnapshotVersion`, and updates composite indexes.
+  func applyRemoteEvent(_ remoteEvent: RemoteEvent) throws -> (
+    changedDocs: [DocumentKey: MutableDocument],
+    updatedTargets: [Int32: TargetData]
+  ) {
+    let version = remoteEvent.snapshotVersion
+    return try persistenceStore.runTransaction("applyRemoteEvent") {
+      var updatedTargets: [Int32: TargetData] = [:]
+      let affectedTargetIDs = Set(remoteEvent.targetChanges.keys)
+        .union(remoteEvent.targetMismatches)
+      let seq = persistenceStore.referenceDelegate.currentSequenceNumber
+
+      for tid in affectedTargetIDs {
+        guard let oldTD = queryDataByTarget[tid] else { continue }
+        let tc = remoteEvent.targetChanges[tid]
+        if let tc {
+          try persistenceStore.targetCache.removeMatchingKeys(
+            tc.removedDocuments,
+            forTargetID: tid
+          )
+          try persistenceStore.targetCache.addMatchingKeys(tc.addedDocuments, forTargetID: tid)
+        }
+        var newTD = TargetData(
+          target: oldTD.target,
+          targetID: oldTD.targetID,
+          sequenceNumber: seq >= 0 ? seq : oldTD.sequenceNumber,
+          snapshotVersion: oldTD.snapshotVersion,
+          lastLimboFreeSnapshotVersion: oldTD.lastLimboFreeSnapshotVersion,
+          resumeToken: oldTD.resumeToken,
+          expectedCount: oldTD.expectedCount
+        )
+        let isMismatch = remoteEvent.targetMismatches.contains(tid)
+        if isMismatch {
+          newTD.resumeToken = Data()
+          newTD.snapshotVersion = .zero
+          newTD.lastLimboFreeSnapshotVersion = .zero
+          newTD.expectedCount = nil
+        } else if let tc, !tc.resumeToken.isEmpty {
+          newTD.resumeToken = tc.resumeToken
+          if version > newTD.snapshotVersion {
+            newTD.snapshotVersion = version
+          }
+        }
+        queryDataByTarget[tid] = newTD
+        updatedTargets[tid] = newTD
+
+        if isMismatch || Self.shouldPersistTargetData(old: oldTD, new: newTD, change: tc) {
+          try persistenceStore.targetCache.updateTargetData(newTD)
+        }
+      }
+
+      for key in remoteEvent.resolvedLimboDocuments {
+        try persistenceStore.referenceDelegate.updateLimboDocument(key)
+      }
+
+      let changedDocs: [DocumentKey: MutableDocument]
+      if !remoteEvent.documentUpdates.isEmpty {
+        changedDocs = try applyRemoteDocumentsInCurrentTransaction(
+          Array(remoteEvent.documentUpdates.values),
+          snapshotVersion: version
+        )
+      } else {
+        if version != .zero {
+          let lastVer = try persistenceStore.targetCache.lastRemoteSnapshotVersion()
+          if version > lastVer {
+            try persistenceStore.targetCache.setLastRemoteSnapshotVersion(version)
+          }
+        }
+        changedDocs = [:]
+      }
+      return (changedDocs, updatedTargets)
+    }
+  }
+
+  /// Mirrors `LocalStore::ShouldPersistTargetData` (`local_store.cc:403-439`): skips persisting
+  /// resume-token-only heartbeat updates for 5 minutes when no documents changed.
+  static func shouldPersistTargetData(old: TargetData,
+                                      new: TargetData,
+                                      change: TargetChange?) -> Bool {
+    if old.resumeToken.isEmpty { return true }
+    let snapDelta = new.snapshotVersion.seconds - old.snapshotVersion.seconds
+    if snapDelta >= resumeTokenMaxAgeSeconds { return true }
+    let limboDelta =
+      new.lastLimboFreeSnapshotVersion.seconds - old.lastLimboFreeSnapshotVersion.seconds
+    if old.lastLimboFreeSnapshotVersion == .zero && new.lastLimboFreeSnapshotVersion != .zero {
+      return true
+    }
+    if limboDelta >= resumeTokenMaxAgeSeconds { return true }
+    if let change {
+      let changes =
+        change.addedDocuments.count + change.modifiedDocuments.count + change.removedDocuments.count
+      if changes > 0 { return true }
+    }
+    return false
+  }
+
+  // MARK: - Document Reads & Mutation Queue Accessors
+
+  /// Reads the local view of a single document (remote base + active user's overlay).
+  public func readDocument(_ key: DocumentKey) throws -> MutableDocument {
+    try localDocuments.getDocument(key)
+  }
+
+  /// Reads the local view of multiple documents (remote base + active user's overlays).
+  public func readDocuments(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
+    try localDocuments.getDocuments(keys)
+  }
+
+  /// Returns whether the active user has any unacknowledged local mutation batches.
+  public func hasPendingMutations() throws -> Bool {
+    try mutationQueue.hasPendingMutations()
+  }
+
+  /// Returns the highest pending mutation batch ID for the active user, or `nil` when empty.
+  public func getHighestUnacknowledgedBatchID() throws -> Int32? {
+    try mutationQueue.highestPendingBatchID()
+  }
+
+  /// Returns the highest server-acknowledged mutation batch ID for the active user.
+  public func getHighestAcknowledgedBatchID() throws -> Int32 {
+    try mutationQueue.highestAcknowledgedBatchID()
+  }
+
+  /// Returns up to `limit` pending mutation batches after `batchID` for the active user.
+  public func getNextMutationBatches(after batchID: Int32, limit: Int) throws -> [MutationBatch] {
+    try mutationQueue.nextMutationBatches(after: batchID, limit: limit)
+  }
+
+  /// Looks up a pending mutation batch by ID for the active user.
+  public func lookupMutationBatch(_ batchID: Int32) throws -> MutationBatch? {
+    try mutationQueue.lookupMutationBatch(batchID)
+  }
+
+  /// Returns the last recorded Write stream token for the active user.
+  public func getLastStreamToken() throws -> Data {
+    try mutationQueue.lastStreamToken()
+  }
+
+  /// Persists the Write stream token for the active user inside a transaction.
+  public func setLastStreamToken(_ token: Data) throws {
+    try persistenceStore.runTransaction("setLastStreamToken") {
+      try mutationQueue.setLastStreamToken(token)
+    }
+  }
+
+  /// Returns the last persisted backend session token from `GlobalsCache`.
+  public func getSessionToken() throws -> Data {
+    try persistenceStore.globalsCache.getSessionToken()
+  }
+
+  /// Persists the backend session token in `GlobalsCache`.
+  public func setSessionToken(_ token: Data) throws {
+    try persistenceStore.runTransaction("setSessionToken") {
+      try persistenceStore.globalsCache.setSessionToken(token)
+    }
+  }
+
+  // MARK: - Remote Document Application
 
   /// Shared document-change population helper mirroring `LocalStore::PopulateDocumentChanges`
   /// (`local_store.cc:726-781`), enforcing version monotonicity, removing `.noDocument(.zero)`
@@ -117,7 +402,7 @@ public final class LocalStore {
     appliedDocs: [DocumentKey: MutableDocument]
   ) {
     let keys = Array(Set(documents.map(\.key)))
-    var existingDocs = try backend.remoteDocumentCache.getAllMetadata(keys)
+    var existingDocs = try persistenceStore.remoteDocumentCache.getAllMetadata(keys)
     var changedKeys: Set<DocumentKey> = []
     changedKeys.reserveCapacity(documents.count)
     var existenceStateChanged: Set<DocumentKey> = []
@@ -135,7 +420,7 @@ public final class LocalStore {
         existenceStateChanged.insert(doc.key)
       }
       if doc.state == .noDocument, doc.version == .zero {
-        try backend.remoteDocumentCache.removeAll([doc.key])
+        try persistenceStore.remoteDocumentCache.removeAll([doc.key])
         existingDocs.removeValue(forKey: doc.key)
         changedKeys.insert(doc.key)
         syntheticRemoved[doc.key] = doc
@@ -160,7 +445,7 @@ public final class LocalStore {
           } else {
             readTime = doc.readTime
           }
-          try backend.remoteDocumentCache.add(doc, readTime: readTime)
+          try persistenceStore.remoteDocumentCache.add(doc, readTime: readTime)
           changedKeys.insert(doc.key)
           storedKeys.append(doc.key)
           var stored = doc
@@ -172,12 +457,49 @@ public final class LocalStore {
     }
 
     if !removedZeroKeys.isEmpty {
-      try backend.removeDocumentSentinels(for: removedZeroKeys)
+      try persistenceStore.referenceDelegate.removeDocumentSentinels(removedZeroKeys)
     }
     if !storedKeys.isEmpty {
-      try backend.touchDocumentKeys(storedKeys)
+      try persistenceStore.referenceDelegate.markDocumentKeys(storedKeys)
     }
     return (changedKeys, existenceStateChanged, syntheticRemoved, appliedDocs)
+  }
+
+  private func applyRemoteDocumentsInCurrentTransaction(_ documents: [MutableDocument],
+                                                        snapshotVersion: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
+    let (changedKeys, existenceStateChanged, syntheticRemoved, appliedDocs) =
+      try populateDocumentChanges(
+        documents,
+        snapshotVersion: snapshotVersion,
+        useDocumentReadTimeFallback: false
+      )
+
+    if snapshotVersion != .zero,
+       try snapshotVersion > (persistenceStore.targetCache.lastRemoteSnapshotVersion()) {
+      try persistenceStore.targetCache.setLastRemoteSnapshotVersion(snapshotVersion)
+    }
+
+    let updated: [DocumentKey: MutableDocument]
+    if try !overlayCache.hasOverlays() && !mutationQueue.hasPendingMutations() {
+      updated = appliedDocs
+    } else {
+      updated = try localDocuments.getLocalViewOfDocuments(
+        changedKeys: changedKeys,
+        existenceStateChanged: existenceStateChanged
+      )
+    }
+    if !updated.isEmpty {
+      try indexManager.updateIndexEntries(for: Array(updated.values))
+    }
+    var result = updated
+    for (k, synth) in syntheticRemoved where result[k] == nil || result[k]?.state == .invalid {
+      result[k] = synth
+    }
+    if documents.count >= 100 {
+      persistence?.schedulePassiveCheckpointAfterCommit()
+    }
+    return result
   }
 
   /// Applies remote document updates with `local_store.cc:726-781` (`PopulateDocumentChanges`)
@@ -186,41 +508,12 @@ public final class LocalStore {
   public func applyRemoteDocuments(_ documents: [MutableDocument],
                                    snapshotVersion: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument] {
-    try backend.runTransaction("applyRemoteDocuments") {
-      let (changedKeys, existenceStateChanged, syntheticRemoved, appliedDocs) =
-        try populateDocumentChanges(
-          documents,
-          snapshotVersion: snapshotVersion,
-          useDocumentReadTimeFallback: false
-        )
-
-      if snapshotVersion != .zero,
-         try snapshotVersion > (backend.targetCache.lastRemoteSnapshotVersion()) {
-        try backend.targetCache.setLastRemoteSnapshotVersion(snapshotVersion)
-      }
-
-      let updated: [DocumentKey: MutableDocument]
-      if try !overlayCache.hasOverlays() && !mutationQueue.hasPendingMutations() {
-        updated = appliedDocs
-      } else {
-        updated = try localDocuments.getLocalViewOfDocuments(
-          changedKeys: changedKeys,
-          existenceStateChanged: existenceStateChanged
-        )
-      }
-      if !updated.isEmpty {
-        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
-      }
-      var result = updated
-      for (k, synth) in syntheticRemoved where result[k] == nil || result[k]?.state == .invalid {
-        result[k] = synth
-      }
-      if documents.count >= 100 {
-        persistence?.schedulePassiveCheckpointAfterCommit()
-      }
-      return result
+    try persistenceStore.runTransaction("applyRemoteDocuments") {
+      try applyRemoteDocumentsInCurrentTransaction(documents, snapshotVersion: snapshotVersion)
     }
   }
+
+  // MARK: - Local Mutations
 
   /// Writes a non-empty batch of user mutations locally, updating overlays and composite indexes.
   @discardableResult
@@ -235,7 +528,7 @@ public final class LocalStore {
     guard !mutations.isEmpty else {
       throw EngineError.invalidArgument("writeLocally requires at least one mutation")
     }
-    return try backend.runTransaction("writeLocally") {
+    return try persistenceStore.runTransaction("writeLocally") {
       let (keys, keysNeedingState, needsBaseDocs) = classifyMutationsForWrite(mutations)
       var (localDocs, masks) = try localDocuments.loadLocalStateForWrite(keys: keysNeedingState)
       let baseMutations = needsBaseDocs ? computeBaseMutations(
@@ -254,9 +547,9 @@ public final class LocalStore {
         masks: &masks
       )
       if !updated.isEmpty {
-        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+        try indexManager.updateIndexEntries(for: Array(updated.values))
       }
-      try backend.touchDocumentKeys(Array(keys))
+      try persistenceStore.referenceDelegate.markDocumentKeys(Array(keys))
       if mutations.count >= 100 {
         persistence?.schedulePassiveCheckpointAfterCommit()
       }
@@ -411,12 +704,12 @@ public final class LocalStore {
                                         preloadedBatch: MutationBatch? = nil,
                                         streamToken: Data? = nil) throws
     -> [DocumentKey: MutableDocument] {
-    try backend.runTransaction("acknowledgeBatch") {
+    try persistenceStore.runTransaction("acknowledgeBatch") {
       guard let batch = try preloadedBatch ?? mutationQueue.lookupMutationBatch(batchID) else {
         return [:]
       }
       let keys = batch.keys
-      let existingRemote = try backend.remoteDocumentCache.getAll(Array(keys))
+      let existingRemote = try persistenceStore.remoteDocumentCache.getAll(Array(keys))
       var updatedRemote = existingRemote
       var docVersions: [DocumentKey: SnapshotVersion] = [:]
       var resolvedResults: [MutationResult] = []
@@ -440,7 +733,7 @@ public final class LocalStore {
           batch.applyToRemoteDocument(&doc, results: resolvedResults)
           if doc.state != .invalid {
             doc.readTime = commitVersion
-            try backend.remoteDocumentCache.add(doc, readTime: commitVersion)
+            try persistenceStore.remoteDocumentCache.add(doc, readTime: commitVersion)
             updatedRemote[key] = doc
           }
         }
@@ -460,11 +753,14 @@ public final class LocalStore {
         persistence?.schedulePassiveCheckpointIfWALExceeds(bytes: 256 * 1024)
       }
       if !updated.isEmpty {
-        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+        try indexManager.updateIndexEntries(for: Array(updated.values))
       }
-      try backend.touchDocumentKeys(Array(keys))
-      if case let .memory(eagerGC) = persistenceMode, eagerGC {
-        try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
+      for key in keys {
+        if pinnedViewKeys.contains(key) {
+          try persistenceStore.referenceDelegate.addReference(key)
+        } else {
+          try persistenceStore.referenceDelegate.removeMutationReference(key)
+        }
       }
       return updated
     }
@@ -478,7 +774,7 @@ public final class LocalStore {
   func rejectBatchReturningChanges(batchID: Int32,
                                    pinnedViewKeys: Set<DocumentKey> = []) throws
     -> [DocumentKey: MutableDocument] {
-    try backend.runTransaction("rejectBatch") {
+    try persistenceStore.runTransaction("rejectBatch") {
       guard let batch = try mutationQueue.lookupMutationBatch(batchID) else {
         return [:]
       }
@@ -487,36 +783,45 @@ public final class LocalStore {
       try overlayCache.removeOverlays(forBatchID: batchID)
       let updated = try localDocuments.recalculateAndSaveOverlays(for: keys)
       if !updated.isEmpty {
-        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+        try indexManager.updateIndexEntries(for: Array(updated.values))
       }
-      try backend.touchDocumentKeys(Array(keys))
-      if case let .memory(eagerGC) = persistenceMode, eagerGC {
-        try collectEagerOrphans(candidates: keys.subtracting(pinnedViewKeys))
+      for key in keys {
+        if pinnedViewKeys.contains(key) {
+          try persistenceStore.referenceDelegate.addReference(key)
+        } else {
+          try persistenceStore.referenceDelegate.removeMutationReference(key)
+        }
       }
       return updated
     }
   }
 
-  func collectEagerOrphans(candidates: Set<DocumentKey>) throws {
-    try lruGarbageCollector.collectEagerOrphans(
-      candidates: candidates,
-      mutationQueue: mutationQueue
-    )
-  }
-
-  /// Switches the active user's mutation queue, overlay cache, and `LocalDocumentsView`.
-  public func handleUserChange(_ user: User) throws {
+  /// Switches the active user's mutation queue, overlay cache, `IndexManager`, and
+  /// `LocalDocumentsView`, returning the updated local view of all documents whose pending
+  /// mutations differed between the previous and new users (mirrors `LocalStore.handleUserChange`).
+  @discardableResult
+  public func handleUserChange(_ user: User) throws -> [DocumentKey: MutableDocument] {
+    let previousKeys = try Set(mutationQueue.allMutationBatches().flatMap(\.keys))
     currentUser = user
-    let mq = backend.mutationQueue(for: user)
-    let ov = backend.overlayCache(for: user)
+    let mq = persistenceStore.mutationQueue(for: user)
+    let ov = persistenceStore.overlayCache(for: user)
+    let im = persistenceStore.indexManager(for: user)
+    im.setIndexAutoCreationEnabled(queryEngine.indexAutoCreationEnabled)
     mutationQueue = mq
     overlayCache = ov
+    indexManager = im
     localDocuments = LocalDocumentsView(
-      remoteDocumentCache: backend.remoteDocumentCache,
+      remoteDocumentCache: persistenceStore.remoteDocumentCache,
       mutationQueue: mq,
       overlayCache: ov
     )
+    let newKeys = try Set(mutationQueue.allMutationBatches().flatMap(\.keys))
+    let affected = previousKeys.union(newKeys)
+    guard !affected.isEmpty else { return [:] }
+    return try localDocuments.getDocuments(Array(affected))
   }
+
+  // MARK: - Queries & Composite Indexes
 
   /// Executes `query` locally using composite indexes, incremental remote keys (preferring live
   /// `activeTargetData` when provided), or a full collection scan.
@@ -524,7 +829,7 @@ public final class LocalStore {
                            usePreviousResults: Bool = true,
                            activeTargetData: TargetData? = nil) throws -> [MutableDocument] {
     var autoCreateTarget: Target?
-    let results: [MutableDocument] = try backend.runReadTransaction("executeQuery") {
+    let results: [MutableDocument] = try persistenceStore.runReadTransaction("executeQuery") {
       var lastLimboFreeVersion: SnapshotVersion = .zero
       var remoteKeys: Set<DocumentKey> = []
       if usePreviousResults {
@@ -532,11 +837,12 @@ public final class LocalStore {
         if let activeTargetData {
           resolvedTD = activeTargetData
         } else {
-          resolvedTD = try backend.targetCache.targetData(for: query.toTarget())
+          resolvedTD = try persistenceStore.targetCache.targetData(for: query.toTarget())
         }
         if let targetData = resolvedTD, targetData.lastLimboFreeSnapshotVersion != .zero {
           lastLimboFreeVersion = targetData.lastLimboFreeSnapshotVersion
-          remoteKeys = try backend.targetCache.matchingKeys(forTargetID: targetData.targetID)
+          remoteKeys = try persistenceStore.targetCache
+            .matchingKeys(forTargetID: targetData.targetID)
         }
       }
       return try queryEngine.getDocumentsMatchingQuery(
@@ -544,12 +850,14 @@ public final class LocalStore {
         lastLimboFreeSnapshotVersion: lastLimboFreeVersion,
         remoteKeys: remoteKeys,
         localDocuments: localDocuments,
-        user: currentUser,
+        indexManager: indexManager,
         autoCreateTarget: &autoCreateTarget
       )
     }
     if let target = autoCreateTarget {
-      try backend.createTargetIndexes(for: target)
+      try persistenceStore.runTransaction("createTargetIndexes") {
+        try indexManager.createTargetIndexes(for: target)
+      }
     }
     return results
   }
@@ -561,29 +869,31 @@ public final class LocalStore {
 
   /// Registers a composite `FieldIndex` configuration in persistence.
   public func addCompositeIndex(_ index: FieldIndex) throws {
-    try backend.addFieldIndex(index)
+    try indexManager.addFieldIndex(index)
   }
 
   /// Replaces all configured composite `FieldIndex` definitions in persistence.
   public func configureCompositeIndexes(_ indexes: [FieldIndex]) throws {
-    try backend.configureFieldIndexes(indexes)
+    try indexManager.configureFieldIndexes(indexes)
   }
 
   /// Removes all configured composite `FieldIndex` definitions and entries from persistence.
   public func deleteAllCompositeIndexes() throws {
-    try backend.deleteAllFieldIndexes()
+    try indexManager.deleteAllFieldIndexes()
   }
 
   /// Controls whether local persistent cache index auto-creation is enabled.
   public func setIndexAutoCreationEnabled(_ enabled: Bool) {
     queryEngine.indexAutoCreationEnabled = enabled
-    backend.setIndexAutoCreationEnabled(enabled)
+    indexManager.setIndexAutoCreationEnabled(enabled)
   }
 
   /// Backfills composite index entries and `index_state` watermarks for the active user.
   public func backfillIndexes() throws -> Int {
     try indexBackfiller.backfill(for: currentUser)
   }
+
+  // MARK: - Garbage Collection
 
   /// Runs LRU garbage collection with an explicit `targetByteSize` threshold (`-1` is a no-op).
   public func triggerLruGC(targetByteSize: Int64,
@@ -613,8 +923,9 @@ public final class LocalStore {
   /// Returns `true` if a bundle with the same ID and an equal or newer create time is already
   /// stored.
   public func hasNewerBundle(_ metadata: BundleMetadata) throws -> Bool {
-    guard let existing = try backend.bundleCache.bundleMetadata(forBundleID: metadata.bundleID)
-    else {
+    guard let existing = try persistenceStore.bundleCache.bundleMetadata(
+      forBundleID: metadata.bundleID
+    ) else {
       return false
     }
     return existing.createTime >= metadata.createTime
@@ -622,8 +933,15 @@ public final class LocalStore {
 
   /// Persists bundle metadata in `bundles`.
   public func saveBundle(_ metadata: BundleMetadata) throws {
-    try backend.runTransaction("saveBundle") {
-      try backend.bundleCache.saveBundleMetadata(metadata)
+    try persistenceStore.runTransaction("saveBundle") {
+      try persistenceStore.bundleCache.saveBundleMetadata(metadata)
+    }
+  }
+
+  /// Saves only the `NamedQuery` record in `bundleCache` without altering cached target state.
+  func saveNamedQueryMetadata(_ namedQuery: NamedQuery) throws {
+    try persistenceStore.runTransaction("saveNamedQueryMetadata") {
+      try persistenceStore.bundleCache.saveNamedQuery(namedQuery)
     }
   }
 
@@ -632,33 +950,41 @@ public final class LocalStore {
   @discardableResult
   public func applyBundledDocuments(_ documents: [MutableDocument],
                                     bundleID: String) throws -> [DocumentKey: MutableDocument] {
-    try backend.runTransaction("applyBundledDocuments") {
+    try persistenceStore.runTransaction("applyBundledDocuments") {
       let umbrellaTarget = Target(path: ResourcePath(["__bundle__", "docs", bundleID]))
-      let seq = try backend.targetCache.nextSequenceNumber()
+      let seq = persistenceStore.referenceDelegate.currentSequenceNumber
+      let effectiveSeq = try seq >= 0 ? seq : (persistenceStore.targetCache.nextSequenceNumber())
       let umbrellaTD: TargetData
-      if let existing = try backend.targetCache.targetData(for: umbrellaTarget) {
+      if let existing = try persistenceStore.targetCache.targetData(for: umbrellaTarget) {
         let refreshed = TargetData(
           target: existing.target,
           targetID: existing.targetID,
-          sequenceNumber: seq,
+          sequenceNumber: effectiveSeq,
           snapshotVersion: existing.snapshotVersion,
           lastLimboFreeSnapshotVersion: existing.lastLimboFreeSnapshotVersion,
           resumeToken: existing.resumeToken,
           expectedCount: existing.expectedCount
         )
-        try backend.targetCache.updateTargetData(refreshed)
+        try persistenceStore.targetCache.updateTargetData(refreshed)
         umbrellaTD = refreshed
       } else {
-        let tid = try backend.targetCache.allocateTargetID()
-        let created = TargetData(target: umbrellaTarget, targetID: tid, sequenceNumber: seq)
-        try backend.targetCache.addTargetData(created)
+        let tid = try persistenceStore.targetCache.allocateTargetID()
+        let created = TargetData(
+          target: umbrellaTarget,
+          targetID: tid,
+          sequenceNumber: effectiveSeq
+        )
+        try persistenceStore.targetCache.addTargetData(created)
         umbrellaTD = created
       }
 
       let foundKeys = Set(documents.filter(\.isFoundDocument).map(\.key))
-      try backend.targetCache.removeMatchingKeys(forTargetID: umbrellaTD.targetID)
+      try persistenceStore.targetCache.removeMatchingKeys(forTargetID: umbrellaTD.targetID)
       if !foundKeys.isEmpty {
-        try backend.targetCache.addMatchingKeys(foundKeys, forTargetID: umbrellaTD.targetID)
+        try persistenceStore.targetCache.addMatchingKeys(
+          foundKeys,
+          forTargetID: umbrellaTD.targetID
+        )
       }
 
       let (changedKeys, existenceStateChanged, _, _) = try populateDocumentChanges(
@@ -671,7 +997,7 @@ public final class LocalStore {
         existenceStateChanged: existenceStateChanged
       )
       if !updated.isEmpty {
-        try backend.updateIndexEntries(for: Array(updated.values), user: currentUser)
+        try indexManager.updateIndexEntries(for: Array(updated.values))
       }
       return updated
     }
@@ -686,15 +1012,16 @@ public final class LocalStore {
   /// synchronize any active in-memory listener target state.
   func saveNamedQueryReturningTargetData(_ namedQuery: NamedQuery,
                                          matchingKeys: Set<DocumentKey>) throws -> TargetData {
-    try backend.runTransaction("saveNamedQuery") {
+    try persistenceStore.runTransaction("saveNamedQuery") {
       let target = namedQuery.bundledQuery.target
-      let seq = try backend.targetCache.nextSequenceNumber()
+      let seq = persistenceStore.referenceDelegate.currentSequenceNumber
+      let effectiveSeq = try seq >= 0 ? seq : (persistenceStore.targetCache.nextSequenceNumber())
       var resolved: TargetData
-      if let cached = try backend.targetCache.targetData(for: target) {
+      if let cached = try persistenceStore.targetCache.targetData(for: target) {
         resolved = TargetData(
           target: cached.target,
           targetID: cached.targetID,
-          sequenceNumber: seq,
+          sequenceNumber: effectiveSeq,
           snapshotVersion: cached.snapshotVersion,
           lastLimboFreeSnapshotVersion: cached.lastLimboFreeSnapshotVersion,
           resumeToken: cached.resumeToken,
@@ -703,37 +1030,141 @@ public final class LocalStore {
         if namedQuery.readTime > resolved.snapshotVersion {
           resolved.resumeToken = Data()
           resolved.snapshotVersion = namedQuery.readTime
-          try backend.targetCache.updateTargetData(resolved)
-          try backend.targetCache.removeMatchingKeys(forTargetID: resolved.targetID)
-          try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: resolved.targetID)
+          try persistenceStore.targetCache.updateTargetData(resolved)
+          try persistenceStore.targetCache.removeMatchingKeys(forTargetID: resolved.targetID)
+          try persistenceStore.targetCache.addMatchingKeys(
+            matchingKeys,
+            forTargetID: resolved.targetID
+          )
         } else {
-          try backend.targetCache.updateTargetData(resolved)
+          try persistenceStore.targetCache.updateTargetData(resolved)
         }
       } else {
-        let tid = try backend.targetCache.allocateTargetID()
-        var created = TargetData(target: target, targetID: tid, sequenceNumber: seq)
+        let tid = try persistenceStore.targetCache.allocateTargetID()
+        var created = TargetData(target: target, targetID: tid, sequenceNumber: effectiveSeq)
         if namedQuery.readTime > created.snapshotVersion {
           created.resumeToken = Data()
           created.snapshotVersion = namedQuery.readTime
         }
-        try backend.targetCache.addTargetData(created)
+        try persistenceStore.targetCache.addTargetData(created)
         if namedQuery.readTime > .zero && !matchingKeys.isEmpty {
-          try backend.targetCache.addMatchingKeys(matchingKeys, forTargetID: created.targetID)
+          try persistenceStore.targetCache.addMatchingKeys(
+            matchingKeys,
+            forTargetID: created.targetID
+          )
         }
         resolved = created
       }
-      try backend.bundleCache.saveNamedQuery(namedQuery)
+      try persistenceStore.bundleCache.saveNamedQuery(namedQuery)
       return resolved
     }
   }
 
   /// Loads a previously persisted bundled `NamedQuery` by name.
   public func namedQuery(named name: String) throws -> NamedQuery? {
-    try backend.bundleCache.namedQuery(forName: name)
+    try persistenceStore.bundleCache.namedQuery(forName: name)
   }
 
   /// Closes the underlying persistence backend and releases cached resources.
   public func close() {
-    backend.close()
+    localViewReferences.removeAllReferences()
+    queryDataByTarget.removeAll(keepingCapacity: false)
+    persistenceStore.close()
+  }
+
+  // MARK: - Internal Testing Inspection Hooks
+
+  /// Exposes low-level cache inspection solely for `@testable import FirestoreCore` unit tests.
+  func testingTargetData(for target: Target) throws -> TargetData? {
+    try persistenceStore.targetCache.targetData(for: target)
+  }
+
+  func testingAllTargetData() throws -> [TargetData] {
+    try persistenceStore.targetCache.allTargetData()
+  }
+
+  func testingAllRemoteDocumentKeys() throws -> [DocumentKey] {
+    try persistenceStore.remoteDocumentCache.allKeys()
+  }
+
+  func testingRemoteDocument(_ key: DocumentKey) throws -> MutableDocument {
+    try persistenceStore.remoteDocumentCache.get(key)
+  }
+
+  func testingAddRemoteDocument(_ doc: MutableDocument, readTime: SnapshotVersion) throws {
+    try persistenceStore.remoteDocumentCache.add(doc, readTime: readTime)
+  }
+
+  func testingAddTargetData(_ targetData: TargetData, matchingKeys: Set<DocumentKey> = []) throws {
+    try persistenceStore.runTransaction("testingAddTargetData") {
+      try persistenceStore.targetCache.addTargetData(targetData)
+      if !matchingKeys.isEmpty {
+        try persistenceStore.targetCache.addMatchingKeys(
+          matchingKeys,
+          forTargetID: targetData.targetID
+        )
+      }
+    }
+  }
+
+  func testingAllocateTargetID() throws -> Int32 {
+    try persistenceStore.targetCache.allocateTargetID()
+  }
+
+  func testingNextSequenceNumber() throws -> Int64 {
+    try persistenceStore.targetCache.nextSequenceNumber()
+  }
+
+  func testingFieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
+    try indexManager.fieldIndexes(for: collectionGroup)
+  }
+
+  func testingIndexType(for target: Target) throws -> IndexType {
+    try indexManager.indexType(for: target)
+  }
+
+  func testingIndexOffset(for target: Target) throws -> IndexOffset? {
+    try indexManager.indexOffset(for: target)
+  }
+
+  func testingDocumentsMatchingIndex(for target: Target) throws -> [DocumentKey]? {
+    try indexManager.documentsMatchingIndex(for: target)
+  }
+
+  func testingTriggerLruGC(params: LruParams,
+                           activeTargets: Set<Int32> = [],
+                           pinnedKeys: Set<DocumentKey> = []) throws -> Int {
+    try lruGarbageCollector.collect(
+      params: params,
+      activeTargets: activeTargets,
+      pinnedDocumentKeys: pinnedKeys,
+      mutationQueue: mutationQueue
+    )
+  }
+
+  func testingAllMutationBatches() throws -> [MutationBatch] {
+    try mutationQueue.allMutationBatches()
+  }
+
+  func testingOverlay(for key: DocumentKey) throws -> Overlay? {
+    try overlayCache.getOverlay(for: key)
+  }
+
+  func testingRemoteDocuments(inCollection path: ResourcePath,
+                              sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
+    try persistenceStore.remoteDocumentCache.getDocumentsInCollection(
+      path,
+      sinceReadTime: sinceReadTime
+    )
+  }
+
+  func testingRemoteDocuments(inCollectionGroup group: String,
+                              sinceReadTime: SnapshotVersion) throws
+    -> [DocumentKey: MutableDocument] {
+    try persistenceStore.remoteDocumentCache.getDocumentsInCollectionGroup(
+      group,
+      sinceReadTime: sinceReadTime
+    )
   }
 }

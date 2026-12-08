@@ -143,11 +143,11 @@ private actor WorkerExecutorProbeActor {
 
 private extension FirestoreClient {
   func auditTargetSequenceNumber(for target: Target) throws -> Int64? {
-    try localStore.backend.targetCache.targetData(for: target)?.sequenceNumber
+    try localStore.testingTargetData(for: target)?.sequenceNumber
   }
 
   func auditHasTargetData(for target: Target) throws -> Bool {
-    try localStore.backend.targetCache.targetData(for: target) != nil
+    try localStore.testingTargetData(for: target) != nil
   }
 
   func auditExecuteSQL(_ sql: String) throws {

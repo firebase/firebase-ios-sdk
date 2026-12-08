@@ -327,7 +327,7 @@ private extension FirestoreClient {
   }
 
   func pass2TargetCacheMatchingKeys(forTargetID tid: Int32) throws -> Set<DocumentKey> {
-    try localStore.backend.targetCache.matchingKeys(forTargetID: tid)
+    try localStore.getRemoteDocumentKeys(forTarget: tid)
   }
 
   func pass2ExecuteSQL(_ sql: String) throws {

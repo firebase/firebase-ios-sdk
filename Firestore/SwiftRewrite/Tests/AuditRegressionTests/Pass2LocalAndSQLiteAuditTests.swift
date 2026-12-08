@@ -84,11 +84,11 @@ private extension FirestoreClient {
   }
 
   func pass2RemoteDocExists(_ key: DocumentKey) throws -> Bool {
-    try localStore.backend.remoteDocumentCache.get(key).isFoundDocument
+    try localStore.testingRemoteDocument(key).isFoundDocument
   }
 
   func pass2AllRemoteKeys() throws -> Set<DocumentKey> {
-    try Set(localStore.backend.remoteDocumentCache.allKeys())
+    try Set(localStore.testingAllRemoteDocumentKeys())
   }
 }
 
@@ -636,9 +636,8 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
         orderBy: [OrderBy(field: FieldPath(["score"]), direction: .ascending)]
       )
       let indexedKeys = try XCTUnwrap(
-        store.backend.documentsMatchingIndex(
-          for: rangeQuery.toTarget(),
-          user: store.currentUser
+        store.testingDocumentsMatchingIndex(
+          for: rangeQuery.toTarget()
         )
       )
       XCTAssertEqual(
@@ -729,7 +728,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       versionSeconds: 100,
       readTimeSeconds: 100
     )
-    try store.backend.remoteDocumentCache.add(docB, readTime: t1)
+    try store.testingAddRemoteDocument(docB, readTime: t1)
 
     let query = Query(
       path: ResourcePath(["items"]),
@@ -761,7 +760,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       versionSeconds: 200,
       readTimeSeconds: 200
     )
-    try store.backend.remoteDocumentCache.add(id10, readTime: t2)
+    try store.testingAddRemoteDocument(id10, readTime: t2)
 
     let numQuery = Query(
       path: ResourcePath(["items"]),
@@ -1243,7 +1242,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
           [doc],
           snapshotVersion: Timestamp(seconds: ver, nanoseconds: 0)
         )
-        _ = try store.localDocuments.getDocument(key)
+        _ = try store.readDocument(key)
       }
       // Seed 5 newer fetched remote docs.
       for i in 1 ... 5 {
@@ -1258,7 +1257,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
           [doc],
           snapshotVersion: Timestamp(seconds: ver, nanoseconds: 0)
         )
-        _ = try store.localDocuments.getDocument(key)
+        _ = try store.readDocument(key)
       }
       // Seed 5 newest locally written & acknowledged docs.
       for i in 1 ... 5 {
@@ -1295,13 +1294,12 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
         "[\(label)] 10% GC pass over 20 orphaned docs should only evict roughly 2 oldest docs"
       )
       XCTAssertTrue(
-        try store.backend.remoteDocumentCache
-          .get(DocumentKey(canonical: "items/new_remote_5")).isFoundDocument,
+        try store.testingRemoteDocument(DocumentKey(canonical: "items/new_remote_5"))
+          .isFoundDocument,
         "[\(label)] Newly fetched orphaned document must survive a 10%-percentile GC pass"
       )
       XCTAssertTrue(
-        try store.backend.remoteDocumentCache
-          .get(DocumentKey(canonical: "items/new_ack_5")).isFoundDocument,
+        try store.testingRemoteDocument(DocumentKey(canonical: "items/new_ack_5")).isFoundDocument,
         "[\(label)] Newly acknowledged orphaned document must survive a 10%-percentile GC pass"
       )
     }
@@ -1317,9 +1315,9 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       var activeIDs: Set<Int32> = []
       // 90 active targets with sequence numbers 1..90.
       for i in 1 ... 90 {
-        let tid = try store.backend.targetCache.allocateTargetID()
+        let tid = try store.testingAllocateTargetID()
         let target = Query(path: ResourcePath(["active_\(i)"])).toTarget()
-        try store.backend.targetCache.addTargetData(
+        try store.testingAddTargetData(
           TargetData(target: target, targetID: tid, sequenceNumber: Int64(i))
         )
         activeIDs.insert(tid)
@@ -1327,9 +1325,9 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       // 10 recent inactive targets with sequence numbers 91..100.
       var recentInactiveTargets: [Target] = []
       for i in 91 ... 100 {
-        let tid = try store.backend.targetCache.allocateTargetID()
+        let tid = try store.testingAllocateTargetID()
         let target = Query(path: ResourcePath(["inactive_\(i)"])).toTarget()
-        try store.backend.targetCache.addTargetData(
+        try store.testingAddTargetData(
           TargetData(target: target, targetID: tid, sequenceNumber: Int64(i))
         )
         recentInactiveTargets.append(target)
@@ -1341,7 +1339,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
 
       for target in recentInactiveTargets {
         XCTAssertNotNil(
-          try store.backend.targetCache.targetData(for: target),
+          try store.testingTargetData(for: target),
           "[\(label)] Recent inactive target (seq 91..100) must survive 10% GC "
             + "when 90 active targets occupy seq 1..90"
         )
@@ -1379,9 +1377,9 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     for (label, store) in stores {
       // Seed 10 inactive targets all sharing the same tied sequenceNumber == 5.
       for i in 1 ... 10 {
-        let tid = try store.backend.targetCache.allocateTargetID()
+        let tid = try store.testingAllocateTargetID()
         let target = Query(path: ResourcePath(["tied_\(i)"])).toTarget()
-        try store.backend.targetCache.addTargetData(
+        try store.testingAddTargetData(
           TargetData(target: target, targetID: tid, sequenceNumber: 5)
         )
       }
@@ -1391,14 +1389,14 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       )
 
       // percentileToCollect == 0 must collect 0 targets and 0 documents.
-      let removedZeroPct = try store.backend.triggerLruGC(
+      let removedZeroPct = try store.testingTriggerLruGC(
         params: zeroPct,
         activeTargets: [],
         pinnedKeys: []
       )
       XCTAssertEqual(removedZeroPct, 0, "[\(label)] percentileToCollect == 0 must evict 0 docs")
       XCTAssertEqual(
-        try store.backend.targetCache.allTargetData().count,
+        try store.testingAllTargetData().count,
         10,
         "[\(label)] percentileToCollect == 0 must evict 0 targets"
       )
@@ -1409,12 +1407,12 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
         percentileToCollect: 100,
         maximumSequenceNumbersToCollect: 3
       )
-      _ = try store.backend.triggerLruGC(
+      _ = try store.testingTriggerLruGC(
         params: cappedParams,
         activeTargets: [],
         pinnedKeys: []
       )
-      let remainingTargets = try store.backend.targetCache.allTargetData().count
+      let remainingTargets = try store.testingAllTargetData().count
       XCTAssertGreaterThanOrEqual(
         remainingTargets,
         7,
@@ -1453,14 +1451,14 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     // With auto-creation disabled (default), scanning 120 docs returning 2 matches creates nothing.
     let beforeResults = try store.executeQuery(query)
     XCTAssertEqual(beforeResults.count, 2)
-    XCTAssertTrue(try store.backend.fieldIndexes(for: "orders").isEmpty)
+    XCTAssertTrue(try store.testingFieldIndexes(for: "orders").isEmpty)
 
     // With auto-creation enabled, 120 >= 100 and 120 > 3.4 * 2 must auto-create a field index.
     store.setIndexAutoCreationEnabled(true)
     let afterResults = try store.executeQuery(query)
     XCTAssertEqual(afterResults.count, 2)
 
-    let autoCreated = try store.backend.fieldIndexes(for: "orders")
+    let autoCreated = try store.testingFieldIndexes(for: "orders")
     XCTAssertFalse(
       autoCreated.isEmpty,
       "setIndexAutoCreationEnabled(true) must auto-create an index after scanning 120 docs for 2"
@@ -1476,7 +1474,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     let serializer = FirestoreSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
     let remoteCache = SQLiteRemoteDocumentCache(sqlite: sqlite, localSerializer: localSer)
-    let indexMgr = SQLiteIndexManager(sqlite: sqlite, localSerializer: localSer)
+    let indexMgr = SQLiteIndexManager(sqlite: sqlite, localSerializer: localSer, uid: "u1")
 
     // Seed an index before lowering SQLITE_LIMIT_LENGTH so bindBlob can be tested on lookup.
     try indexMgr.addFieldIndex(
@@ -1486,7 +1484,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       )
     )
     let seedDoc = makeFoundDoc("items/seed", fields: ["tag": .string("a")], versionSeconds: 10)
-    try indexMgr.updateIndexEntries(for: [seedDoc], user: User(uid: "u1"))
+    try indexMgr.updateIndexEntries(for: [seedDoc])
     try indexMgr.updateIndexState(
       for: XCTUnwrap(indexMgr.fieldIndexes(for: "items").first?.indexID),
       user: User(uid: "u1"),
@@ -1545,7 +1543,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       filters: [.field(FieldPath(["tag"]), .equal, .string(String(repeating: "z", count: 80)))]
     ).toTarget()
     XCTAssertThrowsError(
-      try indexMgr.documentsMatchingIndex(for: bigTagTarget, user: User(uid: "u1")),
+      try indexMgr.documentsMatchingIndex(for: bigTagTarget),
       "bindBlob must throw on SQLITE_TOOBIG instead of silently returning empty results"
     ) { error in
       XCTAssertTrue(error is SQLiteError, "Expected SQLiteError, got \(error)")
@@ -1631,7 +1629,8 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
   // MARK: - P1-25: SQLiteSchema Future-Version Rejection & v1 -> v2 Secondary Index Upgrade
 
   func testP1_25_sqliteSchemaRejectsFutureVersionAndUpgradesPartialV1ToV2() throws {
-    // Part 1: Opening a DB with PRAGMA user_version = 99 must throw SQLiteError.
+    // Part 1: Opening a DB with future additive PRAGMA user_version = 99 must succeed without
+    // downgrading user_version (matching Android SQLiteSchema.runSchemaUpgrades).
     do {
       let futureURL = makeAuditTempSQLiteURL(prefix: "p1-25-future-schema")
       defer { cleanupSQLiteFiles(at: futureURL) }
@@ -1642,12 +1641,13 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
         setupDB.close()
       }
 
-      XCTAssertThrowsError(
-        try SQLitePersistence(fileURL: futureURL),
-        "Opening a SQLite store with future user_version = 99 must throw unsupportedSchemaVersion"
-      ) { error in
-        XCTAssertTrue(error is SQLiteError, "Expected SQLiteError, got \(error)")
-      }
+      let reopened = try SQLitePersistence(fileURL: futureURL)
+      defer { reopened.close() }
+      XCTAssertEqual(
+        try reopened.schemaVersion(),
+        99,
+        "Opening a SQLite store with future additive user_version = 99 must preserve it without downgrading"
+      )
     }
 
     // Part 2: Opening a user_version = 1 DB that has idx_mutation_queues_ack_id but is missing
@@ -1740,7 +1740,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     )
     let entriesBefore = try sqlite.querySingleString("SELECT COUNT(*) FROM index_entries;")
     let offsetBefore = try XCTUnwrap(
-      store.backend.indexOffset(for: query.toTarget(), user: store.currentUser)
+      store.testingIndexOffset(for: query.toTarget())
     )
     XCTAssertEqual(entriesBefore, "3")
 
@@ -1753,12 +1753,12 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       "configureFieldIndexes must preserve existing index_entries for unchanged indexes"
     )
     XCTAssertEqual(
-      try store.backend.indexOffset(for: query.toTarget(), user: store.currentUser),
+      try store.testingIndexOffset(for: query.toTarget()),
       offsetBefore,
       "configureFieldIndexes must preserve existing index_state watermarks for unchanged indexes"
     )
     XCTAssertTrue(
-      try store.backend.fieldIndexes(for: "extra").isEmpty,
+      try store.testingFieldIndexes(for: "extra").isEmpty,
       "configureFieldIndexes must remove dropped index configurations"
     )
 
@@ -1776,8 +1776,8 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       "2",
       "NFD and NFC collection groups with identical segments must not collide in seenByGroup"
     )
-    XCTAssertEqual(try store.backend.fieldIndexes(for: nfdGroup).count, 1)
-    XCTAssertEqual(try store.backend.fieldIndexes(for: nfcGroup).count, 1)
+    XCTAssertEqual(try store.testingFieldIndexes(for: nfdGroup).count, 1)
+    XCTAssertEqual(try store.testingFieldIndexes(for: nfcGroup).count, 1)
   }
 
   // MARK: - P1-27: Non-Blocking Post-Commit WAL Checkpoint Behind Concurrent Reader
@@ -2030,12 +2030,12 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     _ = try store.applyBundledDocuments([doc1], bundleID: "bundle-1")
     let umbrellaTarget = Target(path: ResourcePath(["__bundle__", "docs", "bundle-1"]))
     let umbrellaSeq1 = try XCTUnwrap(
-      store.backend.targetCache.targetData(for: umbrellaTarget)?.sequenceNumber
+      store.testingTargetData(for: umbrellaTarget)?.sequenceNumber
     )
 
     _ = try store.applyBundledDocuments([doc1, doc2], bundleID: "bundle-1")
     let umbrellaSeq2 = try XCTUnwrap(
-      store.backend.targetCache.targetData(for: umbrellaTarget)?.sequenceNumber
+      store.testingTargetData(for: umbrellaTarget)?.sequenceNumber
     )
     XCTAssertGreaterThan(
       umbrellaSeq2,
@@ -2052,7 +2052,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     )
     try store.saveNamedQuery(nq1, matchingKeys: [doc1.key])
     let namedSeq1 = try XCTUnwrap(
-      store.backend.targetCache.targetData(for: namedTarget)?.sequenceNumber
+      store.testingTargetData(for: namedTarget)?.sequenceNumber
     )
 
     let nq2 = NamedQuery(
@@ -2062,7 +2062,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     )
     try store.saveNamedQuery(nq2, matchingKeys: [doc1.key, doc2.key])
     let namedSeq2 = try XCTUnwrap(
-      store.backend.targetCache.targetData(for: namedTarget)?.sequenceNumber
+      store.testingTargetData(for: namedTarget)?.sequenceNumber
     )
     XCTAssertGreaterThan(
       namedSeq2,
@@ -2077,7 +2077,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       [makeFoundDoc(existingKey.canonicalString, fields: ["v": .integer(1)], versionSeconds: 100)],
       snapshotVersion: t100
     )
-    XCTAssertEqual(try store.backend.remoteDocumentCache.get(existingKey).state, .found)
+    XCTAssertEqual(try store.testingRemoteDocument(existingKey).state, .found)
 
     _ = try store.applyBundledDocuments(
       [
@@ -2088,12 +2088,12 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     XCTAssertEqual(
-      try store.backend.remoteDocumentCache.get(existingKey).state,
+      try store.testingRemoteDocument(existingKey).state,
       .invalid,
       "applyBundledDocuments must remove existing doc when given NoDocument(version: .zero)"
     )
     XCTAssertEqual(
-      try store.backend.remoteDocumentCache.get(freshZeroKey).state,
+      try store.testingRemoteDocument(freshZeroKey).state,
       .invalid,
       "applyBundledDocuments must not insert a zero-version NoDocument tombstone"
     )
@@ -2242,7 +2242,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       try im.updateIndexState(for: 1, user: User(uid: "u1"), offset: .none)
     }
     assertThrowsSQLite("SQLiteIndexManager.updateIndexEntries") {
-      try im.updateIndexEntries(for: [doc], user: User(uid: "u1"))
+      try im.updateIndexEntries(for: [doc])
     }
     assertThrowsSQLite("SQLiteIndexManager.removeIndexEntries") {
       try im.removeIndexEntries(for: [key])
@@ -2463,7 +2463,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       orderBy: [OrderBy(field: FieldPath(["score"]), direction: .descending)]
     )
     let descMatchedKeys = try XCTUnwrap(
-      store.backend.documentsMatchingIndex(for: descQuery.toTarget(), user: store.currentUser)
+      store.testingDocumentsMatchingIndex(for: descQuery.toTarget())
     )
     XCTAssertEqual(
       descMatchedKeys,
@@ -2495,7 +2495,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       orderBy: [OrderBy(field: FieldPath(["score"]), direction: .ascending)]
     )
     let ascMatchedKeys = try XCTUnwrap(
-      store.backend.documentsMatchingIndex(for: ascQuery.toTarget(), user: store.currentUser)
+      store.testingDocumentsMatchingIndex(for: ascQuery.toTarget())
     )
     XCTAssertEqual(
       ascMatchedKeys,

@@ -24,7 +24,7 @@ import XCTest
 
 private extension FirestoreClient {
   func auditFieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
-    try localStore.backend.fieldIndexes(for: collectionGroup)
+    try localStore.testingFieldIndexes(for: collectionGroup)
   }
 
   var auditActiveListenerCount: Int {

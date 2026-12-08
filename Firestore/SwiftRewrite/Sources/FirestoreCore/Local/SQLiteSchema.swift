@@ -35,15 +35,13 @@ public struct SQLiteSchema {
     self.persistence = persistence
   }
 
-  /// Reads `PRAGMA user_version` and runs any required schema migrations up to `currentVersion`,
-  /// rejecting databases written by a newer unsupported schema version.
+  /// Reads `PRAGMA user_version` and runs any required schema migrations up to `currentVersion`.
+  /// Databases written by a newer additive schema version are opened without downgrading, matching
+  /// Android `SQLiteSchema.runSchemaUpgrades` and C++ `LevelDbMigrations`.
   public func runMigrations() throws {
     let existingVersion = try persistence.schemaVersion()
-    if existingVersion > Self.currentVersion {
-      throw SQLiteError.unsupportedSchemaVersion(
-        existing: existingVersion,
-        supported: Self.currentVersion
-      )
+    if existingVersion >= Self.currentVersion {
+      return
     }
     if existingVersion < 1 {
       try migrateToVersion1()

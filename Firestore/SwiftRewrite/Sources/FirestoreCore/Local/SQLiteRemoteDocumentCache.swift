@@ -382,7 +382,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache, SQLiteRollbackObserv
     var scannedRowCount = 0
     let docs: [DocumentKey: MutableDocument]
     if let cg = query.collectionGroup {
-      if isFullScan || !offset.documentKey.path.segments.isEmpty {
+      if isFullScan || !offset.documentKey.path.segments.isEmpty || offset.readTime == .zero {
         docs = try getDocumentsInCollectionGroup(
           cg,
           sinceOffset: offset,
@@ -398,7 +398,7 @@ final class SQLiteRemoteDocumentCache: RemoteDocumentCache, SQLiteRollbackObserv
         scannedRowCount = docs.count
       }
     } else {
-      if isFullScan || !offset.documentKey.path.segments.isEmpty {
+      if isFullScan || !offset.documentKey.path.segments.isEmpty || offset.readTime == .zero {
         docs = try getDocumentsInCollection(
           query.path,
           sinceOffset: offset,

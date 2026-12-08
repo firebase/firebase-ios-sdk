@@ -56,7 +56,7 @@ extension FirestoreClient {
     guard !isTerminated else {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-    if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
+    if let lastBatchID = try localStore.getHighestUnacknowledgedBatchID() {
       let waiterID = syncEngine.nextListenerToken
       syncEngine.nextListenerToken += 1
       syncEngine.pendingWritesWaiters[lastBatchID, default: []].append(
@@ -72,7 +72,7 @@ extension FirestoreClient {
     guard !isTerminated else {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-    if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
+    if let lastBatchID = try localStore.getHighestUnacknowledgedBatchID() {
       let waiterID = syncEngine.nextListenerToken
       syncEngine.nextListenerToken += 1
       syncEngine.pendingWritesWaiters[lastBatchID, default: []].append(
@@ -99,7 +99,7 @@ extension FirestoreClient {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
     try Task.checkCancellation()
-    guard let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() else { return }
+    guard let lastBatchID = try localStore.getHighestUnacknowledgedBatchID() else { return }
     let waiterID = syncEngine.nextListenerToken
     syncEngine.nextListenerToken += 1
     try await withTaskCancellationHandler {
@@ -284,7 +284,7 @@ extension FirestoreClient {
         remoteStore.writeStream.backoff.resetToMax()
       }
     }
-    let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
+    let hasPending = (try? localStore.hasPendingMutations()) == true
     if transport.supportsAutoReconnect, hasPending, remoteStore.writeStream.reconnectTask == nil {
       scheduleWriteReconnect()
     }
@@ -299,7 +299,7 @@ extension FirestoreClient {
     )
     guard availableSlots > 0 else { return }
     let lastQueuedBatchID = remoteStore.writeStream.inFlightBatchIDs.last ?? -1
-    let initialBatches = try localStore.mutationQueue.nextMutationBatches(
+    let initialBatches = try localStore.getNextMutationBatches(
       after: lastQueuedBatchID,
       limit: 1
     )
@@ -342,7 +342,7 @@ extension FirestoreClient {
           let currentWS = remoteStore.writeStream.stream,
           remoteStore.writeStream.inFlightBatchIDs.count < Self.maxPendingWrites {
       let afterBatchID = remoteStore.writeStream.inFlightBatchIDs.last ?? -1
-      let nextBatches = try localStore.mutationQueue.nextMutationBatches(
+      let nextBatches = try localStore.getNextMutationBatches(
         after: afterBatchID,
         limit: 1
       )
@@ -352,7 +352,7 @@ extension FirestoreClient {
       if remoteStore.writeStream.inFlightBatchIDs.contains(batch.batchID) {
         break
       }
-      let streamToken = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
+      let streamToken = (try? localStore.getLastStreamToken()) ?? Data()
       let reqBytes = try serializer.encodeWriteMutationsBytes(
         mutations: batch.mutations,
         streamToken: streamToken
@@ -491,7 +491,7 @@ extension FirestoreClient {
       // (`write_stream.cc:143-152`), even if a server populates `commit_time`. Persist the stream
       // token, enable pipeline refill, and return without resetting backoff or popping a batch.
       if !resp.streamToken.isEmpty {
-        try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
+        try? localStore.setLastStreamToken(resp.streamToken)
       }
       remoteStore.writeStream.handshakeComplete = true
       // Trigger pipeline refill asynchronously so `writeReaderTask` stays free to read
@@ -507,7 +507,7 @@ extension FirestoreClient {
     }
     if resp.writeResults.isEmpty && resp.commitTime == nil {
       if !resp.streamToken.isEmpty {
-        try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
+        try? localStore.setLastStreamToken(resp.streamToken)
       }
       return
     }
@@ -515,7 +515,7 @@ extension FirestoreClient {
     remoteStore.writeStream.backoff.reset(now: clock.now())
     guard !remoteStore.writeStream.inFlightBatchIDs.isEmpty else {
       if !resp.streamToken.isEmpty {
-        try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
+        try? localStore.setLastStreamToken(resp.streamToken)
       }
       return
     }
@@ -524,23 +524,19 @@ extension FirestoreClient {
     let results = resp.writeResults
     let currentUser = localStore.currentUser
     var updatedDocs: [DocumentKey: MutableDocument] = [:]
-    if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
+    if let batch = try? localStore.lookupMutationBatch(batchID) {
       if syncEngine.sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
         writeObserver?.didAcknowledge(keys: batch.keys.sorted())
       }
-      let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
-        ? Set(syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
-        : []
       updatedDocs = (try? localStore.acknowledgeBatchReturningChanges(
         batchID: batchID,
         commitVersion: commitVer,
         mutationResults: results,
-        pinnedViewKeys: viewKeys,
         preloadedBatch: batch,
         streamToken: resp.streamToken.isEmpty ? nil : resp.streamToken
       )) ?? [:]
     } else if !resp.streamToken.isEmpty {
-      try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
+      try? localStore.setLastStreamToken(resp.streamToken)
     }
     // Invoke user write completion and pending-writes callbacks before raising snapshot listener
     // callbacks so completion ordering matches `sync_engine.cc:407-412`.
@@ -587,7 +583,7 @@ extension FirestoreClient {
 
     if status.isOK {
       remoteStore.writeStream.backoff.reset(now: clock.now())
-      let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
+      let hasPending = (try? localStore.hasPendingMutations()) == true
       if remoteStore.networkEnabled, !isTerminated, hasPending {
         if transport.supportsAutoReconnect {
           scheduleWriteReconnect()
@@ -604,16 +600,12 @@ extension FirestoreClient {
       remoteStore.writeStream.backoff.reset(now: clock.now())
       let currentUser = localStore.currentUser
       var updatedDocs: [DocumentKey: MutableDocument] = [:]
-      if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
+      if let batch = try? localStore.lookupMutationBatch(batchID) {
         if syncEngine.sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
           writeObserver?.didReject(keys: batch.keys.sorted())
         }
-        let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
-          ? Set(syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
-          : []
         updatedDocs = (try? localStore.rejectBatchReturningChanges(
-          batchID: batchID,
-          pinnedViewKeys: viewKeys
+          batchID: batchID
         )) ?? [:]
       }
       // Invoke user rejection and pending-writes callbacks before snapshot events
@@ -644,7 +636,7 @@ extension FirestoreClient {
     if !wasHandshakeComplete, DatastoreErrorClassifier.isPermanentError(status.code) {
       // Mirrors `RemoteStore::HandleHandshakeError` (`remote_store.cc:519-538`): clear the stream
       // token on a permanent pre-handshake error so the next open starts cleanly.
-      try? localStore.mutationQueue.setLastStreamToken(Data())
+      try? localStore.setLastStreamToken(Data())
     } else if status.code == .unauthenticated, !wasHealthy {
       guard await invalidateTokensGuarded(
         expectedUserGen: expectedUserGen,
@@ -655,7 +647,7 @@ extension FirestoreClient {
       remoteStore.writeStream.backoff.resetToMax()
     }
 
-    let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
+    let hasPending = (try? localStore.hasPendingMutations()) == true
     if remoteStore.networkEnabled, !isTerminated, hasPending {
       if transport.supportsAutoReconnect {
         scheduleWriteReconnect()
@@ -673,7 +665,7 @@ extension FirestoreClient {
           remoteStore.networkEnabled,
           remoteStore.writeStream.stream != nil,
           remoteStore.writeStream.inFlightBatchIDs.isEmpty,
-          (try? localStore.mutationQueue.hasPendingMutations()) != true
+          (try? localStore.hasPendingMutations()) != true
     else {
       return
     }
@@ -692,7 +684,7 @@ extension FirestoreClient {
     }
     guard remoteStore.writeStream.isOpen,
           remoteStore.writeStream.inFlightBatchIDs.isEmpty,
-          (try? localStore.mutationQueue.hasPendingMutations()) != true
+          (try? localStore.hasPendingMutations()) != true
     else {
       return
     }
@@ -734,7 +726,7 @@ extension FirestoreClient {
                          cancelReader: Bool = true,
                          graceful: Bool = false) -> DetachedWriteStream {
     let wasHandshakeComplete = remoteStore.writeStream.handshakeComplete
-    let token = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
+    let token = (try? localStore.getLastStreamToken()) ?? Data()
     remoteStore.writeStream.generation &+= 1
     let closedGen = remoteStore.writeStream.generation
     cancelWriteHealthTimer()

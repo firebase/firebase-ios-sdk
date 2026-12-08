@@ -28,7 +28,7 @@ private extension FirestoreClient {
   }
 
   func pass2FieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
-    try localStore.backend.fieldIndexes(for: collectionGroup)
+    try localStore.testingFieldIndexes(for: collectionGroup)
   }
 }
 

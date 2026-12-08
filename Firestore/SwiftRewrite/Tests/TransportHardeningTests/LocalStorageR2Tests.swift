@@ -297,9 +297,9 @@ final class LocalStorageR2Tests: XCTestCase {
     )
     let k0 = DocumentKey(path: ResourcePath(["scores", "d00"]))
     let k1 = DocumentKey(path: ResourcePath(["scores", "d01"]))
-    try localStore.backend.runTransaction("seedSyncedTarget") {
-      let targetID = try localStore.backend.targetCache.allocateTargetID()
-      let seq = try localStore.backend.targetCache.nextSequenceNumber()
+    try localStore.runTransaction("seedSyncedTarget") {
+      let targetID = try localStore.testingAllocateTargetID()
+      let seq = try localStore.testingNextSequenceNumber()
       let syncedTarget = TargetData(
         target: query.toTarget(),
         targetID: targetID,
@@ -307,8 +307,7 @@ final class LocalStorageR2Tests: XCTestCase {
         snapshotVersion: Timestamp(seconds: 10, nanoseconds: 0),
         lastLimboFreeSnapshotVersion: Timestamp(seconds: 10, nanoseconds: 0)
       )
-      try localStore.backend.targetCache.addTargetData(syncedTarget)
-      try localStore.backend.targetCache.addMatchingKeys([k0, k1], forTargetID: targetID)
+      try localStore.testingAddTargetData(syncedTarget, matchingKeys: [k0, k1])
     }
 
     // Execute query with SQL tracing: must use incremental `WHERE path IN` + `read_time_seconds >`

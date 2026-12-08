@@ -198,10 +198,7 @@ public actor FirestoreClient {
   }
 
   private var isLruGCEnabled: Bool {
-    if case .memory(eagerGC: true) = localStore.persistenceMode {
-      return false
-    }
-    return cacheSizeBytes >= 0 && localStore.lruParams.isEnabled
+    localStore.hasLruGarbageCollector && cacheSizeBytes >= 0 && localStore.lruParams.isEnabled
   }
 
   private func activePinnedDocumentKeys() -> Set<DocumentKey> {
@@ -241,7 +238,7 @@ public actor FirestoreClient {
         }
       }
     }
-    if localStore.persistence != nil, indexBackfillTask == nil {
+    if localStore.hasSQLitePersistence, indexBackfillTask == nil {
       let clock = self.clock
       indexBackfillTask = Task { [weak self] in
         var delay = Self.indexBackfillInitialDelayNanos
@@ -280,7 +277,7 @@ public actor FirestoreClient {
   }
 
   public func installSQLTrace(_ callback: (@Sendable (String) -> Void)?) {
-    localStore.persistence?.installSQLTrace(callback)
+    localStore.installSQLTrace(callback)
   }
 
   public func applyRemoteDocuments(_ documents: [MutableDocument],

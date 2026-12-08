@@ -36,12 +36,7 @@ extension FirestoreClient {
     let resolvedDocs: [DocumentKey: MutableDocument]
     let updatedTargets: [Int32: TargetData]
     do {
-      (resolvedDocs, updatedTargets) = try localStore
-        .runTransaction("commitWatchSnapshot") {
-          let docs = try applyRemoteEventDocuments(remoteEvent, version: version)
-          let targets = try updateTargetCacheForRemoteEvent(remoteEvent, version: version)
-          return (docs, targets)
-        }
+      (resolvedDocs, updatedTargets) = try localStore.applyRemoteEvent(remoteEvent)
     } catch {
       await closeWatchStream(cancelReader: true)
       if transport.supportsAutoReconnect,
@@ -89,76 +84,16 @@ extension FirestoreClient {
     }
   }
 
-  private func applyRemoteEventDocuments(_ remoteEvent: RemoteEvent,
-                                         version: SnapshotVersion) throws
-    -> [DocumentKey: MutableDocument] {
-    if !remoteEvent.documentUpdates.isEmpty {
-      return try localStore.applyRemoteDocuments(
-        Array(remoteEvent.documentUpdates.values),
-        snapshotVersion: version
-      )
-    }
-    if version != .zero {
-      let lastVer = try localStore.backend.targetCache.lastRemoteSnapshotVersion()
-      if version > lastVer {
-        try localStore.backend.targetCache.setLastRemoteSnapshotVersion(version)
-      }
-    }
-    return [:]
-  }
-
-  private func updateTargetCacheForRemoteEvent(_ remoteEvent: RemoteEvent,
-                                               version: SnapshotVersion) throws
-    -> [Int32: TargetData] {
-    var updated: [Int32: TargetData] = [:]
-    let affectedTargetIDs = Set(remoteEvent.targetChanges.keys)
-      .union(remoteEvent.targetMismatches)
-    for tid in affectedTargetIDs {
-      guard let oldTD = syncEngine.activeTargetDataByID[tid] else { continue }
-      var td = oldTD
-      let tc = remoteEvent.targetChanges[tid]
-      if let tc {
-        try localStore.backend.targetCache.removeMatchingKeys(
-          tc.removedDocuments,
-          forTargetID: tid
-        )
-        try localStore.backend.targetCache.addMatchingKeys(tc.addedDocuments, forTargetID: tid)
-      }
-      let isMismatch = remoteEvent.targetMismatches.contains(tid)
-      if isMismatch {
-        td.resumeToken = Data()
-        td.snapshotVersion = .zero
-        td.lastLimboFreeSnapshotVersion = .zero
-        td.expectedCount = nil
-      } else if let tc, !tc.resumeToken.isEmpty {
-        td.resumeToken = tc.resumeToken
-        if version > td.snapshotVersion { td.snapshotVersion = version }
-      }
-      updated[tid] = td
-      // Mirrors `local_store.cc:403-439` (`ShouldPersistTargetData`): omit persisting
-      // global resume-token-only updates for 5 minutes (300s) when no doc changes occurred.
-      let timeDelta = td.snapshotVersion.seconds - oldTD.snapshotVersion.seconds
-      let docChangeCount = tc.map {
-        $0.addedDocuments.count + $0.modifiedDocuments.count + $0.removedDocuments.count
-      } ?? 0
-      let shouldPersist =
-        isMismatch || oldTD.resumeToken.isEmpty || timeDelta >= 300 || docChangeCount > 0
-      if shouldPersist {
-        try localStore.backend.targetCache.updateTargetData(td)
-      }
-    }
-    return updated
-  }
-
-  /// Synchronously recomputes all active query views, updates in-memory limbo bookkeeping, and
-  /// delivers snapshots with zero `await` suspension points so concurrent `listen`/`unlisten`
-  /// operations cannot be overwritten by stale `ActiveQueryView` copies (`sync_engine.cc:515-568`).
+  /// Synchronously recomputes all active query views, notifies `LocalStore` of local view
+  /// changes, updates in-memory limbo bookkeeping, and delivers snapshots with zero `await`
+  /// suspension points (`sync_engine.cc:515-568`).
   private func recomputeViewsForRemoteEvent(_ remoteEvent: RemoteEvent,
                                             resolvedDocs: [DocumentKey: MutableDocument])
     -> (emittedAny: Bool, removedLimboTargetIDs: [Int32], freedLimboSlot: Bool) {
     var emittedAny = false
     var removedLimboTargetIDs: [Int32] = []
     var freedLimboSlot = false
+    var localViewChanges: [LocalViewChanges] = []
     let orderedQueries = syncEngine.queryViewsByQuery.keys
       .sorted { $0.canonicalID < $1.canonicalID }
     for query in orderedQueries {
@@ -202,52 +137,45 @@ extension FirestoreClient {
             }
           }
         }
-        advanceLimboFreeVersionIfSynced(
-          targetID: tid,
-          view: qv.view,
-          snapshot: res.snapshot,
-          isPendingReset: isPendingReset
-        )
       }
 
       if let snap = res.snapshot {
+        if let tid {
+          var addedKeys: Set<DocumentKey> = []
+          var removedKeys: Set<DocumentKey> = []
+          for change in snap.documentChanges {
+            switch change.type {
+            case .added: addedKeys.insert(change.document.key)
+            case .removed: removedKeys.insert(change.document.key)
+            case .modified, .metadata: break
+            }
+          }
+          let isSyncedLimboFree =
+            !isPendingReset && !snap.isFromCache && qv.view.syncState == .synced
+              && qv.view.limboDocuments.isEmpty
+          if !addedKeys.isEmpty || !removedKeys.isEmpty || isSyncedLimboFree {
+            localViewChanges.append(LocalViewChanges(
+              targetID: tid,
+              fromCache: !isSyncedLimboFree,
+              addedKeys: addedKeys,
+              removedKeys: removedKeys
+            ))
+          }
+        }
         if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
           emittedAny = true
         }
       }
       syncEngine.queryViewsByQuery[query] = qv
     }
-    return (emittedAny, removedLimboTargetIDs, freedLimboSlot)
-  }
 
-  private func advanceLimboFreeVersionIfSynced(targetID tid: Int32,
-                                               view: View,
-                                               snapshot: ViewSnapshot?,
-                                               isPendingReset: Bool) {
-    // Mirrors `local_store.cc:463-482` (`NotifyLocalViewChanges`): advance
-    // `lastLimboFreeSnapshotVersion` when the view emits a synced, limbo-free snapshot, and
-    // only persist to `targetCache` when `ShouldPersistTargetData` allows it.
-    guard !isPendingReset,
-          let snap = snapshot,
-          !snap.isFromCache,
-          view.syncState == .synced,
-          view.limboDocuments.isEmpty,
-          let oldTD = syncEngine.activeTargetDataByID[tid],
-          oldTD.snapshotVersion != .zero,
-          oldTD.snapshotVersion > oldTD.lastLimboFreeSnapshotVersion
-    else {
-      return
-    }
-    var td = oldTD
-    td.lastLimboFreeSnapshotVersion = oldTD.snapshotVersion
-    syncEngine.activeTargetDataByID[tid] = td
-    let limboFreeDelta =
-      td.lastLimboFreeSnapshotVersion.seconds - oldTD.lastLimboFreeSnapshotVersion.seconds
-    if oldTD.lastLimboFreeSnapshotVersion == .zero || limboFreeDelta >= 300 {
-      try? localStore.runTransaction("advanceLimboFreeVersion") {
-        try localStore.backend.targetCache.updateTargetData(td)
+    if !localViewChanges.isEmpty,
+       let updatedLimboFreeTargets = try? localStore.notifyLocalViewChanges(localViewChanges) {
+      for (tid, td) in updatedLimboFreeTargets where syncEngine.activeTargetDataByID[tid] != nil {
+        syncEngine.activeTargetDataByID[tid] = td
       }
     }
+    return (emittedAny, removedLimboTargetIDs, freedLimboSlot)
   }
 
   private func resendMismatchedTargets(
@@ -269,6 +197,7 @@ extension FirestoreClient {
       td.lastLimboFreeSnapshotVersion = .zero
       td.expectedCount = nil
       syncEngine.activeTargetDataByID[tid] = td
+      localStore.setActiveTargetData(td)
       remoteStore.watchStream.sentTargets[tid] = Data()
       remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
       remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
@@ -371,6 +300,7 @@ extension FirestoreClient {
     var addedLimbo = false
     var freedLimboSlot = false
 
+    var localViewChanges: [LocalViewChanges] = []
     let orderedQueries = syncEngine.queryViewsByQuery.keys
       .sorted { $0.canonicalID < $1.canonicalID }
     for query in orderedQueries {
@@ -408,11 +338,34 @@ extension FirestoreClient {
         }
       }
       if let snap = res.snapshot {
+        if let tid = qv.targetID {
+          var addedKeys: Set<DocumentKey> = []
+          var removedKeys: Set<DocumentKey> = []
+          for change in snap.documentChanges {
+            switch change.type {
+            case .added: addedKeys.insert(change.document.key)
+            case .removed: removedKeys.insert(change.document.key)
+            case .modified, .metadata: break
+            }
+          }
+          if !addedKeys.isEmpty || !removedKeys.isEmpty {
+            localViewChanges.append(LocalViewChanges(
+              targetID: tid,
+              fromCache: true,
+              addedKeys: addedKeys,
+              removedKeys: removedKeys
+            ))
+          }
+        }
         if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
           emitted = true
         }
       }
       syncEngine.queryViewsByQuery[query] = qv
+    }
+
+    if !localViewChanges.isEmpty {
+      _ = try? localStore.notifyLocalViewChanges(localViewChanges)
     }
 
     if emitted {

@@ -116,7 +116,7 @@ extension FirestoreClient {
     isFromCache: Bool,
     hasPendingWrites: Bool
   ) {
-    let doc = try localStore.localDocuments.getDocument(key)
+    let doc = try localStore.readDocument(key)
     if source == .cache {
       if doc.state == .invalid || doc.state == .unknownDocument {
         throw GRPCStatus(

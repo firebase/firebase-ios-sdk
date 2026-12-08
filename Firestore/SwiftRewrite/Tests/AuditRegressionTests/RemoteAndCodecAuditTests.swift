@@ -38,19 +38,19 @@ private extension FirestoreClient {
   }
 
   func auditLastStreamToken() throws -> Data {
-    try localStore.mutationQueue.lastStreamToken()
+    try localStore.getLastStreamToken()
   }
 
   func auditSetLastStreamToken(_ token: Data) throws {
-    try localStore.mutationQueue.setLastStreamToken(token)
+    try localStore.setLastStreamToken(token)
   }
 
   func auditPendingBatchCount() throws -> Int {
-    try localStore.mutationQueue.allMutationBatches().count
+    try localStore.testingAllMutationBatches().count
   }
 
   func auditLookupBatch(_ batchID: Int32) throws -> MutationBatch? {
-    try localStore.mutationQueue.lookupMutationBatch(batchID)
+    try localStore.lookupMutationBatch(batchID)
   }
 
   func auditSentWatchTargetReadTimes() -> [Int32: SnapshotVersion] {
@@ -58,11 +58,11 @@ private extension FirestoreClient {
   }
 
   func auditSeedTargetData(_ td: TargetData) throws {
-    try localStore.backend.targetCache.addTargetData(td)
+    try localStore.testingAddTargetData(td)
   }
 
   func auditTargetCacheContains(target: Target) throws -> Bool {
-    try localStore.backend.targetCache.targetData(for: target) != nil
+    try localStore.testingTargetData(for: target) != nil
   }
 
   func auditTriggerFillWritePipeline() async throws {

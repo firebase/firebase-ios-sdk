@@ -33,7 +33,8 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
   private var globalsLoaded: Bool = false
   private var inMemoryTargetsByTarget: [ExactTargetKey: TargetData] = [:]
   private var highestTargetID: Int32 = 0
-  private var highestSeq: Int64 = 0
+  private var listenSequence = ListenSequence(initialSequenceNumber: 0)
+  private var sequenceNumberDirty: Bool = false
   private var lastSnapVer: SnapshotVersion = .zero
   private var targetCount: Int64 = 0
 
@@ -46,6 +47,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
   func invalidateInMemoryCacheAfterRollback() {
     inMemoryTargetsByTarget.removeAll()
     globalsLoaded = false
+    sequenceNumberDirty = false
   }
 
   private func cacheTargetInMemory(_ targetData: TargetData, forKey key: ExactTargetKey) {
@@ -68,7 +70,8 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
     try sqlite.withPreparedStatement(sql) { stmt in
       if try sqlite.stepRow(stmt) {
         highestTargetID = sqlite3_column_int(stmt, 0)
-        highestSeq = sqlite3_column_int64(stmt, 1)
+        listenSequence = ListenSequence(initialSequenceNumber: sqlite3_column_int64(stmt, 1))
+        sequenceNumberDirty = false
         lastSnapVer = Timestamp(
           seconds: sqlite3_column_int64(stmt, 2),
           nanoseconds: sqlite3_column_int(stmt, 3)
@@ -99,6 +102,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
       try SQLitePersistence.bindInt64(stmt, index: 5, targetCount)
       try sqlite.stepDone(stmt)
     }
+    sequenceNumberDirty = false
   }
 
   func allocateTargetID() throws -> Int32 {
@@ -106,7 +110,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
     let nextID = highestTargetID + 2
     try saveGlobals(
       highestID: nextID,
-      highestSeq: highestSeq,
+      highestSeq: listenSequence.previousSequenceNumber,
       lastSnapVer: lastSnapVer,
       targetCount: targetCount
     )
@@ -114,16 +118,35 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
     return nextID
   }
 
+  /// Advances the in-memory `ListenSequence` without issuing an immediate `UPDATE target_globals`,
+  /// deferring persistence to `flushSequenceNumberIfDirty()` at transaction commit.
+  func nextInMemorySequenceNumber() throws -> Int64 {
+    try ensureGlobalsLoaded()
+    let nextSeq = listenSequence.next()
+    sequenceNumberDirty = true
+    return nextSeq
+  }
+
+  /// Persists the in-memory `ListenSequence` to `target_globals` once per transaction when dirty.
+  func flushSequenceNumberIfDirty() throws {
+    guard sequenceNumberDirty, globalsLoaded, sqlite.rawDB != nil else { return }
+    try saveGlobals(
+      highestID: highestTargetID,
+      highestSeq: listenSequence.previousSequenceNumber,
+      lastSnapVer: lastSnapVer,
+      targetCount: targetCount
+    )
+  }
+
   func nextSequenceNumber() throws -> Int64 {
     try ensureGlobalsLoaded()
-    let nextSeq = highestSeq + 1
+    let nextSeq = listenSequence.next()
     try saveGlobals(
       highestID: highestTargetID,
       highestSeq: nextSeq,
       lastSnapVer: lastSnapVer,
       targetCount: targetCount
     )
-    highestSeq = nextSeq
     return nextSeq
   }
 
@@ -183,9 +206,10 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
 
       let nextTargetCount = existed ? targetCount : (targetCount + 1)
       let nextHighestID = max(highestTargetID, targetData.targetID)
-      let nextHighestSeq = max(highestSeq, targetData.sequenceNumber)
-      if nextTargetCount != targetCount || nextHighestID != highestTargetID || nextHighestSeq !=
-        highestSeq {
+      let currentHighestSeq = listenSequence.previousSequenceNumber
+      let nextHighestSeq = max(currentHighestSeq, targetData.sequenceNumber)
+      if nextTargetCount != targetCount || nextHighestID != highestTargetID
+        || nextHighestSeq != currentHighestSeq || sequenceNumberDirty {
         try saveGlobals(
           highestID: nextHighestID,
           highestSeq: nextHighestSeq,
@@ -194,7 +218,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
         )
         targetCount = nextTargetCount
         highestTargetID = nextHighestID
-        highestSeq = nextHighestSeq
+        listenSequence.advance(to: nextHighestSeq)
       }
       cacheTargetInMemory(targetData, forKey: ExactTargetKey(target: targetData.target))
     }
@@ -225,7 +249,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
       if deleted > 0 {
         try saveGlobals(
           highestID: highestTargetID,
-          highestSeq: highestSeq,
+          highestSeq: listenSequence.previousSequenceNumber,
           lastSnapVer: lastSnapVer,
           targetCount: nextTargetCount
         )
@@ -298,7 +322,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
           + "VALUES (?1, ?2, ?3);"
       try sqlite.withPreparedStatement(sql) { stmt in
         try SQLitePersistence.bindInt(stmt, index: 1, targetID)
-        try SQLitePersistence.bindInt64(stmt, index: 3, highestSeq)
+        try SQLitePersistence.bindInt64(stmt, index: 3, listenSequence.previousSequenceNumber)
         for key in keys {
           let enc = EncodedPath.encode(key.path)
           try SQLitePersistence.bindUTF8(stmt, index: 2, enc)
@@ -411,7 +435,7 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
     try ensureGlobalsLoaded()
     try saveGlobals(
       highestID: highestTargetID,
-      highestSeq: highestSeq,
+      highestSeq: listenSequence.previousSequenceNumber,
       lastSnapVer: version,
       targetCount: targetCount
     )
@@ -437,5 +461,6 @@ final class SQLiteTargetCache: TargetCache, SQLiteRollbackObserver {
   func clearInMemoryCaches() {
     inMemoryTargetsByTarget.removeAll(keepingCapacity: false)
     globalsLoaded = false
+    sequenceNumberDirty = false
   }
 }

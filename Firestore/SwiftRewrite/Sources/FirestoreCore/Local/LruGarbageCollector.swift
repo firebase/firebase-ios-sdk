@@ -16,8 +16,6 @@
 //   C++:     Firestore/core/src/local/lru_garbage_collector.{h,cc}
 //   Android: firebase-firestore/.../local/LruGarbageCollector.java
 //   Web:     packages/firestore/src/local/lru_garbage_collector_impl.ts
-// Swift divergence: coordinates both eager in-memory orphan eviction and sequence-number-based
-// LRU target/document pruning via `PersistenceBackend`.
 
 import Foundation
 
@@ -117,12 +115,13 @@ struct RollingSequenceNumberBuffer {
   }
 }
 
-/// Coordinates LRU and eager orphan garbage collection for `LocalStore`.
+/// Coordinates sequence-number-based LRU garbage collection across any `Persistence` whose
+/// `referenceDelegate` conforms to `LruDelegate` (mirrors `LruGarbageCollector.java`).
 final class LruGarbageCollector {
-  private let backend: any PersistenceBackend
+  private let persistence: any Persistence
 
-  init(backend: any PersistenceBackend) {
-    self.backend = backend
+  init(persistence: any Persistence) {
+    self.persistence = persistence
   }
 
   /// Evicts the least-recently-used inactive targets and orphaned documents when cache size
@@ -140,47 +139,70 @@ final class LruGarbageCollector {
     )
   }
 
-  /// Runs LRU garbage collection using `params`, preserving active targets, active view/limbo
-  /// pins (`pinnedDocumentKeys`), and all users' pending mutation base documents.
+  /// Runs a single shared LRU GC pass over `LruDelegate`, preserving active targets, active
+  /// view/limbo pins (`ReferenceSet` + `pinnedDocumentKeys`), and all users' pending mutations.
   func collect(params: LruParams,
                activeTargets: Set<Int32>,
                pinnedDocumentKeys: Set<DocumentKey> = [],
                mutationQueue: any MutationQueue) throws -> Int {
+    guard let delegate = persistence.referenceDelegate as? any LruDelegate else {
+      return 0
+    }
     guard params.isEnabled else { return 0 }
     guard params.percentileToCollect > 0, params.maximumSequenceNumbersToCollect > 0 else {
       return 0
     }
-    var pinned = pinnedDocumentKeys
-    try pinned.formUnion(backend.allPendingMutationKeys())
-    let currentBatches = try mutationQueue.allMutationBatches()
-    for b in currentBatches {
-      pinned.formUnion(b.keys)
+    if params.minBytesThreshold > 0 {
+      let estimatedBytes = try delegate.estimatedByteSize()
+      if estimatedBytes < params.minBytesThreshold {
+        return 0
+      }
     }
-    return try backend.triggerLruGC(
-      params: params,
-      activeTargets: activeTargets,
-      pinnedKeys: pinned
-    )
-  }
 
-  /// Eagerly evicts candidate documents that are neither pinned by any user's pending mutations
-  /// nor referenced by any cached target.
-  func collectEagerOrphans(candidates: Set<DocumentKey>,
-                           mutationQueue: any MutationQueue) throws {
-    guard !candidates.isEmpty else { return }
-    var pinned = try backend.allPendingMutationKeys()
-    let pendingBatches = try mutationQueue.allMutationBatches()
-    for b in pendingBatches {
-      pinned.formUnion(b.keys)
+    var removed = 0
+    try persistence.runTransaction("triggerLruGC") {
+      let allTargets = try delegate.allTargets()
+      let initialOrphans = try delegate.orphanedDocumentSequenceNumbers()
+      let totalPopulation = allTargets.count + initialOrphans.count
+      guard totalPopulation > 0 else { return }
+
+      let desiredCount = max(1, (totalPopulation * params.percentileToCollect) / 100)
+      let sequenceNumbersToCollect = min(params.maximumSequenceNumbersToCollect, desiredCount)
+      guard sequenceNumbersToCollect > 0 else { return }
+
+      var buffer = RollingSequenceNumberBuffer(maxElements: sequenceNumbersToCollect)
+      for td in allTargets {
+        buffer.add(td.sequenceNumber)
+      }
+      for orphan in initialOrphans {
+        buffer.add(orphan.sequenceNumber)
+      }
+      guard let upperBoundSeq = buffer.maxValue else { return }
+
+      let (targetsRemoved, releasedKeys) = try delegate.removeTargets(
+        upTo: upperBoundSeq,
+        activeTargets: activeTargets,
+        maxCount: sequenceNumbersToCollect
+      )
+
+      var pinned = pinnedDocumentKeys
+      try pinned.formUnion(persistence.allPendingMutationKeys())
+      let currentBatches = try mutationQueue.allMutationBatches()
+      for b in currentBatches {
+        pinned.formUnion(b.keys)
+      }
+
+      let remainingBudget = max(0, sequenceNumbersToCollect - targetsRemoved)
+      removed = try delegate.removeOrphanedDocuments(
+        upTo: upperBoundSeq,
+        pinnedKeys: pinned,
+        initialOrphans: initialOrphans,
+        remainingInitialBudget: remainingBudget,
+        releasedKeys: releasedKeys
+      )
     }
-    var toRemove: [DocumentKey] = []
-    for k in candidates {
-      if pinned.contains(k) { continue }
-      if try backend.targetCache.containsKey(k) { continue }
-      toRemove.append(k)
-    }
-    if !toRemove.isEmpty {
-      try backend.remoteDocumentCache.removeAll(toRemove)
-    }
+
+    delegate.didCompleteLruCollection(removedCount: removed)
+    return removed
   }
 }

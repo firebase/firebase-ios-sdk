@@ -14,9 +14,9 @@
 
 // Cross-SDK provenance:
 //   C++:     Firestore/core/src/local/persistence.h, remote_document_cache.h,
-//            mutation_queue.h, target_cache.h
+//            mutation_queue.h, target_cache.h, index_manager.h
 //   Android: firebase-firestore/.../local/Persistence.java, RemoteDocumentCache.java,
-//            TargetCache.java
+//            TargetCache.java, IndexManager.java
 //   Web:     packages/firestore/src/local/persistence.ts
 // Swift divergence: synchronous protocols isolated to `FirestoreClient`'s serial actor executor.
 
@@ -111,6 +111,15 @@ struct IndexOffset: Sendable, Equatable, Comparable {
   }
 }
 
+/// Per-collection-group composite index backfill metadata consumed by `IndexBackfiller`.
+struct IndexGroupBackfillState {
+  let group: String
+  let indexes: [FieldIndex]
+  let offset: IndexOffset
+  let allHaveState: Bool
+  let minSequenceNumber: Int64
+}
+
 /// Tracks per-query document read counts for index auto-creation heuristics, mirroring
 /// Android `local/QueryContext.java` and C++ `local/query_context.h`.
 final class QueryContext {
@@ -135,6 +144,11 @@ protocol RemoteDocumentCache: AnyObject {
   func getDocumentsInCollectionGroup(_ collectionGroup: String,
                                      sinceReadTime: SnapshotVersion) throws
     -> [DocumentKey: MutableDocument]
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     after offset: IndexOffset,
+                                     limit: Int,
+                                     includeTombstones: Bool) throws
+    -> [DocumentKey: MutableDocument]
   func getDocumentsMatchingQuery(_ query: Query,
                                  offset: IndexOffset,
                                  context: QueryContext?) throws
@@ -145,6 +159,27 @@ protocol RemoteDocumentCache: AnyObject {
 extension RemoteDocumentCache {
   func getAllMetadata(_ keys: [DocumentKey]) throws -> [DocumentKey: MutableDocument] {
     try getAll(keys)
+  }
+
+  func getDocumentsInCollectionGroup(_ collectionGroup: String,
+                                     after offset: IndexOffset,
+                                     limit: Int,
+                                     includeTombstones: Bool) throws
+    -> [DocumentKey: MutableDocument] {
+    _ = includeTombstones
+    guard limit > 0 else { return [:] }
+    let docs = try getDocumentsInCollectionGroup(collectionGroup, sinceReadTime: offset.readTime)
+    let sorted = docs.values.sorted { lhs, rhs in
+      if lhs.readTime != rhs.readTime { return lhs.readTime < rhs.readTime }
+      return lhs.key < rhs.key
+    }
+    var out: [DocumentKey: MutableDocument] = [:]
+    for doc in sorted {
+      if doc.readTime == offset.readTime, doc.key <= offset.documentKey { continue }
+      out[doc.key] = doc
+      if out.count >= limit { break }
+    }
+    return out
   }
 
   func getDocumentsMatchingQuery(_ query: Query,
@@ -173,6 +208,38 @@ protocol DocumentOverlayCache: AnyObject {
     -> [DocumentKey: Overlay]
   func getOverlays(inCollectionGroup group: String, sinceBatchID: Int32) throws
     -> [DocumentKey: Overlay]
+  func getOverlays(inCollectionGroup group: String,
+                   sinceBatchID: Int32,
+                   count: Int) throws -> [DocumentKey: Overlay]
+}
+
+extension DocumentOverlayCache {
+  func getOverlays(inCollectionGroup group: String,
+                   sinceBatchID: Int32,
+                   count: Int) throws -> [DocumentKey: Overlay] {
+    guard count > 0 else { return [:] }
+    let all = try getOverlays(inCollectionGroup: group, sinceBatchID: sinceBatchID)
+    guard all.count > count else { return all }
+    let sorted = all.sorted { lhs, rhs in
+      if lhs.value.largestBatchID != rhs.value.largestBatchID {
+        return lhs.value.largestBatchID < rhs.value.largestBatchID
+      }
+      return lhs.key < rhs.key
+    }
+    var out: [DocumentKey: Overlay] = [:]
+    var lastBatchID: Int32?
+    for (idx, entry) in sorted.enumerated() {
+      if idx < count {
+        out[entry.key] = entry.value
+        lastBatchID = entry.value.largestBatchID
+      } else if entry.value.largestBatchID == lastBatchID {
+        out[entry.key] = entry.value
+      } else {
+        break
+      }
+    }
+    return out
+  }
 }
 
 protocol MutationQueue: AnyObject {
@@ -217,36 +284,37 @@ protocol BundleCache: AnyObject {
   func saveNamedQuery(_ query: NamedQuery) throws
 }
 
-protocol PersistenceBackend: AnyObject {
-  var remoteDocumentCache: any RemoteDocumentCache { get }
-  var targetCache: any TargetCache { get }
-  var bundleCache: any BundleCache { get }
-  func mutationQueue(for user: User) -> any MutationQueue
-  func overlayCache(for user: User) -> any DocumentOverlayCache
-  func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
-  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
+/// Per-user composite index manager mirroring Android `IndexManager.java` and C++
+/// `local/index_manager.h`.
+protocol IndexManager: AnyObject {
   func addFieldIndex(_ index: FieldIndex) throws
   func configureFieldIndexes(_ indexes: [FieldIndex]) throws
   func deleteAllFieldIndexes() throws
   func setIndexAutoCreationEnabled(_ enabled: Bool)
   func createTargetIndexes(for target: Target) throws
   func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex]
-  func updateIndexEntries(for docs: [MutableDocument], user: User) throws
-  func indexType(for target: Target, user: User) throws -> IndexType
-  func indexOffset(for target: Target, user: User) throws -> IndexOffset?
-  func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]?
-  func backfillIndexes(for user: User, maxDocuments: Int) throws -> Int
-  func touchDocumentKeys(_ keys: [DocumentKey]) throws
-  func removeDocumentSentinels(for keys: [DocumentKey]) throws
-  func allPendingMutationKeys() throws -> Set<DocumentKey>
-  func triggerLruGC(params: LruParams,
-                    activeTargets: Set<Int32>,
-                    pinnedKeys: Set<DocumentKey>) throws -> Int
-  func close()
+  func configuredCollectionGroups() throws -> [String]
+  func groupBackfillState(for collectionGroup: String) throws -> IndexGroupBackfillState?
+  func updateIndexState(for indexID: Int32, offset: IndexOffset) throws
+  func updateIndexEntries(for docs: [MutableDocument]) throws
+  func removeIndexEntries(for keys: [DocumentKey]) throws
+  func indexType(for target: Target) throws -> IndexType
+  func indexOffset(for target: Target) throws -> IndexOffset?
+  func documentsMatchingIndex(for target: Target) throws -> [DocumentKey]?
 }
 
-extension PersistenceBackend {
-  func backfillIndexes(for user: User) throws -> Int {
-    try backfillIndexes(for: user, maxDocuments: IndexBackfiller.defaultMaxDocumentsToProcess)
-  }
+/// Core persistence facade mirroring Android `Persistence.java` and C++ `local/persistence.h`.
+protocol Persistence: AnyObject {
+  var remoteDocumentCache: any RemoteDocumentCache { get }
+  var targetCache: any TargetCache { get }
+  var bundleCache: any BundleCache { get }
+  var globalsCache: any GlobalsCache { get }
+  var referenceDelegate: any ReferenceDelegate { get }
+  func mutationQueue(for user: User) -> any MutationQueue
+  func overlayCache(for user: User) -> any DocumentOverlayCache
+  func indexManager(for user: User) -> any IndexManager
+  func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
+  func runReadTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T
+  func allPendingMutationKeys() throws -> Set<DocumentKey>
+  func close()
 }

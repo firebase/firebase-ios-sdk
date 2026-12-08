@@ -35,25 +35,22 @@ final class QueryEngine {
   /// (mirrors `KDefaultRelativeIndexReadCostPerDocument` in `query_engine.cc`).
   private static let relativeIndexReadCostPerDocument = 3.4
 
-  let backend: any PersistenceBackend
   var indexAutoCreationEnabled: Bool = false
 
-  init(backend: any PersistenceBackend) {
-    self.backend = backend
-  }
+  init() {}
 
   func getDocumentsMatchingQuery(_ query: Query,
                                  lastLimboFreeSnapshotVersion: SnapshotVersion = .zero,
                                  remoteKeys: Set<DocumentKey> = [],
                                  localDocuments: LocalDocumentsView,
-                                 user: User) throws -> [MutableDocument] {
+                                 indexManager: any IndexManager) throws -> [MutableDocument] {
     var unusedTarget: Target?
     return try getDocumentsMatchingQuery(
       query,
       lastLimboFreeSnapshotVersion: lastLimboFreeSnapshotVersion,
       remoteKeys: remoteKeys,
       localDocuments: localDocuments,
-      user: user,
+      indexManager: indexManager,
       autoCreateTarget: &unusedTarget
     )
   }
@@ -62,14 +59,18 @@ final class QueryEngine {
                                  lastLimboFreeSnapshotVersion: SnapshotVersion = .zero,
                                  remoteKeys: Set<DocumentKey> = [],
                                  localDocuments: LocalDocumentsView,
-                                 user: User,
+                                 indexManager: any IndexManager,
                                  autoCreateTarget: inout Target?) throws -> [MutableDocument] {
     if query.isDocumentQuery {
       let fetched = try localDocuments.getDocumentsMatchingQuery(query)
       return sortAndLimit(Array(fetched.values), query: query)
     }
 
-    if let indexed = try performQueryUsingIndex(query, localDocuments: localDocuments, user: user) {
+    if let indexed = try performQueryUsingIndex(
+      query,
+      localDocuments: localDocuments,
+      indexManager: indexManager
+    ) {
       return indexed
     }
 
@@ -107,28 +108,24 @@ final class QueryEngine {
       && query.endAt == nil
   }
 
-  /// Tier 1: executes the query via `IndexManager` when a backfilled composite index exists for
-  /// `user`, merging documents written after the index's `IndexOffset` and refilling if a SQL
+  /// Tier 1: executes the query via `IndexManager` when a composite index exists for the active
+  /// user, merging documents written after the index's `IndexOffset` and refilling if a SQL
   /// `LIMIT` scan hits stale or filtered entries.
   private func performQueryUsingIndex(_ query: Query,
                                       localDocuments: LocalDocumentsView,
-                                      user: User) throws -> [MutableDocument]? {
+                                      indexManager: any IndexManager) throws -> [MutableDocument]? {
     if Self.matchesAllDocuments(query) {
       return nil
     }
     let target = query.toTarget()
-    let indexType = try backend.indexType(for: target, user: user)
+    let indexType = try indexManager.indexType(for: target)
     guard indexType != .none,
-          let minOffset = try backend.indexOffset(for: target, user: user) else {
+          let minOffset = try indexManager.indexOffset(for: target),
+          minOffset != .none else {
       return nil
     }
 
-    let canPushLimit =
-      indexType == .full
-        && query.limit != nil
-        && query.startAt == nil
-        && query.endAt == nil
-        && query.limitType == .first
+    let canPushLimit = indexType == .full && query.limit != nil
     let lookupTarget: Target
     if canPushLimit {
       lookupTarget = target
@@ -144,7 +141,7 @@ final class QueryEngine {
       )
     }
 
-    guard let indexedKeys = try backend.documentsMatchingIndex(for: lookupTarget, user: user) else {
+    guard let indexedKeys = try indexManager.documentsMatchingIndex(for: lookupTarget) else {
       return nil
     }
     var matchedByKey = try fetchMatchingIndexedDocuments(
@@ -179,8 +176,7 @@ final class QueryEngine {
           startAt: target.startAt,
           endAt: target.endAt
         )
-        guard let allKeys = try backend.documentsMatchingIndex(for: unlimitedTarget, user: user)
-        else {
+        guard let allKeys = try indexManager.documentsMatchingIndex(for: unlimitedTarget) else {
           return nil
         }
         matchedByKey = try fetchMatchingIndexedDocuments(

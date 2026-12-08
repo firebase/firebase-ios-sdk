@@ -16,30 +16,46 @@
 //   C++:     Firestore/core/src/local/memory_persistence.{h,cc}
 //   Android: firebase-firestore/.../local/MemoryPersistence.java
 //   Web:     packages/firestore/src/local/memory_persistence.ts
-// Swift divergence: coordinates in-memory caches, shared global batch-ID allocation, eager GC
-// transaction-commit eviction, and LRU GC over document sentinels behind `PersistenceBackend`.
 
 import Foundation
 
-final class MemoryPersistence: PersistenceBackend {
+/// In-memory `Persistence` coordinating caches, shared global batch-ID allocation, and either
+/// eager or LRU reference delegation (mirrors `MemoryPersistence.java`).
+final class MemoryPersistence: Persistence {
   let eagerGC: Bool
-  private let memoryRemoteCache = MemoryRemoteDocumentCache()
-  private let memoryTargetCache: MemoryTargetCache
+  let memoryRemoteCache = MemoryRemoteDocumentCache()
+  private let memoryTargetCache = MemoryTargetCache()
   private let memoryBundleCache = MemoryBundleCache()
-  private let eagerGCState = MemoryEagerGCState()
+  private let memoryGlobalsCache = MemoryGlobalsCache()
+  private let memoryIndexManager = MemoryIndexManager()
   private let batchIDCounter = GlobalBatchIDCounter()
+
+  private var eagerDelegate: MemoryEagerReferenceDelegate?
+  private var lruDelegate: MemoryLruReferenceDelegate?
+  private var queues: [RawUTF8Key: MemoryMutationQueue] = [:]
+  private var overlays: [RawUTF8Key: MemoryDocumentOverlayCache] = [:]
+  private var transactionDepth: Int = 0
+
   var remoteDocumentCache: any RemoteDocumentCache { memoryRemoteCache }
   var targetCache: any TargetCache { memoryTargetCache }
   var bundleCache: any BundleCache { memoryBundleCache }
-  private var queues: [RawUTF8Key: MemoryMutationQueue] = [:]
-  private var overlays: [RawUTF8Key: MemoryDocumentOverlayCache] = [:]
-  private var indexes: [FieldIndex] = []
-  private var documentSequenceNumbers: [DocumentKey: Int64] = [:]
-  private var transactionDepth: Int = 0
+  var globalsCache: any GlobalsCache { memoryGlobalsCache }
+  var referenceDelegate: any ReferenceDelegate {
+    if let eagerDelegate { return eagerDelegate }
+    return lruDelegate!
+  }
 
   init(eagerGC: Bool) {
     self.eagerGC = eagerGC
-    memoryTargetCache = MemoryTargetCache(eagerGCState: eagerGC ? eagerGCState : nil)
+    if eagerGC {
+      let delegate = MemoryEagerReferenceDelegate(persistence: self)
+      eagerDelegate = delegate
+      memoryTargetCache.referenceDelegate = delegate
+    } else {
+      let delegate = MemoryLruReferenceDelegate(persistence: self)
+      lruDelegate = delegate
+      memoryTargetCache.referenceDelegate = delegate
+    }
   }
 
   func mutationQueue(for user: User) -> any MutationQueue {
@@ -61,20 +77,29 @@ final class MemoryPersistence: PersistenceBackend {
     return ov
   }
 
+  func indexManager(for user: User) -> any IndexManager {
+    _ = user
+    return memoryIndexManager
+  }
+
   func runTransaction<T>(_ label: String, _ block: () throws -> T) throws -> T {
     _ = label
+    let isOutermost = (transactionDepth == 0)
     transactionDepth += 1
+    if isOutermost {
+      referenceDelegate.onTransactionStarted()
+    }
     do {
       let result = try block()
-      transactionDepth -= 1
-      if transactionDepth == 0, eagerGC, !eagerGCState.orphanedCandidates.isEmpty {
-        try collectCommittedEagerOrphans()
+      if isOutermost {
+        try referenceDelegate.onTransactionCommitted()
       }
+      transactionDepth -= 1
       return result
     } catch {
       transactionDepth -= 1
-      if transactionDepth == 0 {
-        eagerGCState.orphanedCandidates.removeAll(keepingCapacity: false)
+      if isOutermost {
+        referenceDelegate.onTransactionRolledBack()
       }
       throw error
     }
@@ -85,84 +110,6 @@ final class MemoryPersistence: PersistenceBackend {
     return try block()
   }
 
-  private func collectCommittedEagerOrphans() throws {
-    let candidates = eagerGCState.orphanedCandidates
-    eagerGCState.orphanedCandidates.removeAll(keepingCapacity: false)
-    guard !candidates.isEmpty else { return }
-    let pinned = try allPendingMutationKeys()
-    var toRemove: [DocumentKey] = []
-    for key in candidates {
-      if pinned.contains(key) { continue }
-      if try memoryTargetCache.containsKey(key) { continue }
-      toRemove.append(key)
-    }
-    if !toRemove.isEmpty {
-      try memoryRemoteCache.removeAll(toRemove)
-      for key in toRemove {
-        documentSequenceNumbers.removeValue(forKey: key)
-      }
-    }
-  }
-
-  func addFieldIndex(_ index: FieldIndex) throws {
-    let exists = indexes.contains {
-      FirestoreCompare.utf8Equal($0.collectionGroup, index.collectionGroup)
-        && $0.segments == index.segments
-    }
-    if !exists {
-      indexes.append(index)
-    }
-  }
-
-  func configureFieldIndexes(_ indexes: [FieldIndex]) throws {
-    self.indexes = indexes
-  }
-
-  func deleteAllFieldIndexes() throws {
-    indexes.removeAll()
-  }
-
-  func setIndexAutoCreationEnabled(_ enabled: Bool) {
-    _ = enabled
-  }
-
-  func createTargetIndexes(for target: Target) throws {
-    guard let index = TargetIndexMatcher.buildTargetIndex(for: target) else { return }
-    try addFieldIndex(index)
-  }
-
-  func fieldIndexes(for collectionGroup: String) throws -> [FieldIndex] {
-    indexes.filter { FirestoreCompare.utf8Equal($0.collectionGroup, collectionGroup) }
-  }
-
-  func updateIndexEntries(for docs: [MutableDocument], user: User) throws {}
-
-  func indexType(for target: Target, user: User) throws -> IndexType { .none }
-
-  func indexOffset(for target: Target, user: User) throws -> IndexOffset? { nil }
-
-  func documentsMatchingIndex(for target: Target, user: User) throws -> [DocumentKey]? { nil }
-
-  func backfillIndexes(for user: User, maxDocuments: Int) throws -> Int {
-    _ = user
-    _ = maxDocuments
-    return 0
-  }
-
-  func touchDocumentKeys(_ keys: [DocumentKey]) throws {
-    guard !eagerGC, !keys.isEmpty else { return }
-    let seq = try memoryTargetCache.nextSequenceNumber()
-    for key in keys {
-      documentSequenceNumbers[key] = seq
-    }
-  }
-
-  func removeDocumentSentinels(for keys: [DocumentKey]) throws {
-    for key in keys {
-      documentSequenceNumbers.removeValue(forKey: key)
-    }
-  }
-
   func allPendingMutationKeys() throws -> Set<DocumentKey> {
     var out: Set<DocumentKey> = []
     for q in queues.values {
@@ -171,107 +118,15 @@ final class MemoryPersistence: PersistenceBackend {
     return out
   }
 
-  func triggerLruGC(params: LruParams,
-                    activeTargets: Set<Int32>,
-                    pinnedKeys: Set<DocumentKey>) throws -> Int {
-    guard params.isEnabled else { return 0 }
-    guard params.percentileToCollect > 0, params.maximumSequenceNumbersToCollect > 0 else {
-      return 0
-    }
-    let all = try remoteDocumentCache.allKeys()
-    let allTargets = try targetCache.allTargetData()
-    let estimatedBytes = memoryRemoteCache.estimatedByteSize() + Int64(allTargets.count * 128)
-    if params.minBytesThreshold > 0, estimatedBytes < params.minBytesThreshold {
-      return 0
-    }
-
-    var initialOrphans: [(key: DocumentKey, sequenceNumber: Int64)] = []
-    for key in all {
-      if try !memoryTargetCache.containsKey(key) {
-        initialOrphans.append((key, documentSequenceNumbers[key] ?? 0))
-      }
-    }
-
-    let totalPopulation = allTargets.count + initialOrphans.count
-    guard totalPopulation > 0 else { return 0 }
-
-    let desiredCount = max(1, (totalPopulation * params.percentileToCollect) / 100)
-    let sequenceNumbersToCollect = min(params.maximumSequenceNumbersToCollect, desiredCount)
-    guard sequenceNumbersToCollect > 0 else { return 0 }
-
-    var buffer = RollingSequenceNumberBuffer(maxElements: sequenceNumbersToCollect)
-    for td in allTargets {
-      buffer.add(td.sequenceNumber)
-    }
-    for orphan in initialOrphans {
-      buffer.add(orphan.sequenceNumber)
-    }
-    guard let upperBoundSeq = buffer.maxValue else { return 0 }
-
-    let inactiveTargets = allTargets
-      .filter { !activeTargets.contains($0.targetID) }
-      .sorted { lhs, rhs in
-        if lhs.sequenceNumber != rhs.sequenceNumber {
-          return lhs.sequenceNumber < rhs.sequenceNumber
-        }
-        return lhs.targetID < rhs.targetID
-      }
-
-    var targetsRemoved = 0
-    var releasedKeys: Set<DocumentKey> = []
-    for td in inactiveTargets {
-      if td.sequenceNumber > upperBoundSeq { break }
-      if targetsRemoved >= sequenceNumbersToCollect { break }
-      try releasedKeys.formUnion(memoryTargetCache.matchingKeys(forTargetID: td.targetID))
-      try memoryTargetCache.removeTargetData(td)
-      targetsRemoved += 1
-    }
-
-    let allPinned = try pinnedKeys.union(allPendingMutationKeys())
-    var toRemove: [DocumentKey] = []
-    var toRemoveSet: Set<DocumentKey> = []
-
-    let eligibleInitialOrphans = initialOrphans
-      .filter { $0.sequenceNumber <= upperBoundSeq && !allPinned.contains($0.key) }
-      .sorted { lhs, rhs in
-        if lhs.sequenceNumber != rhs.sequenceNumber {
-          return lhs.sequenceNumber < rhs.sequenceNumber
-        }
-        return lhs.key < rhs.key
-      }
-    let remainingSeqBudget = max(0, sequenceNumbersToCollect - targetsRemoved)
-    for entry in eligibleInitialOrphans.prefix(remainingSeqBudget) {
-      if toRemoveSet.insert(entry.key).inserted {
-        toRemove.append(entry.key)
-      }
-    }
-
-    for key in releasedKeys {
-      if allPinned.contains(key) || toRemoveSet.contains(key) { continue }
-      if try memoryTargetCache.containsKey(key) { continue }
-      let seq = documentSequenceNumbers[key] ?? 0
-      if seq <= upperBoundSeq, toRemoveSet.insert(key).inserted {
-        toRemove.append(key)
-      }
-    }
-
-    if !toRemove.isEmpty {
-      try remoteDocumentCache.removeAll(toRemove)
-      for key in toRemove {
-        documentSequenceNumbers.removeValue(forKey: key)
-      }
-    }
-    return toRemove.count
-  }
-
   func close() {
     queues.removeAll(keepingCapacity: false)
     overlays.removeAll(keepingCapacity: false)
-    indexes.removeAll(keepingCapacity: false)
-    documentSequenceNumbers.removeAll(keepingCapacity: false)
-    eagerGCState.orphanedCandidates.removeAll(keepingCapacity: false)
+    memoryIndexManager.clear()
+    lruDelegate?.clear()
+    eagerDelegate?.onTransactionRolledBack()
     memoryRemoteCache.clear()
     memoryTargetCache.clear()
     memoryBundleCache.clear()
+    memoryGlobalsCache.clear()
   }
 }

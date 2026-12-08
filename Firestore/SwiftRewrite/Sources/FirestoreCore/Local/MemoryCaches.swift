@@ -410,10 +410,6 @@ final class GlobalBatchIDCounter {
   }
 }
 
-final class MemoryEagerGCState {
-  var orphanedCandidates: Set<DocumentKey> = []
-}
-
 final class MemoryTargetCache: TargetCache {
   private var targetsByTarget: [ExactTargetKey: TargetData] = [:]
   private var targetsByID: [Int32: TargetData] = [:]
@@ -422,11 +418,9 @@ final class MemoryTargetCache: TargetCache {
   private var highestTargetID: Int32 = 0
   private var highestSeq: Int64 = 0
   private var lastSnapshotVer: SnapshotVersion = .zero
-  private let eagerGCState: MemoryEagerGCState?
+  weak var referenceDelegate: (any ReferenceDelegate)?
 
-  init(eagerGCState: MemoryEagerGCState? = nil) {
-    self.eagerGCState = eagerGCState
-  }
+  init() {}
 
   func allocateTargetID() throws -> Int32 {
     highestTargetID += 2
@@ -464,7 +458,7 @@ final class MemoryTargetCache: TargetCache {
     keysByTarget[targetID, default: []].formUnion(keys)
     for k in keys {
       targetsByKey[k, default: []].insert(targetID)
-      eagerGCState?.orphanedCandidates.remove(k)
+      try referenceDelegate?.addReference(k)
     }
   }
 
@@ -476,7 +470,7 @@ final class MemoryTargetCache: TargetCache {
       if targetsByKey[k]?.isEmpty == true {
         targetsByKey.removeValue(forKey: k)
       }
-      eagerGCState?.orphanedCandidates.insert(k)
+      try referenceDelegate?.removeReference(k)
     }
   }
 

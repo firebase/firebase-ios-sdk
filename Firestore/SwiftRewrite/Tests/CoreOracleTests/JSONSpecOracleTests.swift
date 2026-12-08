@@ -1334,6 +1334,6 @@ private extension FirestoreClient {
   }
 
   func specHasPendingMutationBatch(id: Int32) throws -> Bool {
-    try localStore.mutationQueue.lookupMutationBatch(id) != nil
+    try localStore.lookupMutationBatch(id) != nil
   }
 }

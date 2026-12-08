@@ -103,6 +103,412 @@ public struct Target: Sendable, Equatable, Hashable {
   }
 }
 
+/// Sentinel-capable bound element used by `Target` and `SQLiteIndexManager` to encode lower and
+/// upper scan bounds for composite indexes without adding synthetic cases to `FirestoreValue`.
+enum IndexBoundValue: Equatable {
+  case internalMin
+  case minKey
+  case value(FirestoreValue)
+  case maxKey
+  case internalMax
+
+  /// Compares two bound values in canonical Firestore ascending order.
+  static func compare(_ lhs: IndexBoundValue, _ rhs: IndexBoundValue) -> FirestoreCompare.Result {
+    if lhs == rhs { return .same }
+    switch (lhs, rhs) {
+    case (.internalMin, _): return .ascending
+    case (_, .internalMin): return .descending
+    case (.internalMax, _): return .descending
+    case (_, .internalMax): return .ascending
+    case (.maxKey, _): return .descending
+    case (_, .maxKey): return .ascending
+    case let (.minKey, .value(v)):
+      if case .null = v { return .descending }
+      return .ascending
+    case let (.value(v), .minKey):
+      if case .null = v { return .ascending }
+      return .descending
+    case let (.value(a), .value(b)):
+      return FirestoreValue.compare(a, b)
+    default:
+      return .same
+    }
+  }
+
+  /// Smallest value in the same Firestore type category as `value` (mirrors Android
+  /// `Values.getLowerBound`).
+  static func typeLowerBound(for value: FirestoreValue) -> IndexBoundValue {
+    switch value {
+    case .null:
+      return .value(.null)
+    case .boolean:
+      return .value(.boolean(false))
+    case .integer, .double:
+      return .value(.double(.nan))
+    case .timestamp, .serverTimestamp:
+      return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
+    case .string:
+      return .value(.string(""))
+    case .bytes:
+      return .value(.bytes(Data()))
+    case .reference:
+      return .value(.reference(DocumentReferenceValue(
+        databaseID: DatabaseID(projectID: "", databaseID: ""),
+        key: DocumentKey(path: ResourcePath([]))
+      )))
+    case .geoPoint:
+      return .value(.geoPoint(GeoPoint(latitude: -90.0, longitude: -180.0)))
+    case .array:
+      return .value(.array([]))
+    case .vector:
+      return .value(.vector(VectorValue([])))
+    case .map:
+      if value.decimal128String != nil {
+        return .value(.double(.nan))
+      }
+      return .value(.map([:]))
+    }
+  }
+
+  /// Exclusive upper bound for the Firestore type category of `value` (smallest value of the next
+  /// type category, mirroring Android `Values.getUpperBound`).
+  static func typeUpperBound(for value: FirestoreValue) -> IndexBoundValue {
+    switch value {
+    case .null:
+      return .value(.boolean(false))
+    case .boolean:
+      return .value(.double(.nan))
+    case .integer, .double:
+      return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
+    case .timestamp, .serverTimestamp:
+      return .value(.string(""))
+    case .string:
+      return .value(.bytes(Data()))
+    case .bytes:
+      return .value(.reference(DocumentReferenceValue(
+        databaseID: DatabaseID(projectID: "", databaseID: ""),
+        key: DocumentKey(path: ResourcePath([]))
+      )))
+    case .reference:
+      return .value(.geoPoint(GeoPoint(latitude: -90.0, longitude: -180.0)))
+    case .geoPoint:
+      return .value(.array([]))
+    case .array:
+      return .value(.vector(VectorValue([])))
+    case .vector:
+      return .value(.map([:]))
+    case .map:
+      if value.decimal128String != nil {
+        return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
+      }
+      return .maxKey
+    }
+  }
+}
+
+/// Multi-segment composite index scan bound produced by `Target.lowerBound(for:)` and
+/// `Target.upperBound(for:)`.
+struct IndexBound: Equatable {
+  let values: [IndexBoundValue]
+  let inclusive: Bool
+}
+
+extension Target {
+  /// Expands any composite `OR`/`AND` filters into disjunctive normal form (DNF) sub-targets
+  /// mirroring Android `LogicUtils.getDnfTerms` and `SQLiteIndexManager.getSubTargets`.
+  func subTargets() -> [Target] {
+    if filters.isEmpty {
+      return [self]
+    }
+    let dnf = Self.computeDnfTerms(for: .and(filters))
+    guard !dnf.isEmpty else { return [self] }
+    return dnf.map { termFilters in
+      Target(
+        path: path,
+        collectionGroup: collectionGroup,
+        filters: termFilters,
+        orderBy: orderBy,
+        limit: limit,
+        startAt: startAt,
+        endAt: endAt
+      )
+    }
+  }
+
+  /// Number of explicit segments a full composite index requires for a conjunctive target
+  /// (mirrors Android `Target.getSegmentCount()`).
+  var segmentCount: Int {
+    var fields: Set<FieldPath> = []
+    var hasArraySegment = false
+    for filter in filters {
+      for (fp, op, _) in filter.flattenedFieldFilters() {
+        if fp.isKeyFieldPath { continue }
+        if op == .arrayContains || op == .arrayContainsAny {
+          hasArraySegment = true
+        } else {
+          fields.insert(fp)
+        }
+      }
+    }
+    for ob in orderBy where !ob.field.isKeyFieldPath {
+      fields.insert(ob.field)
+    }
+    return fields.count + (hasArraySegment ? 1 : 0)
+  }
+
+  /// Direction of the implicit or explicit `__name__` tie-breaker order.
+  var keyOrder: OrderBy.Direction {
+    orderBy.last?.direction ?? .ascending
+  }
+
+  /// Returns the array element values required by `.arrayContains` or `.arrayContainsAny` on the
+  /// index's `.contains` segment, or `nil` if the index has no `.contains` segment or no matching
+  /// array filter exists.
+  func arrayValues(for index: FieldIndex) -> [FirestoreValue]? {
+    guard let arraySeg = index.segments.first(where: { $0.kind == .contains }) else {
+      return nil
+    }
+    for (fp, op, rhs) in conjunctiveFieldFilters() where fp == arraySeg.fieldPath {
+      switch op {
+      case .arrayContains:
+        return [rhs]
+      case .arrayContainsAny:
+        if case let .array(elems) = rhs {
+          return elems
+        }
+        return []
+      default:
+        continue
+      }
+    }
+    return nil
+  }
+
+  /// Returns the equality-prefix + `!=`/`not-in` suffix values for `index`'s directional segments,
+  /// or `nil` if no `!=`/`not-in` filter applies to `index` (mirrors Android
+  /// `Target.getNotInValues`).
+  func notInValues(for index: FieldIndex) -> [(fieldPath: FieldPath, value: FirestoreValue)]? {
+    let flat = conjunctiveFieldFilters()
+    var result: [(FieldPath, FirestoreValue)] = []
+    for seg in index.segments where seg.kind != .contains {
+      for (fp, op, rhs) in flat where fp == seg.fieldPath {
+        switch op {
+        case .equal, .in:
+          result.append((fp, rhs))
+        case .notEqual, .notIn:
+          result.append((fp, rhs))
+          return result
+        default:
+          continue
+        }
+      }
+    }
+    return nil
+  }
+
+  /// Computes the composite index lower scan bound across `index`'s directional segments,
+  /// incorporating filters and `startAt` cursor bounds (mirrors Android `Target.getLowerBound`).
+  func lowerBound(for index: FieldIndex) -> IndexBound {
+    let dirSegments = index.segments.filter { $0.kind != .contains }
+    var values: [IndexBoundValue] = []
+    values.reserveCapacity(dirSegments.count)
+    var inclusive = true
+    var tightExclusivePrefix = false
+
+    for seg in dirSegments {
+      if tightExclusivePrefix {
+        // Once an earlier segment has a strict exclusive bound, fill unconstrained suffix
+        // segments with the maximum byte value for that segment's direction so rows matching
+        // the excluded prefix are skipped by `>`.
+        values.append(seg.kind == .ascending ? .internalMax : .internalMin)
+        continue
+      }
+      let (segVal, segInc) = seg.kind == .ascending
+        ? ascendingBound(for: seg, cursor: startAt)
+        : descendingBound(for: seg, cursor: startAt)
+      values.append(segVal)
+      if !segInc {
+        inclusive = false
+        if !hasFieldFilterOrCursor(on: seg.fieldPath, cursor: startAt) {
+          // Should not happen when segInc is false, keep scanning.
+        } else {
+          tightExclusivePrefix = true
+        }
+      }
+    }
+    return IndexBound(values: values, inclusive: inclusive)
+  }
+
+  /// Computes the composite index upper scan bound across `index`'s directional segments,
+  /// incorporating filters and `endAt` cursor bounds (mirrors Android `Target.getUpperBound`).
+  func upperBound(for index: FieldIndex) -> IndexBound {
+    let dirSegments = index.segments.filter { $0.kind != .contains }
+    var values: [IndexBoundValue] = []
+    values.reserveCapacity(dirSegments.count)
+    var inclusive = true
+    var tightExclusivePrefix = false
+
+    for seg in dirSegments {
+      if tightExclusivePrefix {
+        // Once an earlier segment has a strict exclusive upper bound, fill unconstrained suffix
+        // segments with the minimum byte value for that segment's direction so rows matching
+        // the excluded prefix are skipped by `<`.
+        values.append(seg.kind == .ascending ? .internalMin : .internalMax)
+        continue
+      }
+      let (segVal, segInc) = seg.kind == .ascending
+        ? descendingBound(for: seg, cursor: endAt)
+        : ascendingBound(for: seg, cursor: endAt)
+      values.append(segVal)
+      if !segInc {
+        inclusive = false
+        tightExclusivePrefix = true
+      }
+    }
+    return IndexBound(values: values, inclusive: inclusive)
+  }
+
+  func conjunctiveFieldFilters() -> [(FieldPath, FilterOperator, FirestoreValue)] {
+    filters.flatMap { $0.flattenedFieldFilters() }
+  }
+
+  private func hasFieldFilterOrCursor(on fieldPath: FieldPath, cursor: Bound?) -> Bool {
+    if conjunctiveFieldFilters().contains(where: { $0.0 == fieldPath }) {
+      return true
+    }
+    if let cursor {
+      for i in 0 ..< min(orderBy.count, cursor.position.count)
+        where orderBy[i].field == fieldPath {
+        return true
+      }
+    }
+    return false
+  }
+
+  private func ascendingBound(for segment: FieldIndexSegment,
+                              cursor: Bound?) -> (IndexBoundValue, Bool) {
+    var segValue: IndexBoundValue = .internalMin
+    var segInclusive = true
+
+    for (fp, op, rhs) in conjunctiveFieldFilters() where fp == segment.fieldPath {
+      var filterVal: IndexBoundValue = .internalMin
+      var filterInc = true
+      switch op {
+      case .lessThan, .lessThanOrEqual:
+        filterVal = IndexBoundValue.typeLowerBound(for: rhs)
+      case .equal, .in, .greaterThanOrEqual:
+        filterVal = .value(rhs)
+      case .greaterThan:
+        filterVal = .value(rhs)
+        filterInc = false
+      case .notEqual, .notIn:
+        filterVal = .minKey
+      case .arrayContains, .arrayContainsAny:
+        continue
+      }
+      if Self.lowerBoundLess(segValue, segInclusive, filterVal, filterInc) {
+        segValue = filterVal
+        segInclusive = filterInc
+      }
+    }
+
+    if let cursor {
+      for i in 0 ..< min(orderBy.count, cursor.position.count)
+        where orderBy[i].field == segment.fieldPath {
+        let cursorVal: IndexBoundValue = .value(cursor.position[i])
+        if Self.lowerBoundLess(segValue, segInclusive, cursorVal, cursor.inclusive) {
+          segValue = cursorVal
+          segInclusive = cursor.inclusive
+        }
+        break
+      }
+    }
+    return (segValue, segInclusive)
+  }
+
+  private func descendingBound(for segment: FieldIndexSegment,
+                               cursor: Bound?) -> (IndexBoundValue, Bool) {
+    var segValue: IndexBoundValue = .internalMax
+    var segInclusive = true
+
+    for (fp, op, rhs) in conjunctiveFieldFilters() where fp == segment.fieldPath {
+      var filterVal: IndexBoundValue = .internalMax
+      var filterInc = true
+      switch op {
+      case .greaterThan, .greaterThanOrEqual:
+        filterVal = IndexBoundValue.typeUpperBound(for: rhs)
+        filterInc = false
+      case .equal, .in, .lessThanOrEqual:
+        filterVal = .value(rhs)
+      case .lessThan:
+        filterVal = .value(rhs)
+        filterInc = false
+      case .notEqual, .notIn:
+        filterVal = .maxKey
+      case .arrayContains, .arrayContainsAny:
+        continue
+      }
+      if Self.upperBoundGreater(segValue, segInclusive, filterVal, filterInc) {
+        segValue = filterVal
+        segInclusive = filterInc
+      }
+    }
+
+    if let cursor {
+      for i in 0 ..< min(orderBy.count, cursor.position.count)
+        where orderBy[i].field == segment.fieldPath {
+        let cursorVal: IndexBoundValue = .value(cursor.position[i])
+        if Self.upperBoundGreater(segValue, segInclusive, cursorVal, cursor.inclusive) {
+          segValue = cursorVal
+          segInclusive = cursor.inclusive
+        }
+        break
+      }
+    }
+    return (segValue, segInclusive)
+  }
+
+  /// Returns `true` when lower bound `(v1, i1)` is looser (smaller) than `(v2, i2)`.
+  private static func lowerBoundLess(_ v1: IndexBoundValue, _ i1: Bool,
+                                     _ v2: IndexBoundValue, _ i2: Bool) -> Bool {
+    let cmp = IndexBoundValue.compare(v1, v2)
+    if cmp != .same { return cmp == .ascending }
+    return i1 && !i2
+  }
+
+  /// Returns `true` when upper bound `(v1, i1)` is looser (larger) than `(v2, i2)`.
+  private static func upperBoundGreater(_ v1: IndexBoundValue, _ i1: Bool,
+                                        _ v2: IndexBoundValue, _ i2: Bool) -> Bool {
+    let cmp = IndexBoundValue.compare(v1, v2)
+    if cmp != .same { return cmp == .descending }
+    return i1 && !i2
+  }
+
+  private static func computeDnfTerms(for filter: Filter) -> [[Filter]] {
+    switch filter {
+    case .field:
+      return [[filter]]
+    case let .or(children):
+      return children.flatMap { computeDnfTerms(for: $0) }
+    case let .and(children):
+      var acc: [[Filter]] = [[]]
+      for child in children {
+        let childTerms = computeDnfTerms(for: child)
+        if childTerms.isEmpty { continue }
+        var next: [[Filter]] = []
+        next.reserveCapacity(acc.count * childTerms.count)
+        for lhs in acc {
+          for rhs in childTerms {
+            next.append(lhs + rhs)
+          }
+        }
+        acc = next
+      }
+      return acc
+    }
+  }
+}
+
 extension FirestoreValue {
   private static let lowercaseHexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 

@@ -65,15 +65,15 @@ private extension FirestoreClient {
   }
 
   func p2LastStreamToken() throws -> Data {
-    try localStore.mutationQueue.lastStreamToken()
+    try localStore.getLastStreamToken()
   }
 
   func p2PendingBatchCount() throws -> Int {
-    try localStore.mutationQueue.allMutationBatches().count
+    try localStore.testingAllMutationBatches().count
   }
 
   func p2LookupBatch(_ batchID: Int32) throws -> MutationBatch? {
-    try localStore.mutationQueue.lookupMutationBatch(batchID)
+    try localStore.lookupMutationBatch(batchID)
   }
 }
 

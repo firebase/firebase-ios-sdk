@@ -127,7 +127,7 @@ extension FirestoreClient {
       guard !isTerminated, remoteStore.networkEnabled, gen == userGeneration else { return }
       guard var td = syncEngine.activeTargetDataByID[tid] else { continue }
       if !td.resumeToken.isEmpty || td.snapshotVersion != .zero {
-        let keys = (try? localStore.backend.targetCache.matchingKeys(forTargetID: tid)) ?? []
+        let keys = (try? localStore.getRemoteDocumentKeys(forTarget: tid)) ?? []
         td.expectedCount = Int32(keys.count)
         syncEngine.activeTargetDataByID[tid] = td
       }
@@ -165,8 +165,7 @@ extension FirestoreClient {
       purpose = .listen
       if currentTD.expectedCount == nil,
          !currentTD.resumeToken.isEmpty || currentTD.snapshotVersion != .zero {
-        let keys = (try? localStore.backend.targetCache
-          .matchingKeys(forTargetID: currentTD.targetID)) ?? []
+        let keys = (try? localStore.getRemoteDocumentKeys(forTarget: currentTD.targetID)) ?? []
         currentTD.expectedCount = Int32(keys.count)
         syncEngine.activeTargetDataByID[currentTD.targetID] = currentTD
       }
@@ -501,7 +500,7 @@ extension FirestoreClient {
       // with an explicit non-zero `readTime >= lastRemote` (matching `serializer.cc:1413-1428` and
       // `remote_store.cc:292-297`).
       if targetIDs.isEmpty, readTime != .zero {
-        let lastRemote = (try? localStore.backend.targetCache.lastRemoteSnapshotVersion()) ?? .zero
+        let lastRemote = (try? localStore.getLastRemoteSnapshotVersion()) ?? .zero
         if readTime < lastRemote {
           return
         }
@@ -539,14 +538,7 @@ extension FirestoreClient {
             }
           }
         }
-        if case let .memory(eagerGC) = localStore.persistenceMode, eagerGC {
-          let orphaned = (try? localStore.backend.targetCache.matchingKeys(forTargetID: tid)) ?? []
-          try? localStore.backend.targetCache.removeTargetData(td)
-          let viewKeys = Set(
-            syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) }
-          )
-          try? localStore.collectEagerOrphans(candidates: orphaned.subtracting(viewKeys))
-        }
+        try? localStore.releaseTarget(tid, fallbackTargetData: td)
       }
     }
     if remoteStore.networkEnabled, syncEngine.activeTargetDataByID.isEmpty,

@@ -361,12 +361,8 @@ extension FirestoreClient {
           w.onComplete(.failure(cancelledStatus))
         }
       }
-      let prevKeys = try Set((localStore.mutationQueue.allMutationBatches()).flatMap(\.keys))
-      try localStore.handleUserChange(user)
-      let newKeys = try Set((localStore.mutationQueue.allMutationBatches()).flatMap(\.keys))
-      let affected = prevKeys.union(newKeys)
-      if !affected.isEmpty {
-        let updated = try localStore.localDocuments.getDocuments(Array(affected))
+      let updated = try localStore.handleUserChange(user)
+      if !updated.isEmpty {
         await emitLocalDocChanges(updated)
       }
     }
