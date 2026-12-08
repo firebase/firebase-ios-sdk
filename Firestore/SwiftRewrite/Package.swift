@@ -117,18 +117,6 @@ let package = Package(
       ]
     ),
     .testTarget(
-      name: "TransportHardeningTests",
-      dependencies: [
-        "FirestoreCore",
-        "FirestoreTransport",
-        "FirestoreTestSupport",
-        "FirebaseFirestore",
-      ],
-      swiftSettings: [
-        .swiftLanguageMode(.v6),
-      ]
-    ),
-    .testTarget(
       name: "CoreOracleTests",
       dependencies: [
         "FirestoreCore",
@@ -144,7 +132,7 @@ let package = Package(
       ]
     ),
     .testTarget(
-      name: "AuditRegressionTests",
+      name: "UnitTests",
       dependencies: [
         "FirestoreTransport",
         "FirestoreCore",

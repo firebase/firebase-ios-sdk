@@ -27,8 +27,9 @@ enum AuditPaths {
   /// Absolute URL of `Firestore/SwiftRewrite/`.
   static var swiftRewriteRoot: URL {
     // This file is at
-    // `<repo>/Firestore/SwiftRewrite/Tests/AuditRegressionTests/AuditTestHelpers.swift`.
+    // `<repo>/Firestore/SwiftRewrite/Tests/UnitTests/Support/TestHelpers.swift`.
     URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .deletingLastPathComponent()
