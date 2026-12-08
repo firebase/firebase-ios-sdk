@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/autoid.{h,cc}
-//   Android: firebase-firestore/.../util/Util.java (`autoId`)
-//   Web:     packages/firestore/src/util/misc.ts (`AutoId`)
-
 import Foundation
 
 /// Generates 20-character alphanumeric Firestore document auto-IDs.

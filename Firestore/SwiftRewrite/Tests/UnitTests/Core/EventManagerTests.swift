@@ -17,23 +17,6 @@
 import Foundation
 import XCTest
 
-private final class LockedEvents<T>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var items: [T] = []
-
-  func append(_ item: T) {
-    lock.lock()
-    items.append(item)
-    lock.unlock()
-  }
-
-  var snapshot: [T] {
-    lock.lock()
-    defer { lock.unlock() }
-    return items
-  }
-}
-
 final class EventManagerTests: XCTestCase {
   private func makeDoc(_ path: String, version: Int64) -> MutableDocument {
     let ts = Timestamp(seconds: version, nanoseconds: 0)
@@ -59,8 +42,8 @@ final class EventManagerTests: XCTestCase {
       hasCachedResults: true
     )
 
-    let remoteEvents = LockedEvents<Result<ViewSnapshot, GRPCStatus>>()
-    let cacheEvents = LockedEvents<Result<ViewSnapshot, GRPCStatus>>()
+    let remoteEvents = TestLockedBox<[Result<ViewSnapshot, GRPCStatus>]>([])
+    let cacheEvents = TestLockedBox<[Result<ViewSnapshot, GRPCStatus>]>([])
 
     let remoteListener = QueryListener(
       token: 1,
@@ -69,13 +52,13 @@ final class EventManagerTests: XCTestCase {
         includeDocumentMetadataChanges: false,
         includeQueryMetadataChanges: false
       )
-    ) { remoteEvents.append($0) }
+    ) { event in remoteEvents.mutate { $0.append(event) } }
 
     let cacheListener = QueryListener(
       token: 2,
       query: query,
       options: ListenOptions(source: .cache)
-    ) { cacheEvents.append($0) }
+    ) { event in cacheEvents.mutate { $0.append(event) } }
 
     XCTAssertTrue(manager.addQueryListener(
       remoteListener,
@@ -87,8 +70,8 @@ final class EventManagerTests: XCTestCase {
       initialSnapshot: initialSnap,
       onlineState: .unknown
     ))
-    XCTAssertEqual(remoteEvents.snapshot.count, 1)
-    XCTAssertEqual(cacheEvents.snapshot.count, 1)
+    XCTAssertEqual(remoteEvents.value.count, 1)
+    XCTAssertEqual(cacheEvents.value.count, 1)
 
     // Removing the remote listener leaves the cache-only listener, dropping remote-store interest.
     let res1 = manager.removeQueryListener(token: 1)
@@ -116,12 +99,12 @@ final class EventManagerTests: XCTestCase {
       hasCachedResults: true
     )
 
-    let events = LockedEvents<Result<ViewSnapshot, GRPCStatus>>()
+    let events = TestLockedBox<[Result<ViewSnapshot, GRPCStatus>]>([])
     let listener = QueryListener(
       token: 10,
       query: query,
       options: ListenOptions(waitForSyncWhenOnline: true)
-    ) { events.append($0) }
+    ) { event in events.mutate { $0.append(event) } }
 
     // While `.online`, a cached snapshot is suppressed when `waitForSyncWhenOnline` is set.
     XCTAssertFalse(manager.addQueryListener(
@@ -129,15 +112,15 @@ final class EventManagerTests: XCTestCase {
       initialSnapshot: cachedEmpty,
       onlineState: .online
     ))
-    XCTAssertTrue(events.snapshot.isEmpty)
+    XCTAssertTrue(events.value.isEmpty)
 
     // Transitioning to `.offline` releases the buffered initial snapshot.
     XCTAssertTrue(manager.handleOnlineStateChange(.offline))
-    XCTAssertEqual(events.snapshot.count, 1)
+    XCTAssertEqual(events.value.count, 1)
 
     // Subsequent offline transitions do not re-emit the initial snapshot.
     XCTAssertFalse(manager.handleOnlineStateChange(.offline))
-    XCTAssertEqual(events.snapshot.count, 1)
+    XCTAssertEqual(events.value.count, 1)
   }
 
   func testMetadataChangesFilteringErrorDeliveryAndSnapshotsInSync() {
@@ -153,8 +136,8 @@ final class EventManagerTests: XCTestCase {
       hasCachedResults: true
     )
 
-    let noMetaEvents = LockedEvents<Result<ViewSnapshot, GRPCStatus>>()
-    let withMetaEvents = LockedEvents<Result<ViewSnapshot, GRPCStatus>>()
+    let noMetaEvents = TestLockedBox<[Result<ViewSnapshot, GRPCStatus>]>([])
+    let withMetaEvents = TestLockedBox<[Result<ViewSnapshot, GRPCStatus>]>([])
 
     manager.addQueryListener(
       QueryListener(
@@ -164,7 +147,7 @@ final class EventManagerTests: XCTestCase {
           includeDocumentMetadataChanges: false,
           includeQueryMetadataChanges: false
         )
-      ) { noMetaEvents.append($0) },
+      ) { event in noMetaEvents.mutate { $0.append(event) } },
       initialSnapshot: initial,
       onlineState: .online
     )
@@ -176,7 +159,7 @@ final class EventManagerTests: XCTestCase {
           includeDocumentMetadataChanges: true,
           includeQueryMetadataChanges: true
         )
-      ) { withMetaEvents.append($0) },
+      ) { event in withMetaEvents.mutate { $0.append(event) } },
       initialSnapshot: initial,
       onlineState: .online
     )
@@ -193,22 +176,22 @@ final class EventManagerTests: XCTestCase {
       mutatedKeys: []
     )
     XCTAssertTrue(manager.onViewSnapshot(metaSnap, onlineState: .online))
-    XCTAssertEqual(noMetaEvents.snapshot.count, 1)
-    XCTAssertEqual(withMetaEvents.snapshot.count, 2)
+    XCTAssertEqual(noMetaEvents.value.count, 1)
+    XCTAssertEqual(withMetaEvents.value.count, 2)
 
     // Snapshots-in-sync fires immediately on add and on every `notifySnapshotsInSync()`.
-    let syncTicks = LockedEvents<Int>()
-    manager.addSnapshotsInSyncListener(token: 99) { syncTicks.append(1) }
+    let syncTicks = TestLockedBox<[Int]>([])
+    manager.addSnapshotsInSyncListener(token: 99) { syncTicks.mutate { $0.append(1) } }
     manager.notifySnapshotsInSync()
     manager.removeSnapshotsInSyncListener(token: 99)
     manager.notifySnapshotsInSync()
-    XCTAssertEqual(syncTicks.snapshot.count, 2)
+    XCTAssertEqual(syncTicks.value.count, 2)
 
     // Terminal error removes all listeners for the query and notifies them.
     manager.onError(for: query, status: GRPCStatus(code: .permissionDenied, message: "denied"))
     XCTAssertNil(manager.queries[query])
-    XCTAssertEqual(noMetaEvents.snapshot.count, 2)
-    if case let .failure(status) = noMetaEvents.snapshot.last {
+    XCTAssertEqual(noMetaEvents.value.count, 2)
+    if case let .failure(status) = noMetaEvents.value.last {
       XCTAssertEqual(status.code, .permissionDenied)
     } else {
       XCTFail("Expected terminal failure event")

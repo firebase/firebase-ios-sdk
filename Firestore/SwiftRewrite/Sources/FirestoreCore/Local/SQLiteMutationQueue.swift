@@ -12,14 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_mutation_queue.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteMutationQueue.java
-//   Web:     packages/firestore/src/local/indexeddb_mutation_queue.ts
-// Swift divergence: encodes `MutationBatch` directly with `LocalSerializer` (`WriteBatch` proto),
-// allocates globally monotonic `batch_id`s on `SQLitePersistence`, and batches
-// `allMutationBatchesAffecting` via chunked `IN (...)` queries.
-
 import Foundation
 import SQLite3
 

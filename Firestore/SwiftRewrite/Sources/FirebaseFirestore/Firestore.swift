@@ -90,7 +90,7 @@ enum FirestoreLogger {
 
 // SAFETY: All mutable lifecycle and settings state is guarded by `lock` (`NSLock`), engine
 // initialization is serialized by `engineInitLock`, and database operations run on `operationQueue`
-// and the actor-isolated `FirestoreEngine`.
+// and the actor-isolated `FirestoreClient`.
 /// Represents a Cloud Firestore database and is the entry point for all Cloud Firestore operations
 /// (`@objc(FIRFirestore)`).
 @objc(FIRFirestore)
@@ -122,7 +122,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   var _settings: FirestoreSettings
-  var _engine: FirestoreEngine?
+  var _engine: FirestoreClient?
   var _startTask: Task<Void, Never>?
   var _userSyncTask: Task<Void, Never>?
   var _currentUser: User
@@ -180,7 +180,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     await operationQueue.drain()
   }
 
-  func existingEngineIfActive() -> FirestoreEngine? {
+  func existingEngineIfActive() -> FirestoreClient? {
     lock.lock()
     defer { lock.unlock() }
     guard !_terminated, !_terminating else { return nil }
@@ -287,7 +287,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
        appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil,
        metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)? = nil) {
     #if canImport(FirebaseCore)
-      FirestoreSerializer.setSDKVersion(FirebaseVersion())
+      RemoteSerializer.setSDKVersion(FirebaseVersion())
     #endif
     self.databaseID = DatabaseID(projectID: projectID, databaseID: databaseID)
     self.persistenceKey = persistenceKey
@@ -308,7 +308,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
   /// so subsequent cache reads or writes observe the new user immediately without cross-user leaks.
   func handleAuthUserChange(_ user: User) {
     let (existingEngine, startTask, userSyncTask): (
-      FirestoreEngine?, Task<Void, Never>?, Task<Void, Never>?
+      FirestoreClient?, Task<Void, Never>?, Task<Void, Never>?
     ) = lock.withLock {
       _currentUser = user
       guard !_terminated, !_terminating else { return (nil, nil, nil) }
@@ -327,7 +327,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
 
   /// Registers an async termination task for `engine` while `lock` is held. The task clears
   /// `_terminating` before resolving so any caller awaiting it observes the settled state.
-  func registerTerminationTaskLocked(for engine: FirestoreEngine) -> Task<Void, Never> {
+  func registerTerminationTaskLocked(for engine: FirestoreClient) -> Task<Void, Never> {
     let taskID = _nextTerminationTaskID
     _nextTerminationTaskID &+= 1
     _terminating = true
@@ -416,7 +416,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
   /// wrapper SDKs such as FlutterFire, Unity, and C++).
   @objc(setClientLanguage:)
   public class func setClientLanguage(_ languageToken: String) {
-    FirestoreSerializer.setClientLanguage(languageToken)
+    RemoteSerializer.setClientLanguage(languageToken)
   }
 
   static var isLoggingEnabled: Bool {
@@ -436,7 +436,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   private enum EnsureEngineAcquisition {
-    case existing(FirestoreEngine)
+    case existing(FirestoreClient)
     case build(EngineStartupSnapshot)
   }
 
@@ -473,7 +473,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
   }
 
   private func buildEngine(from snapshot: EngineStartupSnapshot) throws -> (
-    FirestoreEngine, any FirestoreTransport
+    FirestoreClient, any FirestoreTransport
   ) {
     let transport: any FirestoreTransport
     if let override = snapshot.transportOverride {
@@ -503,7 +503,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
       persistenceMode = .memory(eagerGC: snapshot.settings.usesMemoryEagerGC)
     }
 
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: databaseID,
       persistenceMode: persistenceMode,
       initialUser: snapshot.user,
@@ -516,7 +516,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
     return (engine, transport)
   }
 
-  func ensureEngine(startOnCreate: Bool = true) throws -> FirestoreEngine {
+  func ensureEngine(startOnCreate: Bool = true) throws -> FirestoreClient {
     lock.lock()
     if _terminated || _terminating {
       lock.unlock()
@@ -541,7 +541,7 @@ public final class Firestore: NSObject, @unchecked Sendable {
       snapshot = captured
     }
 
-    let engine: FirestoreEngine
+    let engine: FirestoreClient
     let transport: any FirestoreTransport
     do {
       (engine, transport) = try buildEngine(from: snapshot)
@@ -613,12 +613,12 @@ public final class Firestore: NSObject, @unchecked Sendable {
       }
     }
     FirestoreLogger.debug(
-      "Initialized FirestoreEngine for \(databaseID.projectID)/\(databaseID.databaseID)."
+      "Initialized FirestoreClient for \(databaseID.projectID)/\(databaseID.databaseID)."
     )
     return engine
   }
 
-  func startEngineIfNeeded(_ engine: FirestoreEngine) {
+  func startEngineIfNeeded(_ engine: FirestoreClient) {
     lock.lock()
     if !_terminated, !_terminating, _engine === engine, _startTask == nil {
       let pendingUserSync = _userSyncTask
@@ -1000,7 +1000,7 @@ public extension Firestore {
     return out
   }
 
-  /// Path 3A beta persistence isolation:
+  /// Isolated SQLite persistence path:
   /// `Library/Application
   /// Support/firestore/<sanitizedAppName>/<projectID>/<databaseID>/sqlite_beta/main.sqlite3`
   /// (or `Library/Caches/...` on tvOS). Leaves any shipping `13.3.0` LevelDB `main/` directory

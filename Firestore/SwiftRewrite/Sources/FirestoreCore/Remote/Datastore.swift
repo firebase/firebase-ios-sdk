@@ -12,17 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/datastore.{h,cc}
-//   Android: firebase-firestore/.../remote/Datastore.java
-//   Web:     packages/firestore/src/remote/datastore.ts
-
 import FirestoreTransport
 import Foundation
 
 /// Handles unary and server-streaming Firestore RPCs (`Commit`, `BatchGetDocuments`,
 /// `RunAggregationQuery`, `ExecutePipeline`), stream creation, and token invalidation on
-/// `UNAUTHENTICATED` responses, mirroring C++ `Datastore` and Android `Datastore.java`.
+/// `UNAUTHENTICATED` responses.
 final class Datastore: Sendable {
   static let listenRPCPath = "/google.firestore.v1.Firestore/Listen"
   static let writeRPCPath = "/google.firestore.v1.Firestore/Write"
@@ -32,14 +27,14 @@ final class Datastore: Sendable {
   static let executePipelineRPCPath = "/google.firestore.v1.Firestore/ExecutePipeline"
 
   let databaseID: DatabaseID
-  let serializer: FirestoreSerializer
+  let serializer: RemoteSerializer
   let transport: any FirestoreTransport
   let authProvider: (any AuthTokenProvider)?
   let appCheckProvider: (any AppCheckTokenProvider)?
   let metadataProvider: (any FirebaseMetadataProvider)?
 
   init(databaseID: DatabaseID,
-       serializer: FirestoreSerializer,
+       serializer: RemoteSerializer,
        transport: any FirestoreTransport,
        authProvider: (any AuthTokenProvider)? = nil,
        appCheckProvider: (any AppCheckTokenProvider)? = nil,
@@ -307,7 +302,7 @@ final class Datastore: Sendable {
   }
 }
 
-/// Pure-Swift Firestore gRPC status classification matching `datastore.cc:453-487`.
+/// Firestore gRPC status classification for stream and transaction retry decisions.
 public enum DatastoreErrorClassifier {
   public static func isPermanentError(_ code: GRPCStatusCode) -> Bool {
     switch code {

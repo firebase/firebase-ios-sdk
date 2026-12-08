@@ -21,7 +21,7 @@ import XCTest
 
 /// Differential oracle against shipping C++ `firebase-ios-sdk` (`LocalStore` + `QueryEngine` +
 /// `LevelDB`).
-/// Exercises the `FirestoreEngine` actor, audits actual executed SQL via `sqlite3_trace_v2`,
+/// Exercises the `FirestoreClient` actor, audits actual executed SQL via `sqlite3_trace_v2`,
 /// verifies
 /// real SQLite table persistence via raw `libsqlite3`, and supports held-out `--seed=<u64>` runs.
 final class CppDifferentialOracleTests: XCTestCase {
@@ -170,8 +170,8 @@ final class CppDifferentialOracleTests: XCTestCase {
     let dbURL = tmpDir.appendingPathComponent("diff.sqlite3")
     let tracedSelects = TestLockBox<Set<String>>([])
 
-    func openEngine(user: User) async throws -> FirestoreEngine {
-      let eng = try FirestoreEngine(
+    func openEngine(user: User) async throws -> FirestoreClient {
+      let eng = try FirestoreClient(
         databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)"),
         persistenceMode: .sqlite(fileURL: dbURL),
         initialUser: user,

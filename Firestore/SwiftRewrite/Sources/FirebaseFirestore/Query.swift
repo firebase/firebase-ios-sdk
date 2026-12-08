@@ -19,7 +19,6 @@ import Foundation
 // MARK: - Query
 
 /// A `Query` refers to a query which you can read or listen to.
-// SAFETY: All query parameters (`firestore`, `coreQuery`) are immutable `let` constants.
 @objc(FIRQuery)
 open class Query: NSObject, @unchecked Sendable {
   /// The `Firestore` instance that created this query.
@@ -83,7 +82,7 @@ open class Query: NSObject, @unchecked Sendable {
     collectFilterOperators(newFilter, into: &newOps)
 
     // Validate newOps sequentially against accumulated existingOps so the error names
-    // the conflicting added operator first, matching query_core.cc.
+    // the conflicting added operator first.
     var seen = existingOps
     for op in newOps {
       switch op {

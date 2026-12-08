@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/bloom_filter.{h,cc}
-//   Android: firebase-firestore/.../remote/BloomFilter.java
-//   Web:     packages/firestore/src/remote/bloom_filter.ts
-// Swift divergence: uses `CryptoKit.Insecure.MD5` (Apple system framework) with 64-bit
-// Kirsch-Mitzenmacher double hashing matching the Firestore Watch existence-filter spec.
-
 import CryptoKit
 import Foundation
 
@@ -30,8 +23,7 @@ public enum BloomFilterError: Error, Sendable, Equatable {
 }
 
 /// Raw wire parameters for a server-provided Bloom filter (`google.firestore.v1.BloomFilter`),
-/// preserved even when `BloomFilter.init` rejects malformed parameters (mirroring C++
-/// `BloomFilterParameters` in `existence_filter.h`).
+/// preserved even when `BloomFilter.init` rejects malformed parameters.
 public struct BloomFilterParameters: Sendable, Equatable {
   public let bitmap: Data
   public let padding: Int32
@@ -44,8 +36,7 @@ public struct BloomFilterParameters: Sendable, Equatable {
   }
 }
 
-/// Pure-Swift MD5 Bloom filter matching
-/// `firebase-ios-sdk/Firestore/core/src/remote/bloom_filter.cc`.
+/// Pure-Swift MD5 Bloom filter for Watch existence-filter verification.
 public struct BloomFilter: Sendable, Equatable {
   public let bitmap: Data
   public let padding: Int32
@@ -74,7 +65,7 @@ public struct BloomFilter: Sendable, Equatable {
     bitCount = Int32(bitmap.count) * 8 - padding
   }
 
-  /// Matches `HasSameBits` in `bloom_filter.cc:34-59`: ignores unused padding bits in the last
+  /// Compares effective filter bits, ignoring unused padding bits in the last
   /// byte.
   public static func == (lhs: BloomFilter, rhs: BloomFilter) -> Bool {
     guard lhs.hashCount == rhs.hashCount, lhs.bitCount == rhs.bitCount else {

@@ -813,7 +813,7 @@ extension UserDataConverter {
   static let defaultDatabaseID = DatabaseID(projectID: "default", databaseID: "(default)")
   private static let bsonBinaryMapKey = RawUTF8Key("__binary__")
 
-  /// Encodes `Blob` matching `FSTUserDataReader.mm:parseBlob:`: subtype 0 becomes raw `.bytes`,
+  /// Encodes `Blob`: subtype 0 becomes raw `.bytes`,
   /// while non-zero BSON binary subtypes prepend the 1-byte subtype inside a `{"__binary__": ...}`
   /// map value.
   static func encodeBlob(_ blob: Blob) -> FirestoreValue {
@@ -827,7 +827,7 @@ extension UserDataConverter {
   }
 
   /// Decodes a `{"__binary__": <subtype + bytes>}` map matching
-  /// `FSTUserDataWriter.mm:convertedBsonBinaryData:`.
+  /// BSON binary decoding in `UserDataWriter`.
   static func decodeBsonBinaryMap(_ map: [RawUTF8Key: FirestoreValue]) -> Blob? {
     guard map.count == 1,
           case let .bytes(concat) = map[bsonBinaryMapKey],

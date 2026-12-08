@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/ordered_code.{h,cc}
-//   Android: firebase-firestore/.../index/OrderedCodeWriter.java
-//   Web:     packages/firestore/src/index/ordered_code_writer.ts
-
 import Foundation
 
 /// Variable-length order-preserving byte encoder mirroring Android `OrderedCodeWriter` and

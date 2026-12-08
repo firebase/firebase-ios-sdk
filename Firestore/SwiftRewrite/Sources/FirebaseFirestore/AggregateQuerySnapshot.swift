@@ -16,7 +16,6 @@ internal import FirestoreCore
 import Foundation
 
 /// The results of executing an `AggregateQuery`.
-// SAFETY: Immutable `query` and `results` map populated at initialization.
 @objc(FIRAggregateQuerySnapshot)
 public final class AggregateQuerySnapshot: NSObject, @unchecked Sendable {
   /// The `AggregateQuery` that produced this snapshot.

@@ -12,14 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/nanopb/reader.{h,cc}
-//   Android: protobuf-javalite CodedInputStream
-//   Web:     packages/firestore/src/protos/firestore_proto_api.ts
-// Swift divergence: stack-only zero-copy protobuf3 reader over an `UnsafeBufferPointer<UInt8>`
-// so SQLite BLOB decoding avoids `Data` / `[UInt8]` copies and per-submessage ARC traffic while
-// preserving all fuzz-hardened bounds, UTF-8, and recursion-depth invariants.
-
 import Foundation
 
 /// Stack-only, zero-copy, bounds-checked protobuf3 binary wire reader over borrowed bytes.

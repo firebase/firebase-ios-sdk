@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/database_info.{h,cc}
-//   Android: firebase-firestore/.../core/DatabaseInfo.java
-//   Web:     packages/firestore/src/core/database_info.ts
-
 import Foundation
 
 /// Immutable configuration identifying a Firestore database instance and endpoint.

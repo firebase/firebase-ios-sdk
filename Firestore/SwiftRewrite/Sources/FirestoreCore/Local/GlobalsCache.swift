@@ -12,17 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/globals_cache.h, leveldb_globals_cache.{h,cc},
-//            memory_globals_cache.{h,cc}
-//   Android: firebase-firestore/.../local/GlobalsCache.java, SQLiteGlobalsCache.java,
-//            MemoryGlobalsCache.java
-//   Web:     packages/firestore/src/local/globals_cache.ts
-
 import Foundation
 
 /// Persists global client state shared across users (such as backend `session_token`),
-/// mirroring Android `GlobalsCache.java` and C++ `local/globals_cache.h`.
+/// such as the backend session token.
 protocol GlobalsCache: AnyObject {
   /// Returns the last persisted backend session token, or empty `Data` if unset.
   func getSessionToken() throws -> Data

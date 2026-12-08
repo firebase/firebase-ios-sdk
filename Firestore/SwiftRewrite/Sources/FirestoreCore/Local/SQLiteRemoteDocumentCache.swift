@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_remote_document_cache.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteRemoteDocumentCache.java
-//   Web:     packages/firestore/src/local/indexeddb_remote_document_cache.ts
-// Swift divergence: uses chunked `IN (?1, ..., ?N)` prepared statements (chunks of 500) and
-// `LocalSerializer` binary protobuf payloads via `libsqlite3`.
-
 import Dispatch
 import Foundation
 import SQLite3

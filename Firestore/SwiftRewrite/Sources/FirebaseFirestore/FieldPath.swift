@@ -17,7 +17,6 @@ internal import FirestoreCore
 import Foundation
 
 /// A `FieldPath` refers to a field in a document, supporting fields containing special characters.
-// SAFETY: Immutable `corePath` value type.
 @objc(FIRFieldPath)
 public final class FieldPath: NSObject, NSCopying, @unchecked Sendable {
   let corePath: FirestoreCore.FieldPath
@@ -46,7 +45,6 @@ public final class FieldPath: NSObject, NSCopying, @unchecked Sendable {
     FieldPath(core: .keyFieldPath)
   }
 
-  /// Returns `self` since `FieldPath` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -57,7 +55,6 @@ public final class FieldPath: NSObject, NSCopying, @unchecked Sendable {
     return corePath == other.corePath
   }
 
-  /// Hash value combining the field path segments.
   override public var hash: Int {
     corePath.hashValue
   }

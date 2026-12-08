@@ -73,7 +73,7 @@ protocol DocumentIDMarker {}
 protocol DocumentIDIgnoredOnEncode {}
 
 /// Populates a `String?` or `DocumentReference?` property from the document's reference on decode,
-/// and omits the field on encode (matching shipping `@DocumentID`).
+/// and omits the field when encoding.
 @propertyWrapper
 public struct DocumentID<Value: DocumentIDWrappable & Codable>: Codable, DocumentIDMarker,
   DocumentIDIgnoredOnEncode {

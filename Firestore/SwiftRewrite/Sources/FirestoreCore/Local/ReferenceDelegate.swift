@@ -12,20 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/reference_delegate.h, reference_set.{h,cc},
-//            listen_sequence.h, memory_eager_reference_delegate.{h,cc},
-//            memory_lru_reference_delegate.{h,cc}, leveldb_lru_reference_delegate.{h,cc}
-//   Android: firebase-firestore/.../local/ReferenceDelegate.java, ReferenceSet.java,
-//            MemoryEagerReferenceDelegate.java, MemoryLruReferenceDelegate.java,
-//            SQLiteLruReferenceDelegate.java
-//   Web:     packages/firestore/src/local/reference_set.ts, lru_garbage_collector_impl.ts
-
 import Foundation
 import SQLite3
 
 /// Tracks in-memory document references held by active query views and limbo resolutions,
-/// mirroring C++ `ReferenceSet` and Android `ReferenceSet.java`.
+/// between targets and document keys.
 final class ReferenceSet {
   private var keysByTarget: [Int32: Set<DocumentKey>] = [:]
   private var targetsByKey: [DocumentKey: Set<Int32>] = [:]
@@ -113,7 +104,7 @@ final class ReferenceSet {
 }
 
 /// Monotonic in-memory listen sequence generator initialized from persistence globals, mirroring
-/// C++ `core/listen_sequence.h` and Android `core/ListenSequence.java`.
+/// monotonic listen sequence numbers.
 final class ListenSequence {
   private(set) var previousSequenceNumber: Int64
 
@@ -134,7 +125,7 @@ final class ListenSequence {
 }
 
 /// Manages document reference lifecycles for garbage collection (eager or LRU), mirroring
-/// Android `ReferenceDelegate.java` and C++ `local/reference_delegate.h`.
+/// target and document lifecycle callbacks.
 protocol ReferenceDelegate: AnyObject {
   var currentSequenceNumber: Int64 { get }
   func setInMemoryPins(_ pins: ReferenceSet)
@@ -168,7 +159,7 @@ protocol LruDelegate: ReferenceDelegate {
 }
 
 /// Eager garbage-collection delegate for in-memory persistence, evicting unreferenced documents
-/// at transaction commit (mirrors `MemoryEagerReferenceDelegate.java`).
+/// at transaction commit.
 final class MemoryEagerReferenceDelegate: ReferenceDelegate {
   private unowned let persistence: MemoryPersistence
   private weak var inMemoryPins: ReferenceSet?
@@ -254,7 +245,7 @@ final class MemoryEagerReferenceDelegate: ReferenceDelegate {
 }
 
 /// LRU reference delegate for in-memory persistence, storing sentinel sequence numbers in memory
-/// (mirrors `MemoryLruReferenceDelegate.java`).
+/// for in-memory persistence.
 final class MemoryLruReferenceDelegate: LruDelegate {
   private unowned let persistence: MemoryPersistence
   private weak var inMemoryPins: ReferenceSet?
@@ -438,11 +429,9 @@ final class MemoryLruReferenceDelegate: LruDelegate {
 }
 
 /// LRU reference delegate for SQLite persistence, maintaining a per-transaction `ListenSequence`
-/// in memory and paginating orphan deletion in 100-document batches (mirrors
-/// `SQLiteLruReferenceDelegate.java`).
+/// in memory and paginating orphan deletion in 100-document batches.
 final class SQLiteLruReferenceDelegate: LruDelegate {
-  /// Batch size for paginated orphan deletion, matching Android
-  /// `SQLiteLruReferenceDelegate.REMOVE_ORPHANED_DOCUMENTS_BATCH_SIZE`.
+  /// Batch size for paginated orphan deletion.
   static let removeOrphanedDocumentsBatchSize = 100
 
   private unowned let backend: SQLitePersistenceBackend
@@ -645,8 +634,7 @@ final class SQLiteLruReferenceDelegate: LruDelegate {
 
     guard !toDelete.isEmpty else { return 0 }
 
-    // Paginate SQLite orphan removal into bounded chunks matching Android
-    // `REMOVE_ORPHANED_DOCUMENTS_BATCH_SIZE = 100`.
+    // Paginate SQLite orphan removal into bounded chunks of 100 documents.
     var start = 0
     while start < toDelete.count {
       let end = min(start + Self.removeOrphanedDocumentsBatchSize, toDelete.count)

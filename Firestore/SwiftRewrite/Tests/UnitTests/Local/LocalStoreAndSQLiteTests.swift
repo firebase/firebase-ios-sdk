@@ -267,7 +267,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
                                               targetIDs: [Int32] = [],
                                               resumeToken: Data = Data(),
                                               readTime: SnapshotVersion = .zero,
-                                              serializer: FirestoreSerializer) -> Data {
+                                              serializer: RemoteSerializer) -> Data {
     var outer = ProtobufWriter()
     outer.writeMessage(fieldNumber: 2) { tc in
       tc.writeEnum(fieldNumber: 1, rawValue: type.rawValue)
@@ -290,7 +290,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
                                                 fields: [String: FirestoreValue],
                                                 updateTime: SnapshotVersion,
                                                 targetIDs: [Int32],
-                                                serializer: FirestoreSerializer) throws -> Data {
+                                                serializer: RemoteSerializer) throws -> Data {
     var outer = ProtobufWriter()
     try outer.writeMessage(fieldNumber: 3) { dc in
       try dc.writeMessage(fieldNumber: 1) { docW in
@@ -482,7 +482,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: dbURL)
     defer { sqlite.close() }
     let localSer =
-      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+      LocalSerializer(remoteSerializer: RemoteSerializer(databaseID: testDatabaseID))
     let cache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
 
     // Double precision beyond %g's 6 significant digits.
@@ -578,7 +578,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       }
     }
     let localSer =
-      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+      LocalSerializer(remoteSerializer: RemoteSerializer(databaseID: testDatabaseID))
 
     var sqlID1: Int32 = 0
     var sqlID2: Int32 = 0
@@ -627,7 +627,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       }
     }
     let localSer =
-      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+      LocalSerializer(remoteSerializer: RemoteSerializer(databaseID: testDatabaseID))
 
     do {
       let sqlite = try SQLitePersistence(fileURL: dbURL)
@@ -1182,7 +1182,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     )
 
     // Verify WireFieldPredicate directly on encoded MaybeDocument bytes.
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
     let encoded = try localSer.encodeMaybeDocument(doc)
     let predicate = try XCTUnwrap(WireFieldPredicate.extract(from: query))
@@ -1207,7 +1207,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   func testP1_36_sqliteMutationQueuePropagatesStepErrorsAndPreservesTrackingState() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
     let queue = SQLiteMutationQueue(sqlite: sqlite, uid: "u1", localSerializer: localSer)
     let key = DocumentKey(canonical: "c/d1")
@@ -1289,7 +1289,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   func testP1_36_sqliteTargetCacheIndexManagerAndRemoteCachePropagateStepErrors() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
 
     let targetCache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
@@ -1354,7 +1354,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
     let localSer =
-      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+      LocalSerializer(remoteSerializer: RemoteSerializer(databaseID: testDatabaseID))
     let targetCache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
 
     let initialSnapVer = FirestoreCore.Timestamp(seconds: 10, nanoseconds: 0)
@@ -1388,7 +1388,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
 
   func testP1_37_sqliteBundleCacheInvalidatesOnRollbackAndBackendClose() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let backend = SQLitePersistenceBackend(sqlite: sqlite, serializer: serializer)
     defer { backend.close() }
 
@@ -1451,7 +1451,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       }
     }
     let localSer =
-      LocalSerializer(remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID))
+      LocalSerializer(remoteSerializer: RemoteSerializer(databaseID: testDatabaseID))
 
     // Session 1: persist 5 targets.
     do {
@@ -1540,7 +1540,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
   func testP1_39_sqliteDocumentOverlayCachePreservesEmbeddedNulBytes() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let overlayCache = SQLiteDocumentOverlayCache(sqlite: sqlite, uid: "u1", serializer: serializer)
 
     let keyA = DocumentKey(path: ResourcePath(["c", "doc\u{00}a"]))
@@ -1584,7 +1584,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
       }
     }
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
 
     // 1. SQLiteBundleCache (bundleID and namedQuery name containing embedded NUL).
@@ -1960,7 +1960,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       "CREATE TRIGGER fail_ack_remote BEFORE INSERT ON remote_documents BEGIN SELECT RAISE(ABORT, 'injected_ack_rollback'); END;"
     )
 
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let newToken = Data([0xDE, 0xAD, 0xBE, 0xEF])
     let commitTime = FirestoreCore.Timestamp(seconds: 500, nanoseconds: 0)
     var respWriter = ProtobufWriter()
@@ -2203,7 +2203,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
     // 2. SQLiteIndexManager.indexesByGroupCache.
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
     let indexManager = SQLiteIndexManager(sqlite: sqlite, localSerializer: localSer)
 
@@ -2352,7 +2352,7 @@ final class LocalAndSQLiteAuditTests: XCTestCase {
       persistenceMode: .sqlite(fileURL: dbURL),
       transport: transport
     )
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
 
     let query = FirestoreCore.Query(
       path: ResourcePath(["items"]),

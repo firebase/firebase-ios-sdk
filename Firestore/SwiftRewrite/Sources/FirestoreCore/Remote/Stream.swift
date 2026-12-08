@@ -12,16 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/stream.{h,cc}
-//   Android: firebase-firestore/.../remote/AbstractStream.java, Stream.java
-//   Web:     packages/firestore/src/remote/persistent_stream.ts
-
 import FirestoreTransport
 import Foundation
 
 /// Shared lifecycle state and timers for bidirectional Firestore streams (`WatchStream` and
-/// `WriteStream`), mirroring C++ `Stream` and Android `AbstractStream`.
+/// `WriteStream`).
 ///
 /// Owned strictly inside `FirestoreClient`'s serial actor isolation domain.
 class PersistentStream {
@@ -133,16 +128,14 @@ class PersistentStream {
   }
 }
 
-/// Watch stream state owned by `RemoteStore`, mirroring C++ `WatchStream` and Android
-/// `WatchStream.java`.
+/// Watch stream state owned by `RemoteStore`.
 final class WatchStream: PersistentStream {
   var sentTargets: [Int32: Data] = [:]
   var sentTargetReadTimes: [Int32: SnapshotVersion] = [:]
   var aggregator = WatchChangeAggregator()
 }
 
-/// Write stream state owned by `RemoteStore`, mirroring C++ `WriteStream` and Android
-/// `WriteStream.java`.
+/// Write stream state owned by `RemoteStore`.
 final class WriteStream: PersistentStream {
   var handshakeComplete: Bool = false
   var activeSendStreamGen: UInt64?

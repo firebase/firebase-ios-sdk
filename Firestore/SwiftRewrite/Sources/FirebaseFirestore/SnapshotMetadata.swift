@@ -79,7 +79,6 @@ public enum LoadBundleTaskState: Int, Sendable, Equatable {
 }
 
 /// Metadata about a snapshot, describing the state of the snapshot.
-// SAFETY: Immutable `hasPendingWrites` and `isFromCache` booleans.
 @objc(FIRSnapshotMetadata)
 public final class SnapshotMetadata: NSObject, @unchecked Sendable {
   /// `true` if the snapshot contains the result of local writes not yet committed to the backend.
@@ -138,7 +137,6 @@ public final class SnapshotMetadata: NSObject, @unchecked Sendable {
     return hasPendingWrites == other.hasPendingWrites && isFromCache == other.isFromCache
   }
 
-  /// Hash value combining `hasPendingWrites` and `isFromCache`.
   override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(hasPendingWrites)

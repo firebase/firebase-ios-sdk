@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/watch_change.{h,cc}, serializer.cc (`DecodeWatchChange`)
-//   Android: firebase-firestore/.../remote/WatchChange.java, RemoteSerializer.java
-//   Web:     packages/firestore/src/remote/watch_change.ts
-// Swift divergence: algebraic `enum WatchChange` decoded directly from `ListenResponse` wire
-// bytes via `ProtobufReader` without generated protobuf message structs.
-
 import FirestoreTransport
 import Foundation
 
@@ -53,7 +46,7 @@ enum WatchChange: Sendable {
   )
 }
 
-extension FirestoreSerializer {
+extension RemoteSerializer {
   /// Decodes a `google.firestore.v1.ListenResponse` binary payload into a `WatchChange`.
   func decodeListenResponseBytes(_ data: Data) throws -> WatchChange? {
     var r = ProtobufReader(data)

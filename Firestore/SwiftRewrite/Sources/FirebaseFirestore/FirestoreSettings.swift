@@ -17,7 +17,7 @@ internal import FirestoreCore
 internal import FirestoreTransport
 import Foundation
 
-/// Serial FIFO task chain ensuring callback-based Firestore API initiations enter `FirestoreEngine`
+/// Serial FIFO task chain ensuring callback-based Firestore API initiations enter `FirestoreClient`
 /// in strict call order without holding the queue across slow network round-trips.
 // SAFETY: `tail` task chain pointer is serialized exclusively under `lock` (`NSLock`).
 final class SerialTaskQueue: @unchecked Sendable {

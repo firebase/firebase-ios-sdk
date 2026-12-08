@@ -12,23 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/local_serializer.{h,cc}
-//   Android: firebase-firestore/.../local/LocalSerializer.java
-//   Web:     packages/firestore/src/local/local_serializer.ts
-// Swift divergence: uses zero-dependency `ProtobufWireCodec` directly instead of generated
-// protobuf classes, preserving raw UTF-8 map keys (`RawUTF8Key`) and IEEE-754 double bit patterns.
-
 import Foundation
 
 /// Binary protobuf serializer for local SQLite persistence payloads (`remote_documents`,
 /// `mutations`, `targets`, `index_configuration`, and `named_queries`).
 public struct LocalSerializer: Sendable {
   /// Remote wire serializer used for embedded Firestore values, mutations, and timestamps.
-  public let remoteSerializer: FirestoreSerializer
+  public let remoteSerializer: RemoteSerializer
 
   /// Creates a local persistence serializer backed by `remoteSerializer`.
-  public init(remoteSerializer: FirestoreSerializer) {
+  public init(remoteSerializer: RemoteSerializer) {
     self.remoteSerializer = remoteSerializer
   }
 
@@ -308,7 +301,7 @@ public struct LocalSerializer: Sendable {
     )
   }
 
-  // MARK: - MutationBatch (`mutations.mutations`, mirrors `firestore/local/mutation.proto`)
+  // MARK: - MutationBatch (`mutations.mutations`)
 
   /// Encodes a `MutationBatch` using the official `WriteBatch` proto field layout, transparently
   /// wrapping compressible payloads exceeding 256 bytes in a `0x01`-prefixed LZ4 frame via
@@ -379,7 +372,7 @@ public struct LocalSerializer: Sendable {
     )
   }
 
-  // MARK: - TargetData (`targets.target_proto`, mirrors `firestore/local/target.proto`)
+  // MARK: - TargetData (`targets.target_proto`)
 
   /// Encodes `TargetData` as a local `Target` protobuf payload.
   ///

@@ -17,7 +17,6 @@ internal import FirestoreCore
 import Foundation
 
 /// A `Filter` represents a restriction on one or more field values for use in a Firestore `Query`.
-// SAFETY: Immutable storage; mutable filter inputs are copied at init time.
 @objc(FIRFilter)
 public final class Filter: NSObject, @unchecked Sendable {
   enum Storage: Sendable {
@@ -198,7 +197,6 @@ public final class Filter: NSObject, @unchecked Sendable {
 
   // MARK: Equality & Hashing
 
-  /// Returns whether `object` is a `Filter` with equal operator, field path, and filter values.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? Filter else { return false }
     if self === other { return true }

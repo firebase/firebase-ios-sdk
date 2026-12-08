@@ -17,7 +17,6 @@ import Foundation
 
 /// A `QueryDocumentSnapshot` contains data read from a document as part of a query, guaranteed to
 /// exist.
-// SAFETY: Inherits strictly immutable `DocumentSnapshot` storage.
 @objc(FIRQueryDocumentSnapshot)
 public final class QueryDocumentSnapshot: DocumentSnapshot, @unchecked Sendable {
   init(firestore: Firestore,

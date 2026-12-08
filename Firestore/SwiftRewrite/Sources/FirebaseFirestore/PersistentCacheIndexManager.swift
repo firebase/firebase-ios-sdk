@@ -16,7 +16,6 @@ internal import FirestoreCore
 import Foundation
 
 /// Manages local persistent cache composite indexes for accelerating offline queries.
-// SAFETY: Delegates all index operations through the thread-safe `Firestore` instance.
 @objc(FIRPersistentCacheIndexManager)
 public final class PersistentCacheIndexManager: NSObject, @unchecked Sendable {
   private weak var firestore: Firestore?

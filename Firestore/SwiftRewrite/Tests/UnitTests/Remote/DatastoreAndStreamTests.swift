@@ -114,27 +114,6 @@ private actor DatastoreStubTransport: FirestoreTransport {
   func shutdown() async {}
 }
 
-private final class StreamLockedBox<Value>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: Value
-
-  init(_ value: Value) {
-    storage = value
-  }
-
-  var value: Value {
-    lock.lock()
-    defer { lock.unlock() }
-    return storage
-  }
-
-  func withLock<R>(_ body: (inout Value) -> R) -> R {
-    lock.lock()
-    defer { lock.unlock() }
-    return body(&storage)
-  }
-}
-
 final class DatastoreAndStreamTests: XCTestCase {
   private let databaseID = DatabaseID(projectID: "unit-datastore", databaseID: "(default)")
 
@@ -146,7 +125,7 @@ final class DatastoreAndStreamTests: XCTestCase {
       .failure(GRPCStatus(code: .unauthenticated, message: "expired")),
     ])
 
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    let serializer = RemoteSerializer(databaseID: databaseID)
     let datastore = Datastore(
       databaseID: databaseID,
       serializer: serializer,
@@ -180,7 +159,7 @@ final class DatastoreAndStreamTests: XCTestCase {
 
   func testTransactionRunnerRetriesTransientAbortAndStopsOnPermanentError() async throws {
     let transport = DatastoreStubTransport()
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    let serializer = RemoteSerializer(databaseID: databaseID)
     let datastore = Datastore(
       databaseID: databaseID,
       serializer: serializer,
@@ -198,7 +177,7 @@ final class DatastoreAndStreamTests: XCTestCase {
       .failure(GRPCStatus(code: .aborted, message: "contention")),
       .success(Data()),
     ])
-    let attempts = StreamLockedBox<Int>(0)
+    let attempts = TestLockedBox<Int>(0)
     let result: String = try await runner.run(
       maxAttempts: 3,
       skipRetryDelays: true,
@@ -220,7 +199,7 @@ final class DatastoreAndStreamTests: XCTestCase {
     await transport.setUnaryOutcomes([
       .failure(GRPCStatus(code: .permissionDenied, message: "denied")),
     ])
-    let permAttempts = StreamLockedBox<Int>(0)
+    let permAttempts = TestLockedBox<Int>(0)
     do {
       let _: String = try await runner.run(
         maxAttempts: 3,
@@ -247,7 +226,7 @@ final class DatastoreAndStreamTests: XCTestCase {
     let clock = AuditManualClock()
     let stream = WatchStream()
     let gen1 = stream.advanceGeneration()
-    let healthyFired = StreamLockedBox<UInt64?>(nil)
+    let healthyFired = TestLockedBox<UInt64?>(nil)
 
     stream.scheduleHealthTimer(generation: gen1, clock: clock) { firedGen in
       healthyFired.withLock { $0 = firedGen }
@@ -261,7 +240,7 @@ final class DatastoreAndStreamTests: XCTestCase {
     XCTAssertFalse(stream.markHealthyIfMatching(generation: gen1))
 
     // Cancelling idle timer increments its generation so stale completions are ignored.
-    let idleFired = StreamLockedBox<Int>(0)
+    let idleFired = TestLockedBox<Int>(0)
     stream.scheduleIdleTimerIfNeeded(clock: clock) { _ in
       idleFired.withLock { $0 += 1 }
     }

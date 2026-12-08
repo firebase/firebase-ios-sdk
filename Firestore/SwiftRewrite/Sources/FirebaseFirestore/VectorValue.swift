@@ -18,7 +18,6 @@ import Foundation
 
 /// Represents a vector type in Firestore documents for vector embeddings and nearest-neighbor
 /// search.
-// SAFETY: Immutable `let` array of `Double` values.
 @objc(FIRVectorValue)
 public final class VectorValue: NSObject, NSCopying, @unchecked Sendable {
   let coreVector: FirestoreCore.VectorValue
@@ -52,7 +51,6 @@ public final class VectorValue: NSObject, NSCopying, @unchecked Sendable {
     coreVector.values.map(NSNumber.init(value:))
   }
 
-  /// Returns `self` since `VectorValue` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -63,12 +61,10 @@ public final class VectorValue: NSObject, NSCopying, @unchecked Sendable {
     return coreVector == other.coreVector
   }
 
-  /// Hash value combining the vector elements.
   override public var hash: Int {
     coreVector.hashValue
   }
 
-  /// Debug description of this `VectorValue`.
   override public var description: String {
     "<FIRVectorValue: \(coreVector.values)>"
   }

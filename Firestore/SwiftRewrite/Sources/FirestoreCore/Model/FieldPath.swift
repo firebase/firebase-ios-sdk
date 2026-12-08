@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/field_path.{h,cc}
-//   Android: firebase-firestore/.../model/FieldPath.java
-//   Web:     packages/firestore/src/model/path.ts
-// Swift divergence: value-type `struct FieldPath` using raw UTF-8 byte equality and ordering via
-// `FirestoreCompare`.
-
 import Foundation
 
 public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
@@ -41,7 +34,7 @@ public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
   }
 
   /// Validating parser for user-provided dot-separated field paths matching
-  /// `FieldPath::FromDotSeparatedStringView` (`field_path.cc:97-117`).
+  /// dot-separated field path syntax.
   public static func parseDotted(_ path: String) throws -> FieldPath {
     guard !path.isEmpty else {
       throw PathError.invalidFieldPath("Invalid field path: empty")
@@ -64,7 +57,7 @@ public struct FieldPath: Sendable, Equatable, Hashable, Comparable {
   }
 
   /// Parses Firestore server-format field paths including backtick-quoted segments and `\` escapes
-  /// on Unicode scalar boundaries (matching `field_path.cc:123-200`).
+  /// on Unicode scalar boundaries.
   public static func parseServerFormat(_ path: String) throws -> FieldPath {
     let scalars = path.unicodeScalars
     guard !scalars.isEmpty else {

@@ -12,16 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/transaction_runner.{h,cc}
-//   Android: firebase-firestore/.../core/TransactionRunner.java
-//   Web:     packages/firestore/src/core/transaction_runner.ts
-
 import FirestoreTransport
 import Foundation
 
-/// Runs a Firestore transaction update callback with exponential backoff and retry classification,
-/// mirroring `core/transaction_runner.cc` and Android `TransactionRunner.java`.
+/// Runs a Firestore transaction update callback with exponential backoff and retry classification.
 final class TransactionRunner: Sendable {
   let datastore: Datastore
   let clock: any FirestoreClock
@@ -36,7 +30,6 @@ final class TransactionRunner: Sendable {
   }
 
   static func isRetryableStatus(_ code: GRPCStatusCode) -> Bool {
-    // Mirrors `transaction_runner.cc:34-43` (`IsRetryableTransactionError`).
     code == .aborted
       || code == .alreadyExists
       || code == .failedPrecondition

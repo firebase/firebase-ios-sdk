@@ -32,34 +32,6 @@ private extension FirestoreClient {
   }
 }
 
-/// Thread-safe value box for Swift 6 `@Sendable` test closures.
-private final class Pass2LockedBox<Value>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: Value
-
-  init(_ initial: Value) {
-    storage = initial
-  }
-
-  func get() -> Value {
-    lock.lock()
-    defer { lock.unlock() }
-    return storage
-  }
-
-  func set(_ newValue: Value) {
-    lock.lock()
-    storage = newValue
-    lock.unlock()
-  }
-
-  func mutate(_ body: (inout Value) -> Void) {
-    lock.lock()
-    body(&storage)
-    lock.unlock()
-  }
-}
-
 /// Unchecked sendable holder for passing references into concurrent stress tasks regardless of
 /// whether the wrapped type conforms to `Sendable`.
 private struct Pass2UncheckedRef<Value>: @unchecked Sendable {
@@ -468,8 +440,8 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
     try process.run()
 
     let ioGroup = DispatchGroup()
-    let stdoutBox = Pass2LockedBox(Data())
-    let stderrBox = Pass2LockedBox(Data())
+    let stdoutBox = TestLockedBox(Data())
+    let stderrBox = TestLockedBox(Data())
 
     ioGroup.enter()
     DispatchQueue.global(qos: .utility).async {
@@ -689,7 +661,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
 
         let startBarrier = DispatchSemaphore(value: 0)
         let authFinished = DispatchSemaphore(value: 0)
-        let stopPolling = Pass2LockedBox(false)
+        let stopPolling = TestLockedBox(false)
 
         // Poll for the window after `captureEngineStartupSnapshot()` sets `_started = true`
         // while `buildEngine(from:)` is opening SQLite on disk with `_engine == nil`.
@@ -991,7 +963,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       let db = Self.makeMemoryFirestore(dispatchQueue: callbackQueue)
       try await db.disableNetwork()
 
-      let firedOnCallbackQueue = Pass2LockedBox(false)
+      let firedOnCallbackQueue = TestLockedBox(false)
       let firedSem = DispatchSemaphore(value: 0)
       let docReg = db.collection("items").document("d1").addSnapshotListener { _, _ in }
       let syncReg = db.addSnapshotsInSyncListener {
@@ -1081,8 +1053,8 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       }
       let db = Self.makeMemoryFirestore(transport: transport)
       let baseQuery = db.collection("items")
-      let overrideInvoked = Pass2LockedBox(false)
-      let observedSource = Pass2LockedBox<FirestoreSource?>(nil)
+      let overrideInvoked = TestLockedBox(false)
+      let observedSource = TestLockedBox<FirestoreSource?>(nil)
 
       let fakeKey = DocumentKey(path: ResourcePath(["items", "fake-doc"]))
       let fakeDoc = MutableDocument(
@@ -1178,7 +1150,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       XCTAssertTrue(asyncSnap.isEmpty)
 
       let cbSem = DispatchSemaphore(value: 0)
-      let cbErr = Pass2LockedBox<Error?>(nil)
+      let cbErr = TestLockedBox<Error?>(nil)
       let exc = catchObjCException {
         limitToLastNotFound.getDocuments(source: .cache) { _, error in
           cbErr.set(error)
@@ -1285,8 +1257,8 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       }
       XCTAssertEqual(gateEntered.wait(timeout: .now() + 2.0), .success)
 
-      let docErrors = Pass2LockedBox<[Error]>([])
-      let queryErrors = Pass2LockedBox<[Error]>([])
+      let docErrors = TestLockedBox<[Error]>([])
+      let queryErrors = TestLockedBox<[Error]>([])
 
       let docReg = db.collection("items").document("d1").addSnapshotListener { _, err in
         if let err { docErrors.mutate { $0.append(err) } }
@@ -1957,11 +1929,11 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
     }
     XCTAssertEqual(queueBlocked.wait(timeout: .now() + 2.0), .success)
 
-    let obs1Fired = Pass2LockedBox(false)
-    let obs2Fired = Pass2LockedBox(false)
-    let completionFired = Pass2LockedBox(false)
-    let late1Fired = Pass2LockedBox(false)
-    let late2Fired = Pass2LockedBox(false)
+    let obs1Fired = TestLockedBox(false)
+    let obs2Fired = TestLockedBox(false)
+    let completionFired = TestLockedBox(false)
+    let late1Fired = TestLockedBox(false)
+    let late2Fired = TestLockedBox(false)
 
     let task = LoadBundleTask(firestore: db) { _, _ in
       completionFired.set(true)
@@ -2049,7 +2021,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       let gatedBundle = Pass2GatedInputStream(data: bundleData)
       let bundleDone = DispatchSemaphore(value: 0)
       let queryDone = DispatchSemaphore(value: 0)
-      let loadedQuery = Pass2LockedBox<FirebaseFirestore.Query?>(nil)
+      let loadedQuery = TestLockedBox<FirebaseFirestore.Query?>(nil)
       defer { gatedBundle.release() }
 
       db2.loadBundle(gatedBundle) { _, _ in bundleDone.signal() }
@@ -2153,7 +2125,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
 
   func testP2_37_AggregateQueryDeduplicatesDuplicateFieldsOnWire() async throws {
     try await withAuditTimeout(seconds: 5.0, description: "P2-37 aggregate deduplication") {
-      let sentAliasCounts = Pass2LockedBox<[Int]>([])
+      let sentAliasCounts = TestLockedBox<[Int]>([])
       let transport = MockFirestoreTransport(serverStreamHandler: { _, requestBytes, _ in
         let aliases = try Self.parseAggregationAliases(from: requestBytes)
         sentAliasCounts.mutate { $0.append(aliases.count) }
@@ -2206,7 +2178,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       let docRef = db.collection("items").document("d1")
 
       // 1. Generic async runTransaction<T>
-      let escapedAsync = Pass2LockedBox<Transaction?>(nil)
+      let escapedAsync = TestLockedBox<Transaction?>(nil)
       let _: Int = try await db.runTransaction { (tx: Transaction) async throws -> Int in
         escapedAsync.set(tx)
         return 1
@@ -2229,7 +2201,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       )
 
       // 2. Async (Transaction, NSErrorPointer) -> sending Any?
-      let escapedObjCAsync = Pass2LockedBox<Transaction?>(nil)
+      let escapedObjCAsync = TestLockedBox<Transaction?>(nil)
       let _: Any? = try await db.runTransaction { (tx: Transaction, _: NSErrorPointer) -> Any? in
         escapedObjCAsync.set(tx)
         return "ok"
@@ -2241,7 +2213,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       )
 
       // 3. Callback runTransaction(_:completion:)
-      let escapedCallback = Pass2LockedBox<Transaction?>(nil)
+      let escapedCallback = TestLockedBox<Transaction?>(nil)
       let cbDone = DispatchSemaphore(value: 0)
       db.runTransaction({ tx, _ in
         escapedCallback.set(tx)
@@ -2377,7 +2349,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
 
       let enteredCallback = DispatchSemaphore(value: 0)
       let releaseCallback = DispatchSemaphore(value: 0)
-      let callbackCompleted = Pass2LockedBox(false)
+      let callbackCompleted = TestLockedBox(false)
       defer { releaseCallback.signal() }
 
       let registration = docRef.addSnapshotListener(
@@ -2397,7 +2369,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       let regRef = Pass2UncheckedRef(value: registration)
       let firstRemoveDone = DispatchSemaphore(value: 0)
       let secondRemoveDone = DispatchSemaphore(value: 0)
-      let secondReturnedEarly = Pass2LockedBox(false)
+      let secondReturnedEarly = TestLockedBox(false)
 
       DispatchQueue.global(qos: .userInitiated).async {
         regRef.value.remove()
@@ -2526,7 +2498,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
         let a: [[Int]]
       }
       struct EncodingSpyModel: Encodable, Sendable {
-        let didEncode: Pass2LockedBox<Bool>
+        let didEncode: TestLockedBox<Bool>
         func encode(to encoder: any Encoder) throws {
           didEncode.set(true)
           throw NSError(domain: "Pass2EncodingSpy", code: 99)
@@ -2538,7 +2510,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       try await db1.disableNetwork()
 
       let docRef = db1.collection("items").document("d1")
-      let thrownSwiftError = Pass2LockedBox<(any Error)?>(nil)
+      let thrownSwiftError = TestLockedBox<(any Error)?>(nil)
       let docExc = catchObjCException {
         do {
           try docRef.setData(from: BadNestedArrayModel(a: [[1, 2]]), mergeFields: ["a"])
@@ -2558,8 +2530,8 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       // WriteBatch must validate document instance BEFORE encoding.
       let wrongDBDoc = db2.collection("items").document("foreign")
       let batch = db1.batch()
-      let batchEncoded = Pass2LockedBox(false)
-      let batchSwiftErr = Pass2LockedBox<(any Error)?>(nil)
+      let batchEncoded = TestLockedBox(false)
+      let batchSwiftErr = TestLockedBox<(any Error)?>(nil)
       let batchExc = catchObjCException {
         do {
           try batch.setData(
@@ -2584,8 +2556,8 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       )
 
       // Transaction must also validate document instance BEFORE encoding.
-      let txEncoded = Pass2LockedBox(false)
-      let txExcBox = Pass2LockedBox<NSError?>(nil)
+      let txEncoded = TestLockedBox(false)
+      let txExcBox = TestLockedBox<NSError?>(nil)
       let _: Int = try await db1.runTransaction { (tx: Transaction) async throws -> Int in
         let exc = catchObjCException {
           _ = try? tx.setData(
@@ -2934,7 +2906,7 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       decoder.keyDecodingStrategy = .convertFromSnakeCase
       decoder.dateDecodingStrategy = .secondsSince1970
 
-      let decodedResult = Pass2LockedBox<Result<PersonRecord, Error>?>(nil)
+      let decodedResult = TestLockedBox<Result<PersonRecord, Error>?>(nil)
       let doneSem = DispatchSemaphore(value: 0)
       docRef.getDocument(as: PersonRecord.self, decoder: decoder, source: .cache) { result in
         decodedResult.set(result)

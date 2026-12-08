@@ -79,34 +79,6 @@ private extension FirestoreClient {
 
 // MARK: - Deterministic Synchronization & Clock Test Doubles
 
-private final class Pass2LockedBox<Value>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: Value
-
-  init(_ value: Value) {
-    storage = value
-  }
-
-  var value: Value {
-    lock.lock()
-    defer { lock.unlock() }
-    return storage
-  }
-
-  func set(_ newValue: Value) {
-    lock.lock()
-    storage = newValue
-    lock.unlock()
-  }
-
-  @discardableResult
-  func withLock<R>(_ body: (inout Value) -> R) -> R {
-    lock.lock()
-    defer { lock.unlock() }
-    return body(&storage)
-  }
-}
-
 /// Synchronous-release, task-cancellation-safe async barrier for deterministic reentrancy tests.
 private final class Pass2Gate: @unchecked Sendable {
   private let lock = NSLock()
@@ -690,7 +662,7 @@ private actor Pass2ControllableTransport: FirestoreTransport {
 // MARK: - Protobuf Wire Builders & Decoders
 
 private enum Pass2Wire {
-  static func encodeListenTargetChange(serializer: FirestoreSerializer,
+  static func encodeListenTargetChange(serializer: RemoteSerializer,
                                        type: WatchTargetChangeType,
                                        targetIDs: [Int32] = [],
                                        resumeToken: Data = Data(),
@@ -720,7 +692,7 @@ private enum Pass2Wire {
     return w.data
   }
 
-  static func encodeListenDocumentChange(serializer: FirestoreSerializer,
+  static func encodeListenDocumentChange(serializer: RemoteSerializer,
                                          key: DocumentKey,
                                          data: ObjectValue,
                                          updateTime: SnapshotVersion?,
@@ -744,7 +716,7 @@ private enum Pass2Wire {
     return w.data
   }
 
-  static func encodeWriteResponse(serializer: FirestoreSerializer,
+  static func encodeWriteResponse(serializer: RemoteSerializer,
                                   streamID: String = "write-stream-1",
                                   streamToken: Data = Data(),
                                   commitTime: SnapshotVersion? = nil,
@@ -767,7 +739,7 @@ private enum Pass2Wire {
     return w.data
   }
 
-  static func encodeBatchGetFoundResponse(serializer: FirestoreSerializer,
+  static func encodeBatchGetFoundResponse(serializer: RemoteSerializer,
                                           key: DocumentKey,
                                           data: ObjectValue,
                                           updateTime: SnapshotVersion?,
@@ -785,7 +757,7 @@ private enum Pass2Wire {
     return w.data
   }
 
-  static func encodeBatchGetMissingResponse(serializer: FirestoreSerializer,
+  static func encodeBatchGetMissingResponse(serializer: RemoteSerializer,
                                             key: DocumentKey,
                                             readTime: SnapshotVersion?) -> Data {
     var w = ProtobufWriter()
@@ -796,7 +768,7 @@ private enum Pass2Wire {
     return w.data
   }
 
-  static func encodeAggregationResponse(serializer: FirestoreSerializer,
+  static func encodeAggregationResponse(serializer: RemoteSerializer,
                                         fields: [String: FirestoreValue]) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 1) { ar in
@@ -898,7 +870,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P0-03 closeWatchStream reentrant stream preservation"
     ) {
       let dbID = DatabaseID(projectID: "p2-p0-03")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1: New target opened during `await ws.cancel()` keeps its `sentWatchTargets` and
       // `watchAggregator` state, so `TargetChange.add` does not underflow `outstandingResponses`
@@ -938,7 +910,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
 
           // While `closeWatchStream` is suspended at `await stream1.cancel()`, open a new listen
           // that starts replacement Watch stream #2 (target 4).
-          let snapshotsB = Pass2LockedBox<[ViewSnapshot]>([])
+          let snapshotsB = TestLockedBox<[ViewSnapshot]>([])
           _ = try await client.listen(to: queryB) { result in
             if case let .success(snap) = result {
               snapshotsB.withLock { $0.append(snap) }
@@ -1062,7 +1034,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P0-04 WriteStream.handleWriteStreamClosed post-await generation guards"
     ) {
       let dbID = DatabaseID(projectID: "p2-p0-04")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1: Delayed permanent pre-handshake error from User A must not wipe User B's
       // `lastStreamToken` after `handleUserChange(User B)` ran during `await closeWriteStream`.
@@ -1210,7 +1182,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
         let cancelGate = Pass2Gate()
 
         try await withTerminatedClient(client, releaseGates: [cancelGate]) {
-          let completionStatuses = Pass2LockedBox<[GRPCStatus?]>([])
+          let completionStatuses = TestLockedBox<[GRPCStatus?]>([])
           let mutA = Mutation.set(
             key: DocumentKey(canonical: "items/batch1"),
             data: ObjectValue(stringKeyed: ["v": .integer(1)]),
@@ -1287,12 +1259,12 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P0-05 RemoteStore.handleUserChange stream close, inFlight, and onlineState"
     ) {
       let dbID = DatabaseID(projectID: "p2-p0-05")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1 (a): `handleUserChange` must NOT transmit User B's limbo target over User A's
       // still-open Watch stream during `emitLocalDocChanges`.
       do {
-        let activeToken = Pass2LockedBox("token-user-a")
+        let activeToken = TestLockedBox("token-user-a")
         let authProvider = AuditAuthTokenProvider { _ in activeToken.value }
         let transport = Pass2ControllableTransport(
           requiresWriteStreamHandshakeAck: true,
@@ -1416,7 +1388,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
           // While `handleUserChange(B)` is suspended in `await closeStreams`, switch to User C and
           // send User C's batch on a new Write stream.
           try await client.handleUserChange(User(uid: "user-c"))
-          let userCCompletion = Pass2LockedBox<Bool>(false)
+          let userCCompletion = TestLockedBox<Bool>(false)
           let mutC = Mutation.set(
             key: DocumentKey(canonical: "items/c"),
             data: ObjectValue(stringKeyed: ["n": .integer(10)]),
@@ -1518,7 +1490,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P0-06 handleNetworkReachabilityChange offline hang and reconnect race"
     ) {
       let dbID = DatabaseID(projectID: "p2-p0-06")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1: `isReachable: false` from `.online` must not strand `OnlineState` in `.unknown`,
       // keep views at `isFromCache == false`, serve stale cache for `.server`, or hang `.default`.
@@ -1540,7 +1512,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
         try await withTerminatedClient(client) {
           let syncedKey = DocumentKey(canonical: "items/synced")
           let uncachedKey = DocumentKey(canonical: "items/uncached")
-          let syncedSnapshots = Pass2LockedBox<[ViewSnapshot]>([])
+          let syncedSnapshots = TestLockedBox<[ViewSnapshot]>([])
 
           _ = try await client.listen(
             to: Query(path: syncedKey.path),
@@ -1887,7 +1859,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P1-07 reopenActiveWatchTargets unlistened target resurrection"
     ) {
       let dbID = DatabaseID(projectID: "p2-p1-07")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let transport = Pass2ControllableTransport(
         requiresWriteStreamHandshakeAck: false,
         supportsAutoReconnect: false
@@ -1981,7 +1953,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P1-08 handleWatchStreamClosed and disableNetwork post-await guards"
     ) {
       let dbID = DatabaseID(projectID: "p2-p1-08")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1 (a1): `handleWatchStreamClosed(.unauthenticated)` resuming after
       // `handleUserChange(User B)` must not knock User B out of `.online`, invalidate User B's
@@ -2229,7 +2201,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P1-09 Watch encode/send failure and performScheduledWatchReconnect failure"
     ) {
       let dbID = DatabaseID(projectID: "p2-p1-09")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1 (a1): Fallible encode (`limit: Int.max` exceeding Int32 range) must not poison
       // `sentWatchTargets`, `watchStreamRequestCount`, or `watchAggregator`.
@@ -2401,25 +2373,25 @@ final class Pass2RemoteAuditTests: XCTestCase {
   func testP1_10_serializerValueSemanticsAndTestingHooks() async throws {
     try await withAuditTimeout(
       seconds: 2.0,
-      description: "P1-10 FirestoreSerializer value semantics and ExistenceFilterTestingHooks"
+      description: "P1-10 RemoteSerializer value semantics and ExistenceFilterTestingHooks"
     ) {
       let dbID = DatabaseID(projectID: "p2-p1-10")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
-      // `struct FirestoreSerializer` must be a pure value type with no shared mutable reference
+      // `struct RemoteSerializer` must be a pure value type with no shared mutable reference
       // storage (`pendingListenPurposes`) embedded inside it.
       let mirror = Mirror(reflecting: serializer)
       let labels = mirror.children.compactMap(\.label)
       XCTAssertFalse(
         labels.contains("pendingListenPurposes"),
-        "FirestoreSerializer must not embed PendingListenPurposeStorage; children=\(labels)"
+        "RemoteSerializer must not embed PendingListenPurposeStorage; children=\(labels)"
       )
       for child in mirror.children {
         let childLabel = child.label ?? "<unnamed>"
         XCTAssertNotEqual(
           Mirror(reflecting: child.value).displayStyle,
           .class,
-          "FirestoreSerializer must not hold reference-type stored property '\(childLabel)'"
+          "RemoteSerializer must not hold reference-type stored property '\(childLabel)'"
         )
       }
 
@@ -2438,7 +2410,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
 
       // `ExistenceFilterTestingHooks` must handle concurrent observer registration and dispatch
       // cleanly across Swift Concurrency tasks without deadlocking.
-      let received = Pass2LockedBox<Int>(0)
+      let received = TestLockedBox<Int>(0)
       let token = ExistenceFilterTestingHooks.shared.addObserver { _ in
         received.withLock { $0 += 1 }
       }
@@ -2472,13 +2444,13 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P1-12 Datastore transaction retries and RunAggregationQuery guards"
     ) {
       let dbID = DatabaseID(projectID: "p2-p1-12")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1 (a1): `runTransaction` retries transient `TransportError.connectionClosed` on
       // `Commit`.
       do {
         let transport = Pass2ControllableTransport()
-        let attemptCount = Pass2LockedBox<Int>(0)
+        let attemptCount = TestLockedBox<Int>(0)
         await transport.setUnaryHook { path, _, _ in
           XCTAssertEqual(path, FirestoreClient.commitRPCPath)
           let attempt = attemptCount.withLock { count -> Int in
@@ -2518,7 +2490,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
 
       // Subtest 2 (a2): `runTransaction` retries transient `fetchMetadataForRPC` failure.
       do {
-        let authAttempt = Pass2LockedBox<Int>(0)
+        let authAttempt = TestLockedBox<Int>(0)
         let authProvider = AuditAuthTokenProvider { _ in
           let n = authAttempt.withLock { count -> Int in
             count += 1
@@ -2615,7 +2587,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       // `GRPCStatus(.unavailable)`) and cancel the underlying stream when its Task is cancelled.
       do {
         let streamOpened = Pass2Signal()
-        let cancelCount = Pass2LockedBox<Int>(0)
+        let cancelCount = TestLockedBox<Int>(0)
         let transport = Pass2ControllableTransport()
         await transport.setServerStreamHook { _, _, _ in
           streamOpened.signal()
@@ -2668,7 +2640,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P2-09 WriteStream handshake WriteResponse including commit_time"
     ) {
       let dbID = DatabaseID(projectID: "p2-p2-09")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let clock = AuditManualClock()
       let random = AuditFixedRandomSource(values: [0.5])
       let transport = Pass2ControllableTransport(
@@ -2684,7 +2656,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       )
 
       try await withTerminatedClient(client) {
-        let completionCalled = Pass2LockedBox<Bool>(false)
+        let completionCalled = TestLockedBox<Bool>(false)
         let mut = Mutation.set(
           key: DocumentKey(canonical: "items/w1"),
           data: ObjectValue(stringKeyed: ["v": .integer(1)]),
@@ -2763,7 +2735,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
 
   func testP2_11_remoteDecodersRejectMissingUpdateTimeAndReadTime() throws {
     let dbID = DatabaseID(projectID: "p2-p2-11")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
     let key = DocumentKey(canonical: "items/doc1")
     let data = ObjectValue(stringKeyed: ["a": .integer(1)])
     let validTime = Timestamp(seconds: 123, nanoseconds: 456)
@@ -2871,7 +2843,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P2-12 idle write error, writeAndWait cancel, wall-clock jump, open error codes"
     ) {
       let dbID = DatabaseID(projectID: "p2-p2-12")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1 (a): Idle write-stream error (0 pending mutations) must not schedule reconnect
       // or advance `writeBackoff`.
@@ -3235,7 +3207,7 @@ final class Pass2RemoteAuditTests: XCTestCase {
       description: "P3-07 lookupForTransaction rejects unexpected key omitting requested key"
     ) {
       let dbID = DatabaseID(projectID: "p2-p3-07")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let requestedKey = DocumentKey(canonical: "items/requested")
       let unexpectedKey = DocumentKey(canonical: "items/unexpected")
       let unexpectedPayload = try Pass2Wire.encodeBatchGetFoundResponse(

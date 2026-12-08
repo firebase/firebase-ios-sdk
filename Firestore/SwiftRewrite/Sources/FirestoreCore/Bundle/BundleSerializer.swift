@@ -43,7 +43,7 @@ extension BundleReader {
     let startAt = try decodeBoundClause(sq["startAt"], isStartAt: true)
     let endAt = try decodeBoundClause(sq["endAt"], isStartAt: false)
 
-    // Mirrors `bundle_serializer.cc:390-396`: construct Target with `.first` so `orderBy` is not
+    // Construct Target with `.first` so `orderBy` is not
     // flipped twice when `limitType == .last`.
     let query = Query(
       path: path,

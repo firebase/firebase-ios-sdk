@@ -100,7 +100,7 @@ public extension Precondition {
   }
 }
 
-// MARK: - Mutation Application & Overlay Calculation (mirrors model/mutation.cc)
+// MARK: - Mutation Application & Overlay Calculation
 
 public extension Mutation {
   var fieldTransforms: [FieldTransform] {
@@ -138,7 +138,7 @@ public extension Mutation {
       return nil
 
     case let .patch(_, patchData, mask, _, transforms):
-      // Mirrors patch_mutation.cc:110-114: compute transform results against the base document
+      // Compute transform results against the base document
       // BEFORE applying the patch mask so nested maps overwritten by patchData preserve
       // previousValue.
       let baseData = doc.isFoundDocument ? doc.data : ObjectValue()
@@ -213,7 +213,7 @@ public extension Mutation {
         doc.syncState = .hasCommittedMutations
         return
       }
-      // Mirrors patch_mutation.cc:91-95: compute server transform results against base document
+      // Compute server transform results against the base document
       // BEFORE applying patchData.
       let baseData = doc.isFoundDocument ? doc.data : ObjectValue()
       let transformResults: [(FieldPath, FirestoreValue)] = transforms.enumerated().map { idx, ft in
@@ -250,7 +250,7 @@ public extension Mutation {
   }
 
   /// Calculates the single collapsed overlay mutation for a locally mutated document,
-  /// mirroring `Mutation::CalculateOverlayMutation` (`mutation.cc:168-215`).
+  /// for persisting a local document overlay.
   static func calculateOverlay(document: MutableDocument,
                                mutatedMask: Set<FieldPath>?) -> Mutation? {
     guard document.hasLocalMutations else { return nil }
@@ -290,14 +290,14 @@ public extension Mutation {
   }
 }
 
-// MARK: - FieldTransform Application (mirrors model/transform_operation.cc)
+// MARK: - FieldTransform Application
 
 public extension FieldTransform {
   func applyToLocalView(previousValue: FirestoreValue?,
                         localWriteTime: Timestamp) -> FirestoreValue {
     switch operation {
     case .serverTimestamp:
-      // Mirrors `server_timestamp_util.cc:48-50` and `GetPreviousValue`: recursively unwrap
+      // Recursively unwrap nested server-timestamp sentinel values
       // nested server timestamps so `previousValue` holds the underlying non-sentinel value.
       var unwrappedPrev = previousValue
       while case let .serverTimestamp(_, innerPrev) = unwrappedPrev {
@@ -339,7 +339,7 @@ public extension FieldTransform {
                              transformResult: FirestoreValue?) -> FirestoreValue {
     switch operation {
     case .arrayUnion, .arrayRemove:
-      // Mirrors transform_operation.cc:139-142: the server sends null as the transform
+      // The server sends null as the transform
       // result for array operations, so we always compute the result locally from previousValue.
       return applyToLocalView(previousValue: previousValue, localWriteTime: .zero)
     case .serverTimestamp:
@@ -386,7 +386,7 @@ public extension FirestoreValue {
 }
 
 extension FieldTransform {
-  /// Mirrors `NumericIncrementTransform::ApplyToLocalView` (`transform_operation.cc:560-605`).
+  /// Applies a numeric increment transform to the local document view.
   private static func applyIncrement(previous: FirestoreValue?,
                                      operand: FirestoreValue) -> FirestoreValue {
     let base: FirestoreValue
@@ -396,7 +396,7 @@ extension FieldTransform {
       base = .integer(0)
     }
 
-    // Mirrors transform_operation.cc:568-582: If either base or operand is Decimal128,
+    // If either base or operand is Decimal128,
     // compute an IEEE 754 64-bit double approximation locally until server ack restores full
     // precision.
     if base.decimal128String != nil || operand.decimal128String != nil {
@@ -444,7 +444,7 @@ extension FieldTransform {
     }
   }
 
-  /// Mirrors `NumericMinimumTransform::ApplyToLocalView` (`transform_operation.cc:640-657`).
+  /// Applies a numeric minimum transform to the local document view.
   private static func applyMinimum(previous: FirestoreValue?,
                                    operand: FirestoreValue) -> FirestoreValue {
     guard let previous, previous.numericDoubleValue != nil else {
@@ -458,7 +458,7 @@ extension FieldTransform {
     return previous
   }
 
-  /// Mirrors `NumericMaximumTransform::ApplyToLocalView` (`transform_operation.cc:660-677`).
+  /// Applies a numeric maximum transform to the local document view.
   private static func applyMaximum(previous: FirestoreValue?,
                                    operand: FirestoreValue) -> FirestoreValue {
     guard let previous, previous.numericDoubleValue != nil else {

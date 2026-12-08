@@ -19,7 +19,6 @@ import Foundation
 // MARK: - BSON & Extended Value Types (Codable / API Surface Parity)
 
 /// Immutable binary data wrapper for Firestore extended value types.
-// SAFETY: Holds only immutable normalized `Data` storage; `NSObject` prevents synthesized `Sendable`.
 @objc(FIRBlob)
 public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// An 8-bit unsigned integer denoting the BSON subtype of the data (`0` for standard blobs).
@@ -136,7 +135,6 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
     return subtype == other.subtype && bytes == other.bytes
   }
 
-  /// Hash value combining `subtype` and `bytes`.
   override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(subtype)
@@ -144,14 +142,12 @@ public final class Blob: NSObject, Codable, NSCopying, @unchecked Sendable {
     return hasher.finalize()
   }
 
-  /// Debug description of this `Blob`.
   override public var description: String {
     "<FIRBlob: subtype=\(subtype) length=\(bytes.count)>"
   }
 }
 
 /// Sentinel value representing the minimum key in extended BSON ordering.
-// SAFETY: Stateless immutable `NSObject` value type.
 @objc(FIRMinKey)
 public final class MinKey: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The shared singleton `MinKey` instance.
@@ -203,7 +199,6 @@ public final class MinKey: NSObject, Codable, NSCopying, @unchecked Sendable {
 }
 
 /// Sentinel value representing the maximum key in extended BSON ordering.
-// SAFETY: Stateless immutable `NSObject` value type.
 @objc(FIRMaxKey)
 public final class MaxKey: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The shared singleton `MaxKey` instance.
@@ -255,7 +250,6 @@ public final class MaxKey: NSObject, Codable, NSCopying, @unchecked Sendable {
 }
 
 /// Represents a regular expression value with pattern and option flags.
-// SAFETY: Immutable `pattern` and `options` string constants.
 @objc(FIRRegexValue)
 public final class RegexValue: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The regular expression pattern string.
@@ -271,18 +265,15 @@ public final class RegexValue: NSObject, Codable, NSCopying, @unchecked Sendable
     super.init()
   }
 
-  /// Returns `self` since `RegexValue` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
 
-  /// Returns whether `object` is a `RegexValue` with equal `pattern` and `options`.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? RegexValue else { return false }
     return pattern == other.pattern && options == other.options
   }
 
-  /// Hash value combining `pattern` and `options`.
   override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(pattern)
@@ -290,14 +281,12 @@ public final class RegexValue: NSObject, Codable, NSCopying, @unchecked Sendable
     return hasher.finalize()
   }
 
-  /// Debug description of this `RegexValue`.
   override public var description: String {
     "<FIRRegexValue: /\(pattern)/\(options)>"
   }
 }
 
 /// Represents a 32-bit signed integer value.
-// SAFETY: Immutable `value` constant.
 @objc(FIRInt32Value)
 public final class Int32Value: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The wrapped 32-bit signed integer value.
@@ -310,7 +299,6 @@ public final class Int32Value: NSObject, Codable, NSCopying, @unchecked Sendable
     super.init()
   }
 
-  /// Returns `self` since `Int32Value` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -321,17 +309,14 @@ public final class Int32Value: NSObject, Codable, NSCopying, @unchecked Sendable
     return value == other.value
   }
 
-  /// Hash value of `value`.
   override public var hash: Int { value.hashValue }
 
-  /// Debug description of this `Int32Value`.
   override public var description: String {
     "<FIRInt32Value: \(value)>"
   }
 }
 
 /// Represents an IEEE 754-2008 128-bit decimal floating-point value.
-// SAFETY: Immutable decimal string representation stored as a `let` constant.
 @objc(FIRDecimal128Value)
 public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The lexical decimal string representation of this value.
@@ -347,7 +332,6 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
     super.init()
   }
 
-  /// Returns `self` since `Decimal128Value` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -373,14 +357,12 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
     return value.hashValue
   }
 
-  /// Debug description of this `Decimal128Value`.
   override public var description: String {
     "<FIRDecimal128Value: (\(value))>"
   }
 }
 
 /// Represents a 12-byte BSON ObjectId value.
-// SAFETY: Immutable hex string storage.
 @objc(FIRBSONObjectId)
 public final class BSONObjectId: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The 24-character hexadecimal ObjectId string.
@@ -396,28 +378,23 @@ public final class BSONObjectId: NSObject, Codable, NSCopying, @unchecked Sendab
     super.init()
   }
 
-  /// Returns `self` since `BSONObjectId` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
 
-  /// Returns whether `object` is a `BSONObjectId` with an equal `value`.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? BSONObjectId else { return false }
     return value == other.value
   }
 
-  /// Hash value of `value`.
   override public var hash: Int { value.hashValue }
 
-  /// Debug description of this `BSONObjectId`.
   override public var description: String {
     "<FIRBSONObjectId: \(value)>"
   }
 }
 
 /// Represents a BSON timestamp with seconds and ordinal increment.
-// SAFETY: Immutable `let` integer fields.
 @objc(FIRBSONTimestamp)
 public final class BSONTimestamp: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// Seconds since the Unix epoch.
@@ -433,18 +410,15 @@ public final class BSONTimestamp: NSObject, Codable, NSCopying, @unchecked Senda
     super.init()
   }
 
-  /// Returns `self` since `BSONTimestamp` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
 
-  /// Returns whether `object` is a `BSONTimestamp` with equal `seconds` and `increment`.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? BSONTimestamp else { return false }
     return seconds == other.seconds && increment == other.increment
   }
 
-  /// Hash value combining `seconds` and `increment`.
   override public var hash: Int {
     var hasher = Hasher()
     hasher.combine(seconds)
@@ -452,7 +426,6 @@ public final class BSONTimestamp: NSObject, Codable, NSCopying, @unchecked Senda
     return hasher.finalize()
   }
 
-  /// Debug description of this `BSONTimestamp`.
   override public var description: String {
     "<FIRBSONTimestamp: seconds=\(seconds) increment=\(increment)>"
   }

@@ -12,17 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/local_store.{h,cc}
-//   Android: firebase-firestore/.../local/LocalStore.java
-//   Web:     packages/firestore/src/local/local_store_impl.ts
-// Swift divergence: synchronous actor-isolated class owned by `FirestoreClient` (running on
-// `FirestoreWorkerExecutor`) so local transactions execute without async reentrancy hazards.
-
 import Foundation
 
 /// Core local store facade (owned inside `FirestoreClient`'s serial worker actor),
-/// mirroring `local/local_store.cc` and Android `LocalStore.java`.
+/// across persistence caches and mutation queues.
 public final class LocalStore {
   /// Minimum elapsed seconds between resume-token-only target persists (`ShouldPersistTargetData`).
   private static let resumeTokenMaxAgeSeconds: Int64 = 5 * 60
@@ -59,7 +52,7 @@ public final class LocalStore {
     self.cacheSizeBytes = cacheSizeBytes
     lruParams = LruParams(minBytesThreshold: cacheSizeBytes)
     currentUser = initialUser
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    let serializer = RemoteSerializer(databaseID: databaseID)
     let sqliteBackend = SQLitePersistenceBackend(sqlite: persistence, serializer: serializer)
     sqliteBackend.referenceDelegate.setInMemoryPins(localViewReferences)
     persistenceStore = sqliteBackend
@@ -154,7 +147,7 @@ public final class LocalStore {
   }
 
   /// Releases an active target by ID, dropping its in-memory view pins and delegating removal or
-  /// LRU sequence-number update to `ReferenceDelegate` (mirrors `LocalStore.releaseTarget`).
+  /// LRU sequence-number update to `ReferenceDelegate`.
   public func releaseTarget(_ targetID: Int32, fallbackTargetData: TargetData? = nil) throws {
     try persistenceStore.runTransaction("releaseTarget") {
       let removedRefs = localViewReferences.removeReferences(forTargetID: targetID)
@@ -169,7 +162,7 @@ public final class LocalStore {
 
   /// Records view document additions/removals in `ReferenceSet`, updates `ReferenceDelegate`
   /// sentinels/orphans, and advances `lastLimboFreeSnapshotVersion` for synced views
-  /// (mirrors `LocalStore.notifyLocalViewChanges`).
+  /// for active local query views.
   @discardableResult
   public func notifyLocalViewChanges(_ viewChanges: [LocalViewChanges]) throws
     -> [Int32: TargetData] {
@@ -305,7 +298,7 @@ public final class LocalStore {
     }
   }
 
-  /// Mirrors `LocalStore::ShouldPersistTargetData` (`local_store.cc:403-439`): skips persisting
+  /// Skips persisting
   /// resume-token-only heartbeat updates for 5 minutes when no documents changed.
   static func shouldPersistTargetData(old: TargetData,
                                       new: TargetData,
@@ -391,7 +384,7 @@ public final class LocalStore {
   // MARK: - Remote Document Application
 
   /// Shared document-change population helper mirroring `LocalStore::PopulateDocumentChanges`
-  /// (`local_store.cc:726-781`), enforcing version monotonicity, removing `.noDocument(.zero)`
+  /// while enforcing version monotonicity, removing `.noDocument(.zero)`
   /// entries, and recording LRU sentinel sequence numbers for stored documents.
   private func populateDocumentChanges(_ documents: [MutableDocument],
                                        snapshotVersion: SnapshotVersion,
@@ -502,7 +495,7 @@ public final class LocalStore {
     return result
   }
 
-  /// Applies remote document updates with `local_store.cc:726-781` (`PopulateDocumentChanges`)
+  /// Applies remote document updates with version-monotonicity
   /// version-monotonicity guards, returning the resulting local view for all touched keys.
   @discardableResult
   public func applyRemoteDocuments(_ documents: [MutableDocument],
@@ -798,7 +791,7 @@ public final class LocalStore {
 
   /// Switches the active user's mutation queue, overlay cache, `IndexManager`, and
   /// `LocalDocumentsView`, returning the updated local view of all documents whose pending
-  /// mutations differed between the previous and new users (mirrors `LocalStore.handleUserChange`).
+  /// mutations differed between the previous and new users.
   @discardableResult
   public func handleUserChange(_ user: User) throws -> [DocumentKey: MutableDocument] {
     let previousKeys = try Set(mutationQueue.allMutationBatches().flatMap(\.keys))
@@ -918,7 +911,7 @@ public final class LocalStore {
     )
   }
 
-  // MARK: - Bundle & NamedQuery Persistence (mirrors local_store.cc:595-680)
+  // MARK: - Bundle & NamedQuery Persistence
 
   /// Returns `true` if a bundle with the same ID and an equal or newer create time is already
   /// stored.

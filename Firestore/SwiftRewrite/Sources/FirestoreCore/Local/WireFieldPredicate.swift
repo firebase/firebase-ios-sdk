@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   Swift-native optimization: conservative wire-level pre-filter for cold SQLite collection scans.
-//   Evaluates top-level conjunctive field filters directly against raw `MaybeDocument` protobuf
-//   bytes using `UnsafeProtobufReader` so non-matching rows are rejected with zero full-document
-//   allocation while matching rows still pass through full decode and `Query.matches`.
-
 import Foundation
 
 /// Conservative wire-level pre-filter extracted from top-level conjunctive query filters.
@@ -84,7 +78,7 @@ public struct WireFieldPredicate: Sendable {
   /// on any malformed/unexpected wire state so the full decoder handles errors identically.
   // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
   public func mightMatch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-                         serializer: FirestoreSerializer) -> Bool {
+                         serializer: RemoteSerializer) -> Bool {
     var scratch: [UInt8] = []
     return mightMatch(
       maybeDocumentBytes: maybeDocumentBytes,
@@ -97,7 +91,7 @@ public struct WireFieldPredicate: Sendable {
   /// storage for any LZ4 decompression.
   // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
   public func mightMatch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-                         serializer: FirestoreSerializer,
+                         serializer: RemoteSerializer,
                          scratch: inout [UInt8]) -> Bool {
     evaluateWithScratch(
       maybeDocumentBytes: maybeDocumentBytes,
@@ -110,7 +104,7 @@ public struct WireFieldPredicate: Sendable {
   /// decompressed uncompressed bytes so callers can avoid decompressing matched rows twice.
   // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
   func evaluateWithScratch(maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-                           serializer: FirestoreSerializer,
+                           serializer: RemoteSerializer,
                            scratch: inout [UInt8]) -> (matches: Bool, usedScratch: Bool) {
     guard !conditions.isEmpty else { return (true, false) }
     do {
@@ -128,7 +122,7 @@ public struct WireFieldPredicate: Sendable {
 
   // SAFETY: `maybeDocumentBytes` is a caller-borrowed byte buffer valid for this synchronous call.
   private func mightMatchUncompressed(_ maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
-                                      serializer: FirestoreSerializer) -> Bool {
+                                      serializer: RemoteSerializer) -> Bool {
     do {
       var outer = UnsafeProtobufReader(maybeDocumentBytes)
       var docReader: UnsafeProtobufReader? = nil
@@ -188,7 +182,7 @@ public struct WireFieldPredicate: Sendable {
   // SAFETY: `onEntry` receives a slice pointing into `doc`'s backing buffer valid during the
   // callback.
   private func scanDocumentFields(_ doc: inout UnsafeProtobufReader,
-                                  serializer: FirestoreSerializer,
+                                  serializer: RemoteSerializer,
                                   onEntry: (UnsafeBufferPointer<UInt8>,
                                             inout UnsafeProtobufReader) throws -> Void) throws {
     while let (fn, wt) = try doc.nextTag() {
@@ -219,7 +213,7 @@ public struct WireFieldPredicate: Sendable {
   }
 
   private func readEntryValue(from entry: inout UnsafeProtobufReader,
-                              serializer: FirestoreSerializer) throws -> FirestoreValue {
+                              serializer: RemoteSerializer) throws -> FirestoreValue {
     var value: FirestoreValue? = nil
     while let (fn, wt) = try entry.nextTag() {
       if fn == 2 {

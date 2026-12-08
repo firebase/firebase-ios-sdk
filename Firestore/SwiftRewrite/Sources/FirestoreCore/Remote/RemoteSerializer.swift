@@ -12,86 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/serializer.{h,cc}
-//   Android: firebase-firestore/.../remote/RemoteSerializer.java
-//   Web:     packages/firestore/src/remote/serializer.ts
-// Swift divergence: zero-dependency `ProtobufWireCodec` wire codec for `google.firestore.v1`
-// RPCs, preserving raw UTF-8 map keys (`RawUTF8Key`) and IEEE-754 double bit patterns.
-
 import FirestoreTransport
 import Foundation
-import os
 
 private struct ClientTelemetryState: Sendable {
-  var sdkVersion: String = FirestoreSerializer.defaultSDKVersion
+  var sdkVersion: String = RemoteSerializer.defaultSDKVersion
   var clientLanguage: String = "gl-swift/"
 }
 
-private protocol ClientTelemetryStorage: Sendable {
-  func sdkVersion() -> String
-  func setSDKVersion(_ version: String)
-  func clientLanguage() -> String
-  func setClientLanguage(_ languageToken: String)
-}
-
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-private final class UnfairLockClientTelemetryStorage: ClientTelemetryStorage, Sendable {
-  private let lock = OSAllocatedUnfairLock(initialState: ClientTelemetryState())
-
-  func sdkVersion() -> String {
-    lock.withLock { $0.sdkVersion }
-  }
-
-  func setSDKVersion(_ version: String) {
-    lock.withLock { $0.sdkVersion = version }
-  }
-
-  func clientLanguage() -> String {
-    lock.withLock { $0.clientLanguage }
-  }
-
-  func setClientLanguage(_ languageToken: String) {
-    lock.withLock { $0.clientLanguage = languageToken }
-  }
-}
-
-private final class LockClientTelemetryStorage: ClientTelemetryStorage, Sendable {
-  private let lock = NSLock()
-  // SAFETY: All reads and writes to `state` are serialized by `lock`.
-  private nonisolated(unsafe) var state = ClientTelemetryState()
-
-  func sdkVersion() -> String {
-    lock.lock()
-    defer { lock.unlock() }
-    return state.sdkVersion
-  }
-
-  func setSDKVersion(_ version: String) {
-    lock.lock()
-    defer { lock.unlock() }
-    state.sdkVersion = version
-  }
-
-  func clientLanguage() -> String {
-    lock.lock()
-    defer { lock.unlock() }
-    return state.clientLanguage
-  }
-
-  func setClientLanguage(_ languageToken: String) {
-    lock.lock()
-    defer { lock.unlock() }
-    state.clientLanguage = languageToken
-  }
-}
-
-private let clientTelemetryStorage: any ClientTelemetryStorage = {
-  if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
-    return UnfairLockClientTelemetryStorage()
-  }
-  return LockClientTelemetryStorage()
-}()
+private let clientTelemetryState = LockedState(ClientTelemetryState())
 
 public enum SerializerError: Error, Sendable, Equatable {
   case unimplemented(String)
@@ -124,37 +53,36 @@ public enum DecodedBatchGetDocument: Sendable, Equatable {
 }
 
 /// Zero-dependency protobuf3 wire serializer between `FirestoreCore` domain types and
-/// `google.firestore.v1` binary wire payloads, mirroring
-/// `firebase-ios-sdk/Firestore/core/src/remote/serializer.cc`.
+/// `google.firestore.v1` binary wire payloads.
 ///
 /// Preserves exact raw-UTF-8 map keys (`RawUTF8Key`) across wire encode/decode so NFD and NFC
 /// sibling keys never collapse under Swift `String` canonical Unicode equality.
-public struct FirestoreSerializer: Sendable {
+public struct RemoteSerializer: Sendable {
   /// Fallback Firestore SDK version used in standalone builds without `FirebaseCore`.
   public static let defaultSDKVersion = "13.3.0"
 
   /// Firestore SDK version sent in `x-goog-api-client` telemetry headers.
   public static var sdkVersion: String {
-    clientTelemetryStorage.sdkVersion()
+    clientTelemetryState.withLock { $0.sdkVersion }
   }
 
   /// Overrides the SDK version reported in `x-goog-api-client` headers (for example, from
   /// `FirebaseCore.FirebaseVersion()`).
   public static func setSDKVersion(_ version: String) {
     guard !version.isEmpty else { return }
-    clientTelemetryStorage.setSDKVersion(version)
+    clientTelemetryState.withLock { $0.sdkVersion = version }
   }
 
   /// Client language token sent in `x-goog-api-client` telemetry headers (defaults to
   /// `"gl-swift/"`).
   public static var clientLanguage: String {
-    clientTelemetryStorage.clientLanguage()
+    clientTelemetryState.withLock { $0.clientLanguage }
   }
 
   /// Overrides the client language token sent in `x-goog-api-client` headers for wrapper SDKs
-  /// such as FlutterFire, Unity, and C++ (mirrors `GrpcConnection::SetClientLanguage`).
+  /// such as FlutterFire, Unity, and C++.
   public static func setClientLanguage(_ languageToken: String) {
-    clientTelemetryStorage.setClientLanguage(languageToken)
+    clientTelemetryState.withLock { $0.clientLanguage = languageToken }
   }
 
   /// Standard protobuf `Timestamp` inclusive bounds (`0001-01-01T00:00:00Z` ..
@@ -282,7 +210,7 @@ protocol ProtobufWireReading {
 extension ProtobufReader: ProtobufWireReading {}
 extension UnsafeProtobufReader: ProtobufWireReading {}
 
-public extension FirestoreSerializer {
+public extension RemoteSerializer {
   // MARK: - Timestamp Encoding / Decoding (`google.protobuf.Timestamp`)
 
   func writeTimestamp(_ ts: Timestamp, to w: inout ProtobufWriter) {
@@ -713,7 +641,7 @@ public extension FirestoreSerializer {
   }
 }
 
-public extension FirestoreSerializer {
+public extension RemoteSerializer {
   // MARK: - Precondition, FieldTransform, Mutation (`google.firestore.v1.Write`)
 
   private func writePrecondition(_ precondition: Precondition, fieldNumber: Int,
@@ -1364,6 +1292,3 @@ public extension FirestoreSerializer {
     )
   }
 }
-
-/// Canonical cross-SDK alias matching Android `RemoteSerializer.java`.
-public typealias RemoteSerializer = FirestoreSerializer

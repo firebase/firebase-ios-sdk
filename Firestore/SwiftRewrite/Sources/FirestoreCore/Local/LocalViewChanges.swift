@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/local_view_changes.{h,cc}
-//   Android: firebase-firestore/.../local/LocalViewChanges.java
-//   Web:     packages/firestore/src/local/local_view_changes.ts
-
 import Foundation
 
 /// A set of document key additions and removals observed by a local query view, passed to

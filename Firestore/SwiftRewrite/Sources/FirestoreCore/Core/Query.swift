@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/query.{h,cc}, order_by.{h,cc}, bound.{h,cc}
-//   Android: firebase-firestore/.../core/Query.java, OrderBy.java, Bound.java
-//   Web:     packages/firestore/src/core/query.ts
-// Swift divergence: immutable `Sendable` value types (`OrderBy`, `Bound`, `Query`) with direct
-// normalization and matching helpers.
-
 import Foundation
 
 public struct OrderBy: Sendable, Equatable {
@@ -70,7 +63,7 @@ public struct Bound: Sendable, Equatable {
     self.inclusive = inclusive
   }
 
-  /// Comma-separated canonical cursor position string matching Android `Bound.java:74`
+  /// Comma-separated canonical cursor position string
   /// (intentionally separates components with `,` to avoid multi-field concatenation ambiguity).
   public var positionString: String {
     position.map(\.canonicalDescription).joined(separator: ",")
@@ -156,7 +149,7 @@ public struct Query: Sendable, Equatable, Hashable {
     collectionGroup == nil && DocumentKey.isDocumentKey(path) && filters.isEmpty
   }
 
-  /// Mirrors `Query::operator==` (`query.cc:340-343`), comparing normalized target identity and
+  /// Compares normalized target identity and
   /// limit type (ignoring `limitType` when no limit is configured).
   public static func == (lhs: Query, rhs: Query) -> Bool {
     let lhsLimitType: LimitType = lhs.limit == nil ? .first : lhs.limitType
@@ -170,7 +163,7 @@ public struct Query: Sendable, Equatable, Hashable {
     hasher.combine(toTarget())
   }
 
-  /// Mirrors `Query::CalculateNormalizedOrderBys` (`query.cc:96-132`), cached once at `init`.
+  /// Effective order-bys with implicit inequality and `__name__` tie-breakers, cached at `init`.
   public func normalizedOrderBys() -> [OrderBy] {
     cachedNormalizedOrderBys
   }
@@ -199,7 +192,8 @@ public struct Query: Sendable, Equatable, Hashable {
     return result
   }
 
-  /// Mirrors `Query::ToTarget` (`query.cc:307-334`).
+  /// Converts this query into a normalized `Target` (reversing order-bys and bounds for
+  /// `limitToLast`).
   public func toTarget() -> Target {
     toTarget(orderBys: normalizedOrderBys())
   }
@@ -232,7 +226,7 @@ public struct Query: Sendable, Equatable, Hashable {
     )
   }
 
-  /// Mirrors `Query::CanonicalId` (`query.cc:283-289`).
+  /// Canonical string identifier for this query including its limit type.
   public var canonicalID: String {
     let targetCID = toTarget().canonicalID
     if limit != nil {
@@ -302,8 +296,8 @@ public struct Query: Sendable, Equatable, Hashable {
 }
 
 extension Query {
-  /// Converts this query to an aggregation target mirroring `Query::CalculateAggregateTarget`
-  /// (`core/query.cc:303-334`). Explicit order-bys are preserved without adding the implicit
+  /// Converts this query to an aggregation target. Explicit order-bys are preserved without adding
+  /// the implicit
   /// `__name__` tiebreaker, while `limitType == .last` reverses order-by directions and swaps
   /// `startAt` and `endAt` to match `Query.toTarget()`.
   func toAggregateTarget() -> Target {

@@ -16,7 +16,6 @@ internal import FirestoreCore
 import Foundation
 
 /// Represents the progress of a `LoadBundleTask`.
-// SAFETY: All stored properties are immutable `let` value types.
 @objc(FIRLoadBundleTaskProgress)
 public final class LoadBundleTaskProgress: NSObject, @unchecked Sendable {
   /// Number of documents loaded so far.

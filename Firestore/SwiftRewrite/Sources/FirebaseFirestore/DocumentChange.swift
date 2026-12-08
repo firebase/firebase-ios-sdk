@@ -40,7 +40,6 @@ public final class DocumentChange: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  /// Returns whether `object` is a `DocumentChange` with equal type, document, and indices.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? DocumentChange else { return false }
     return type == other.type
@@ -59,6 +58,3 @@ public final class DocumentChange: NSObject, @unchecked Sendable {
     return hasher.finalize()
   }
 }
-
-// SAFETY: Immutable `query`, `metadata`, `firestore`, `viewSnapshot`, and `excludesMetadataChanges`;
-// lazy `cachedDocuments` and change caches are synchronized by `changesLock`.

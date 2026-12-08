@@ -73,7 +73,7 @@ final class LocalStorageR2Tests: XCTestCase {
   }
 
   func testLocalSerializerProtobufRoundTripsNFDNFCKeysIEEE754AndTargets() throws {
-    let remote = FirestoreSerializer(databaseID: testDBID)
+    let remote = RemoteSerializer(databaseID: testDBID)
     let local = LocalSerializer(remoteSerializer: remote)
 
     let nfd = "cafe\u{0301}"

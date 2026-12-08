@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/index/index_byte_encoder.{h,cc}, directional_index_byte_encoder.h
-//   Android: firebase-firestore/.../index/IndexByteEncoder.java, DirectionalIndexByteEncoder.java
-//   Web:     packages/firestore/src/index/index_byte_encoder.ts
-
 import Foundation
 
 /// Direction-specific interface for encoding Firestore index values into `OrderedCodeWriter`.
@@ -88,7 +83,7 @@ final class IndexByteEncoder {
     orderedCode.reset()
   }
 
-  /// Convenience single-value encoder matching legacy callers.
+  /// Convenience helper encoding a single `FirestoreValue`.
   static func encode(_ value: FirestoreValue, descending: Bool) -> Data {
     let encoder = IndexByteEncoder()
     FirestoreIndexValueWriter.writeIndexValue(

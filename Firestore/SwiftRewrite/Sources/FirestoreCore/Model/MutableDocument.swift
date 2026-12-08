@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/mutable_document.{h,cc}
-//   Android: firebase-firestore/.../model/MutableDocument.java
-//   Web:     packages/firestore/src/model/document.ts
-// Swift divergence: value-type `struct MutableDocument` with copy-on-write `ObjectValue` storage.
-
 import Foundation
 
 public struct MutableDocument: Sendable, Equatable {
@@ -64,15 +58,14 @@ public struct MutableDocument: Sendable, Equatable {
   public var hasPendingWrites: Bool { hasLocalMutations || hasCommittedMutations }
 
   /// Marks this document as carrying unacknowledged local mutations and resets its version
-  /// to `.zero`, matching C++ `MutableDocument::SetHasLocalMutations`
-  /// (`mutable_document.cc:93-97`).
+  /// to `.zero`.
   public mutating func setHasLocalMutations() {
     version = .zero
     syncState = .hasLocalMutations
   }
 
   /// Compares document identity, state, version, data, and sync state while excluding `readTime`,
-  /// matching C++ `MutableDocument::operator==` and Android `MutableDocument.equals`.
+  /// across state, version, mutation flags, and fields.
   public static func == (lhs: MutableDocument, rhs: MutableDocument) -> Bool {
     lhs.key == rhs.key
       && lhs.state == rhs.state

@@ -624,3 +624,42 @@ actor AuditControllableTransport: FirestoreTransport {
     cancelledStreamIDs.append(streamID)
   }
 }
+
+/// Thread-safe value container shared across unit test suites.
+final class TestLockedBox<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: Value
+
+  init(_ initial: Value) {
+    storage = initial
+  }
+
+  var value: Value {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func get() -> Value {
+    value
+  }
+
+  func set(_ newValue: Value) {
+    lock.lock()
+    storage = newValue
+    lock.unlock()
+  }
+
+  func mutate(_ body: (inout Value) -> Void) {
+    lock.lock()
+    body(&storage)
+    lock.unlock()
+  }
+
+  @discardableResult
+  func withLock<R>(_ body: (inout Value) -> R) -> R {
+    lock.lock()
+    defer { lock.unlock() }
+    return body(&storage)
+  }
+}

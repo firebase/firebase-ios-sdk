@@ -12,19 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/comparison.{h,cc}, model/value_util.cc
-//   Android: firebase-firestore/.../util/Util.java, model/Values.java
-//   Web:     packages/firestore/src/util/misc.ts, model/values.ts
-// Swift divergence: explicitly compares UTF-8 byte sequences (`utf8Equal`, `utf8`, `hashUTF8`)
-// and IEEE-754 bit patterns so Swift's canonical Unicode `String` equality cannot collapse
-// NFD/NFC keys or conflate `-0.0` with `+0.0`.
-
 import Darwin
 import Foundation
 
-/// Exact Firestore comparison & equality primitives matching
-/// `firebase-ios-sdk/Firestore/core/src/util/comparison.cc` and `model/value_util.cc`.
+/// Canonical Firestore comparison and equality primitives.
 public enum FirestoreCompare {
   public enum Result: Int, Sendable, Equatable {
     case ascending = -1

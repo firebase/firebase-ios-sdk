@@ -12,14 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_persistence.{h,cc}
-//   Android: firebase-firestore/.../local/SQLitePersistence.java, EncodedPath.java
-//   Web:     packages/firestore/src/local/indexeddb_persistence.ts
-// Swift divergence: native Apple SQLite3 WAL persistence (`libsqlite3`) using
-// `SQLITE_OPEN_FULLMUTEX`, `PRAGMA busy_timeout` before WAL/locking acquisition, and preservation
-// of stricter iOS file protection classes (`.complete` and `.completeUnlessOpen`).
-
 import Foundation
 import SQLite3
 
@@ -303,7 +295,7 @@ public final class SQLitePersistence {
     notifyRollbackObservers()
   }
 
-  // MARK: - Global Monotonic Batch ID Allocation (mirrors SQLiteMutationQueue.java:122-152)
+  // MARK: - Global Monotonic Batch ID Allocation
 
   /// Allocates the next globally unique `batch_id` across all users in `mutations` and
   /// `mutation_queues`, preventing cross-user batch-ID collisions upon user switch.
@@ -949,10 +941,10 @@ extension SQLitePersistence {
 
 /// Coordinates all SQLite cache implementations, atomic transactions, and
 /// `SQLiteLruReferenceDelegate`
-/// behind the `Persistence` protocol (mirrors Android `SQLitePersistence.java`).
+/// behind the `Persistence` protocol.
 final class SQLitePersistenceBackend: Persistence {
   let sqlite: SQLitePersistence
-  let serializer: FirestoreSerializer
+  let serializer: RemoteSerializer
   let localSerializer: LocalSerializer
   let sqliteRemoteCache: SQLiteRemoteDocumentCache
   let sqliteTargetCache: SQLiteTargetCache
@@ -972,7 +964,7 @@ final class SQLitePersistenceBackend: Persistence {
   private var indexManagers: [RawUTF8Key: SQLiteIndexManager] = [:]
   private var transactionDepth: Int = 0
 
-  init(sqlite: SQLitePersistence, serializer: FirestoreSerializer) {
+  init(sqlite: SQLitePersistence, serializer: RemoteSerializer) {
     self.sqlite = sqlite
     self.serializer = serializer
     let localSer = LocalSerializer(remoteSerializer: serializer)

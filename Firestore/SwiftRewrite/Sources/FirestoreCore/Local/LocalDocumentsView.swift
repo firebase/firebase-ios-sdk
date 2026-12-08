@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/local_documents_view.{h,cc}
-//   Android: firebase-firestore/.../local/LocalDocumentsView.java
-//   Web:     packages/firestore/src/local/local_documents_view.ts
-// Swift divergence: synchronous actor-isolated class inside `LocalStore` (no async wrappers
-// around `libsqlite3` calls).
-
 import Foundation
 
 /// Merges `RemoteDocumentCache` and `DocumentOverlayCache` to produce the local view of documents.
@@ -163,8 +156,7 @@ final class LocalDocumentsView {
     }
   }
 
-  /// Mirrors `LocalDocumentsView::GetLocalViewOfDocuments` / `ComputeViews`
-  /// (`local_documents_view.cc:246-288`): applies existing overlays without recalculating
+  /// Applies existing persisted overlays to the given remote documents without recalculating
   /// non-patch overlays when remote events arrive (preventing spurious server-timestamp
   /// `previousValue` drift when Watch delivers a commit before WriteStream acks it).
   func getLocalViewOfDocuments(changedKeys: Set<DocumentKey>,
@@ -311,7 +303,7 @@ final class LocalDocumentsView {
   /// Recalculates and persists the collapsed overlay for every key in `keys` by replaying
   /// all remaining unacknowledged mutation batches from `mutationQueue` on top of the base
   /// remote document, removing any stale overlay whose recalculation produces `nil`
-  /// (mirrors `LocalDocumentsView::RecalculateAndSaveOverlays`).
+  /// and saves the resulting document overlays.
   @discardableResult
   func recalculateAndSaveOverlays(for keys: Set<DocumentKey>,
                                   preloadedRemoteDocs: [DocumentKey: MutableDocument]? =

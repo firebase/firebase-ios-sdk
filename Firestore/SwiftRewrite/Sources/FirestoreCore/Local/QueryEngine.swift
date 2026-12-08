@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/query_engine.{h,cc}
-//   Android: firebase-firestore/.../local/QueryEngine.java
-//   Web:     packages/firestore/src/local/query_engine.ts
-// Swift divergence: synchronous actor-isolated execution returning sorted `[MutableDocument]`
-// directly rather than `DocumentMap`.
-
 import Foundation
 
 /// Executes local queries using the canonical three-tier Firestore strategy:
@@ -29,10 +22,10 @@ import Foundation
 /// 3. Full collection scan (`executeFullCollectionScan`) as the correctness fallback.
 final class QueryEngine {
   /// Minimum collection scan size before automatic local index creation triggers
-  /// (mirrors `kDefaultIndexAutoCreationMinCollectionSize` in `query_engine.cc`).
+  /// before considering automatic index creation.
   private static let indexAutoCreationMinCollectionSize = 100
   /// Relative read cost multiplier per returned document before auto-creating a cache index
-  /// (mirrors `KDefaultRelativeIndexReadCostPerDocument` in `query_engine.cc`).
+  /// relative to the number of returned results.
   private static let relativeIndexReadCostPerDocument = 3.4
 
   var indexAutoCreationEnabled: Bool = false
@@ -257,7 +250,7 @@ final class QueryEngine {
 
   /// Determines whether a limited query must fall back to a full collection scan to refill
   /// slots vacated by locally modified/deleted documents or boundary version changes
-  /// (mirrors `QueryEngine::NeedsRefill` in `query_engine.cc`).
+  /// when a limit query may have dropped results due to removals or modifications.
   private func needsRefill(query: Query,
                            sortedPreviousResults: [MutableDocument],
                            remoteKeys: Set<DocumentKey>,

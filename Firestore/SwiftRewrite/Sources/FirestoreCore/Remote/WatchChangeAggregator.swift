@@ -12,15 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/remote_event.{h,cc}
-//   Android: firebase-firestore/.../remote/WatchChangeAggregator.java, TargetState.java
-//   Web:     packages/firestore/src/remote/watch_change.ts
-// Swift divergence: `QueryPurpose` is modeled directly alongside actor-isolated closure providers
-// used inside `FirestoreClient`.
-
 import Foundation
-import os
 
 /// Snapshot of a Watch existence-filter mismatch reported to internal testing hooks.
 public struct ExistenceFilterMismatchInfo: Sendable {
@@ -54,98 +46,38 @@ private struct ExistenceFilterHookRegistryState: Sendable {
   var observers: [UInt64: @Sendable (ExistenceFilterMismatchInfo) -> Void] = [:]
 }
 
-private protocol ExistenceFilterHookStorage: Sendable {
-  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void) -> UInt64
-  func removeObserver(_ token: UInt64)
-  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void]
-}
+/// Process-wide testing hook registry for existence filter mismatch tests.
+public final class ExistenceFilterTestingHooks: Sendable {
+  public static let shared = ExistenceFilterTestingHooks()
+  private let state = LockedState(ExistenceFilterHookRegistryState())
 
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-private final class UnfairLockExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
-  private let lock = OSAllocatedUnfairLock(initialState: ExistenceFilterHookRegistryState())
-
-  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
+  public func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
     -> UInt64 {
-    lock.withLock { state in
-      let token = state.nextToken
-      state.nextToken &+= 1
-      state.observers[token] = observer
+    state.withLock { registry in
+      let token = registry.nextToken
+      registry.nextToken &+= 1
+      registry.observers[token] = observer
       return token
     }
   }
 
-  func removeObserver(_ token: UInt64) {
-    lock.withLock { state in
-      _ = state.observers.removeValue(forKey: token)
-    }
-  }
-
-  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
-    lock.withLock { state in
-      state.observers.isEmpty ? [] : Array(state.observers.values)
-    }
-  }
-}
-
-private final class LockExistenceFilterHookStorage: ExistenceFilterHookStorage, Sendable {
-  private let lock = NSLock()
-  // SAFETY: All reads and writes to `state` are serialized by `lock`.
-  private nonisolated(unsafe) var state = ExistenceFilterHookRegistryState()
-
-  func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
-    -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    let token = state.nextToken
-    state.nextToken &+= 1
-    state.observers[token] = observer
-    return token
-  }
-
-  func removeObserver(_ token: UInt64) {
-    lock.lock()
-    defer { lock.unlock() }
-    _ = state.observers.removeValue(forKey: token)
-  }
-
-  func snapshotObservers() -> [@Sendable (ExistenceFilterMismatchInfo) -> Void] {
-    lock.lock()
-    defer { lock.unlock() }
-    return state.observers.isEmpty ? [] : Array(state.observers.values)
-  }
-}
-
-private func makeExistenceFilterHookStorage() -> any ExistenceFilterHookStorage {
-  if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
-    return UnfairLockExistenceFilterHookStorage()
-  }
-  return LockExistenceFilterHookStorage()
-}
-
-/// Process-wide testing hook registry mirroring C++ `util::TestingHooks` for existence filter
-/// tests.
-public final class ExistenceFilterTestingHooks: Sendable {
-  public static let shared = ExistenceFilterTestingHooks()
-  private let storage: any ExistenceFilterHookStorage = makeExistenceFilterHookStorage()
-
-  public func addObserver(_ observer: @escaping @Sendable (ExistenceFilterMismatchInfo) -> Void)
-    -> UInt64 {
-    storage.addObserver(observer)
-  }
-
   public func removeObserver(_ token: UInt64) {
-    storage.removeObserver(token)
+    state.withLock { registry in
+      _ = registry.observers.removeValue(forKey: token)
+    }
   }
 
   func notify(_ info: ExistenceFilterMismatchInfo) {
-    let snapshot = storage.snapshotObservers()
+    let snapshot = state.withLock { registry in
+      registry.observers.isEmpty ? [] : Array(registry.observers.values)
+    }
     for cb in snapshot {
       cb(info)
     }
   }
 }
 
-/// Mirrors `local/query_purpose.h` (`QueryPurpose`).
+/// Reason a Listen target was registered on the Watch stream.
 enum QueryPurpose: Sendable, Equatable {
   case listen
   case existenceFilterMismatch
@@ -153,7 +85,7 @@ enum QueryPurpose: Sendable, Equatable {
   case limboResolution
 }
 
-/// Per-target Watch stream state machine (mirrors `TargetState` in `remote/remote_event.cc`).
+/// Per-target Watch stream state machine.
 struct TargetState {
   var outstandingResponses: Int = 0
   var documentChanges: [DocumentKey: DocumentChange.ChangeType] = [:]
@@ -221,8 +153,7 @@ struct TargetState {
   }
 }
 
-/// Aggregates streaming `WatchChange` messages into atomic `RemoteEvent` snapshots
-/// (mirrors `WatchChangeAggregator` in `remote/remote_event.cc` 1:1).
+/// Aggregates streaming `WatchChange` messages into atomic `RemoteEvent` snapshots.
 final class WatchChangeAggregator {
   private var targetStates: [Int32: TargetState] = [:]
   private var pendingDocumentUpdates: [DocumentKey: MutableDocument] = [:]
@@ -362,7 +293,7 @@ final class WatchChangeAggregator {
   func handleExistenceFilter(targetID: Int32,
                              expectedCount: Int32,
                              bloomFilterParameters: BloomFilterParameters?,
-                             serializer: FirestoreSerializer,
+                             serializer: RemoteSerializer,
                              targetDataProvider: (Int32) -> TargetData?,
                              hasRemoteKey: (Int32, DocumentKey) -> Bool,
                              remoteKeyCount: (Int32) -> Int,

@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/connectivity_monitor_apple.{h,mm}
-//   Android: firebase-firestore/.../remote/AndroidConnectivityMonitor.java
-//   Web:     packages/firestore/src/remote/connectivity_monitor_noop.ts
-// Swift divergence: pure Swift 6 actor wrapping Apple `NWPathMonitor` with FIFO `AsyncStream`
-// delivery and deterministic cancellation in `stop()` and `deinit`.
-
 import Dispatch
 import Network
 
@@ -149,7 +142,7 @@ public actor ConnectivityMonitor {
     lastSnapshot = next
     guard next != prev else { return }
     // Collapse consecutive unsatisfied paths so transient interface-flag changes while offline
-    // do not emit duplicate unreachable transitions (matching connectivity_monitor_apple.mm).
+    // do not emit duplicate unreachable transitions.
     if !prev.isSatisfied, !next.isSatisfied {
       return
     }

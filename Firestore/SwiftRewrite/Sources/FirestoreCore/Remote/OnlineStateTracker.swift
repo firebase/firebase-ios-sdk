@@ -12,15 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/online_state_tracker.{h,cc}
-//   Android: firebase-firestore/.../remote/OnlineStateTracker.java
-//   Web:     packages/firestore/src/remote/online_state_tracker.ts
-
 import Foundation
 
 /// Tracks Watch stream connectivity health and transitions between `.unknown`, `.online`, and
-/// `.offline`, mirroring `remote/online_state_tracker.cc` and Android `OnlineStateTracker.java`.
+/// `.offline`.
 final class OnlineStateTracker {
   private static let maxWatchStreamFailures = 1
 

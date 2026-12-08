@@ -45,7 +45,7 @@ public enum FirestoreValue: Sendable, Equatable {
     return .map(out)
   }
 
-  /// Firestore canonical type ordering matching `value_util.h:113-135` `TypeOrder`.
+  /// Firestore canonical type ordering.
   public var typeOrder: Int {
     switch self {
     case .null: return 0
@@ -232,7 +232,7 @@ public enum FirestoreValue: Sendable, Equatable {
     return a.count < b.count ? .ascending : (a.count > b.count ? .descending : .same)
   }
 
-  /// Matches C++ `CompareReferences` (`value_util.cc:384-399`): compares every segment as plain
+  /// Compares every reference path segment as plain
   /// UTF-8 string (NOT numeric `__id<int64>__` ordering).
   private static func compareReferences(_ a: DocumentReferenceValue,
                                         _ b: DocumentReferenceValue) -> FirestoreCompare.Result {

@@ -12,12 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   Android: firebase-firestore/.../local/EncodedPath.java
-
 import Foundation
 
-/// Firestore SQLite EncodedPath helper matching Android `EncodedPath.java:78-208`.
+/// Encodes and decodes Firestore resource paths into SQLite-sortable strings.
 /// Escapes `0x01` -> `0x01 0x11`, `0x00` -> `0x01 0x10`, separates segments with `0x01 0x01`,
 /// and always terminates with `0x01 0x01` (including for `ResourcePath([])`).
 public enum EncodedPath {

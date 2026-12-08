@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/field_index.{h,cc}
-//   Android: firebase-firestore/.../model/FieldIndex.java
-//   Web:     packages/firestore/src/model/field_index.ts
-
 import Foundation
 
 /// A single field ordering or array-contains segment in a local composite `FieldIndex`.

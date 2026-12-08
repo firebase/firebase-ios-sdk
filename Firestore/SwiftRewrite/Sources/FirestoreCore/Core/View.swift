@@ -12,15 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/view.{h,cc}
-//   Android: firebase-firestore/.../core/View.java
-//   Web:     packages/firestore/src/core/view.ts
-// Swift divergence: synchronous class owned strictly inside `FirestoreClient`'s serial actor.
-
 import Foundation
 
-/// Mirrors `firebase-ios-sdk/Firestore/core/src/core/view.cc` 1:1:
 /// Computes ordered query snapshots, `DocumentChange` deltas, `isFromCache`, `hasPendingWrites`,
 /// `syncStateChanged`, `hasCachedResults`, and limbo document transitions.
 final class View {
@@ -173,7 +166,7 @@ final class View {
                                     changesByKey: inout [DocumentKey: DocumentChange],
                                     needsRefill: inout Bool) -> Bool {
     let oldDocHadPendingMutations = (oldDoc != nil && oldMutatedKeys.contains(key))
-    // Mirrors view.cc:193-198: Only consider committed mutations for documents
+    // Only consider committed mutations for documents
     // that were mutated during the lifetime of the view.
     let newDocHasPendingMutations: Bool
     if let nd = newDoc {
@@ -251,7 +244,7 @@ final class View {
     return sorted
   }
 
-  /// Drops documents outside `limitToFirst` / `limitToLast` bounds (view.cc:291-306).
+  /// Drops documents outside `limitToFirst` / `limitToLast` bounds.
   private func trimLimitOverflow(sorted: inout [MutableDocument],
                                  nextByKey: inout [DocumentKey: MutableDocument],
                                  newMutatedKeys: inout Set<DocumentKey>,
@@ -325,7 +318,7 @@ final class View {
 
   /// Computes incremental `oldIndex` and `newIndex` relative to applying each sorted change in
   /// sequence onto `oldDocs`, mirroring `GenerateChangesFromSnapshot`
-  /// (`api/query_snapshot.h:91-124`).
+  /// document change indices.
   private func computeSequentialDocumentChanges(rawChanges: Dictionary<DocumentKey, DocumentChange>
     .Values,
     oldDocs: [MutableDocument],
@@ -423,7 +416,7 @@ final class View {
     )
   }
 
-  // MARK: - Private Helpers (mirrors view.cc)
+  // MARK: - Private Helpers
 
   private func shouldWaitForSyncedDocument(newDoc: MutableDocument,
                                            oldDoc: MutableDocument) -> Bool {
@@ -533,7 +526,7 @@ final class View {
     return changes
   }
 
-  /// Mirrors `DocumentViewChangeSet::AddChange` in `core/view_snapshot.cc:61-122`.
+  /// Coalesces a new change with any prior change for the same document key.
   private func addChange(_ changesByKey: inout [DocumentKey: DocumentChange],
                          type: DocumentChange.ChangeType,
                          doc: MutableDocument) {

@@ -106,6 +106,3 @@ public final class AggregateField: NSObject, @unchecked Sendable {
     kind.hashValue
   }
 }
-
-// SAFETY: Immutable `query` and `aggregateFields`; network execution delegates to the
-// actor-isolated `FirestoreEngine`.

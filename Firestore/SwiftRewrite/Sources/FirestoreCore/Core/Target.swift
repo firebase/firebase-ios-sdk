@@ -12,17 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/target.{h,cc}, model/value_util.cc (`CanonicalId`)
-//   Android: firebase-firestore/.../core/Target.java
-//   Web:     packages/firestore/src/core/target.ts
-// Swift divergence: `Target` hashes its canonical ID using raw UTF-8 bytes
-// (`FirestoreCompare.hashUTF8`).
-
 import Foundation
 
-/// Immutable normalized query target mirroring
-/// `firebase-ios-sdk/Firestore/core/src/core/target.cc`.
+/// Immutable normalized query target.
 public struct Target: Sendable, Equatable, Hashable {
   public let path: ResourcePath
   public let collectionGroup: String?
@@ -135,8 +127,7 @@ enum IndexBoundValue: Equatable {
     }
   }
 
-  /// Smallest value in the same Firestore type category as `value` (mirrors Android
-  /// `Values.getLowerBound`).
+  /// Smallest value in the same Firestore type category as `value`.
   static func typeLowerBound(for value: FirestoreValue) -> IndexBoundValue {
     switch value {
     case .null:
@@ -235,8 +226,7 @@ extension Target {
     }
   }
 
-  /// Number of explicit segments a full composite index requires for a conjunctive target
-  /// (mirrors Android `Target.getSegmentCount()`).
+  /// Number of explicit segments a full composite index requires for a conjunctive target.
   var segmentCount: Int {
     var fields: Set<FieldPath> = []
     var hasArraySegment = false
@@ -285,8 +275,7 @@ extension Target {
   }
 
   /// Returns the equality-prefix + `!=`/`not-in` suffix values for `index`'s directional segments,
-  /// or `nil` if no `!=`/`not-in` filter applies to `index` (mirrors Android
-  /// `Target.getNotInValues`).
+  /// or `nil` if no `!=`/`not-in` filter applies to `index`.
   func notInValues(for index: FieldIndex) -> [(fieldPath: FieldPath, value: FirestoreValue)]? {
     let flat = conjunctiveFieldFilters()
     var result: [(FieldPath, FirestoreValue)] = []
@@ -307,7 +296,7 @@ extension Target {
   }
 
   /// Computes the composite index lower scan bound across `index`'s directional segments,
-  /// incorporating filters and `startAt` cursor bounds (mirrors Android `Target.getLowerBound`).
+  /// incorporating filters and `startAt` cursor bounds.
   func lowerBound(for index: FieldIndex) -> IndexBound {
     let dirSegments = index.segments.filter { $0.kind != .contains }
     var values: [IndexBoundValue] = []
@@ -340,7 +329,7 @@ extension Target {
   }
 
   /// Computes the composite index upper scan bound across `index`'s directional segments,
-  /// incorporating filters and `endAt` cursor bounds (mirrors Android `Target.getUpperBound`).
+  /// incorporating filters and `endAt` cursor bounds.
   func upperBound(for index: FieldIndex) -> IndexBound {
     let dirSegments = index.segments.filter { $0.kind != .contains }
     var values: [IndexBoundValue] = []
@@ -530,8 +519,7 @@ extension FirestoreValue {
     return String(normalized)
   }
 
-  /// Canonical description string matching C++ `CanonicalId(google_firestore_v1_Value)` in
-  /// `value_util.cc`.
+  /// Canonical string description of a `FirestoreValue` for target identifiers.
   public var canonicalDescription: String {
     switch self {
     case .null: return "null"

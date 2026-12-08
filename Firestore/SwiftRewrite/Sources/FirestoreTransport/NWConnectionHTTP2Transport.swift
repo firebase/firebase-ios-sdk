@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}
-//   Android: firebase-firestore/.../remote/GrpcCallProvider.java
-//   Web:     packages/firestore/src/platform/browser/webchannel_connection.ts
-// Swift divergence: Swift 6 actor managing single-flight `HTTP2Connection` pooling, GOAWAY
-// draining, OS path and lifecycle transitions, and cursor-backed gRPC framing.
-
 import Foundation
 import Network
 #if canImport(UIKit) && !os(watchOS)
@@ -180,7 +173,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   }
 
   /// Handles OS network path changes (e.g. Wi-Fi <-> Cellular switch or connectivity loss).
-  /// Tears down half-open sockets immediately and notifies `FirestoreEngine` to reconnect.
+  /// Tears down half-open sockets immediately and notifies `FirestoreClient` to reconnect.
   public func handleNetworkTransition(reachable: Bool, interfaceChanged: Bool) async {
     guard !isShutDown else { return }
     lastKnownReachable = reachable

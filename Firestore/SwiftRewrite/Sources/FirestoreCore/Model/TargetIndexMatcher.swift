@@ -12,15 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/target_index_matcher.{h,cc}
-//   Android: firebase-firestore/.../model/TargetIndexMatcher.java
-//   Web:     packages/firestore/src/model/target_index_matcher.ts
-
 import Foundation
 
-/// Checks whether a `FieldIndex` satisfies a conjunctive `Target` (mirrors Android
-/// `model/TargetIndexMatcher.java` and C++ `core/target_index_matcher.cc`).
+/// Checks whether a `FieldIndex` satisfies a conjunctive `Target`.
 enum TargetIndexMatcher {
   private static func containsOr(_ filter: Filter) -> Bool {
     switch filter {
@@ -206,8 +200,7 @@ enum TargetIndexMatcher {
   }
 
   /// Builds a full composite `FieldIndex` definition for a conjunctive `target` when index
-  /// auto-creation decides a full collection scan is expensive (mirrors
-  /// `TargetIndexMatcher::BuildTargetIndex`).
+  /// auto-creation decides a full collection scan is expensive.
   static func buildTargetIndex(for target: Target) -> FieldIndex? {
     let targetGroup = target.collectionGroup ?? target.path.lastSegment ?? ""
     guard !targetGroup.isEmpty else { return nil }

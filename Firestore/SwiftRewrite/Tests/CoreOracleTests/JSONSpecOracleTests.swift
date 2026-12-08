@@ -34,7 +34,7 @@ final class JSONSpecOracleTests: XCTestCase {
   private static let listenRPCPath = "/google.firestore.v1.Firestore/Listen"
   private static let writeRPCPath = "/google.firestore.v1.Firestore/Write"
   private static let dbPrefix = "projects/test-project/databases/(default)/documents/"
-  private static let serializer = FirestoreSerializer(
+  private static let serializer = RemoteSerializer(
     databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)")
   )
 
@@ -634,7 +634,7 @@ final class JSONSpecOracleTests: XCTestCase {
     var transport = MockFirestoreTransport()
     var currentUser = User.unauthenticated
     let ackObserver = SpecWriteAckObserver()
-    var engine = try FirestoreEngine(
+    var engine = try FirestoreClient(
       databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)"),
       persistenceMode: mode,
       initialUser: currentUser,
@@ -976,7 +976,7 @@ final class JSONSpecOracleTests: XCTestCase {
         processedListenRequestCount = 0
         _ = ackObserver.drain()
         networkEnabled = true
-        engine = try FirestoreEngine(
+        engine = try FirestoreClient(
           databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)"),
           persistenceMode: mode,
           initialUser: currentUser,

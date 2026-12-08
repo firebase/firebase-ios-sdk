@@ -98,12 +98,12 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     let dbNoIndex = tmpDir.appendingPathComponent("no_index.sqlite3")
     let dbIndexed = tmpDir.appendingPathComponent("indexed.sqlite3")
 
-    let engNoIdx = try FirestoreEngine(
+    let engNoIdx = try FirestoreClient(
       databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
       persistenceMode: .sqlite(fileURL: dbNoIndex),
       transport: MockFirestoreTransport()
     )
-    let engIdx = try FirestoreEngine(
+    let engIdx = try FirestoreClient(
       databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
       persistenceMode: .sqlite(fileURL: dbIndexed),
       transport: MockFirestoreTransport()
@@ -256,7 +256,7 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
 
     // Seed 2,000 ~8 KB documents (~16 MB on disk) and close cleanly.
     do {
-      let engine = try FirestoreEngine(
+      let engine = try FirestoreClient(
         databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
         persistenceMode: .sqlite(fileURL: dbURL),
         transport: MockFirestoreTransport()
@@ -313,7 +313,7 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
     // 16 MB database size) so any eager full-table load regression fails immediately.
     let beforeFP = Self.currentPhysFootprintBytes()
     XCTAssertGreaterThan(beforeFP, 0, "Failed to read phys_footprint before cold reopen")
-    let reopened = try FirestoreEngine(
+    let reopened = try FirestoreClient(
       databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
       persistenceMode: .sqlite(fileURL: dbURL),
       transport: MockFirestoreTransport()
@@ -352,9 +352,9 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
 
   /// TSan Concurrency, Reentrancy, and Retain-Cycle Teardown Oracle.
   func testConcurrentLifecycleAndWeakEngineDeallocation() async throws {
-    weak var weakEngine: FirestoreEngine?
+    weak var weakEngine: FirestoreClient?
     do {
-      let engine = try FirestoreEngine(
+      let engine = try FirestoreClient(
         databaseID: DatabaseID(projectID: "p", databaseID: "(default)"),
         persistenceMode: .memory(eagerGC: true),
         transport: MockFirestoreTransport()
@@ -376,6 +376,6 @@ final class SystemsAndMetamorphicOracleTests: XCTestCase {
       }
       await engine.terminate()
     }
-    XCTAssertNil(weakEngine, "FirestoreEngine retained after terminate() — retain cycle detected!")
+    XCTAssertNil(weakEngine, "FirestoreClient retained after terminate() — retain cycle detected!")
   }
 }

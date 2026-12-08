@@ -12,14 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_migrations.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteSchema.java
-//   Web:     packages/firestore/src/local/indexeddb_schema.ts
-// Swift divergence: native SQLite schema starts at `PRAGMA user_version = 1` in the dedicated
-// `sqlite_beta/main.sqlite3` store (Path 3A) rather than replaying Android's historical v1..v17
-// DDL.
-
 import Foundation
 import SQLite3
 

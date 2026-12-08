@@ -87,7 +87,7 @@ private enum Pass2ListenWireOp: Equatable, Sendable {
 }
 
 private let pass2DefaultDB = DatabaseID(projectID: "p", databaseID: "(default)")
-private let pass2DefaultSerializer = FirestoreSerializer(databaseID: pass2DefaultDB)
+private let pass2DefaultSerializer = RemoteSerializer(databaseID: pass2DefaultDB)
 private let pass2ListenPath = "/google.firestore.v1.Firestore/Listen"
 private let pass2BatchGetPath = "/google.firestore.v1.Firestore/BatchGetDocuments"
 private let pass2CommitPath = "/google.firestore.v1.Firestore/Commit"

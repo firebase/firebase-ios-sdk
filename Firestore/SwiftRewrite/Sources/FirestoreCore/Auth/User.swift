@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/credentials/user.{h,cc}
-//   Android: firebase-firestore/.../auth/User.java
-//   Web:     packages/firestore/src/auth/user.ts
-
 import Foundation
 
 /// Identifies the authenticated Firebase Auth user (or `.unauthenticated` when signed out).

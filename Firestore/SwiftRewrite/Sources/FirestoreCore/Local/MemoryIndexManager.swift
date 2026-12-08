@@ -12,14 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/memory_index_manager.{h,cc}
-//   Android: firebase-firestore/.../local/MemoryIndexManager.java
-//   Web:     packages/firestore/src/local/memory_index_manager.ts
-
 import Foundation
 
-/// In-memory `IndexManager` implementation matching Android `MemoryIndexManager.java`
+/// In-memory `IndexManager` implementation
 /// (retains configured definitions for API parity while always returning `.none` so queries run
 /// directly over in-memory document maps).
 final class MemoryIndexManager: IndexManager {

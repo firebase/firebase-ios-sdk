@@ -76,34 +76,6 @@ private extension FirestoreClient {
 
 // MARK: - Deterministic Concurrency & Sync Test Primitives
 
-private final class AuditLockedBox<Value>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: Value
-
-  init(_ value: Value) {
-    storage = value
-  }
-
-  var value: Value {
-    lock.lock()
-    defer { lock.unlock() }
-    return storage
-  }
-
-  func set(_ newValue: Value) {
-    lock.lock()
-    storage = newValue
-    lock.unlock()
-  }
-
-  @discardableResult
-  func withLock<R>(_ body: (inout Value) -> R) -> R {
-    lock.lock()
-    defer { lock.unlock() }
-    return body(&storage)
-  }
-}
-
 private actor AuditAsyncGate {
   private var arrived = false
   private var released = false
@@ -401,7 +373,7 @@ private enum AuditWire {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
   ])
 
-  static func encodeListenTargetChange(serializer: FirestoreSerializer,
+  static func encodeListenTargetChange(serializer: RemoteSerializer,
                                        type: WatchTargetChangeType,
                                        targetIDs: [Int32] = [],
                                        resumeToken: Data = Data(),
@@ -431,7 +403,7 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeListenDocumentChange(serializer: FirestoreSerializer,
+  static func encodeListenDocumentChange(serializer: RemoteSerializer,
                                          key: DocumentKey,
                                          data: ObjectValue,
                                          updateTime: SnapshotVersion,
@@ -473,7 +445,7 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeWriteResponse(serializer: FirestoreSerializer,
+  static func encodeWriteResponse(serializer: RemoteSerializer,
                                   streamID: String = "write-stream-1",
                                   streamToken: Data = Data(),
                                   commitTime: SnapshotVersion? = nil,
@@ -496,7 +468,7 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeBatchGetFoundResponse(serializer: FirestoreSerializer,
+  static func encodeBatchGetFoundResponse(serializer: RemoteSerializer,
                                           key: DocumentKey,
                                           data: ObjectValue,
                                           updateTime: SnapshotVersion,
@@ -510,7 +482,7 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeBatchGetMissingResponse(serializer: FirestoreSerializer,
+  static func encodeBatchGetMissingResponse(serializer: RemoteSerializer,
                                             key: DocumentKey,
                                             readTime: SnapshotVersion) -> Data {
     var w = ProtobufWriter()
@@ -519,7 +491,7 @@ private enum AuditWire {
     return w.data
   }
 
-  static func encodeAggregationResponse(serializer: FirestoreSerializer,
+  static func encodeAggregationResponse(serializer: RemoteSerializer,
                                         fields: [String: FirestoreValue]) throws -> Data {
     var w = ProtobufWriter()
     try w.writeMessage(fieldNumber: 1) { ar in
@@ -641,7 +613,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_05_watchStreamStaleEventsIgnoredAcrossStreamGeneration() async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P0-05 Watch stream generation guard") {
       let dbID = DatabaseID(projectID: "audit-p0-05-watch")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let query = Query(path: ResourcePath(["items"]))
 
       // Subtest 1: Stale .message(DocumentChange + snapshot) on stream #1 after User B opens stream
@@ -665,7 +637,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           }
         }
 
-        let snapshots = AuditLockedBox<[ViewSnapshot]>([])
+        let snapshots = TestLockedBox<[ViewSnapshot]>([])
         _ = try await client.listen(to: query) { result in
           if case let .success(snap) = result {
             snapshots.withLock { $0.append(snap) }
@@ -800,7 +772,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_05_writeStreamStaleEventsIgnoredAcrossStreamGeneration() async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P0-05 Write stream generation guard") {
       let dbID = DatabaseID(projectID: "audit-p0-05-write")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1: Stale .message(WriteResponse) on stream #1 after User B opens stream #2.
       do {
@@ -836,7 +808,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         try await client.handleUserChange(User(uid: "user-b"))
 
-        let userBCompletion = AuditLockedBox<Bool>(false)
+        let userBCompletion = TestLockedBox<Bool>(false)
         let mutB = Mutation.set(
           key: DocumentKey(canonical: "items/b"),
           data: ObjectValue(stringKeyed: ["who": .string("b")]),
@@ -911,7 +883,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
         try await client.handleUserChange(User(uid: "user-b"))
 
-        let userBCompletion = AuditLockedBox<Bool>(false)
+        let userBCompletion = TestLockedBox<Bool>(false)
         let mutB = Mutation.set(
           key: DocumentKey(canonical: "items/b2"),
           data: ObjectValue(stringKeyed: ["who": .string("b")]),
@@ -979,8 +951,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           }
         }
 
-        let armed = AuditLockedBox<Bool>(false)
-        let targetStreamBox = AuditLockedBox<StaleEventTransport.Stream?>(nil)
+        let armed = TestLockedBox<Bool>(false)
+        let targetStreamBox = TestLockedBox<StaleEventTransport.Stream?>(nil)
         let deliveredSem = DispatchSemaphore(value: 0)
         let staleTokenBytes = AuditWire.encodeWriteResponse(
           serializer: serializer,
@@ -1043,7 +1015,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_06_writeStreamHandshakeSendFailureDoesNotWedgeFutureWrites() async throws {
     try await withAuditTimeout(seconds: 2.0, description: "P0-06 handshake send failure recovery") {
       let dbID = DatabaseID(projectID: "audit-p0-06")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let transport = AuditControllableTransport(
         requiresWriteStreamHandshakeAck: true,
         supportsAutoReconnect: false
@@ -1124,7 +1096,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_07_fillWritePipelineSerializesConcurrentCallsAndRefreshesStreamAndToken() async throws {
     try await withAuditTimeout(seconds: 3.0, description: "P0-07 fillWritePipeline reentrancy") {
       let dbID = DatabaseID(projectID: "audit-p0-07")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Subtest 1: Concurrent fillWritePipeline() calls must serialize sends (never concurrent
       // overlapping ws.send or duplicate batch 1 transmission).
@@ -1134,9 +1106,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           supportsAutoReconnect: false
         )
         let batch1Gate = AuditAsyncGate()
-        let activeSends = AuditLockedBox<Int>(0)
-        let maxConcurrentSends = AuditLockedBox<Int>(0)
-        let sentDocNames = AuditLockedBox<[String]>([])
+        let activeSends = TestLockedBox<Int>(0)
+        let maxConcurrentSends = TestLockedBox<Int>(0)
+        let sentDocNames = TestLockedBox<[String]>([])
 
         await transport.setSendHook { _, path, data in
           guard path == FirestoreClient.writeRPCPath else { return }
@@ -1210,7 +1182,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           supportsAutoReconnect: false
         )
         let batch1Gate = AuditAsyncGate()
-        let recordedTokensByDoc = AuditLockedBox<[(doc: String, token: Data)]>([])
+        let recordedTokensByDoc = TestLockedBox<[(doc: String, token: Data)]>([])
 
         await transport.setSendHook { _, path, data in
           guard path == FirestoreClient.writeRPCPath else { return }
@@ -1290,8 +1262,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           supportsAutoReconnect: false
         )
         let batch1Gate = AuditAsyncGate()
-        let sendsOnStream1AfterRestart = AuditLockedBox<Int>(0)
-        let stream1ClosedFlag = AuditLockedBox<Bool>(false)
+        let sendsOnStream1AfterRestart = TestLockedBox<Int>(0)
+        let stream1ClosedFlag = TestLockedBox<Bool>(false)
 
         await transport.setSendHook { streamID, path, data in
           guard path == FirestoreClient.writeRPCPath else { return }
@@ -1370,7 +1342,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   private func runCrossUserBatchCollisionCheck(persistenceMode: PersistenceMode) async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P0-08 cross-user batchID isolation") {
       let dbID = DatabaseID(projectID: "audit-p0-08")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let transport = AuditControllableTransport(
         requiresWriteStreamHandshakeAck: false,
         supportsAutoReconnect: false
@@ -1386,8 +1358,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       // Keep User A's write offline so its ack is held while switching to User B.
       try await client.disableNetwork()
 
-      let userACallbackFired = AuditLockedBox<Bool>(false)
-      let userAWaitResolved = AuditLockedBox<Bool>(false)
+      let userACallbackFired = TestLockedBox<Bool>(false)
+      let userAWaitResolved = TestLockedBox<Bool>(false)
       let mutA1 = Mutation.set(
         key: DocumentKey(canonical: "items/userA-1"),
         data: ObjectValue(stringKeyed: ["owner": .string("A")]),
@@ -1514,7 +1486,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_09_datastoreAbortsOrRetriesWithFreshAuthOnUserSwitchAndTermination() async throws {
     try await withAuditTimeout(seconds: 3.0, description: "P0-09 Datastore auth fallback guard") {
       let dbID = DatabaseID(projectID: "audit-p0-09")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Helper to verify user switch mid-auth never sends an unauthenticated request.
       enum RPCTarget: Sendable {
@@ -1525,7 +1497,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
       for rpc in [RPCTarget.aggregation, .pipeline, .transaction] {
         let gate = AuditAsyncGate()
-        let callIndex = AuditLockedBox<Int>(0)
+        let callIndex = TestLockedBox<Int>(0)
         let authProvider = AuditAuthTokenProvider { _ in
           let idx = callIndex.withLock { c -> Int in
             c += 1
@@ -1682,7 +1654,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP0_10_onlineStateTimeoutTransitionsToOfflineAndCancelsOnWatchResponse() async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P0-10 10s online_state_timeout") {
       let dbID = DatabaseID(projectID: "audit-p0-10")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // Part 1: Server opens Watch stream but sends no initial response; advancing clock 10.1s
       // must transition OnlineState to .offline and emit an isFromCache snapshot.
@@ -1700,7 +1672,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        let receivedSnapshots = AuditLockedBox<[ViewSnapshot]>([])
+        let receivedSnapshots = TestLockedBox<[ViewSnapshot]>([])
         _ = try await client.listen(to: Query(path: ResourcePath(["items"]))) { res in
           if case let .success(snap) = res {
             receivedSnapshots.withLock { $0.append(snap) }
@@ -1793,7 +1765,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       description: "P1-12 WriteStream handshake backoff reset"
     ) {
       let dbID = DatabaseID(projectID: "audit-p1-12")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let clock = AuditManualClock()
       let random = AuditFixedRandomSource(values: [0.5])
       let transport = AuditControllableTransport(
@@ -1892,13 +1864,13 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP1_13_writeAndWaitRetriesTransientOpenFailureWithoutThrowing() async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P1-13 writeAndWait transient retry") {
       let dbID = DatabaseID(projectID: "audit-p1-13")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
       let clock = AuditManualClock()
       let transport = AuditControllableTransport(
         requiresWriteStreamHandshakeAck: false,
         supportsAutoReconnect: true
       )
-      let openAttempts = AuditLockedBox<Int>(0)
+      let openAttempts = TestLockedBox<Int>(0)
       await transport.setOpenBidiHook { path, _ in
         guard path == FirestoreClient.writeRPCPath else { return }
         let attempt = openAttempts.withLock { c -> Int in
@@ -1975,7 +1947,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP1_14_encodeRunAggregationQueryFlipsLimitToLastOrderAndBounds() throws {
     let dbID = DatabaseID(projectID: "audit-p1-14")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
     let query = Query(
       path: ResourcePath(["scores"]),
       orderBy: [OrderBy(field: FieldPath(["score"]), direction: .ascending)],
@@ -2151,7 +2123,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           $0.path == FirestoreClient.writeRPCPath
         }.count
 
-        let failedOnce = AuditLockedBox<Set<String>>([])
+        let failedOnce = TestLockedBox<Set<String>>([])
         await transport.setOpenBidiHook { path, _ in
           let shouldFail = failedOnce.withLock { seen -> Bool in
             if !seen.contains(path) {
@@ -2217,7 +2189,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           $0.path == FirestoreClient.writeRPCPath
         }.count
 
-        let failedOnce = AuditLockedBox<Set<String>>([])
+        let failedOnce = TestLockedBox<Set<String>>([])
         await transport.setOpenBidiHook { path, _ in
           let shouldFail = failedOnce.withLock { seen -> Bool in
             if !seen.contains(path) {
@@ -2270,7 +2242,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         _ = try await client.write([mut])
 
         // Fail Watch open once transiently while letting Write open succeed immediately.
-        let watchFailedOnce = AuditLockedBox<Bool>(false)
+        let watchFailedOnce = TestLockedBox<Bool>(false)
         await transport.setOpenBidiHook { path, _ in
           if path == FirestoreClient.listenRPCPath {
             let shouldFail = watchFailedOnce.withLock { failed -> Bool in
@@ -2321,7 +2293,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP1_16_corruptStreamProtobufTearsDownAndSerializerThrowsOnCorruptValue() async throws {
     try await withAuditTimeout(seconds: 2.5, description: "P1-16 corrupt protobuf handling") {
       let dbID = DatabaseID(projectID: "audit-p1-16")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (a) Corrupt ListenResponse bytes on Watch stream must tear down and enter
       // .closed(.internal) recovery.
@@ -2420,7 +2392,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
       // (c) Serializer must throw on corrupt Value inside
       // WriteResponse.write_results.transform_results
-      // (FirestoreSerializer.swift:993 try? readValue) and inside RunAggregationQueryResponse.
+      // (RemoteSerializer.swift:993 try? readValue) and inside RunAggregationQueryResponse.
       var badWriteResp = ProtobufWriter()
       badWriteResp.writeMessage(fieldNumber: 3) { wr in
         wr.writeBytes(fieldNumber: 2, value: AuditWire.corruptProtobufBytes)
@@ -2538,7 +2510,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       do {
         let clock = AuditManualClock()
         let random = AuditFixedRandomSource(values: [0.5])
-        let tokenSeq = AuditLockedBox<Int>(0)
+        let tokenSeq = TestLockedBox<Int>(0)
         let authProvider = AuditAuthTokenProvider { _ in
           let n = tokenSeq.withLock { c -> Int in
             c += 1
@@ -2547,7 +2519,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
           return "tx-token-\(n)"
         }
         let transport = AuditControllableTransport()
-        let commitAttempts = AuditLockedBox<Int>(0)
+        let commitAttempts = TestLockedBox<Int>(0)
         await transport.setUnaryHook { _, _, _ in
           let attempt = commitAttempts.withLock { c -> Int in
             c += 1
@@ -2615,7 +2587,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       // Subtest 2: Cancelling the Swift Task stops further transaction retries immediately.
       do {
         let gate = AuditAsyncGate()
-        let attemptCount = AuditLockedBox<Int>(0)
+        let attemptCount = TestLockedBox<Int>(0)
         let transport = AuditControllableTransport()
         await transport.setUnaryHook { _, _, _ in
           attemptCount.withLock { $0 += 1 }
@@ -2665,7 +2637,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       description: "P1-17 pipeline offline and TransactionContext guards"
     ) {
       let dbID = DatabaseID(projectID: "audit-p1-17c")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (c) runRawServerStreamPipeline when networkEnabled == false must fail immediately with
       // .unavailable.
@@ -2723,7 +2695,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        let readThrewAfterInterleavedWrite = AuditLockedBox<Bool>(false)
+        let readThrewAfterInterleavedWrite = TestLockedBox<Bool>(false)
         _ = try? await client.runTransaction(maxAttempts: 1) { tx in
           let readTask = Task {
             try await tx.lookup([key1])
@@ -2850,7 +2822,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
       // (b) Throwing on corrupt message decode must call stream.cancel() on the transport stream.
       for rpc in [StreamRPC.aggregation, .pipeline, .transactionLookup] {
-        let cancelled = AuditLockedBox<Bool>(false)
+        let cancelled = TestLockedBox<Bool>(false)
         let transport = AuditControllableTransport()
         await transport.setServerStreamHook { _, _, _ in
           AuditControllableTransport.ControllableServerStream(
@@ -2899,7 +2871,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP1_19_watchAndWriteStreamsTeardownAfter60sIdleWithGracefulHalfClose() async throws {
     try await withAuditTimeout(seconds: 3.0, description: "P1-19 60s idle teardown and halfClose") {
       let dbID = DatabaseID(projectID: "audit-p1-19")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (a) Watch stream closes automatically 60s after all targets are unlistened.
       do {
@@ -3050,7 +3022,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     try await withAuditTimeout(seconds: 2.5,
                                description: "P1-20 Watch global snapshot boundaries") {
       let dbID = DatabaseID(projectID: "audit-p1-20")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (a) DocumentChange followed by NO_CHANGE with omitted read_time (.zero) must NOT commit.
       do {
@@ -3065,7 +3037,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        let snapshots = AuditLockedBox<[ViewSnapshot]>([])
+        let snapshots = TestLockedBox<[ViewSnapshot]>([])
         let query = Query(path: ResourcePath(["items"]))
         _ = try await client.listen(to: query) { res in
           if case let .success(snap) = res {
@@ -3134,7 +3106,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         defer { Task { await client.terminate() } }
 
-        let snapshots = AuditLockedBox<[ViewSnapshot]>([])
+        let snapshots = TestLockedBox<[ViewSnapshot]>([])
         let query = Query(path: ResourcePath(["items"]))
         _ = try await client.listen(to: query) { res in
           if case let .success(snap) = res {
@@ -3185,7 +3157,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP1_21_decodeExecutePipelineResponseHandlesNamelessDocumentAndCreateTime() throws {
     let dbID = DatabaseID(projectID: "audit-p1-21")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
     let expectedCreateTime = Timestamp(seconds: 1_700_000_123, nanoseconds: 456_000_000)
     let expectedUpdateTime = Timestamp(seconds: 1_700_000_200, nanoseconds: 0)
     let expectedExecTime = Timestamp(seconds: 1_700_000_300, nanoseconds: 0)
@@ -3231,7 +3203,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP2_08_timestampValidationAndPre1970LocalWriteTimeNormalization() async throws {
     let dbID = DatabaseID(projectID: "audit-p2-08")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
     // (a) Out-of-range seconds and nanoseconds must throw in both ProtobufReader and
     // UnsafeProtobufReader.
@@ -3337,7 +3309,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP2_09_decodeKeyAndReferenceValueUTF8BoundariesAndSegmentValidation() throws {
     let dbID = DatabaseID(projectID: "p")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
     // (a) Segments starting with Unicode combining marks must round-trip without Swift grapheme
     // cluster merging with the preceding '/' delimiter.
@@ -3420,7 +3392,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP2_10_writeHandshakeErrorTokenResetOkCloseAndEmptyTargetOnlineState() async throws {
     try await withAuditTimeout(seconds: 3.0, description: "P2-10 stream close parity") {
       let dbID = DatabaseID(projectID: "audit-p2-10")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (a) Permanent error on WriteStream BEFORE handshake completes must clear lastStreamToken.
       do {
@@ -3665,7 +3637,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
     assertCrashProbeExitsCleanly("protobuf-reader-bad-bounds")
 
     // (b) skip(wireType: .startGroup) must verify matching .endGroup field number.
-    let serializer = FirestoreSerializer(databaseID: DatabaseID(projectID: "p"))
+    let serializer = RemoteSerializer(databaseID: DatabaseID(projectID: "p"))
     var mismatchedGroup = ProtobufWriter()
     mismatchedGroup.writeTag(fieldNumber: 99, wireType: .startGroup)
     mismatchedGroup.writeTag(fieldNumber: 100, wireType: .endGroup) // Mismatched field number!
@@ -3715,7 +3687,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP2_12_watchPurposeLabelsAndReadTimeExpectedCount() async throws {
     let dbID = DatabaseID(projectID: "audit-p2-12")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
     // (c) writeTarget must emit expected_count (field 12) when readTime != .zero even with empty
     // resumeToken.
@@ -3948,7 +3920,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
   func testP2_13_healthyGuardConcurrentWatchOpenCoalescingAndTargetRemovalCleanup() async throws {
     try await withAuditTimeout(seconds: 3.0, description: "P2-13 stream lifecycle hygiene") {
       let dbID = DatabaseID(projectID: "audit-p2-13")
-      let serializer = FirestoreSerializer(databaseID: dbID)
+      let serializer = RemoteSerializer(databaseID: dbID)
 
       // (a1) UNAUTHENTICATED on a Watch stream healthy for >10s must not invalidate auth/AppCheck
       // tokens.
@@ -4088,7 +4060,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       // (b) Concurrent Watch open calls must coalesce into 1 openBidiStream call.
       do {
         let openGate = AuditAsyncGate()
-        let openCount = AuditLockedBox<Int>(0)
+        let openCount = TestLockedBox<Int>(0)
         let transport = AuditControllableTransport(
           requiresWriteStreamHandshakeAck: false,
           supportsAutoReconnect: false
@@ -4162,7 +4134,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
         )
         try await client.auditSeedTargetData(seededTD)
 
-        let errorReceived = AuditLockedBox<GRPCStatus?>(nil)
+        let errorReceived = TestLockedBox<GRPCStatus?>(nil)
         _ = try await client.listen(to: query) { res in
           if case let .failure(err) = res {
             errorReceived.set(err)
@@ -4212,7 +4184,7 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP2_14_serializerLimitProbeBatchGetReadTimeSingleFilterMapAndVector() async throws {
     let dbID = DatabaseID(projectID: "audit-p2-14")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
     // (a) Query with limit > Int32.max must throw SerializerError instead of trapping.
     assertCrashProbeExitsCleanly("query-limit-int32-overflow")
@@ -4623,9 +4595,9 @@ final class RemoteAndCodecAuditTests: XCTestCase {
 
   func testP3_11_serverValueValidationConcurrentMetadataFetchAndWriteCallbackOrder() async throws {
     let dbID = DatabaseID(projectID: "audit-p3-11")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
-    // (a) FirestoreSerializer.readFieldTransform must reject set_to_server_value != 1 (e.g., 0 or
+    // (a) RemoteSerializer.readFieldTransform must reject set_to_server_value != 1 (e.g., 0 or
     // 99).
     for invalidServerValue in [Int32(0), Int32(99)] {
       var w = ProtobufWriter()
@@ -4719,8 +4691,8 @@ final class RemoteAndCodecAuditTests: XCTestCase {
       )
       defer { Task { await client.terminate() } }
 
-      let eventLog = AuditLockedBox<[String]>([])
-      let recordSnapshots = AuditLockedBox<Bool>(false)
+      let eventLog = TestLockedBox<[String]>([])
+      let recordSnapshots = TestLockedBox<Bool>(false)
       _ = try await client.listen(
         to: Query(path: ResourcePath(["items"])),
         includeMetadataChanges: true

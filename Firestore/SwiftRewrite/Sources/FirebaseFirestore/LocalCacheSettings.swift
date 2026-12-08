@@ -25,7 +25,6 @@ public protocol LocalCacheSettings: NSObjectProtocol {}
 @objc(FIRMemoryGarbageCollectorSettings)
 public protocol MemoryGarbageCollectorSettings: NSObjectProtocol {}
 
-// SAFETY: Immutable configuration object (`sizeBytes` is `let`).
 /// Configures Firestore to use persistent disk-backed local caching with LRU garbage collection.
 @objc(FIRPersistentCacheSettings)
 public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopying,
@@ -66,7 +65,6 @@ public final class PersistentCacheSettings: NSObject, LocalCacheSettings, NSCopy
   }
 }
 
-// SAFETY: Stateless immutable `NSObject` configuration marker.
 /// Configures memory-only persistence to eagerly garbage-collect unreferenced documents.
 @objc(FIRMemoryEagerGCSettings)
 public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSettings, NSCopying,
@@ -90,7 +88,6 @@ public final class MemoryEagerGCSetting: NSObject, MemoryGarbageCollectorSetting
   override public var hash: Int { 1 }
 }
 
-// SAFETY: Immutable configuration object (`sizeBytes` is `let`).
 /// Configures memory-only persistence to garbage-collect documents using an LRU byte threshold.
 @objc(FIRMemoryLRUGCSettings)
 public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings, NSCopying,
@@ -127,7 +124,6 @@ public final class MemoryLRUGCSettings: NSObject, MemoryGarbageCollectorSettings
   }
 }
 
-// SAFETY: Immutable `garbageCollectorSettings` reference.
 /// Configures Firestore to store cached data exclusively in memory.
 @objc(FIRMemoryCacheSettings)
 public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying,
@@ -152,7 +148,6 @@ public final class MemoryCacheSettings: NSObject, LocalCacheSettings, NSCopying,
     MemoryCacheSettings(garbageCollectorSettings: garbageCollectorSettings)
   }
 
-  /// Returns whether `object` is a `MemoryCacheSettings` with equal garbage collector settings.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? MemoryCacheSettings else { return false }
     return garbageCollectorSettings.isEqual(other.garbageCollectorSettings)

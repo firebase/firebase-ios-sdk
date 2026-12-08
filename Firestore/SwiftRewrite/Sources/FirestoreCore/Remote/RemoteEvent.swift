@@ -12,14 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/remote_event.{h,cc}
-//   Android: firebase-firestore/.../remote/RemoteEvent.java, TargetChange.java
-//   Web:     packages/firestore/src/remote/remote_event.ts
-
 import Foundation
 
-/// Per-target delta emitted within a `RemoteEvent`, mirroring `remote/remote_event.h`.
+/// Per-target delta emitted within a `RemoteEvent`.
 struct TargetChange: Sendable, Equatable {
   let resumeToken: Data
   let current: Bool

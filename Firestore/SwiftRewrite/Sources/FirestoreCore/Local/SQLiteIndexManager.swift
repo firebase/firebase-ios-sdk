@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_index_manager.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteIndexManager.java
-//   Web:     packages/firestore/src/local/indexeddb_index_manager.ts
-
 import Foundation
 import SQLite3
 
@@ -45,7 +40,7 @@ final class SQLiteIndexConfigurationCache: SQLiteRollbackObserver {
 }
 
 /// Per-user SQLite composite index manager (`index_configuration`, `index_state`, `index_entries`)
-/// mirroring Android `SQLiteIndexManager.java`.
+/// backed by SQLite.
 final class SQLiteIndexManager: IndexManager {
   private struct FieldIndexConfigKey: Hashable {
     let group: RawUTF8Key
@@ -585,8 +580,7 @@ final class SQLiteIndexManager: IndexManager {
 
 extension SQLiteIndexManager {
   /// Returns the coverage classification of configured composite indexes for `target`, handling
-  /// DNF `OR` sub-targets and returning `.partial` for limited `OR` queries (mirrors Android
-  /// `SQLiteIndexManager.getIndexType`).
+  /// DNF `OR` sub-targets and returning `.partial` for limited `OR` queries.
   func indexType(for target: Target) throws -> IndexType {
     let subTargets = target.subTargets()
     var result: IndexType = .full
@@ -605,7 +599,7 @@ extension SQLiteIndexManager {
   }
 
   /// Returns the minimum `IndexOffset` across the indexes serving all DNF sub-targets of `target`
-  /// (mirrors Android `SQLiteIndexManager.getMinOffset(Target)`).
+  /// across all sub-targets.
   func indexOffset(for target: Target) throws -> IndexOffset? {
     let subTargets = target.subTargets()
     var minOffset: IndexOffset?
@@ -638,7 +632,7 @@ extension SQLiteIndexManager {
 
   /// Executes `target` over `index_entries`, supporting DNF `OR` sub-target `UNION`, `IN`,
   /// `NOT_IN`, `NOT_EQUAL`, `ARRAY_CONTAINS_ANY`, `startAt`/`endAt` cursor bounds, and SQL
-  /// `LIMIT` pushdown (mirrors Android `SQLiteIndexManager.getDocumentsMatchingTarget`).
+  /// `LIMIT` pushdown.
   func documentsMatchingIndex(for target: Target) throws -> [DocumentKey]? {
     guard sqlite.rawDB != nil else { return nil }
     let subTargets = target.subTargets()
@@ -925,7 +919,7 @@ extension SQLiteIndexManager {
 
   /// Selects the best configured `FieldIndex` for a conjunctive `subTarget`. Indexes without an
   /// explicit `index_state` row for `uid` default to `IndexOffset.none` (`INITIAL_STATE`),
-  /// matching Android `SQLiteIndexManager.java:155-158`.
+  /// across all sub-targets.
   func bestIndex(forConjunctiveTarget target: Target) throws -> MatchedIndex? {
     let group = target.collectionGroup ?? target.path.lastSegment ?? ""
     let indexes = try fieldIndexes(for: group)

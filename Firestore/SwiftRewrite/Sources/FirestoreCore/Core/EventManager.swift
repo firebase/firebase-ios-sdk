@@ -12,15 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/event_manager.{h,cc}, query_listener.{h,cc}
-//   Android: firebase-firestore/.../core/EventManager.java, QueryListener.java
-//   Web:     packages/firestore/src/core/event_manager.ts
-
 import FirestoreTransport
 import Foundation
 
-/// Per-listener state machine mirroring `core/query_listener.cc` and Android `QueryListener.java`.
+/// Per-listener state machine tracking initial snapshot delivery and metadata change filtering.
 struct QueryListener {
   let token: Int32
   let query: Query
@@ -113,8 +108,7 @@ struct QueryListener {
   }
 }
 
-/// Manages active `QueryListener`s, snapshots-in-sync callbacks, and online-state event fan-out,
-/// mirroring `core/event_manager.cc` and Android `EventManager.java`.
+/// Manages active `QueryListener`s, snapshots-in-sync callbacks, and online-state event fan-out.
 ///
 /// Owned strictly inside `FirestoreClient`'s serial actor isolation domain.
 final class EventManager {
@@ -251,8 +245,7 @@ final class EventManager {
   }
 }
 
-/// SyncEngine's per-query view state (separated from `EventManager` listener registrations),
-/// mirroring `core/query_view.h` and Android `QueryView.java`.
+/// SyncEngine's per-query view state, separated from `EventManager` listener registrations.
 struct QueryView {
   let query: Query
   var targetID: Int32? // nil if only cache-source listeners are attached

@@ -99,7 +99,7 @@ struct AuditCrashProbeMain {
       exit(0)
 
     case "query-limit-int32-overflow":
-      let serializer = FirestoreSerializer(databaseID: DatabaseID(projectID: "p"))
+      let serializer = RemoteSerializer(databaseID: DatabaseID(projectID: "p"))
       let query = FirestoreCore.Query(path: ResourcePath(["items"]), limit: Int.max)
       do {
         _ = try serializer.encodeTargetBytes(query: query, targetID: 2)
@@ -184,7 +184,7 @@ struct AuditCrashProbeMain {
         do {
           let sqlite = try SQLitePersistence(fileURL: nil)
           defer { sqlite.close() }
-          let serializer = FirestoreSerializer(databaseID: DatabaseID(projectID: "p"))
+          let serializer = RemoteSerializer(databaseID: DatabaseID(projectID: "p"))
           let localSerializer = LocalSerializer(remoteSerializer: serializer)
           let queue = SQLiteMutationQueue(
             sqlite: sqlite,

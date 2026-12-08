@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/credentials/credentials_provider.h, empty_credentials_provider.{h,cc}
-//   Android: firebase-firestore/.../auth/CredentialsProvider.java
-//   Web:     packages/firestore/src/api/credentials.ts
-
 import Foundation
 
 /// Supplies Firebase Auth bearer tokens to `Datastore` and `RemoteStore`.
@@ -32,7 +27,7 @@ public protocol AppCheckTokenProvider: Sendable {
 }
 
 /// Supplies Firebase platform metadata headers (`x-firebase-client`, `x-firebase-client-log-type`,
-/// `x-firebase-gmpid`), mirroring `firebase_metadata_provider.h`.
+/// `x-firebase-gmpid`).
 public protocol FirebaseMetadataProvider: Sendable {
   func metadataHeaders() -> [(String, String)]
 }

@@ -32,34 +32,6 @@ private extension FirestoreClient {
   }
 }
 
-/// Thread-safe value container used across `@Sendable` callback and task boundaries.
-private final class AuditLockedBox<Value>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: Value
-
-  init(_ initial: Value) {
-    storage = initial
-  }
-
-  func get() -> Value {
-    lock.lock()
-    defer { lock.unlock() }
-    return storage
-  }
-
-  func set(_ newValue: Value) {
-    lock.lock()
-    storage = newValue
-    lock.unlock()
-  }
-
-  func mutate(_ body: (inout Value) -> Void) {
-    lock.lock()
-    body(&storage)
-    lock.unlock()
-  }
-}
-
 /// One-shot async signal callable from synchronous callbacks and safely awaitable with a bounded
 /// timeout.
 private final class AuditAsyncSignal: @unchecked Sendable {
@@ -445,7 +417,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     XCTAssertFalse(
       hasEngine(db),
-      "ListenerRegistration.remove() after terminate() must not resurrect FirestoreEngine"
+      "ListenerRegistration.remove() after terminate() must not resurrect FirestoreClient"
     )
     // If SQLite was reopened by a resurrected engine, clearPersistence() fails with
     // failedPrecondition.
@@ -964,7 +936,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
 
     let cbDone = AuditAsyncSignal()
-    let cbResult = AuditLockedBox<Result<SimpleModel?, any Error>?>(nil)
+    let cbResult = TestLockedBox<Result<SimpleModel?, any Error>?>(nil)
     ref.getDocument(as: SimpleModel?.self, source: .cache) { result in
       cbResult.set(result)
       cbDone.signal()
@@ -1018,7 +990,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
   func testP1_44_AsyncWritesAndClearPersistenceDrainPendingCallbackQueue() async throws {
     // Part 1: Callback setData(["v": 1]) followed immediately by async setData(["v": 2]).
     let transport = AuditControllableTransport(requiresWriteStreamHandshakeAck: false)
-    let sendCount = AuditLockedBox<Int>(0)
+    let sendCount = TestLockedBox<Int>(0)
     await transport.setSendHook { [weak transport] _, path, _ in
       guard path == FirestoreClient.writeRPCPath, let transport else { return }
       var current = 0
@@ -1086,8 +1058,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     let entered = AuditAsyncSignal()
     let exited = AuditAsyncSignal()
-    let removeReturned = AuditLockedBox<Bool>(false)
-    let callbackObservedPostRemove = AuditLockedBox<Bool>(false)
+    let removeReturned = TestLockedBox<Bool>(false)
+    let callbackObservedPostRemove = TestLockedBox<Bool>(false)
 
     let reg = db.addSnapshotsInSyncListener {
       entered.signal()
@@ -1125,7 +1097,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     // (a) Callback getDocument and getDocuments must raise FIRIllegalStateException or fail
     // promptly without hanging.
     let docSignal = AuditAsyncSignal()
-    let docErr = AuditLockedBox<(any Error)?>(nil)
+    let docErr = TestLockedBox<(any Error)?>(nil)
     let docEx = catchObjCException {
       ref.getDocument(source: .cache) { _, err in
         docErr.set(err)
@@ -1144,7 +1116,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     }
 
     let querySignal = AuditAsyncSignal()
-    let queryErr = AuditLockedBox<(any Error)?>(nil)
+    let queryErr = TestLockedBox<(any Error)?>(nil)
     let queryEx = catchObjCException {
       query.getDocuments(source: .cache) { _, err in
         queryErr.set(err)
@@ -1164,7 +1136,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     // (b) Empty WriteBatch.commit() on a terminated client must fail rather than silently succeed.
     let batchSignal = AuditAsyncSignal()
-    let batchErr = AuditLockedBox<(any Error)?>(nil)
+    let batchErr = TestLockedBox<(any Error)?>(nil)
     let batchEx = catchObjCException {
       db.batch().commit { err in
         batchErr.set(err)
@@ -1463,8 +1435,8 @@ final class FacadeAndCodableAuditTests: XCTestCase {
         QuerySnapshot,
         any Error
       >) in
-        let resumed = AuditLockedBox<Bool>(false)
-        let regBox = AuditLockedBox<(any ListenerRegistration)?>(nil)
+        let resumed = TestLockedBox<Bool>(false)
+        let regBox = TestLockedBox<(any ListenerRegistration)?>(nil)
         let reg = col.addSnapshotListener(includeMetadataChanges: false) { snap, err in
           var shouldResume = false
           resumed.mutate { flag in
@@ -1594,7 +1566,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
 
     let (db, _) = makeMemoryFirestore()
     let col = db.collection("items")
-    let serializer = FirestoreSerializer(databaseID: db.databaseID)
+    let serializer = RemoteSerializer(databaseID: db.databaseID)
 
     for (label, builder) in [
       ("limit(to: Int.max)", { col.limit(to: Int.max) }),
@@ -1781,7 +1753,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       bundleID: "bundle-cancel-1",
       docIDs: ["d1"]
     )
-    let completionFired = AuditLockedBox<Bool>(false)
+    let completionFired = TestLockedBox<Bool>(false)
     db.enqueueOperation {
       try? await Task.sleep(nanoseconds: 100_000_000)
     }
@@ -1804,7 +1776,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       bundleID: "bundle-order-2",
       docIDs: ["d2"]
     )
-    let observedOrder = AuditLockedBox<[Int]>([])
+    let observedOrder = TestLockedBox<[Int]>([])
     let doneSignal = AuditAsyncSignal()
     db.enqueueOperation {
       try? await Task.sleep(nanoseconds: 60_000_000)
@@ -1837,7 +1809,7 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       docIDs: ["d3", "d4"],
       corruptAfterFirstDoc: true
     )
-    let errorProgressBox = AuditLockedBox<FirebaseFirestore.LoadBundleTaskProgress?>(nil)
+    let errorProgressBox = TestLockedBox<FirebaseFirestore.LoadBundleTaskProgress?>(nil)
     let errSignal = AuditAsyncSignal()
     _ = db.loadBundle(partialCorruptBundle) { progress, _ in
       errorProgressBox.set(progress)
@@ -2729,9 +2701,9 @@ final class FacadeAndCodableAuditTests: XCTestCase {
       )
     }
 
-    let observedPath = AuditLockedBox<[String]>([])
+    let observedPath = TestLockedBox<[String]>([])
     struct PathObserver: Encodable {
-      let box: AuditLockedBox<[String]>
+      let box: TestLockedBox<[String]>
       func encode(to encoder: any Encoder) throws {
         box.set(encoder.codingPath.map(\.stringValue))
         var c = encoder.singleValueContainer()

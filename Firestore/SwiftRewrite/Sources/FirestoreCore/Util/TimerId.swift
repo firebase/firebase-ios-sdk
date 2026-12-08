@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/async_queue.h (`TimerId`)
-//   Android: firebase-firestore/.../util/AsyncQueue.java (`TimerId`)
-//   Web:     packages/firestore/src/util/async_queue.ts (`TimerId`)
-
 import Foundation
 
 /// Well-known delayed-operation identifiers matching `AsyncQueue.TimerId` across sibling SDKs.

@@ -31,7 +31,6 @@ public enum ListenSource: UInt, Sendable, Equatable {
   }
 }
 
-// SAFETY: Immutable builder-style value object (`includeMetadataChanges` and `source` are `let`).
 /// Options that configure snapshot listener behavior, including metadata changes and listen source.
 @objc(FIRSnapshotListenOptions)
 public final class SnapshotListenOptions: NSObject, @unchecked Sendable {
@@ -65,7 +64,6 @@ public final class SnapshotListenOptions: NSObject, @unchecked Sendable {
     SnapshotListenOptions(includeMetadataChanges: includeMetadataChanges, source: source)
   }
 
-  /// Returns whether `object` is a `SnapshotListenOptions` with equal flags and source.
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? SnapshotListenOptions else { return false }
     return includeMetadataChanges == other.includeMetadataChanges && source == other.source

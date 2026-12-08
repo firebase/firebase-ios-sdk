@@ -18,71 +18,6 @@
 import Foundation
 import XCTest
 
-private final class ParityManualClock: FirestoreClock, @unchecked Sendable {
-  private let lock = NSLock()
-  private var currentTime = Date(timeIntervalSince1970: 1_700_000_000)
-  private var waiters: [(
-    id: UInt64,
-    deadline: TimeInterval,
-    cont: CheckedContinuation<Void, any Error>
-  )] = []
-  private var nextID: UInt64 = 1
-
-  func now() -> Date {
-    lock.lock()
-    defer { lock.unlock() }
-    return currentTime
-  }
-
-  func sleep(nanoseconds: UInt64) async throws {
-    if nanoseconds == 0 { return }
-    let targetOffset = Double(nanoseconds) / 1_000_000_000.0
-    var registeredID: UInt64 = 0
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-        lock.lock()
-        if Task.isCancelled {
-          lock.unlock()
-          cont.resume(throwing: CancellationError())
-          return
-        }
-        let id = nextID
-        nextID &+= 1
-        registeredID = id
-        let deadline = currentTime.timeIntervalSince1970 + targetOffset
-        waiters.append((id: id, deadline: deadline, cont: cont))
-        lock.unlock()
-      }
-    } onCancel: {
-      lock.lock()
-      if let idx = waiters.firstIndex(where: { $0.id == registeredID }) {
-        let entry = waiters.remove(at: idx)
-        lock.unlock()
-        entry.cont.resume(throwing: CancellationError())
-      } else {
-        lock.unlock()
-      }
-    }
-  }
-
-  func advance(bySeconds seconds: TimeInterval) {
-    lock.lock()
-    currentTime = currentTime.addingTimeInterval(seconds)
-    let nowTS = currentTime.timeIntervalSince1970
-    let ready = waiters.filter { $0.deadline <= nowTS }
-    waiters.removeAll { $0.deadline <= nowTS }
-    lock.unlock()
-    for entry in ready {
-      entry.cont.resume()
-    }
-  }
-}
-
-private struct ParityFixedRandom: FirestoreRandomSource {
-  let value: Double
-  func nextDouble() -> Double { value }
-}
-
 private actor ParityBidiStream: TransportBidiStream {
   let id: Int
   let path: String
@@ -225,7 +160,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
   }
 
   func testUnreachableReachabilitySchedulesBackoffReconnectAndRecovers() async throws {
-    let clock = ParityManualClock()
+    let clock = AuditManualClock()
     let transport = ParityMockTransport(
       requiresWriteStreamHandshakeAck: false,
       supportsAutoReconnect: true
@@ -235,7 +170,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
       persistenceMode: .memory(eagerGC: false),
       transport: transport,
       clock: clock,
-      random: ParityFixedRandom(value: 0.5)
+      random: AuditFixedRandomSource(values: [0.5])
     )
     defer { Task { await client.terminate() } }
 
@@ -270,7 +205,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
   }
 
   func testWriteStreamPersistsEmptyStreamTokenAndDoesNotAdvanceBackoffOnOKClose() async throws {
-    let clock = ParityManualClock()
+    let clock = AuditManualClock()
     let transport = ParityMockTransport(
       requiresWriteStreamHandshakeAck: true,
       supportsAutoReconnect: true
@@ -280,7 +215,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
       persistenceMode: .memory(eagerGC: false),
       transport: transport,
       clock: clock,
-      random: ParityFixedRandom(value: 0.5)
+      random: AuditFixedRandomSource(values: [0.5])
     )
     defer { Task { await client.terminate() } }
 
@@ -343,7 +278,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
   }
 
   func testWatchStreamSendFailureClosesStreamAndSchedulesReconnect() async throws {
-    let clock = ParityManualClock()
+    let clock = AuditManualClock()
     let transport = ParityMockTransport(
       requiresWriteStreamHandshakeAck: false,
       supportsAutoReconnect: true
@@ -353,7 +288,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
       persistenceMode: .memory(eagerGC: false),
       transport: transport,
       clock: clock,
-      random: ParityFixedRandom(value: 0.5)
+      random: AuditFixedRandomSource(values: [0.5])
     )
     defer { Task { await client.terminate() } }
 
@@ -381,7 +316,7 @@ final class RemoteAndStreamParityTests: XCTestCase {
   }
 
   func testExistenceFilterPreservesBloomFilterParametersOnParseFailure() throws {
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    let serializer = RemoteSerializer(databaseID: databaseID)
     // Construct a ListenResponse with an ExistenceFilter whose BloomFilter has invalid padding (9).
     var bits = ProtobufWriter()
     bits.writeBytes(fieldNumber: 1, value: Data([0xFF]))
@@ -453,23 +388,23 @@ final class RemoteAndStreamParityTests: XCTestCase {
     )
     backoff.markAttempt()
     // First nextDelay from currentBase == 0 returns 0 and advances currentBase to 2.0.
-    XCTAssertEqual(backoff.nextDelay(random: ParityFixedRandom(value: 0.5)), 0.0)
+    XCTAssertEqual(backoff.nextDelay(random: AuditFixedRandomSource(values: [0.5])), 0.0)
     // Second call with `now: nil` uses monotonic uptime elapsed since `markAttempt()`, returning <=
     // 2.0.
-    let secondDelay = backoff.nextDelay(random: ParityFixedRandom(value: 0.5))
+    let secondDelay = backoff.nextDelay(random: AuditFixedRandomSource(values: [0.5]))
     XCTAssertGreaterThan(secondDelay, 0.0)
     XCTAssertLessThanOrEqual(secondDelay, 2.0)
 
-    let originalLang = FirestoreSerializer.clientLanguage
-    let originalVersion = FirestoreSerializer.sdkVersion
+    let originalLang = RemoteSerializer.clientLanguage
+    let originalVersion = RemoteSerializer.sdkVersion
     defer {
       Firestore.setClientLanguage(originalLang)
-      FirestoreSerializer.setSDKVersion(originalVersion)
+      RemoteSerializer.setSDKVersion(originalVersion)
     }
 
     Firestore.setClientLanguage("gl-dart/")
-    FirestoreSerializer.setSDKVersion("13.9.0")
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    RemoteSerializer.setSDKVersion("13.9.0")
+    let serializer = RemoteSerializer(databaseID: databaseID)
     let md = serializer.requiredGRPCMetadata(authToken: nil, appCheckToken: nil)
     XCTAssertEqual(
       md.firstValue(for: "x-goog-api-client"),

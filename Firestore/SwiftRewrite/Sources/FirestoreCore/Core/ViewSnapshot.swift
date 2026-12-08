@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/view_snapshot.{h,cc}
-//   Android: firebase-firestore/.../core/ViewSnapshot.java
-//   Web:     packages/firestore/src/core/view_snapshot.ts
-
 import Foundation
 
 /// Immutable snapshot emitted by `View` and delivered to `QueryListener`s via `EventManager`.
@@ -55,7 +50,7 @@ public struct ViewSnapshot: Sendable, Equatable {
   }
 
   /// Creates an initial snapshot with `.added` changes for every document in `documents`,
-  /// mirroring `ViewSnapshot::FromInitialDocuments` (`view_snapshot.cc`).
+  /// for initial listener delivery.
   public static func fromInitialDocuments(query: Query,
                                           documents: [MutableDocument],
                                           mutatedKeys: Set<DocumentKey>,

@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/async_queue.{h,cc}, executor_libdispatch.mm
-//   Android: firebase-firestore/.../util/AsyncQueue.java
-//   Web:     packages/firestore/src/util/async_queue_impl.ts
-// Swift divergence: clock and RNG protocols (`FirestoreClock`, `FirestoreRandomSource`) for
-// deterministic backoff and testing; serial execution is enforced by `FirestoreWorkerExecutor`.
-
 import Dispatch
 import Foundation
 

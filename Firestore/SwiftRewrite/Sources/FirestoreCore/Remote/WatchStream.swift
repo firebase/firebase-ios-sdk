@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/watch_stream.{h,cc}, stream.{h,cc}
-//   Android: firebase-firestore/.../remote/WatchStream.java, AbstractStream.java
-//   Web:     packages/firestore/src/remote/persistent_stream.ts (`PersistentListenStream`)
-// Swift divergence: actor-isolated extension on `FirestoreClient` driving `TransportBidiStream`
-// with Swift `Task` stream readers and reentrancy generation guards across every `await`.
-
 import FirestoreTransport
 import Foundation
 
@@ -497,8 +490,7 @@ extension FirestoreClient {
       )
       // Raise a global snapshot for any `TargetChange` applying to all targets
       // (`targetIDs.isEmpty`)
-      // with an explicit non-zero `readTime >= lastRemote` (matching `serializer.cc:1413-1428` and
-      // `remote_store.cc:292-297`).
+      // with an explicit non-zero `readTime >= lastRemote`.
       if targetIDs.isEmpty, readTime != .zero {
         let lastRemote = (try? localStore.getLastRemoteSnapshotVersion()) ?? .zero
         if readTime < lastRemote {

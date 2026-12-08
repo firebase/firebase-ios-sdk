@@ -12,16 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/lru_garbage_collector.{h,cc}
-//   Android: firebase-firestore/.../local/LruGarbageCollector.java
-//   Web:     packages/firestore/src/local/lru_garbage_collector_impl.ts
-
 import Foundation
 
-/// Configuration parameters for LRU garbage collection (mirrors `LruParams` in C++/Android).
+/// Configuration parameters for LRU garbage collection.
 public struct LruParams: Sendable, Equatable {
-  /// Default persistent cache threshold (100 MiB, matching shipping Firestore SDKs).
+  /// Default persistent cache threshold (100 MiB).
   public static let defaultCacheSizeBytes: Int64 = 100 * 1024 * 1024
 
   /// Sentinel cache size disabling LRU garbage collection (`FirestoreCacheSizeUnlimited == -1`).
@@ -53,8 +48,7 @@ public struct LruParams: Sendable, Equatable {
 }
 
 /// Rolling max-heap tracking the `maxElements` smallest sequence numbers observed across all
-/// cached targets and orphaned documents (mirrors `RollingSequenceNumberBuffer` in
-/// `lru_garbage_collector.cc:57-90`).
+/// cached targets and orphaned documents.
 struct RollingSequenceNumberBuffer {
   private var heap: [Int64] = []
   private let maxElements: Int
@@ -116,7 +110,7 @@ struct RollingSequenceNumberBuffer {
 }
 
 /// Coordinates sequence-number-based LRU garbage collection across any `Persistence` whose
-/// `referenceDelegate` conforms to `LruDelegate` (mirrors `LruGarbageCollector.java`).
+/// `referenceDelegate` conforms to `LruDelegate`.
 final class LruGarbageCollector {
   private let persistence: any Persistence
 

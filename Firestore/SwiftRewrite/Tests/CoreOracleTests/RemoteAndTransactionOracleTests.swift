@@ -89,7 +89,7 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
 
   func testTransactionRunnerRetriesOnAbortedAndRejectsReadAfterWrite() async throws {
     let dbID = DatabaseID(projectID: "test-project", databaseID: "(default)")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
     let commitAttempts = TestLockBox<Int>(0)
 
     let transport = MockFirestoreTransport(
@@ -122,7 +122,7 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
       }
     )
 
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: dbID,
       persistenceMode: .memory(eagerGC: true),
       transport: transport
@@ -160,7 +160,7 @@ final class RemoteAndTransactionOracleTests: XCTestCase {
     await auth.armBarrier()
 
     let transport = MockFirestoreTransport()
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)"),
       persistenceMode: .memory(eagerGC: true),
       initialUser: User(uid: "alice"),

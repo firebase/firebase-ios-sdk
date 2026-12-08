@@ -18,7 +18,6 @@ import Foundation
 
 /// Sentinel values that can be used when writing document fields with `setData()` or
 /// `updateData()`.
-// SAFETY: Immutable kind; mutable array-transform inputs are copied at init time.
 @objc(FIRFieldValue)
 public final class FieldValue: NSObject, @unchecked Sendable {
   enum Kind: Sendable {

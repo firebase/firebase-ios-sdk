@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}, grpc_stream.{h,cc}
-//   Android: firebase-firestore/.../remote/FirestoreChannel.java
-//   Web:     packages/firestore/src/remote/connection.ts
-// Swift divergence: narrow Sendable protocol boundary isolating HTTP/2, TLS, and gRPC framing
-// primitives from `FirestoreCore`.
-
 import Foundation
 
 /// Canonical gRPC status codes (0..16).
@@ -156,7 +149,7 @@ public protocol FirestoreTransport: Sendable {
   /// directly.
   nonisolated var requiresWriteStreamHandshakeAck: Bool { get }
 
-  /// Whether `FirestoreEngine` should schedule automatic jittered exponential-backoff reconnection
+  /// Whether `FirestoreClient` should schedule automatic jittered exponential-backoff reconnection
   /// tasks on stream close. True for live network transports; false for manual-timer mock
   /// transports.
   nonisolated var supportsAutoReconnect: Bool { get }
@@ -198,7 +191,7 @@ public enum AppLifecycleEvent: Sendable, Equatable {
 
 /// Configuration for `NWConnectionHTTP2Transport`.
 public struct HTTP2TransportConfiguration: Sendable {
-  /// Default single-message send and receive cap matching shipping C++ (`GRPC_MAX_MESSAGE_SIZE`).
+  /// Default single-message send and receive cap (17 MiB).
   public static let defaultMaxMessageBytes: Int = 17 * 1024 * 1024
 
   /// Remote server host name or IP literal.

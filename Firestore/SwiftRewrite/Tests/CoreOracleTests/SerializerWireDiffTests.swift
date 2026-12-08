@@ -21,7 +21,7 @@ import XCTest
 /// `firebase::firestore::remote::Serializer`
 /// (`Fixtures/serializer_goldens.json`) + mandatory GFE gRPC metadata header checks.
 /// Uses zero external `SwiftProtobuf` dependency, comparing decoded wire structures directly via
-/// `ProtobufReader` and `FirestoreSerializer`.
+/// `ProtobufReader` and `RemoteSerializer`.
 final class SerializerWireDiffTests: XCTestCase {
   private struct SerializerGoldensFile: Decodable {
     struct CaseItem: Decodable {
@@ -111,7 +111,7 @@ final class SerializerWireDiffTests: XCTestCase {
     XCTAssertEqual(goldens.database, "projects/test-project/databases/(default)")
     XCTAssertEqual(goldens.cases.count, 8)
 
-    let serializer = FirestoreSerializer(
+    let serializer = RemoteSerializer(
       databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)")
     )
 
@@ -164,7 +164,7 @@ final class SerializerWireDiffTests: XCTestCase {
 
   func testFirestoreSerializerMatchesAll8CppWireGoldens() throws {
     let goldens = try loadGoldens()
-    let serializer = FirestoreSerializer(
+    let serializer = RemoteSerializer(
       databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)")
     )
     let byName = Dictionary(uniqueKeysWithValues: goldens.cases.map { ($0.name, $0) })

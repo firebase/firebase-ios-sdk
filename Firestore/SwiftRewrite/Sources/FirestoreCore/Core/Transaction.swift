@@ -12,15 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/transaction.{h,cc}
-//   Android: firebase-firestore/.../core/Transaction.java
-//   Web:     packages/firestore/src/core/transaction.ts
-
 import FirestoreTransport
 import Foundation
 
-/// Transaction state machine mirroring `core/transaction.cc` (tracks read versions,
+/// Transaction state machine (tracks read versions,
 /// enforces read-before-write and single-commit invariants, tracks permanent failure, and builds
 /// `VerifyMutation` preconditions).
 public actor TransactionContext {
@@ -94,7 +89,7 @@ public actor TransactionContext {
         message: "Firestore transactions require all reads to be executed before all writes."
       )
     }
-    // Mirrors transaction.cc:RecordVersion — fail with ABORTED if the same doc's version changed.
+    // Fail with ABORTED if the same document's version changed between reads.
     for doc in results {
       let recorded: RecordedReadVersion = doc.isFoundDocument ? .found(doc.version) : .missing
       if let existingEntry = readVersions[doc.key] {
@@ -111,7 +106,7 @@ public actor TransactionContext {
     return results
   }
 
-  /// Mirrors `Transaction::CreatePrecondition` (`transaction.cc:132-143`).
+  /// Creates a write precondition from the previously read version of `key`, if any.
   private func precondition(for key: DocumentKey) -> Precondition {
     if !writtenKeys.contains(key), let recorded = readVersions[key] {
       switch recorded {
@@ -153,8 +148,7 @@ public actor TransactionContext {
     }
   }
 
-  /// Mirrors `Transaction::CreateUpdatePrecondition` & `Transaction::Update`
-  /// (`transaction.cc:145-189`).
+  /// Creates an update precondition requiring the document to exist at its previously read version.
   public func update(_ key: DocumentKey,
                      data: ObjectValue,
                      mask: Set<FieldPath>,
@@ -193,7 +187,7 @@ public actor TransactionContext {
   }
 
   /// Finalizes transaction mutations, throwing any deferred write error and appending
-  /// `VerifyMutation` for every read-only document (`transaction.cc:197-220`).
+  /// `VerifyMutation` for every read-only document.
   func buildCommitMutations() throws -> [Mutation] {
     try ensureNotCommitted()
     defer { isCommitted = true }

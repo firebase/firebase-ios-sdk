@@ -45,7 +45,7 @@ final class TransportHardeningTests: XCTestCase {
       supportsAutoReconnect: false
     )
     let dbID = DatabaseID(projectID: "demo-handshake", databaseID: "(default)")
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: dbID,
       persistenceMode: .memory(eagerGC: true),
       transport: transport
@@ -227,7 +227,7 @@ final class TransportHardeningTests: XCTestCase {
       enablePathMonitor: false
     )
     let transportA = NWConnectionHTTP2Transport(configuration: cfg)
-    let engineA = try FirestoreEngine(
+    let engineA = try FirestoreClient(
       databaseID: DatabaseID(projectID: projectID, databaseID: "(default)"),
       persistenceMode: .memory(eagerGC: true),
       transport: transportA
@@ -237,7 +237,7 @@ final class TransportHardeningTests: XCTestCase {
     }
 
     let transportB = NWConnectionHTTP2Transport(configuration: cfg)
-    let engineB = try FirestoreEngine(
+    let engineB = try FirestoreClient(
       databaseID: DatabaseID(projectID: projectID, databaseID: "(default)"),
       persistenceMode: .memory(eagerGC: true),
       transport: transportB
@@ -341,7 +341,7 @@ final class TransportHardeningTests: XCTestCase {
       // Send a real gRPC unary Commit call (empty unauthenticated request) to GFE over TLS 1.3
       // HTTP/2
       // and assert we receive a genuine gRPC status trailer (never a TLS/ALPN/framing failure!).
-      let serializer = FirestoreSerializer(databaseID: DatabaseID(
+      let serializer = RemoteSerializer(databaseID: DatabaseID(
         projectID: "nonexistent-probe-project",
         databaseID: "(default)"
       ))
@@ -381,7 +381,7 @@ final class TransportHardeningTests: XCTestCase {
 
   func testExecutePipelineRequestAndResponseWireEncoding() throws {
     let dbID = DatabaseID(projectID: "demo-pipe", databaseID: "(default)")
-    let serializer = FirestoreSerializer(databaseID: dbID)
+    let serializer = RemoteSerializer(databaseID: dbID)
 
     let pipeline = StructuredPipeline(
       stages: [
@@ -488,7 +488,7 @@ final class TransportHardeningTests: XCTestCase {
     }
 
     let dbID = DatabaseID(projectID: "demo-txerr", databaseID: "(default)")
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: dbID,
       persistenceMode: .memory(eagerGC: true),
       transport: FailingBatchGetTransport()
@@ -758,7 +758,7 @@ final class TransportHardeningTests: XCTestCase {
       )
     )
     let dbID = DatabaseID(projectID: projectID, databaseID: databaseID)
-    let engine = try FirestoreEngine(
+    let engine = try FirestoreClient(
       databaseID: dbID,
       persistenceMode: .sqlite(fileURL: tmpDir.appendingPathComponent("main.sqlite3")),
       initialUser: User(uid: "user-a"),

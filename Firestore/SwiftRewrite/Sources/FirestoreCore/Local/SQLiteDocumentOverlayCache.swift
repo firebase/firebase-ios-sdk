@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_document_overlay_cache.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteDocumentOverlayCache.java
-//   Web:     packages/firestore/src/local/indexeddb_document_overlay_cache.ts
-// Swift divergence: batches multi-key overlay lookups per collection via chunked `IN (...)`
-// prepared statements against the `(uid, collection_path, document_id)` primary key.
-
 import Foundation
 import SQLite3
 
@@ -26,9 +19,9 @@ import SQLite3
 final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
   private let sqlite: SQLitePersistence
   private let uid: String
-  private let serializer: FirestoreSerializer
+  private let serializer: RemoteSerializer
 
-  init(sqlite: SQLitePersistence, uid: String, serializer: FirestoreSerializer) {
+  init(sqlite: SQLitePersistence, uid: String, serializer: RemoteSerializer) {
     self.sqlite = sqlite
     self.uid = uid
     self.serializer = serializer
@@ -265,7 +258,7 @@ final class SQLiteDocumentOverlayCache: DocumentOverlayCache {
   /// Bounded overlay lookup for incremental index backfilling, ordered by
   /// `(largest_batch_id, collection_path, document_id)` via `idx_overlays_collection_group`.
   /// Completes any partial final mutation batch with a second query so backfilling never skips
-  /// documents sharing `lastLargestBatchID` (mirrors Android `SQLiteDocumentOverlayCache.java`).
+  /// documents sharing `lastLargestBatchID`.
   func getOverlays(inCollectionGroup group: String,
                    sinceBatchID: Int32,
                    count: Int) throws -> [DocumentKey: Overlay] {

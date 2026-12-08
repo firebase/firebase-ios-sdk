@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/target_id_generator.{h,cc}
-//   Android: firebase-firestore/.../core/TargetIdGenerator.java
-//   Web:     packages/firestore/src/core/target_id_generator.ts
-
 import Foundation
 
 /// Generates monotonically increasing target IDs partitioned by generator parity:

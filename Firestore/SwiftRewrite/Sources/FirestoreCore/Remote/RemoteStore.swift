@@ -12,19 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/remote_store.{h,cc}
-//   Android: firebase-firestore/.../remote/RemoteStore.java
-//   Web:     packages/firestore/src/remote/remote_store.ts
-// Swift divergence: actor-isolated extension on `FirestoreClient` coordinating online state,
-// credential/user generation guards across async `await` boundaries, and stream lifecycles.
-
 import FirestoreTransport
 import Foundation
 
 /// Owns remote stream lifecycles (`WatchStream`, `WriteStream`), `OnlineStateTracker`,
-/// reachability generation tracking, and online-state / transaction-retry timers, mirroring
-/// C++ `RemoteStore` and Android `RemoteStore.java`.
+/// reachability generation tracking, and online-state / transaction-retry timers.
 ///
 /// Owned strictly inside `FirestoreClient`'s serial actor isolation domain.
 final class RemoteStore {
@@ -95,8 +87,7 @@ extension FirestoreClient {
   func fetchCurrentMetadata(expectedGeneration: Int) async throws -> GRPCMetadata? {
     let authProv = authProvider
     let appCheckProv = appCheckProvider
-    // Fetch Auth and AppCheck tokens concurrently, matching `stream.cc:159-165` and
-    // `datastore.cc:424-430`.
+    // Fetch Auth and AppCheck tokens concurrently.
     async let authTokTask: String? = authProv?.token(forceRefresh: false)
     async let appCheckTokTask: String? = appCheckProv?.token(forceRefresh: false)
     let (authTok, appCheckTok) = try await (authTokTask, appCheckTokTask)
@@ -238,7 +229,7 @@ extension FirestoreClient {
     let reachGen = remoteStore.reachabilityGeneration
     let gen = userGeneration
     if isReachable {
-      // Mirror `RemoteStore::RestartNetwork` (`remote_store.cc:590-597`): close existing streams
+      // Close existing streams
       // before reopening so delayed `.closed(.unavailable)` events from a recycled network
       // interface cannot race against the replacement streams.
       await closeStreams(countWriteStop: false)
@@ -294,7 +285,7 @@ extension FirestoreClient {
       // OS reachability explicitly reported no network path; move directly to `.offline` so active
       // views transition to cached state and reads do not strand in `.unknown`. Keep backoff
       // reconnects armed when `networkEnabled` so connectivity still recovers if a subsequent OS
-      // reachability-up callback is delayed or omitted (matching Android/C++/Web `RemoteStore`).
+      // reachability-up callback is delayed or omitted.
       cancelOnlineStateTimer()
       if let nextState = remoteStore.onlineStateTracker.updateState(.offline) {
         broadcastOnlineState(nextState)

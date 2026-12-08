@@ -12,17 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/persistence.h, remote_document_cache.h,
-//            mutation_queue.h, target_cache.h, index_manager.h
-//   Android: firebase-firestore/.../local/Persistence.java, RemoteDocumentCache.java,
-//            TargetCache.java, IndexManager.java
-//   Web:     packages/firestore/src/local/persistence.ts
-// Swift divergence: synchronous protocols isolated to `FirestoreClient`'s serial actor executor.
-
 import Foundation
 
-/// Target metadata persisted in `targets` table (mirrors `local/target_data.h`).
+/// Target metadata persisted in the `targets` table.
 public struct TargetData: Sendable, Equatable {
   /// The normalized query target associated with this entry.
   public let target: Target
@@ -80,7 +72,7 @@ struct ExactTargetKey: Hashable {
 }
 
 /// Classifies how completely a composite `FieldIndex` covers a `Target`
-/// (mirrors `IndexManager::IndexType` in C++/Android/Web).
+/// for serving a target.
 enum IndexType: Sendable, Equatable {
   /// No configured index can serve the target.
   case none
@@ -92,7 +84,7 @@ enum IndexType: Sendable, Equatable {
 }
 
 /// Tracks the highest `(readTime, documentKey, largestBatchID)` processed by a composite index
-/// for a given user (`index_state`), matching Android `FieldIndex.IndexOffset`.
+/// for a given user (`index_state`).
 struct IndexOffset: Sendable, Equatable, Comparable {
   let readTime: SnapshotVersion
   let documentKey: DocumentKey
@@ -121,7 +113,7 @@ struct IndexGroupBackfillState {
 }
 
 /// Tracks per-query document read counts for index auto-creation heuristics, mirroring
-/// Android `local/QueryContext.java` and C++ `local/query_context.h`.
+/// during local query execution.
 final class QueryContext {
   private(set) var documentReadCount: Int = 0
 
@@ -284,8 +276,7 @@ protocol BundleCache: AnyObject {
   func saveNamedQuery(_ query: NamedQuery) throws
 }
 
-/// Per-user composite index manager mirroring Android `IndexManager.java` and C++
-/// `local/index_manager.h`.
+/// Per-user composite index manager.
 protocol IndexManager: AnyObject {
   func addFieldIndex(_ index: FieldIndex) throws
   func configureFieldIndexes(_ indexes: [FieldIndex]) throws
@@ -303,7 +294,7 @@ protocol IndexManager: AnyObject {
   func documentsMatchingIndex(for target: Target) throws -> [DocumentKey]?
 }
 
-/// Core persistence facade mirroring Android `Persistence.java` and C++ `local/persistence.h`.
+/// Core persistence facade owning caches, mutation queues, and transactions.
 protocol Persistence: AnyObject {
   var remoteDocumentCache: any RemoteDocumentCache { get }
   var targetCache: any TargetCache { get }

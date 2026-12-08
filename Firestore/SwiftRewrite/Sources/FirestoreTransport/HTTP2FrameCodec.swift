@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/grpc_stream.{h,cc} (via gRPC C core HTTP/2 chttp2)
-//   Android: firebase-firestore/.../remote/FirestoreChannel.java (via gRPC-Java OkHttp)
-//   Web:     packages/firestore/src/platform/browser/webchannel_connection.ts
-// Swift divergence: zero-dependency RFC 9113 HTTP/2 frame codec, RFC 9113 header field
-// validation, gRPC status mapping, and bounds-checked multi-member `zlib` gzip decompression.
-
 import Foundation
 import zlib
 

@@ -14,17 +14,15 @@
 
 import Foundation
 
-/// Parses Firestore length-prefixed JSON bundle streams (`<byte_len>{...json...}...`),
-/// mirroring `bundle_reader.cc`, `bundle_loader.cc`, and `bundle_serializer.cc`.
+/// Parses Firestore length-prefixed JSON bundle streams (`<byte_len>{...json...}...`).
 public struct BundleReader: Sendable {
-  /// Maximum number of ASCII digits permitted in a bundle element length prefix
-  /// (matching `kBufferCapacity` / 16-char length prefix cap in `bundle_reader.cc:100-116`).
+  /// Maximum number of ASCII digits permitted in a bundle element length prefix.
   private static let maxLengthPrefixDigits = 16
 
-  let serializer: FirestoreSerializer
+  let serializer: RemoteSerializer
 
   public init(databaseID: DatabaseID) {
-    serializer = FirestoreSerializer(databaseID: databaseID)
+    serializer = RemoteSerializer(databaseID: databaseID)
   }
 
   public func parse(_ data: Data) throws -> ParsedBundle {

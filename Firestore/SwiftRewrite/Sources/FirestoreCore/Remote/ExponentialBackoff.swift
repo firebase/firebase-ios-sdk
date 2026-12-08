@@ -12,17 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/exponential_backoff.{h,cc}
-//   Android: firebase-firestore/.../util/ExponentialBackoff.java
-//   Web:     packages/firestore/src/remote/backoff.ts
-// Swift divergence: value-type `struct ExponentialBackoff` parameterized by `FirestoreRandomSource`
-// and an optional timestamp seam for deterministic unit testing.
-
 import Foundation
 
-/// Deterministic jittered exponential backoff mirroring
-/// `firebase-ios-sdk/Firestore/core/src/remote/exponential_backoff.cc`.
+/// Deterministic jittered exponential backoff for stream and transaction retries.
 public struct ExponentialBackoff: Sendable {
   public let initialDelay: TimeInterval
   public let backoffFactor: Double
@@ -64,7 +56,7 @@ public struct ExponentialBackoff: Sendable {
     }
   }
 
-  /// Jumps directly to `maxDelay` (called on `RESOURCE_EXHAUSTED` per `remote_store.cc`).
+  /// Jumps directly to `maxDelay` (called on `RESOURCE_EXHAUSTED`).
   public mutating func resetToMax() {
     currentBase = maxDelay
   }

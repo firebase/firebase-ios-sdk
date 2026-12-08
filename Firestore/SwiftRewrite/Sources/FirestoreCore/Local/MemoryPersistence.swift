@@ -12,15 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/memory_persistence.{h,cc}
-//   Android: firebase-firestore/.../local/MemoryPersistence.java
-//   Web:     packages/firestore/src/local/memory_persistence.ts
-
 import Foundation
 
 /// In-memory `Persistence` coordinating caches, shared global batch-ID allocation, and either
-/// eager or LRU reference delegation (mirrors `MemoryPersistence.java`).
+/// eager or LRU reference delegation.
 final class MemoryPersistence: Persistence {
   let eagerGC: Bool
   let memoryRemoteCache = MemoryRemoteDocumentCache()

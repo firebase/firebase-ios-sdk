@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/view_snapshot.{h,cc} (`DocumentViewChange`)
-//   Android: firebase-firestore/.../core/DocumentViewChange.java
-//   Web:     packages/firestore/src/core/view_snapshot.ts
-// Swift divergence: value-type `struct DocumentChange` carrying optional `oldIndex` and `newIndex`.
-
 import Foundation
 
 public struct DocumentChange: Sendable, Equatable {

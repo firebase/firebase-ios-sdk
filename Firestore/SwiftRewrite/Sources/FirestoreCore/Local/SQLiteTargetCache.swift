@@ -12,15 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_target_cache.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteTargetCache.java
-//   Web:     packages/firestore/src/local/indexeddb_target_cache.ts
-// Swift divergence: persists both `target_proto` (via `LocalSerializer`) and explicit
-// `last_limbo_free_snapshot_version_{seconds,nanos}` columns, resolves `canonical_id` collisions
-// by decoding `target_proto` and verifying exact `Target` equality, and invalidates in-memory
-// metadata on SQLite transaction rollbacks.
-
 import Foundation
 import SQLite3
 

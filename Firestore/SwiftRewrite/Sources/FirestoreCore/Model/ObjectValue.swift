@@ -119,4 +119,4 @@ extension ObjectValue {
   }
 }
 
-// MARK: - Precondition Evaluation (mirrors model/precondition.cc)
+// MARK: - Precondition Evaluation

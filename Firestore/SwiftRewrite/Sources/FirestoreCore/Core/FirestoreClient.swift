@@ -12,15 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/firestore_client.{h,cc}
-//   Android: firebase-firestore/.../core/FirestoreClient.java
-//   Web:     packages/firestore/src/core/firestore_client.ts
-// Swift divergence: single Swift 6 `actor FirestoreClient` backed by `FirestoreWorkerExecutor`
-// (a dedicated non-cooperative serial `DispatchQueue`) with extensions split across
-// `SyncEngine.swift`, `RemoteStore.swift`, `WatchStream.swift`, `WriteStream.swift`, and
-// `Datastore.swift`, enforcing compile-time serial isolation with zero `@unchecked Sendable`.
-
 import Dispatch
 import FirestoreTransport
 import Foundation
@@ -77,12 +68,8 @@ public enum GetSource: Sendable, Equatable {
   case cache
 }
 
-/// Backwards-compatible alias while callers migrate to `FirestoreClient`.
-public typealias FirestoreEngine = FirestoreClient
-
 /// Single serial-executor actor owning all mutable `LocalStore`, `RemoteStore`, `SyncEngine`,
-/// and `EventManager` state. Enforces Swift 6 compile-time isolation with zero `@unchecked
-/// Sendable`.
+/// and `EventManager` state.
 public actor FirestoreClient {
   static let listenRPCPath = Datastore.listenRPCPath
   static let writeRPCPath = Datastore.writeRPCPath
@@ -106,7 +93,7 @@ public actor FirestoreClient {
 
   public let databaseID: DatabaseID
   public let cacheSizeBytes: Int64
-  let serializer: FirestoreSerializer
+  let serializer: RemoteSerializer
   var localStore: LocalStore
   let datastore: Datastore
   let transactionRunner: TransactionRunner
@@ -126,7 +113,6 @@ public actor FirestoreClient {
   var isTerminated: Bool = false
   var userGeneration: Int = 0
 
-  // Compatibility view for audit helpers reading active listener counts by token.
   var queryCanonicalByListenerToken: [Int32: String] {
     eventManager.queryByListenerToken.mapValues(\.canonicalID)
   }
@@ -154,7 +140,7 @@ public actor FirestoreClient {
     workerExecutor = FirestoreWorkerExecutor(label: queueLabel)
     self.databaseID = databaseID
     self.cacheSizeBytes = cacheSizeBytes
-    let ser = FirestoreSerializer(databaseID: databaseID)
+    let ser = RemoteSerializer(databaseID: databaseID)
     serializer = ser
     self.transport = transport
     self.clock = clock
@@ -206,7 +192,7 @@ public actor FirestoreClient {
   }
 
   /// Starts network write-pipeline draining for persisted mutations and schedules periodic
-  /// LRU garbage collection and index backfilling (mirrors `FirestoreClient::Initialize`).
+  /// LRU garbage collection and index backfilling.
   public func start() async throws {
     guard !isTerminated else { return }
     scheduleBackgroundMaintenanceIfNeeded()

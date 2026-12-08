@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/model/aggregate_field.{h,cc}
-//   Android: firebase-firestore/.../AggregateField.java
-//   Web:     packages/firestore/src/core/aggregate.ts
-
 import Foundation
 
 /// Aggregation field specification for `RunAggregationQuery` (`count`, `sum`, `avg`).

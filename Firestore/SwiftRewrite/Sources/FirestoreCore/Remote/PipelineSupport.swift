@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/pipeline_util.{h,cc}, remote/serializer.cc (`ExecutePipeline`)
-//   Android: firebase-firestore/.../Pipeline.java
-//   Web:     packages/firestore/src/core/pipeline.ts
-// Swift divergence: encodes and decodes `ExecutePipeline` protobuf wire payloads directly via
-// `ProtobufWireCodec` on `FirestoreSerializer`.
-
 import FirestoreTransport
 import Foundation
 
@@ -91,7 +84,7 @@ public struct PipelineExecutionResult: Sendable, Equatable {
   }
 }
 
-extension FirestoreSerializer {
+extension RemoteSerializer {
   public func encodeExecutePipelineRequestBytes(pipeline: StructuredPipeline,
                                                 readTime: SnapshotVersion? = nil) throws -> Data {
     var w = ProtobufWriter()
@@ -237,7 +230,7 @@ extension FirestoreSerializer {
   }
 }
 
-extension FirestoreEngine {
+extension FirestoreClient {
   private static let executePipelineRPCPath = "/google.firestore.v1.Firestore/ExecutePipeline"
 
   /// Executes an Enterprise Firestore Pipeline via server-streaming

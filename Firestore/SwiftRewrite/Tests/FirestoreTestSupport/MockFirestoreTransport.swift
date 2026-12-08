@@ -17,7 +17,7 @@ import Foundation
 
 /// Byte-level deterministic mock transport used by `JSONSpecOracleTests` and unit tests.
 /// Spec tests inject serialized wire messages here so `WatchStream`, `WriteStream`,
-/// `FirestoreSerializer`, and `RemoteStore` all execute their real production code paths.
+/// `RemoteSerializer`, and `RemoteStore` all execute their real production code paths.
 public actor MockFirestoreTransport: FirestoreTransport {
   /// Actor-backed event channel supporting both fire-and-forget `push` and deterministic
   /// `pushAndWaitProcessed` (which resumes only after the consumer loop returns to `next()`,

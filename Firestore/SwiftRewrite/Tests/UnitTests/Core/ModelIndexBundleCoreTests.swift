@@ -156,7 +156,7 @@ private extension FirestoreClient {
 }
 
 private let auditDefaultDB = DatabaseID(projectID: "p", databaseID: "(default)")
-private let auditDefaultSerializer = FirestoreSerializer(databaseID: auditDefaultDB)
+private let auditDefaultSerializer = RemoteSerializer(databaseID: auditDefaultDB)
 
 private func makeFoundDoc(_ key: String,
                           fields: [String: FirestoreValue],

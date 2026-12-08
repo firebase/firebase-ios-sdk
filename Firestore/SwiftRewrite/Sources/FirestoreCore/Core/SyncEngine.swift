@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/sync_engine.{h,cc}
-//   Android: firebase-firestore/.../core/SyncEngine.java
-//   Web:     packages/firestore/src/core/sync_engine_impl.ts
-// Swift divergence: implemented as an actor-isolated extension on `FirestoreClient` so view,
-// target, limbo, and one-shot listener maps share one serial executor with zero locks.
-
 import FirestoreTransport
 import Foundation
 
@@ -29,8 +22,7 @@ struct UserBatchKey: Hashable, Sendable {
 }
 
 /// Coordinates active `QueryView`s, target allocations, limbo document resolutions, one-shot
-/// read waiters, and pending user write waiters, mirroring C++ `SyncEngine` and Android
-/// `SyncEngine.java`.
+/// read waiters, and pending user write waiters.
 ///
 /// Owned strictly inside `FirestoreClient`'s serial actor isolation domain.
 final class SyncEngine {
@@ -62,7 +54,7 @@ final class SyncEngine {
   var queryViewsByQuery: [Query: QueryView] = [:]
   var queriesByTargetID: [Int32: Set<Query>] = [:]
 
-  // Limbo reference tracking (mirrors SyncEngine::limbo_document_refs_)
+  // Limbo reference tracking
   var limboRefCountByKey: [DocumentKey: Set<Int32>] = [:]
   var limboTargetsByKey: [DocumentKey: Int32] = [:]
   var limboResolutionsByTarget: [Int32: LimboResolution] = [:]
@@ -479,7 +471,7 @@ public extension FirestoreClient {
                                      query: Query,
                                      viewLimboDocs: Set<DocumentKey>) throws -> DetachedWatchWork {
     // Detach this query from the shared target before inspecting limbo refs so surviving mirror
-    // queries sharing `targetID` keep their limbo resolutions alive (`sync_engine.cc:210`).
+    // queries sharing `targetID` keep their limbo resolutions alive.
     syncEngine.queriesByTargetID[targetID]?.remove(query)
     let remainingQueries = syncEngine.queriesByTargetID[targetID] ?? []
 
@@ -1203,7 +1195,7 @@ extension FirestoreClient {
 
   /// Synchronously recomputes all active query views, notifies `LocalStore` of local view
   /// changes, updates in-memory limbo bookkeeping, and delivers snapshots with zero `await`
-  /// suspension points (`sync_engine.cc:515-568`).
+  /// suspension points.
   private func recomputeViewsForRemoteEvent(_ remoteEvent: RemoteEvent,
                                             resolvedDocs: [DocumentKey: MutableDocument])
     -> (emittedAny: Bool, removedLimboTargetIDs: [Int32], freedLimboSlot: Bool) {

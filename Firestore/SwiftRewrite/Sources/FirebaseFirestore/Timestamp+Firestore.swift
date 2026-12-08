@@ -82,7 +82,6 @@ import Foundation
 
 @inline(__always)
 func truncateTimestampToMicroseconds(_ ts: FirestoreCore.Timestamp) -> FirestoreCore.Timestamp {
-  // Mirrors FSTUserDataReader.mm:730 (`TimestampInternal::Truncate`):
   // Firestore backend stores timestamps with microsecond precision.
   FirestoreCore.Timestamp(seconds: ts.seconds, nanoseconds: (ts.nanoseconds / 1000) * 1000)
 }

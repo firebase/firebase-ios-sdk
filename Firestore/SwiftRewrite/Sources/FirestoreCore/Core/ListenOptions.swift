@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/listen_options.h, core/types.h
-//   Android: firebase-firestore/.../core/OnlineState.java, EventManager.java (`ListenOptions`)
-//   Web:     packages/firestore/src/core/types.ts, core/event_manager.ts
-
 import Foundation
 
 /// Tracks the client's online/offline connectivity state for snapshot metadata (`isFromCache`).
@@ -32,8 +27,7 @@ public enum ListenSource: Sendable, Equatable {
   case cache
 }
 
-/// Per-listener options separating document-level and query-level metadata updates,
-/// mirroring `core/listen_options.h` and Android `EventManager.ListenOptions`.
+/// Per-listener options separating document-level and query-level metadata updates.
 public struct ListenOptions: Sendable, Equatable {
   public let includeDocumentMetadataChanges: Bool
   public let includeQueryMetadataChanges: Bool

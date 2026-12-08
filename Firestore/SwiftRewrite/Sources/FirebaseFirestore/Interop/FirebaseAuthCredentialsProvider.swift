@@ -30,7 +30,6 @@
     /// UID
     /// via `auth.getUserID()` and observing `FIRAuthStateDidChangeInternalNotification` for user
     /// switches.
-    // SAFETY: Holds only immutable/lock-synchronized Firebase Auth interop references and callback queue.
     final class FirebaseAuthTokenAdapter: FirestoreCore.AuthTokenProvider, @unchecked Sendable {
       private static let maxTokenSwitchRetries = 16
 
@@ -209,7 +208,5 @@
       }
     }
 
-    // SAFETY: Holds only immutable Firebase App Check interop reference, immutable `appName`, and
-    // lock-synchronized refresh and notification observer state.
   #endif
 #endif

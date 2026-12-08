@@ -49,7 +49,7 @@ final class LocalIndexAndPersistenceTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: url)
     defer { sqlite.close() }
 
-    let serializer = FirestoreSerializer(databaseID: databaseID)
+    let serializer = RemoteSerializer(databaseID: databaseID)
     let cache = SQLiteDocumentOverlayCache(sqlite: sqlite, uid: "u1", serializer: serializer)
 
     // Batch 1 has 2 docs, Batch 2 has 4 docs in the same collection group.

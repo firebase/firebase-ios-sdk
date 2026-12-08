@@ -12,15 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/grpc_connection.{h,cc}, grpc_stream.{h,cc}
-//   Android: firebase-firestore/.../remote/GrpcCallProvider.java
-//   Web:     packages/firestore/src/platform/browser/webchannel_connection.ts
-// Swift divergence: native Swift 6 `actor HTTP2Connection` directly over Apple `Network.framework`
-// (`NWConnection`, TLS 1.2+/1.3 with ALPN `h2`, strict offline `SecTrust` evaluation, RFC 9113
-// flow control, per-stream write serialization, and GOAWAY draining) with zero third-party
-// transport dependencies.
-
 #if canImport(CFNetwork)
   import CFNetwork
 #endif

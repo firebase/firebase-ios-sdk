@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/nanopb/reader.{h,cc}, writer.{h,cc}
-//   Android: protobuf-javalite (generated wire codec)
-//   Web:     packages/firestore/src/protos/firestore_proto_api.ts (JSON REST encoding)
-// Swift divergence: zero-dependency, bounds-checked, fuzz-hardened protobuf3 binary wire reader
-// and writer (`ProtobufReader`, `ProtobufWriter`) with `maxDepth = 64` and raw UTF-8 key reads.
-
 import Foundation
 
 /// Errors thrown by `ProtobufReader` on malformed, truncated, or overly nested wire payloads.

@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/grpc_stream.{h,cc} (via gRPC C core hpack_parser)
-//   Android: firebase-firestore/.../remote/FirestoreChannel.java (via OkHttp HPACK)
-//   Web:     packages/firestore/src/platform/browser/webchannel_connection.ts
-// Swift divergence: zero-dependency RFC 7541 HPACK decoder, Huffman trie, and minimal outbound
-// encoder with raw-octet dynamic table accounting and strict RFC 9113 field validation.
-
 import Foundation
 
 /// Error thrown when decoding a malformed or oversized RFC 7541 HPACK header block.

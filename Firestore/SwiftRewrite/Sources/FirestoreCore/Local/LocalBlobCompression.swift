@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   Swift-native optimization: transparent LZ4 BLOB compression for `remote_documents.contents`
-//   using Apple's built-in `Compression` framework (zero external SPM dependencies).
-//   Every non-empty protobuf3 payload starts with a tag byte >= 0x08 (fieldNumber >= 1), so
-//   a leading `0x01` magic byte is unambiguous with zero schema version bump.
-
 import Compression
 import Foundation
 

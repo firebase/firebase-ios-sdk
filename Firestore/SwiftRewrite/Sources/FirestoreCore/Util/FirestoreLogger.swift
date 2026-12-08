@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/util/log.{h,cc}
-//   Android: firebase-firestore/.../util/Logger.java
-//   Web:     packages/firestore/src/util/log.ts
-
 import Foundation
 
 /// Log severity levels for `FirestoreCore` diagnostics.
@@ -32,32 +27,21 @@ public enum FirestoreCoreLogLevel: Int, Sendable, Comparable {
 
 /// Thread-safe diagnostic logger shared across `FirestoreCore` and bridged by `FirebaseFirestore`.
 public enum FirestoreCoreLogger {
-  private final class State: @unchecked Sendable {
-    let lock = NSLock()
+  private struct LoggerState: Sendable {
     var level: FirestoreCoreLogLevel = .warning
     var handler: (@Sendable (FirestoreCoreLogLevel, String, String) -> Void)?
   }
 
-  private static let state = State()
+  private static let state = LockedState(LoggerState())
 
   public static var logLevel: FirestoreCoreLogLevel {
-    get {
-      state.lock.lock()
-      defer { state.lock.unlock() }
-      return state.level
-    }
-    set {
-      state.lock.lock()
-      state.level = newValue
-      state.lock.unlock()
-    }
+    get { state.withLock { $0.level } }
+    set { state.withLock { $0.level = newValue } }
   }
 
   public static func setHandler(_ handler: (@Sendable (FirestoreCoreLogLevel, String, String)
       -> Void)?) {
-    state.lock.lock()
-    state.handler = handler
-    state.lock.unlock()
+    state.withLock { $0.handler = handler }
   }
 
   public static func debug(_ tag: String, _ message: @autoclosure () -> String) {
@@ -71,11 +55,7 @@ public enum FirestoreCoreLogger {
   private static func log(_ level: FirestoreCoreLogLevel,
                           tag: String,
                           message: () -> String) {
-    state.lock.lock()
-    let currentLevel = state.level
-    let handler = state.handler
-    state.lock.unlock()
-
+    let (currentLevel, handler) = state.withLock { ($0.level, $0.handler) }
     guard level >= currentLevel, currentLevel != .none else { return }
     let text = message()
     if let handler {

@@ -174,7 +174,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
                                               targetIDs: [Int32] = [],
                                               resumeToken: Data = Data(),
                                               readTime: SnapshotVersion = .zero,
-                                              serializer: FirestoreSerializer) -> Data {
+                                              serializer: RemoteSerializer) -> Data {
     var outer = ProtobufWriter()
     outer.writeMessage(fieldNumber: 2) { tc in
       tc.writeEnum(fieldNumber: 1, rawValue: type.rawValue)
@@ -198,7 +198,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
                                                 updateTime: SnapshotVersion,
                                                 targetIDs: [Int32] = [],
                                                 removedTargetIDs: [Int32] = [],
-                                                serializer: FirestoreSerializer) throws -> Data {
+                                                serializer: RemoteSerializer) throws -> Data {
     var outer = ProtobufWriter()
     try outer.writeMessage(fieldNumber: 3) { dc in
       try dc.writeMessage(fieldNumber: 1) { docW in
@@ -981,7 +981,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
 
   func testP0_10_hotDocumentLRUBreaksRetainCycleOnRemoveAllAndDeinit() throws {
     let localSer = LocalSerializer(
-      remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID)
+      remoteSerializer: RemoteSerializer(databaseID: testDatabaseID)
     )
     let t1 = Timestamp(seconds: 10, nanoseconds: 0)
 
@@ -1137,7 +1137,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
         persistenceMode: mode,
         transport: transport
       )
-      let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+      let serializer = RemoteSerializer(databaseID: testDatabaseID)
 
       // 1. Active .cache-only view document (oldest sequence number, not in target_documents).
       let cacheDocKey = DocumentKey(canonical: "pinned_cache/d1")
@@ -1471,7 +1471,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
     let db = try XCTUnwrap(sqlite.rawDB)
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
     let remoteCache = SQLiteRemoteDocumentCache(sqlite: sqlite, localSerializer: localSer)
     let indexMgr = SQLiteIndexManager(sqlite: sqlite, localSerializer: localSer, uid: "u1")
@@ -1594,7 +1594,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
     let localSer = LocalSerializer(
-      remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID)
+      remoteSerializer: RemoteSerializer(databaseID: testDatabaseID)
     )
     let cache = SQLiteTargetCache(sqlite: sqlite, localSerializer: localSer)
     let directTrace = Pass2SQLTraceCollector()
@@ -1853,7 +1853,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       persistenceMode: .memory(eagerGC: true),
       transport: transport
     )
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
 
     let query = Query(
       path: ResourcePath(["items"]),
@@ -2103,7 +2103,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
 
   func testP2_28_closedSQLiteMutatorsThrowAndCloseIncrementsRollbackGeneration() throws {
     let sqlite = try SQLitePersistence(fileURL: nil)
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
 
     let mq = SQLiteMutationQueue(sqlite: sqlite, uid: "u1", localSerializer: localSer)
@@ -2258,7 +2258,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
 
   func testP2_30_sqliteCacheStateMonotonicityAndUnboundedTargetMapPrevention() throws {
     let localSer = LocalSerializer(
-      remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID)
+      remoteSerializer: RemoteSerializer(databaseID: testDatabaseID)
     )
 
     // 1. SQLiteMutationQueue.acknowledgeBatch must never regress last_acknowledged_batch_id in SQL.
@@ -2541,7 +2541,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
   // MARK: - P3-14: WireFieldPredicate Corrupt Map Entry Missing Value Fallback
 
   func testP3_14_wireFieldPredicateFallsBackToFullDecodeWhenMapEntryValueMissing() throws {
-    let serializer = FirestoreSerializer(databaseID: testDatabaseID)
+    let serializer = RemoteSerializer(databaseID: testDatabaseID)
     let localSer = LocalSerializer(remoteSerializer: serializer)
 
     // Craft a corrupt MaybeDocument payload whose embedded Document map entry has field 1 (key)
@@ -2642,7 +2642,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
 
     // 2. LocalSerializer must throw SerializerError on unknown FieldIndexSegment.Kind codes.
     let localSer = LocalSerializer(
-      remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID)
+      remoteSerializer: RemoteSerializer(databaseID: testDatabaseID)
     )
     var badOrderIndex = ProtobufWriter()
     badOrderIndex.writeString(fieldNumber: 1, value: "items")
@@ -2692,7 +2692,7 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     let sqlite = try SQLitePersistence(fileURL: nil)
     defer { sqlite.close() }
     let localSer = LocalSerializer(
-      remoteSerializer: FirestoreSerializer(databaseID: testDatabaseID)
+      remoteSerializer: RemoteSerializer(databaseID: testDatabaseID)
     )
     let cache = SQLiteRemoteDocumentCache(sqlite: sqlite, localSerializer: localSer)
 

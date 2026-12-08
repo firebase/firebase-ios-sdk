@@ -17,7 +17,6 @@ internal import FirestoreCore
 import Foundation
 
 /// An immutable object representing a geographic point in Firestore (`latitude` and `longitude`).
-// SAFETY: Immutable `let` `latitude` and `longitude` properties.
 @objc(FIRGeoPoint)
 public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
   /// The latitude of this geographic point in degrees, in the range `[-90, 90]`.
@@ -58,7 +57,6 @@ public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
     FirestoreCore.GeoPoint(latitude: latitude, longitude: longitude)
   }
 
-  /// Returns `self` since `GeoPoint` is immutable.
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -88,7 +86,6 @@ public final class GeoPoint: NSObject, NSCopying, @unchecked Sendable {
     return hasher.finalize()
   }
 
-  /// Debug description of this `GeoPoint`.
   override public var description: String {
     String(format: "<FIRGeoPoint: (%f, %f)>", latitude, longitude)
   }

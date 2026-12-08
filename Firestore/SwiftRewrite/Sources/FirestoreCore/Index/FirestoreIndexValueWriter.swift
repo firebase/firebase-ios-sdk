@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/index/firestore_index_value_writer.{h,cc}
-//   Android: firebase-firestore/.../index/FirestoreIndexValueWriter.java
-//   Web:     packages/firestore/src/index/firestore_index_value_writer.ts
-
 import Foundation
 
 /// Encodes `FirestoreValue` instances into canonical `OrderedCode` index byte sequences.
@@ -60,7 +55,7 @@ enum FirestoreIndexValueWriter {
 
   /// Writes an index bound sentinel or concrete `FirestoreValue` into `encoder`
   /// (mirroring `Values.INTERNAL_MIN_VALUE`, `MIN_KEY_VALUE`, `MAX_KEY_VALUE`,
-  /// `INTERNAL_MAX_VALUE` in Android `Target.java`).
+  /// maximum sentinel value.
   static func writeIndexBoundValue(_ boundValue: IndexBoundValue,
                                    encoder: any DirectionalIndexByteEncoder) {
     switch boundValue {

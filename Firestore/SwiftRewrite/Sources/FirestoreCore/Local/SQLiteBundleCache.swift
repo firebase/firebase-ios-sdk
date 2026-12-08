@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/leveldb_bundle_cache.{h,cc}
-//   Android: firebase-firestore/.../local/SQLiteBundleCache.java
-//   Web:     packages/firestore/src/local/indexeddb_bundle_cache.ts
-// Swift divergence: persists full `BundledQuery` protobuf bytes (including filters, ordering,
-// bounds, and limit type) via `LocalSerializer` into `named_queries.bundled_query_proto`.
-
 import Foundation
 import SQLite3
 

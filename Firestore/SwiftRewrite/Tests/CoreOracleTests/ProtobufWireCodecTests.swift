@@ -28,7 +28,7 @@ import XCTest
 /// 4. Fuzz & adversarial untrusted wire inputs (truncation, varint overflow, invalid wire types,
 ///    huge lengths, invalid UTF-8, deep nesting > maxDepth = 64).
 final class ProtobufWireCodecTests: XCTestCase {
-  private let serializer = FirestoreSerializer(
+  private let serializer = RemoteSerializer(
     databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)")
   )
 

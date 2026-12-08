@@ -12,12 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/filter.{h,cc}, field_filter.{h,cc}, composite_filter.{h,cc}
-//   Android: firebase-firestore/.../core/Filter.java, FieldFilter.java, CompositeFilter.java
-//   Web:     packages/firestore/src/core/filter.ts
-// Swift divergence: algebraic `indirect enum Filter` rather than polymorphic filter subclasses.
-
 import Foundation
 
 public enum FilterOperator: String, Sendable, Equatable {
@@ -64,8 +58,7 @@ public indirect enum Filter: Sendable, Equatable {
   }
 
   /// Returns `true` when this filter is an `AND` composite whose direct children are all field
-  /// filters (rejecting nested `.and` or `.or` composites), matching
-  /// `CompositeFilter::IsFlatConjunction` (`composite_filter.cc:97-115`).
+  /// filters (rejecting nested `.and` or `.or` composites).
   public var isFlatConjunction: Bool {
     guard case let .and(sub) = self else { return false }
     return sub.allSatisfy {
@@ -123,8 +116,7 @@ public indirect enum Filter: Sendable, Equatable {
     case .equal:
       return FirestoreValue.compare(fieldValue, rhs) == .same
     case .notEqual:
-      // In Firestore, `!=` never matches `null` against any value (matching C++
-      // `FieldFilter::Matches`).
+      // In Firestore, `!=` never matches `null` against any value.
       if case .null = fieldValue {
         return false
       }
@@ -147,7 +139,7 @@ public indirect enum Filter: Sendable, Equatable {
       return arr.contains { FirestoreValue.compare(fieldValue, $0) == .same }
     case .notIn:
       guard case let .array(arr) = rhs else { return false }
-      // Mirrors `not_in_filter.cc:61-63`: `not-in` with `null` in the array never matches any
+      // `not-in` with `null` in the array never matches any
       // document.
       if arr.contains(where: { if case .null = $0 { return true }; return false }) { return false }
       if case .null = fieldValue { return false }

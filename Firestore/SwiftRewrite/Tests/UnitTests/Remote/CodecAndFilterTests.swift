@@ -27,7 +27,7 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
   }
 
   func testUnsafeProtobufReaderFuzzDepth64InvalidUTF8AndNFDNFCParity() throws {
-    let remote = FirestoreSerializer(databaseID: dbID)
+    let remote = RemoteSerializer(databaseID: dbID)
     let local = LocalSerializer(remoteSerializer: remote)
 
     // 1. NFD vs NFC keys and IEEE-754 special doubles round-trip cleanly via UnsafeProtobufReader.
@@ -295,7 +295,7 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
     XCTAssertEqual(try persistence.querySingleString("PRAGMA wal_autocheckpoint;"), "128")
     XCTAssertEqual(try persistence.querySingleString("PRAGMA journal_size_limit;"), "524288")
 
-    let remote = FirestoreSerializer(databaseID: dbID)
+    let remote = RemoteSerializer(databaseID: dbID)
     let local = LocalSerializer(remoteSerializer: remote)
     let key = DocumentKey(canonical: "col/bigdoc")
 

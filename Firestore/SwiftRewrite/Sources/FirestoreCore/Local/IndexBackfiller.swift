@@ -12,18 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/local/index_backfiller.{h,cc}
-//   Android: firebase-firestore/.../local/IndexBackfiller.java
-//   Web:     packages/firestore/src/local/index_backfiller.ts
-
 import Foundation
 
 /// Coordinates bounded incremental composite index backfilling across configured collection
-/// groups (mirrors Android `IndexBackfiller.java` and C++ `local/index_backfiller.cc`).
+/// groups.
 final class IndexBackfiller {
-  /// Default per-cycle document cap matching C++ `kMaxDocumentsToProcess` and Android
-  /// `MAX_DOCUMENTS_TO_PROCESS`.
+  /// Default maximum number of documents processed per backfill cycle.
   static let defaultMaxDocumentsToProcess = 50
 
   private let persistence: any Persistence

@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Cross-SDK provenance:
-//   C++:     Firestore/core/src/remote/write_stream.{h,cc}, stream.{h,cc}
-//   Android: firebase-firestore/.../remote/WriteStream.java, AbstractStream.java
-//   Web:     packages/firestore/src/remote/persistent_stream.ts (`PersistentWriteStream`)
-// Swift divergence: actor-isolated extension on `FirestoreClient` enforcing the 10-batch
-// in-flight pipeline cap and strict handshake `stream_token` sequencing across `await` points.
-
 import FirestoreTransport
 import Foundation
 
@@ -35,7 +28,7 @@ extension FirestoreClient {
   }
 
   /// Normalizes a `Date` into a valid `Timestamp` whose nanoseconds stay in `0..<1_000_000_000`,
-  /// including pre-1970 clocks and sub-nanosecond rounding boundaries (matching `FIRTimestamp.m`).
+  /// including pre-1970 clocks and sub-nanosecond rounding boundaries.
   private static func timestampFromDate(_ date: Date) -> Timestamp {
     let interval = date.timeIntervalSince1970
     var seconds = Int64(floor(interval))
@@ -487,8 +480,8 @@ extension FirestoreClient {
       return
     }
     if !remoteStore.writeStream.handshakeComplete {
-      // The first response on a new Write stream is always the handshake ack
-      // (`write_stream.cc:143-152`), even if a server populates `commit_time`. Always persist the
+      // The first response on a new Write stream is always the handshake ack,
+      // even if a server populates `commit_time`. Always persist the
       // stream token (including empty), enable pipeline refill, and return without resetting
       // backoff or popping a batch.
       try? localStore.setLastStreamToken(resp.streamToken)
@@ -534,7 +527,7 @@ extension FirestoreClient {
       try? localStore.setLastStreamToken(resp.streamToken)
     }
     // Invoke user write completion and pending-writes callbacks before raising snapshot listener
-    // callbacks so completion ordering matches `sync_engine.cc:407-412`.
+    // callbacks.
     completeWrite(for: UserBatchKey(user: currentUser, batchID: batchID), status: nil)
     if let waiters = syncEngine.pendingWritesWaiters.removeValue(forKey: batchID) {
       for w in waiters {
@@ -605,8 +598,7 @@ extension FirestoreClient {
           batchID: batchID
         )) ?? [:]
       }
-      // Invoke user rejection and pending-writes callbacks before snapshot events
-      // (`sync_engine.cc:431-435`).
+      // Invoke user rejection and pending-writes callbacks before snapshot events.
       completeWrite(for: UserBatchKey(user: currentUser, batchID: batchID), status: status)
       if let waiters = syncEngine.pendingWritesWaiters.removeValue(forKey: batchID) {
         for w in waiters {
@@ -631,7 +623,7 @@ extension FirestoreClient {
     }
 
     if !wasHandshakeComplete, DatastoreErrorClassifier.isPermanentError(status.code) {
-      // Mirrors `RemoteStore::HandleHandshakeError` (`remote_store.cc:519-538`): clear the stream
+      // Clear the stream
       // token on a permanent pre-handshake error so the next open starts cleanly.
       try? localStore.setLastStreamToken(Data())
     } else if status.code == .unauthenticated, !wasHealthy {
