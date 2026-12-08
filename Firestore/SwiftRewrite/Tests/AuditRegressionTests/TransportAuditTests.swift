@@ -2743,12 +2743,23 @@ final class TransportAuditTests: XCTestCase {
     XCTAssertNil(SecCertificateCreateWithData(nil, Data([0xDE, 0xAD, 0xBE, 0xEF]) as CFData))
 
     // Permanent lightweight guard: Security.framework C functions have no runtime OSStatus
-    // fault-injection hook, so verify makeTLSOptions checks OSStatus return values instead of
+    // fault-injection hook, so verify FirestoreTransport checks OSStatus return values instead of
     // discarding them.
-    let sourceURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreTransport/HTTP2Connection.swift")
-    let source = try String(contentsOf: sourceURL, encoding: .utf8)
-    let trimmedLines = source.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    let transportDir = AuditPaths.swiftRewriteRoot
+      .appendingPathComponent("Sources/FirestoreTransport")
+    let enumerator = FileManager.default.enumerator(
+      at: transportDir,
+      includingPropertiesForKeys: nil,
+      options: [.skipsHiddenFiles]
+    )
+    var trimmedLines: [String] = []
+    while let fileURL = enumerator?.nextObject() as? URL {
+      guard fileURL.pathExtension == "swift" else { continue }
+      let source = try String(contentsOf: fileURL, encoding: .utf8)
+      trimmedLines.append(
+        contentsOf: source.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+      )
+    }
 
     for api in [
       "SecTrustSetPolicies(",

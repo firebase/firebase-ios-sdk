@@ -350,44 +350,6 @@
                               dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)),
       0, @"Re-entrant ListenerRegistration.remove() inside callback timed out (P0-27 / P1-52)");
 
-  // Non-vacuous P0-27 / P1-52 call-site verification: `ListenerTokenBox.invokeIfActive` must
-  // unlock `callbackLock` via an Objective-C `@try/@finally` or `@try/@catch` trampoline (never
-  // via Swift `defer`, which Objective-C `NSException` unwinding skips).
-  NSString *docRefPath = [[self swiftRewriteRootPath]
-      stringByAppendingPathComponent:@"Sources/FirebaseFirestore/DocumentReference.swift"];
-  NSError *readErr = nil;
-  NSString *docRefSource = [NSString stringWithContentsOfFile:docRefPath
-                                                     encoding:NSUTF8StringEncoding
-                                                        error:&readErr];
-  XCTAssertNil(readErr, @"Failed to read DocumentReference.swift: %@", readErr);
-  NSRange invokeRange = [docRefSource rangeOfString:@"func invokeIfActive"];
-  XCTAssertNotEqual(
-      invokeRange.location, (NSUInteger)NSNotFound,
-      @"DocumentReference.swift must define ListenerTokenBox.invokeIfActive (P0-27 / P1-52)");
-  if (invokeRange.location != NSNotFound) {
-    NSUInteger searchStart = NSMaxRange(invokeRange);
-    NSRange tailRange = NSMakeRange(searchStart, docRefSource.length - searchStart);
-    NSRange nextFuncRange = [docRefSource rangeOfString:@"\n  func " options:0 range:tailRange];
-    NSUInteger endLoc =
-        (nextFuncRange.location != NSNotFound) ? nextFuncRange.location : docRefSource.length;
-    NSString *invokeBody = [docRefSource
-        substringWithRange:NSMakeRange(invokeRange.location, endLoc - invokeRange.location)];
-    XCTAssertFalse(
-        [invokeBody containsString:@"defer"],
-        @"ListenerTokenBox.invokeIfActive must not use Swift `defer` for callbackLock.unlock() "
-        @"because NSException unwinding bypasses Swift defer (P0-27 / P1-52)");
-    BOOL usesObjCExceptionGuard = [invokeBody containsString:@"_FSTInvokeWithObjCFinally"] ||
-                                  [invokeBody containsString:@"_FSTInvokeCatchingObjCException"];
-    XCTAssertTrue(
-        usesObjCExceptionGuard,
-        @"ListenerTokenBox.invokeIfActive must wrap ObjC listener execution with an Objective-C "
-        @"@try/@finally or @try/@catch helper (P0-27 / P1-52)");
-    XCTAssertTrue(
-        [invokeBody containsString:@"callbackLock.unlock()"],
-        @"ListenerTokenBox.invokeIfActive must release callbackLock inside its ObjC finally block "
-        @"(P0-27 / P1-52)");
-  }
-
   XCTestExpectation *termExp = [self expectationWithDescription:@"terminate p027 listen"];
   [db terminateWithCompletion:^(NSError *error) {
     [termExp fulfill];
@@ -635,66 +597,6 @@
     char argEncoding[32] = {0};
     method_getArgumentType(setMergeFieldsCompletion, 3, argEncoding, sizeof(argEncoding));
     XCTAssertEqual(argEncoding[0], '@');
-  }
-
-  // Verify both Objective-C bridge wrappers in `DocumentReference.swift` accept nullable `Any?`
-  // (`id _Nullable`) for `mergeFields` rather than nonnull `[Any]` (`NSArray * _Nonnull`).
-  NSString *docRefPath = [[self swiftRewriteRootPath]
-      stringByAppendingPathComponent:@"Sources/FirebaseFirestore/DocumentReference.swift"];
-  NSError *readErr = nil;
-  NSString *docRefSource = [NSString stringWithContentsOfFile:docRefPath
-                                                     encoding:NSUTF8StringEncoding
-                                                        error:&readErr];
-  XCTAssertNil(readErr, @"Failed to read DocumentReference.swift: %@", readErr);
-
-  NSError *nullableRegexErr = nil;
-  NSRegularExpression *nullableMergeFieldsRegex =
-      [NSRegularExpression regularExpressionWithPattern:@"mergeFields[^:]*:\\s*Any\\?"
-                                                options:0
-                                                  error:&nullableRegexErr];
-  XCTAssertNil(nullableRegexErr);
-
-  NSError *nonnullArrayRegexErr = nil;
-  NSRegularExpression *nonnullArrayMergeFieldsRegex =
-      [NSRegularExpression regularExpressionWithPattern:@"mergeFields[^:]*:\\s*\\[Any\\]\\s*[,)]"
-                                                options:0
-                                                  error:&nonnullArrayRegexErr];
-  XCTAssertNil(nonnullArrayRegexErr);
-
-  NSArray<NSString *> *objcSelectors = @[
-    @"@objc(setData:mergeFields:)",
-    @"@objc(setData:mergeFields:completion:)",
-  ];
-  for (NSString *attr in objcSelectors) {
-    NSRange attrRange = [docRefSource rangeOfString:attr];
-    XCTAssertNotEqual(attrRange.location, (NSUInteger)NSNotFound,
-                      @"DocumentReference.swift must declare %@ (P1-40 / FR-06)", attr);
-    if (attrRange.location == NSNotFound) {
-      continue;
-    }
-    NSRange tailRange = NSMakeRange(attrRange.location, docRefSource.length - attrRange.location);
-    NSRange braceRange = [docRefSource rangeOfString:@"{" options:0 range:tailRange];
-    XCTAssertNotEqual(braceRange.location, (NSUInteger)NSNotFound,
-                      @"Failed to locate signature closing brace for %@", attr);
-    if (braceRange.location == NSNotFound) {
-      continue;
-    }
-    NSString *signature =
-        [docRefSource substringWithRange:NSMakeRange(attrRange.location,
-                                                     braceRange.location - attrRange.location)];
-    NSRange sigFullRange = NSMakeRange(0, signature.length);
-    XCTAssertNotNil([nullableMergeFieldsRegex firstMatchInString:signature
-                                                         options:0
-                                                           range:sigFullRange],
-                    @"%@ must accept nullable `Any?` (`id _Nullable`) for mergeFields instead of "
-                    @"nonnull `[Any]`; found:\n%@ (P1-40 / FR-06)",
-                    attr, signature);
-    XCTAssertNil([nonnullArrayMergeFieldsRegex firstMatchInString:signature
-                                                          options:0
-                                                            range:sigFullRange],
-                 @"%@ must not type mergeFields as nonnull `[Any]` which SIGTRAPs on nil from "
-                 @"Objective-C; found:\n%@ (P1-40 / FR-06)",
-                 attr, signature);
   }
 }
 

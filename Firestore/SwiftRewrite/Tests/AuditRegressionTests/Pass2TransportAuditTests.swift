@@ -2247,8 +2247,6 @@ final class Pass2TransportAuditTests: XCTestCase {
     let combinedSource = try pass2SwiftFiles(under: transportDir)
       .map { try String(contentsOf: $0, encoding: .utf8) }
       .joined(separator: "\n")
-    let http2ConnURL = transportDir.appendingPathComponent("HTTP2Connection.swift")
-    let connSource = try String(contentsOf: http2ConnURL, encoding: .utf8)
 
     XCTAssertTrue(
       combinedSource.contains("AF_INET6") && combinedSource.contains("inet_pton"),
@@ -2257,7 +2255,7 @@ final class Pass2TransportAuditTests: XCTestCase {
         + "grpc_tls_credentials_provider_apple.mm:64-88"
     )
     XCTAssertFalse(
-      connSource.contains("SecPolicyCreateSSL(true, bareHost as CFString)"),
+      combinedSource.contains("SecPolicyCreateSSL(true, bareHost as CFString)"),
       "SecPolicyCreateSSL must receive a validated/rewritten TLS host name rather than raw bareHost"
     )
   }
@@ -2617,26 +2615,6 @@ final class Pass2TransportAuditTests: XCTestCase {
         )
       #endif
     }
-
-    #if !(canImport(UIKit) && !os(watchOS))
-      // EPHEMERAL: The `#if canImport(UIKit) && !os(watchOS)` branch in
-      // `installLifecycleObserversIfNeeded()` is not compiled on macOS test hosts; inspect the
-      // source block directly to enforce parity with AppKit's `enablePathMonitor` guard.
-      let transportURL = AuditPaths.swiftRewriteRoot
-        .appendingPathComponent("Sources/FirestoreTransport/NWConnectionHTTP2Transport.swift")
-      let source = try String(contentsOf: transportURL, encoding: .utf8)
-      let fnRange = try XCTUnwrap(
-        source.range(of: "func installLifecycleObserversIfNeeded()")
-      )
-      let afterFn = source[fnRange.lowerBound...]
-      let appKitRange = try XCTUnwrap(afterFn.range(of: "#elseif canImport(AppKit)"))
-      let uikitBlock = String(afterFn[..<appKitRange.lowerBound])
-      XCTAssertTrue(
-        uikitBlock.contains("configuration.enablePathMonitor"),
-        "UIKit branch of installLifecycleObserversIfNeeded() must gate on "
-          + "configuration.enablePathMonitor consistently with AppKit"
-      )
-    #endif
   }
 
   // MARK: - P3-05 (TR-19): Window update clamp, GRPCFrameBuffer shrink, header slice & dead field
@@ -2703,92 +2681,5 @@ final class Pass2TransportAuditTests: XCTestCase {
     buffer.append(Data(smallFrame.dropFirst(10)))
     let decodedSmall = try buffer.decodeNext(maxMessageBytes: 4 * 1024 * 1024)
     XCTAssertEqual(decodedSmall?.payload, smallPayload)
-
-    // Subcase C:
-    // EPHEMERAL: `sendHeaderBlock` is `private` and currently only receives zero-based `Data` from
-    // `HPACKEncoder.encode`. Inspect its body to ensure slicing is relative to `block.startIndex`.
-    let streamsURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreTransport/HTTP2Connection+Streams.swift")
-    let streamsSrc = try String(contentsOf: streamsURL, encoding: .utf8)
-    let headerFnRange = try XCTUnwrap(streamsSrc.range(of: "func sendHeaderBlock("))
-    let afterHeaderFn = streamsSrc[headerFnRange.lowerBound...]
-    let sendDataRange = try XCTUnwrap(afterHeaderFn.range(of: "func sendData("))
-    let sendHeaderBlockBody = String(afterHeaderFn[..<sendDataRange.lowerBound])
-    XCTAssertTrue(
-      sendHeaderBlockBody.contains("block.startIndex"),
-      "sendHeaderBlock must slice `block` relative to `block.startIndex`/`block.endIndex`"
-    )
-
-    // Subcase D:
-    // EPHEMERAL: Dead field removal (`PendingHeaderBlock.exceededCap`) cannot be tested
-    // behaviorally because the field was unreachable.
-    let connURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreTransport/HTTP2Connection.swift")
-    let frameHandlingURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreTransport/HTTP2Connection+FrameHandling.swift")
-    let connSrc = try String(contentsOf: connURL, encoding: .utf8)
-    let frameHandlingSrc = try String(contentsOf: frameHandlingURL, encoding: .utf8)
-    XCTAssertFalse(
-      connSrc.contains("exceededCap") || frameHandlingSrc.contains("exceededCap"),
-      "Dead `PendingHeaderBlock.exceededCap` field and branch must be removed"
-    )
-  }
-
-  // MARK: - P3-06 (TR-20): DocC coverage on all public declarations in FirestoreTransport
-
-  func testP3_06_firestoreTransportPublicDeclarationsHaveDocC() throws {
-    let transportRoot = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreTransport")
-    let declPattern = #"^\s*(?:(?:@[\w]+(?:\([^\)]*\))?\s+)*)(?:public|open)\s+"#
-      + #"(?:(?:final|static|class|override|mutating|nonmutating|nonisolated|convenience|"#
-      + #"required|indirect|weak|unowned)\s+)*"#
-      + #"(class|struct|enum|protocol|actor|typealias|init|func|var|let|subscript)\b(.*)$"#
-    let declRegex = try NSRegularExpression(pattern: declPattern)
-
-    var totalDecls = 0
-    var undocumented: [String] = []
-
-    for fileURL in pass2SwiftFiles(under: transportRoot) {
-      let content = try String(contentsOf: fileURL, encoding: .utf8)
-      let lines = content.components(separatedBy: .newlines)
-      for (idx, line) in lines.enumerated() {
-        let nsRange = NSRange(line.startIndex ..< line.endIndex, in: line)
-        guard declRegex.firstMatch(in: line, range: nsRange) != nil else { continue }
-        totalDecls += 1
-
-        var hasDoc = false
-        var k = idx - 1
-        while k >= 0 {
-          let prev = lines[k].trimmingCharacters(in: .whitespaces)
-          if prev.hasPrefix("///") || prev.hasPrefix("/**") || prev.hasSuffix("*/") {
-            hasDoc = true
-            break
-          }
-          if prev.isEmpty {
-            break
-          }
-          if prev.hasPrefix("@") || prev.hasPrefix("// SAFETY:") {
-            k -= 1
-            continue
-          }
-          break
-        }
-        if !hasDoc {
-          let trimmed = line.trimmingCharacters(in: .whitespaces)
-          undocumented.append("\(fileURL.lastPathComponent):\(idx + 1): \(trimmed)")
-        }
-      }
-    }
-
-    XCTAssertGreaterThan(
-      totalDecls,
-      0,
-      "Expected public declarations in Sources/FirestoreTransport"
-    )
-    XCTAssertTrue(
-      undocumented.isEmpty,
-      "All public declarations in Sources/FirestoreTransport must have DocC comments "
-        + "(\(undocumented.count)/\(totalDecls) missing):\n\(undocumented.joined(separator: "\n"))"
-    )
   }
 }

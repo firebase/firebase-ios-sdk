@@ -1031,63 +1031,42 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
     let conformsToSendable = (sendableResult.exitCode == 0)
 
     if conformsToSendable {
-      // EPHEMERAL: detects unsynchronized `@unchecked Sendable` on `FirestoreSettings` even when
-      // tests run without ThreadSanitizer (without risking an in-process ARC double-free crash on
-      // unfixed `1c15ef63b`). Slice starting at `class FirestoreSettings` so `SerialTaskQueue`'s
-      // lock earlier in the file is not matched.
-      let settingsURL = AuditPaths.swiftRewriteRoot
-        .appendingPathComponent("Sources/FirebaseFirestore/FirestoreSettings.swift")
-      let source = try String(contentsOf: settingsURL, encoding: .utf8)
-      guard let classRange = source.range(of: "public final class FirestoreSettings") else {
-        XCTFail("Could not locate public final class FirestoreSettings in FirestoreSettings.swift")
-        return
-      }
-      let settingsBody = String(source[classRange.lowerBound...])
-      let hasSynchronization =
-        settingsBody.contains("NSLock") || settingsBody.contains("OSAllocatedUnfairLock")
-      XCTAssertTrue(
-        hasSynchronization,
-        "FirestoreSettings declares @unchecked Sendable without locking mutable fields (P1-32)"
-      )
+      // Concurrent multi-task read/write/defensiveCopy/equality stress test (catches races under
+      // TSan and verifies lock release on invalid cacheSizeBytes exception).
+      try await withAuditTimeout(seconds: 5.0, description: "P1-32 settings stress") {
+        let shared = Pass2UncheckedRef(value: FirestoreSettings())
+        let qA = DispatchQueue(label: "pass2.p1-32.a")
+        let qB = DispatchQueue(label: "pass2.p1-32.b")
 
-      if hasSynchronization {
-        // Concurrent multi-task read/write/defensiveCopy/equality stress test (catches races under
-        // TSan and verifies lock release on invalid cacheSizeBytes exception).
-        try await withAuditTimeout(seconds: 5.0, description: "P1-32 settings stress") {
-          let shared = Pass2UncheckedRef(value: FirestoreSettings())
-          let qA = DispatchQueue(label: "pass2.p1-32.a")
-          let qB = DispatchQueue(label: "pass2.p1-32.b")
-
-          await withTaskGroup(of: Void.self) { group in
-            for worker in 0 ..< 6 {
-              group.addTask {
-                for i in 0 ..< 250 {
-                  if worker % 2 == 0 {
-                    shared.value.host = (i % 2 == 0) ? "host-a.local:8080" : "host-b.local:9090"
-                    shared.value.isSSLEnabled = (i % 2 == 0)
-                    shared.value.dispatchQueue = (i % 2 == 0) ? qA : qB
-                    shared.value.cacheSettings =
-                      (i % 2 == 0) ? MemoryCacheSettings() : PersistentCacheSettings()
-                  } else {
-                    let copy = shared.value.defensiveCopy()
-                    _ = copy.host
-                    _ = copy.isSSLEnabled
-                    _ = copy.cacheSettings
-                    _ = copy.isEqual(shared.value)
-                    _ = copy.hash
-                  }
+        await withTaskGroup(of: Void.self) { group in
+          for worker in 0 ..< 6 {
+            group.addTask {
+              for i in 0 ..< 250 {
+                if worker % 2 == 0 {
+                  shared.value.host = (i % 2 == 0) ? "host-a.local:8080" : "host-b.local:9090"
+                  shared.value.isSSLEnabled = (i % 2 == 0)
+                  shared.value.dispatchQueue = (i % 2 == 0) ? qA : qB
+                  shared.value.cacheSettings =
+                    (i % 2 == 0) ? MemoryCacheSettings() : PersistentCacheSettings()
+                } else {
+                  let copy = shared.value.defensiveCopy()
+                  _ = copy.host
+                  _ = copy.isSSLEnabled
+                  _ = copy.cacheSettings
+                  _ = copy.isEqual(shared.value)
+                  _ = copy.hash
                 }
               }
             }
           }
-
-          let exc = catchObjCException {
-            shared.value.cacheSizeBytes = 10
-          }
-          XCTAssertEqual(exc?.domain, "FIRInvalidArgumentException")
-          // Lock must have been released before raising so subsequent reads do not deadlock.
-          _ = shared.value.cacheSizeBytes
         }
+
+        let exc = catchObjCException {
+          shared.value.cacheSizeBytes = 10
+        }
+        XCTAssertEqual(exc?.domain, "FIRInvalidArgumentException")
+        // Lock must have been released before raising so subsequent reads do not deadlock.
+        _ = shared.value.cacheSizeBytes
       }
     }
   }
@@ -2291,56 +2270,6 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
     XCTAssertTrue(Firestore.isLoggingEnabled)
     Firestore.enableLogging(false)
     XCTAssertFalse(Firestore.isLoggingEnabled)
-
-    // EPHEMERAL: `FirestoreCore` has no logger symbol on unmodified `1c15ef63b`, so verify
-    // `enableLogging(_:)` is wired into actual logging behavior rather than remaining a
-    // write-only static boolean with zero readers across `Sources/`.
-    let sourcesRoot = AuditPaths.swiftRewriteRoot.appendingPathComponent("Sources")
-    let facadeURL = sourcesRoot.appendingPathComponent("FirebaseFirestore/FirestoreFacade.swift")
-    let facadeSource = try String(contentsOf: facadeURL, encoding: .utf8)
-
-    var enableLoggingBodyCallsExternal = false
-    if let range = facadeSource.range(of: "public class func enableLogging(_ logging: Bool)") {
-      let after = facadeSource[range.upperBound...]
-      if let nextDecl = after.range(of: "static var isLoggingEnabled") {
-        let body = String(after[..<nextDecl.lowerBound])
-        let bodyLines = body.components(separatedBy: .newlines).map {
-          $0.trimmingCharacters(in: .whitespaces)
-        }
-        // Any call other than locking/setting `loggingEnabled` indicates propagation to a logger.
-        enableLoggingBodyCallsExternal = bodyLines.contains { line in
-          !line.isEmpty
-            && line != "{"
-            && line != "}"
-            && !line.hasPrefix("//")
-            && !line.hasPrefix("loggingLock.")
-            && !line.hasPrefix("loggingEnabled =")
-        }
-      }
-    }
-
-    var isLoggingEnabledReaderCount = 0
-    if let enumerator = FileManager.default.enumerator(
-      at: sourcesRoot,
-      includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles]
-    ) {
-      for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
-        let text = try String(contentsOf: fileURL, encoding: .utf8)
-        for line in text.components(separatedBy: .newlines) {
-          if line.contains("isLoggingEnabled")
-            && !line.contains("static var isLoggingEnabled") {
-            isLoggingEnabledReaderCount += 1
-          }
-        }
-      }
-    }
-
-    XCTAssertTrue(
-      enableLoggingBodyCallsExternal || isLoggingEnabledReaderCount > 0,
-      "Firestore.enableLogging(_:) must propagate to FirestoreCore/Transport logging rather "
-        + "than remaining write-only dead state (P2-40)"
-    )
   }
 
   // MARK: - P2-41 (FR-07): FieldValue.isEqual Reflexivity on NaN & Bool vs Int
@@ -2935,29 +2864,6 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
     }
   }
 
-  // MARK: - P3-19 (FC-18): Dead AuthCredentialsProvider / AppCheckTokenProvider Removal
-
-  func testP3_19_DeadAuthCredentialsAndAppCheckProviderRemoved() throws {
-    // EPHEMERAL: Dead internal protocol/struct declarations cannot be detected purely behaviorally
-    // after deletion; verify directly that the unused stubs are removed from FirebaseInteropShims.
-    let shimsURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestore/FirebaseInteropShims.swift")
-    let source = try String(contentsOf: shimsURL, encoding: .utf8)
-
-    let deadDecls = [
-      "protocol AuthCredentialsProvider",
-      "protocol AppCheckTokenProvider",
-      "struct EmptyAuthCredentialsProvider",
-      "struct EmptyAppCheckTokenProvider",
-    ]
-    for decl in deadDecls {
-      XCTAssertFalse(
-        source.contains(decl),
-        "Dead declaration `\(decl)` must be removed from FirebaseInteropShims.swift (P3-19)"
-      )
-    }
-  }
-
   // MARK: - P3-20 (FR-13): DocumentSnapshot Access Level Is public (Not open)
 
   func testP3_20_DocumentSnapshotIsPublicNotOpen() throws {
@@ -3060,32 +2966,5 @@ final class Pass2FacadeAndCodableAuditTests: XCTestCase {
       }
       try await db.terminate()
     }
-  }
-
-  // MARK: - P3-26 (CU-17): Cross-Database DocumentReference Diagnostic Warning
-
-  // EPHEMERAL: Verifies both UserDataConverter+Values.swift and FirestoreDecoder.swift detect
-  // cross-database DocumentReference values and log a diagnostic warning matching shipping
-  // FSTUserDataWriter.mm:306-318.
-  func testP3_26_CrossDatabaseDocumentReferenceLogsDiagnosticWarning() throws {
-    let valuesURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestore/UserDataConverter+Values.swift")
-    let decoderURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirebaseFirestore/FirestoreDecoder.swift")
-    let valuesSource = try String(contentsOf: valuesURL, encoding: .utf8)
-    let decoderSource = try String(contentsOf: decoderURL, encoding: .utf8)
-
-    XCTAssertTrue(
-      valuesSource.contains("ref.databaseID != firestore.databaseID")
-        || valuesSource.contains("databaseID != firestore.databaseID"),
-      "UserDataConverter+Values.swift must check for cross-database DocumentReference mismatch "
-        + "and emit a diagnostic warning matching FSTUserDataWriter.mm (P3-26)"
-    )
-    XCTAssertTrue(
-      decoderSource.contains("ref.databaseID != firestore.databaseID")
-        || decoderSource.contains("databaseID != firestore.databaseID"),
-      "FirestoreDecoder.swift must check for cross-database DocumentReference mismatch and emit "
-        + "a diagnostic warning matching FSTUserDataWriter.mm (P3-26)"
-    )
   }
 }

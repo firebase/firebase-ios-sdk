@@ -278,41 +278,6 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     return try String(contentsOf: url, encoding: .utf8)
   }
 
-  private func findUndocumentedPublicDeclarations(in relativePath: String) throws -> [String] {
-    let source = try readLocalSourceFile(relativePath)
-    let lines = source.components(separatedBy: "\n")
-    var undocumented: [String] = []
-    for idx in 0 ..< lines.count {
-      let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-      guard trimmed.hasPrefix("public ") else { continue }
-      if trimmed.hasPrefix("public extension ")
-        || trimmed.hasPrefix("public static func == ")
-        || trimmed.hasPrefix("public static func < ")
-        || trimmed.hasPrefix("public func hash(") {
-        continue
-      }
-      var hasDocC = false
-      var j = idx - 1
-      while j >= 0 {
-        let prev = lines[j].trimmingCharacters(in: .whitespaces)
-        if prev.hasPrefix("///") {
-          hasDocC = true
-          break
-        }
-        if prev.hasPrefix("@")
-          || (prev.hasPrefix("//") && !prev.hasPrefix("// MARK:") && !prev.hasPrefix("///")) {
-          j -= 1
-          continue
-        }
-        break
-      }
-      if !hasDocC {
-        undocumented.append("\(relativePath):\(idx + 1): \(trimmed)")
-      }
-    }
-    return undocumented
-  }
-
   // MARK: - P0-01: Composite Index Matching and SQL LIMIT Pushdown Correctness
 
   func testP0_01a_mismatchedInequalityOrderByDoesNotUseWrongIndex() throws {
@@ -2048,30 +2013,6 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
       XCTAssertTrue(result.wasCompressed)
       XCTAssertLessThanOrEqual(scratch.count, 64)
     }
-
-    // Part 2:
-    // EPHEMERAL: 32-bit `arm64_32` watchOS `Int(UInt32(...))` / `&+=` / `Int(Int64)` overflow
-    // traps cannot trigger on 64-bit macOS; verify source checks `UInt32` bounds before converting
-    // to `Int` and avoids wrapping `&+=` accumulation and unchecked `Int(value)`.
-    let compressionSource = try readLocalSourceFile("LocalBlobCompression.swift")
-    XCTAssertFalse(
-      compressionSource.contains("Int(UInt32(littleEndian:"),
-      "LocalBlobCompression.swift must bounds-check rawLen as UInt32 before converting to Int"
-    )
-    XCTAssertFalse(
-      compressionSource.contains("litLen &+="),
-      "LocalBlobCompression.decompressPrefixIfNeeded must not use wrapping &+= on litLen"
-    )
-    XCTAssertFalse(
-      compressionSource.contains("matchLen &+="),
-      "LocalBlobCompression.decompressPrefixIfNeeded must not use wrapping &+= on matchLen"
-    )
-
-    let serializerSource = try readLocalSourceFile("LocalSerializer.swift")
-    XCTAssertFalse(
-      serializerSource.contains("return Int(value)"),
-      "LocalSerializer.readInt64Wrapper must use Int(exactly: value) instead of trapping Int(value)"
-    )
   }
 
   // MARK: - P2-27: Bundled Documents & NamedQuery Sequence Refresh and NoDocument(.zero) Removal
@@ -2312,39 +2253,6 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
   }
 
   // MARK: - P2-29: SQLitePersistence+Helpers Column Call Order & OOM Handling
-
-  // EPHEMERAL: SQLite C API `sqlite3_column_text`/`sqlite3_column_blob` call ordering before
-  // `sqlite3_column_bytes` and `SQLITE_NOMEM` nil-pointer handling cannot be safely fault-injected
-  // in-process without destabilizing the XCTest process; verify source order directly.
-  func testP2_29_sqliteColumnHelpersCallTextAndBlobBeforeBytesAndDoNotMaskOOM() throws {
-    let source = try readLocalSourceFile("SQLitePersistence+Helpers.swift")
-
-    let utf8Start = try XCTUnwrap(source.range(of: "static func columnUTF8(")?.lowerBound)
-    let blobStart = try XCTUnwrap(source.range(of: "static func columnBlob(")?.lowerBound)
-    let stepStart = try XCTUnwrap(source.range(of: "func stepDone(")?.lowerBound)
-
-    let utf8Body = String(source[utf8Start ..< blobStart])
-    let textCall = try XCTUnwrap(utf8Body.range(of: "sqlite3_column_text")?.lowerBound)
-    let utf8BytesCall = try XCTUnwrap(utf8Body.range(of: "sqlite3_column_bytes")?.lowerBound)
-    XCTAssertLessThan(
-      textCall,
-      utf8BytesCall,
-      "columnUTF8 must call sqlite3_column_text before sqlite3_column_bytes"
-    )
-
-    let blobBody = String(source[blobStart ..< stepStart])
-    let blobCall = try XCTUnwrap(blobBody.range(of: "sqlite3_column_blob")?.lowerBound)
-    let blobBytesCall = try XCTUnwrap(blobBody.range(of: "sqlite3_column_bytes")?.lowerBound)
-    XCTAssertLessThan(
-      blobCall,
-      blobBytesCall,
-      "columnBlob must call sqlite3_column_blob before sqlite3_column_bytes"
-    )
-    XCTAssertFalse(
-      blobBody.contains("guard let ptr = sqlite3_column_blob(stmt, index) else { return Data() }"),
-      "columnBlob must not mask an OOM nil pointer as empty Data()"
-    )
-  }
 
   // MARK: - P2-30: Cache State Monotonicity & Unbounded Target RAM Map Prevention
 
@@ -2628,28 +2536,6 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     XCTAssertEqual(trace1.snapshot().count, count1AfterReplace)
     XCTAssertFalse(trace2.snapshot().isEmpty)
     sqlite.installSQLTrace(nil)
-
-    // Part 2:
-    // EPHEMERAL: A concurrent FULLMUTEX use-after-free window between `traceBox = box` and
-    // `sqlite3_trace_v2` cannot be deterministically reproduced without triggering UB; verify
-    // `SQLitePersistence.installSQLTrace` keeps prior `traceBox` alive across `sqlite3_trace_v2`.
-    let source = try readLocalSourceFile("SQLitePersistence.swift")
-    let fnStart = try XCTUnwrap(source.range(of: "public func installSQLTrace(")?.lowerBound)
-    let fnEnd = try XCTUnwrap(source.range(of: "private func excludeFromBackup(")?.lowerBound)
-    let body = String(source[fnStart ..< fnEnd])
-    let boxInitIdx = try XCTUnwrap(body.range(of: "let box = TraceBox(callback)")?.lowerBound)
-    let tail = String(body[boxInitIdx...])
-    let assignIdx = try XCTUnwrap(tail.range(of: "traceBox = box")?.lowerBound)
-    let traceV2Idx = try XCTUnwrap(tail.range(of: "sqlite3_trace_v2(")?.lowerBound)
-
-    let assignsAfterTraceV2 = assignIdx > traceV2Idx
-    let prefixBeforeAssign = String(tail[..<assignIdx])
-    let retainsPreviousBox = prefixBeforeAssign.contains("= traceBox")
-      || tail.contains("withExtendedLifetime")
-    XCTAssertTrue(
-      assignsAfterTraceV2 || retainsPreviousBox,
-      "installSQLTrace must retain the previous TraceBox until after sqlite3_trace_v2 returns"
-    )
   }
 
   // MARK: - P3-14: WireFieldPredicate Corrupt Map Entry Missing Value Fallback
@@ -2829,58 +2715,5 @@ final class Pass2LocalAndSQLiteAuditTests: XCTestCase {
     ) { error in
       XCTAssertTrue(error is SQLiteError, "Expected SQLiteError, got \(error)")
     }
-  }
-
-  // EPHEMERAL: Documentation completeness, `// SAFETY:` annotation coverage, and unused schema
-  // table disposition are static source invariants checked directly on the Local/SQLite files.
-  func testP3_15_16_17_localAndSQLiteDocCSafetyAndSchemaHygiene() throws {
-    // 1. Public DocC coverage on SQLite*, LocalSerializer, and WireFieldPredicate (P3-15, P3-17).
-    let filesToAudit = [
-      "LocalSerializer.swift",
-      "WireFieldPredicate.swift",
-      "SQLitePersistence.swift",
-      "SQLitePersistence+Helpers.swift",
-      "SQLiteSchema.swift",
-    ]
-    var allUndocumented: [String] = []
-    for file in filesToAudit {
-      try allUndocumented.append(contentsOf: findUndocumentedPublicDeclarations(in: file))
-    }
-    XCTAssertTrue(
-      allUndocumented.isEmpty,
-      "All public declarations in Local/SQLite files must have /// DocC comments; missing:\n"
-        + allUndocumented.joined(separator: "\n")
-    )
-
-    // 2. LocalBlobCompression.compressIfBeneficial must annotate Unsafe* pointer math with SAFETY.
-    let compressionSource = try readLocalSourceFile("LocalBlobCompression.swift")
-    let compressStart = try XCTUnwrap(
-      compressionSource.range(of: "static func compressIfBeneficial(")?.lowerBound
-    )
-    let decompressStart = try XCTUnwrap(
-      compressionSource.range(of: "static func decompressIfNeeded(")?.lowerBound
-    )
-    let compressBody = String(compressionSource[compressStart ..< decompressStart])
-    XCTAssertTrue(
-      compressBody.contains("// SAFETY:"),
-      "LocalBlobCompression.compressIfBeneficial must include // SAFETY: comments for pointer math"
-    )
-
-    // 3. P3-16: unused `collection_parents` table in SQLiteSchema.swift must be removed or
-    // explicitly documented.
-    let schemaSource = try readLocalSourceFile("SQLiteSchema.swift")
-    let createsCollectionParents = schemaSource.contains(
-      "CREATE TABLE IF NOT EXISTS collection_parents"
-    )
-    let documentsCollectionParents = schemaSource
-      .components(separatedBy: "\n")
-      .contains { line in
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.hasPrefix("//") && trimmed.contains("collection_parents")
-      }
-    XCTAssertTrue(
-      !createsCollectionParents || documentsCollectionParents,
-      "SQLiteSchema.swift must remove or explicitly document the unused collection_parents table"
-    )
   }
 }

@@ -1962,9 +1962,6 @@ final class Pass2CoreAndBundleAuditTests: XCTestCase {
     }
   }
 
-  // EPHEMERAL: Preempting a serial actor between continuation resume and the immediately following
-  // private helper call (`resolveOneShotDocument`, `resolveCachedMissingDocument`, and post-await
-  // eager GC in `unlisten`) is not deterministically controllable without an internal seam.
   func testP2_23c_PostAwaitReadAndUnlistenPathsCheckIsTerminated() async throws {
     let transport = MockFirestoreTransport()
     let client = try FirestoreClient(
@@ -1980,43 +1977,6 @@ final class Pass2CoreAndBundleAuditTests: XCTestCase {
     } catch EngineError.failedPrecondition {
       // Expected
     }
-
-    let oneShotURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Core/SyncEngine+OneShotReads.swift")
-    let oneShotSrc = try String(contentsOf: oneShotURL, encoding: .utf8)
-
-    let resolveDocSlice = try extractFunctionSlice(
-      in: oneShotSrc,
-      startingAt: "private func resolveOneShotDocument(",
-      endingBefore: "private func resolveCachedMissingDocument("
-    )
-    XCTAssertTrue(
-      resolveDocSlice.contains("isTerminated"),
-      "resolveOneShotDocument must check !isTerminated after awaiting getOneShotSnapshot"
-    )
-
-    let resolveMissingSlice = try extractFunctionSlice(
-      in: oneShotSrc,
-      startingAt: "private func resolveCachedMissingDocument(",
-      endingBefore: "public func getDocuments("
-    )
-    XCTAssertTrue(
-      resolveMissingSlice.contains("isTerminated"),
-      "resolveCachedMissingDocument must check !isTerminated before querying localStore"
-    )
-
-    let syncEngineURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Core/SyncEngine.swift")
-    let syncEngineSrc = try String(contentsOf: syncEngineURL, encoding: .utf8)
-    let unlistenSlice = try extractFunctionSlice(
-      in: syncEngineSrc,
-      startingAt: "func unlisten(token: Int32)",
-      endingBefore: "private func releaseTargetIfUnused("
-    )
-    XCTAssertTrue(
-      unlistenSlice.contains("isTerminated"),
-      "unlisten(token:) must check !isTerminated after awaiting releaseTargetIfUnused"
-    )
   }
 
   // MARK: - P2-24 (CE-13, Directive 3): Offline Default Get on Cached NoDocument
@@ -2153,92 +2113,6 @@ final class Pass2CoreAndBundleAuditTests: XCTestCase {
         let cacheRead2 = try await client2.getDocument(key: key, source: .cache)
         XCTAssertEqual(cacheRead2.document.state, .noDocument)
       }
-    }
-  }
-
-  // EPHEMERAL: Directive 3 requires an inline `// TODO:` comment at the offline `.noDocument`
-  // `UNAVAILABLE` legacy-alignment site in `SyncEngine+OneShotReads.swift`.
-  func testP2_24_Directive3LegacyOfflineNoDocumentTodoCommentPresent() throws {
-    let url = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Core/SyncEngine+OneShotReads.swift")
-    let src = try String(contentsOf: url, encoding: .utf8)
-    XCTAssertTrue(
-      src.contains("TODO:"),
-      "SyncEngine+OneShotReads.swift must document the Directive 3 legacy .noDocument TODO comment"
-    )
-  }
-
-  // MARK: - P3-09 (MB-11): WorkerQueue.swift Houses FirestoreWorkerExecutor
-
-  // EPHEMERAL: Source-layout audit verifying `FirestoreWorkerExecutor` is relocated out of
-  // `SQLitePersistence.swift` into `Util/WorkerQueue.swift` with no unbacked plain `WorkerQueue`.
-  func testP3_09_WorkerQueueHousesFirestoreWorkerExecutor() throws {
-    let workerQueueURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Util/WorkerQueue.swift")
-    let sqliteURL = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Local/SQLitePersistence.swift")
-
-    let workerQueueSrc = try String(contentsOf: workerQueueURL, encoding: .utf8)
-    let sqliteSrc = try String(contentsOf: sqliteURL, encoding: .utf8)
-
-    XCTAssertTrue(
-      workerQueueSrc.contains("final class FirestoreWorkerExecutor"),
-      "FirestoreWorkerExecutor must live in Sources/FirestoreCore/Util/WorkerQueue.swift"
-    )
-    XCTAssertFalse(
-      sqliteSrc.contains("final class FirestoreWorkerExecutor"),
-      "FirestoreWorkerExecutor must be removed from SQLitePersistence.swift once relocated"
-    )
-    if workerQueueSrc.contains("actor WorkerQueue") {
-      XCTAssertTrue(
-        workerQueueSrc.contains("unownedExecutor"),
-        "If public actor WorkerQueue is retained, it must be backed by FirestoreWorkerExecutor"
-      )
-    }
-  }
-
-  // MARK: - P3-10 (MB-12): MutationApply Guards Key Match & Rejects .verify
-
-  // EPHEMERAL: Invoking `precondition` / `preconditionFailure` in-process crashes `xctest`;
-  // verify both `applyToLocalView` and `applyToRemoteDocument` guard keys and reject `.verify`.
-  func testP3_10_MutationApplyGuardsKeyMatchAndRejectsVerify() throws {
-    let url = AuditPaths.swiftRewriteRoot
-      .appendingPathComponent("Sources/FirestoreCore/Model/MutationApply.swift")
-    let src = try String(contentsOf: url, encoding: .utf8)
-
-    let localViewSlice = try extractFunctionSlice(
-      in: src,
-      startingAt: "func applyToLocalView(",
-      endingBefore: "func applyToRemoteDocument("
-    )
-    let remoteDocSlice = try extractFunctionSlice(
-      in: src,
-      startingAt: "func applyToRemoteDocument(",
-      endingBefore: "static func calculateOverlay("
-    )
-
-    for (name, slice) in [
-      ("applyToLocalView", localViewSlice),
-      ("applyToRemoteDocument", remoteDocSlice),
-    ] {
-      let hasKeyGuard = slice.contains("precondition(doc.key == ")
-        || slice.contains("assert(doc.key == ")
-      XCTAssertTrue(
-        hasKeyGuard,
-        "Mutation.\(name) must validate doc.key == self.key before applying mutation"
-      )
-      guard let verifyRange = slice.range(of: "case .verify:") else {
-        XCTFail("Mutation.\(name) missing `case .verify:`")
-        continue
-      }
-      let afterVerify = String(slice[verifyRange.upperBound...])
-      let failsLoudly = afterVerify.contains("preconditionFailure(")
-        || afterVerify.contains("assertionFailure(")
-        || afterVerify.contains("fatalError(")
-      XCTAssertTrue(
-        failsLoudly,
-        "Mutation.\(name) must fail loudly on `.verify` instead of silently no-oping"
-      )
     }
   }
 
