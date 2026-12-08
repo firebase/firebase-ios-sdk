@@ -29,6 +29,21 @@ public enum BloomFilterError: Error, Sendable, Equatable {
   case bitmapTooLarge(Int)
 }
 
+/// Raw wire parameters for a server-provided Bloom filter (`google.firestore.v1.BloomFilter`),
+/// preserved even when `BloomFilter.init` rejects malformed parameters (mirroring C++
+/// `BloomFilterParameters` in `existence_filter.h`).
+public struct BloomFilterParameters: Sendable, Equatable {
+  public let bitmap: Data
+  public let padding: Int32
+  public let hashCount: Int32
+
+  public init(bitmap: Data, padding: Int32, hashCount: Int32) {
+    self.bitmap = bitmap
+    self.padding = padding
+    self.hashCount = hashCount
+  }
+}
+
 /// Pure-Swift MD5 Bloom filter matching
 /// `firebase-ios-sdk/Firestore/core/src/remote/bloom_filter.cc`.
 public struct BloomFilter: Sendable, Equatable {

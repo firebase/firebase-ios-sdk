@@ -16,7 +16,7 @@
   internal import FirestoreCore
   @_exported import class FirebaseCore.Timestamp
 #else
-  public import FirestoreCore
+  @_exported public import struct FirestoreCore.Timestamp
 #endif
 import Foundation
 

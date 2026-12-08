@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Darwin
+internal import FirestoreCore
 import Foundation
 
 // MARK: - BSON & Extended Value Types (Codable / API Surface Parity)
@@ -356,7 +357,8 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? Decimal128Value else { return false }
     if value == other.value { return true }
-    guard let lhs = ParsedDecimal128.parse(value), let rhs = ParsedDecimal128.parse(other.value)
+    guard let lhs = Decimal128Number.parseStrict(value),
+          let rhs = Decimal128Number.parseStrict(other.value)
     else {
       return false
     }
@@ -365,7 +367,7 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
 
   /// Hash value consistent with IEEE 754-2008 Decimal128 numerical equality.
   override public var hash: Int {
-    if let parsed = ParsedDecimal128.parse(value) {
+    if let parsed = Decimal128Number.parseStrict(value) {
       return parsed.hashValue
     }
     return value.hashValue
@@ -374,126 +376,6 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
   /// Debug description of this `Decimal128Value`.
   override public var description: String {
     "<FIRDecimal128Value: (\(value))>"
-  }
-}
-
-/// Strict IEEE 754-2008 Decimal128 lexical normalizer used for value equality and hashing.
-private enum ParsedDecimal128: Hashable {
-  case nan
-  case infinity(negative: Bool)
-  case zero
-  /// Canonical non-zero finite value `(-1)^isNegative * (0.<digits>) * 10^scale`.
-  case finite(isNegative: Bool, digits: [UInt8], scale: Int)
-
-  private static let maxSignificandDigits = 34
-  private static let minAdjustedExponent = -6176
-  private static let maxAdjustedExponent = 6144
-
-  static func parse(_ raw: String) -> ParsedDecimal128? {
-    let bytes = Array(raw.utf8)
-    guard !bytes.isEmpty else { return nil }
-    var idx = 0
-    var isNegative = false
-    if bytes[idx] == 0x2D { // '-'
-      isNegative = true
-      idx += 1
-    } else if bytes[idx] == 0x2B { // '+'
-      idx += 1
-    }
-    guard idx < bytes.count else { return nil }
-
-    if let special = parseSpecial(bytes[idx...], isNegative: isNegative) {
-      return special
-    }
-
-    var digits: [UInt8] = []
-    var decimalOffset = 0
-    var seenDot = false
-    var seenDigit = false
-
-    while idx < bytes.count {
-      let b = bytes[idx]
-      if b >= 0x30 && b <= 0x39 {
-        seenDigit = true
-        let digit = b - 0x30
-        if digits.isEmpty && digit == 0 {
-          if seenDot { decimalOffset -= 1 }
-        } else {
-          digits.append(digit)
-          if !seenDot { decimalOffset += 1 }
-        }
-        idx += 1
-      } else if b == 0x2E && !seenDot { // '.'
-        seenDot = true
-        idx += 1
-      } else if b == 0x65 || b == 0x45 { // 'e' or 'E'
-        idx += 1
-        break
-      } else {
-        return nil
-      }
-    }
-    guard seenDigit else { return nil }
-
-    var exp = 0
-    if idx < bytes.count {
-      guard let parsedExp = parseExponent(bytes[idx...]) else { return nil }
-      exp = parsedExp
-    } else if let last = bytes.last, last == 0x65 || last == 0x45 {
-      return nil
-    }
-
-    while digits.last == 0 {
-      digits.removeLast()
-    }
-    if digits.isEmpty {
-      return .zero
-    }
-    guard digits.count <= maxSignificandDigits else { return nil }
-    let (scale, overflow) = decimalOffset.addingReportingOverflow(exp)
-    guard !overflow else { return nil }
-    let adjustedExponent = scale - 1
-    guard adjustedExponent >= minAdjustedExponent && adjustedExponent <= maxAdjustedExponent else {
-      return nil
-    }
-    return .finite(isNegative: isNegative, digits: digits, scale: scale)
-  }
-
-  private static func parseSpecial(_ tail: ArraySlice<UInt8>,
-                                   isNegative: Bool) -> ParsedDecimal128? {
-    let lower = String(decoding: tail, as: UTF8.self).lowercased()
-    if lower == "nan" {
-      return .nan
-    }
-    if lower == "inf" || lower == "infinity" {
-      return .infinity(negative: isNegative)
-    }
-    return nil
-  }
-
-  private static func parseExponent(_ tail: ArraySlice<UInt8>) -> Int? {
-    var i = tail.startIndex
-    guard i < tail.endIndex else { return nil }
-    var neg = false
-    if tail[i] == 0x2D {
-      neg = true
-      i = tail.index(after: i)
-    } else if tail[i] == 0x2B {
-      i = tail.index(after: i)
-    }
-    guard i < tail.endIndex else { return nil }
-    var acc = 0
-    let cap = 1_000_000_000
-    while i < tail.endIndex {
-      let b = tail[i]
-      guard b >= 0x30 && b <= 0x39 else { return nil }
-      let d = Int(b - 0x30)
-      if acc <= cap {
-        acc = acc * 10 + d
-      }
-      i = tail.index(after: i)
-    }
-    return neg ? -acc : acc
   }
 }
 

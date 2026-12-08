@@ -19,6 +19,9 @@ internal import FirebaseFirestoreObjCInternal
 
 @_exported import Foundation
 import os
+#if canImport(FirebaseCore)
+  import FirebaseCore
+#endif
 #if canImport(FirebaseCoreExtension)
   internal import FirebaseCoreExtension
 #endif
@@ -283,6 +286,9 @@ public final class Firestore: NSObject, @unchecked Sendable {
        authProvider: (any FirestoreCore.AuthTokenProvider)? = nil,
        appCheckProvider: (any FirestoreCore.AppCheckTokenProvider)? = nil,
        metadataProvider: (any FirestoreCore.FirebaseMetadataProvider)? = nil) {
+    #if canImport(FirebaseCore)
+      FirestoreSerializer.setSDKVersion(FirebaseVersion())
+    #endif
     self.databaseID = DatabaseID(projectID: projectID, databaseID: databaseID)
     self.persistenceKey = persistenceKey
     _currentUser = initialUser
@@ -404,6 +410,13 @@ public final class Firestore: NSObject, @unchecked Sendable {
     loggingEnabled = logging
     loggingLock.unlock()
     FirestoreLogger.setDebugLoggingEnabled(logging)
+  }
+
+  /// Sets the client language token sent in `x-goog-api-client` telemetry headers (used by
+  /// wrapper SDKs such as FlutterFire, Unity, and C++).
+  @objc(setClientLanguage:)
+  public class func setClientLanguage(_ languageToken: String) {
+    FirestoreSerializer.setClientLanguage(languageToken)
   }
 
   static var isLoggingEnabled: Bool {
@@ -593,12 +606,10 @@ public final class Firestore: NSObject, @unchecked Sendable {
       )
     }
 
-    if let nwTransport = transport as? NWConnectionHTTP2Transport {
-      let weakHolder = engine
-      Task {
-        await nwTransport.setReachabilityObserver { [weak engine = weakHolder] isReachable in
-          await engine?.handleNetworkReachabilityChange(isReachable: isReachable)
-        }
+    let weakHolder = engine
+    Task {
+      await transport.setReachabilityObserver { [weak engine = weakHolder] isReachable in
+        await engine?.handleNetworkReachabilityChange(isReachable: isReachable)
       }
     }
     FirestoreLogger.debug(

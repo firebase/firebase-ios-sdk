@@ -49,7 +49,7 @@ enum WatchChange: Sendable {
   case existenceFilter(
     targetID: Int32,
     count: Int32,
-    bloomFilter: BloomFilter?
+    bloomFilterParameters: BloomFilterParameters?
   )
 }
 
@@ -204,7 +204,7 @@ extension FirestoreSerializer {
   private func readWatchExistenceFilter(from ef: inout ProtobufReader) throws -> WatchChange {
     var targetID: Int32 = 0
     var count: Int32 = 0
-    var bloom: BloomFilter? = nil
+    var bloomParams: BloomFilterParameters? = nil
     while let (efn, ewt) = try ef.nextTag() {
       switch efn {
       case 1:
@@ -216,15 +216,20 @@ extension FirestoreSerializer {
       case 3:
         try ef.expectWireType(ewt, .lengthDelimited)
         var bf = try ef.readSubmessage()
-        bloom = try readBloomFilter(from: &bf)
+        bloomParams = try readBloomFilterParameters(from: &bf)
       default:
         try ef.skip(wireType: ewt)
       }
     }
-    return .existenceFilter(targetID: targetID, count: count, bloomFilter: bloom)
+    return .existenceFilter(
+      targetID: targetID,
+      count: count,
+      bloomFilterParameters: bloomParams
+    )
   }
 
-  private func readBloomFilter(from bf: inout ProtobufReader) throws -> BloomFilter? {
+  private func readBloomFilterParameters(from bf: inout ProtobufReader) throws
+    -> BloomFilterParameters {
     var bitmap = Data()
     var padding: Int32 = 0
     var hashCount: Int32 = 0
@@ -252,11 +257,7 @@ extension FirestoreSerializer {
         try bf.skip(wireType: bwt)
       }
     }
-    if let parsed = try? BloomFilter(bitmap: bitmap, padding: padding, hashCount: hashCount),
-       parsed.bitCount > 0 {
-      return parsed
-    }
-    return nil
+    return BloomFilterParameters(bitmap: bitmap, padding: padding, hashCount: hashCount)
   }
 
   private func readWatchDocumentRemove(from dr: inout ProtobufReader) throws -> WatchChange {

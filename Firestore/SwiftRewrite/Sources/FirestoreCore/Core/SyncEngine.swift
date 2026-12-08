@@ -592,21 +592,28 @@ public extension FirestoreClient {
          remoteStore.watchStream.generation == work.startStreamGen,
          syncEngine.activeTargetDataByID[tid] == nil,
          remoteStore.watchStream.sentTargets[tid] == nil,
-         let ws = remoteStore.watchStream.stream {
+         remoteStore.watchStream.stream != nil {
         remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
-        try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
+        _ = await sendOnWatchStream(
+          serializer.encodeListenRemoveTargetBytes(targetID: tid),
+          expectedStreamGen: work.startStreamGen
+        )
       }
     }
     for limboTID in work.removedLimboTargetIDs {
       guard !isTerminated,
             remoteStore.watchStream.generation == work.startStreamGen,
             syncEngine.limboResolutionsByTarget[limboTID] == nil,
-            let ws = remoteStore.watchStream.stream
+            remoteStore.watchStream.stream != nil
       else {
         break
       }
       remoteStore.watchStream.aggregator.recordPendingTargetRequest(limboTID)
-      try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: limboTID))
+      let sent = await sendOnWatchStream(
+        serializer.encodeListenRemoveTargetBytes(targetID: limboTID),
+        expectedStreamGen: work.startStreamGen
+      )
+      if !sent { break }
     }
     if work.shouldPumpLimbo, !isTerminated {
       await pumpEnqueuedLimboDocs()
@@ -1296,7 +1303,7 @@ extension FirestoreClient {
       guard !isTerminated,
             remoteStore.networkEnabled,
             var td = syncEngine.activeTargetDataByID[tid],
-            let ws = remoteStore.watchStream.stream
+            remoteStore.watchStream.stream != nil
       else {
         continue
       }
@@ -1311,14 +1318,18 @@ extension FirestoreClient {
       remoteStore.watchStream.sentTargets[tid] = Data()
       remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
       remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
-      try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
+      let removed = await sendOnWatchStream(
+        serializer.encodeListenRemoveTargetBytes(targetID: tid),
+        expectedStreamGen: startStreamGen
+      )
+      guard removed else { break }
 
       // Re-verify stream and target liveness after `await` so targets unlistened during
       // `ws.send(removeTarget)` never emit a zombie `addTarget`.
       guard !isTerminated,
             remoteStore.networkEnabled,
             remoteStore.watchStream.generation == startStreamGen,
-            let liveWS = remoteStore.watchStream.stream,
+            remoteStore.watchStream.stream != nil,
             let liveTD = syncEngine.activeTargetDataByID[tid]
       else {
         continue
@@ -1327,7 +1338,8 @@ extension FirestoreClient {
       remoteStore.watchStream.requestCount += 1
       if let add = try? serializer
         .encodeListenAddTargetBytes(targetData: liveTD, purpose: purpose) {
-        try? await liveWS.send(add)
+        let added = await sendOnWatchStream(add, expectedStreamGen: startStreamGen)
+        if !added { break }
       }
     }
   }
@@ -1364,12 +1376,16 @@ extension FirestoreClient {
       guard !isTerminated,
             remoteStore.watchStream.generation == startStreamGen,
             syncEngine.limboResolutionsByTarget[tid] == nil,
-            let ws = remoteStore.watchStream.stream
+            remoteStore.watchStream.stream != nil
       else {
         return
       }
       remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
-      try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
+      let sent = await sendOnWatchStream(
+        serializer.encodeListenRemoveTargetBytes(targetID: tid),
+        expectedStreamGen: startStreamGen
+      )
+      if !sent { return }
     }
   }
 

@@ -472,11 +472,11 @@ extension FirestoreClient {
         targetDataProvider: { self.targetDataForAggregator($0) },
         hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
       )
-    case let .existenceFilter(targetID, count, bloom):
+    case let .existenceFilter(targetID, count, bloomParams):
       remoteStore.watchStream.aggregator.handleExistenceFilter(
         targetID: targetID,
         expectedCount: count,
-        bloomFilter: bloom,
+        bloomFilterParameters: bloomParams,
         serializer: serializer,
         targetDataProvider: { self.targetDataForAggregator($0) },
         hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) },
@@ -642,6 +642,37 @@ extension FirestoreClient {
     let ws = remoteStore.watchStream.stream
     remoteStore.watchStream.stream = nil
     return DetachedWatchStream(stream: ws, closedGeneration: closedGen)
+  }
+
+  /// Sends a `ListenRequest` frame on the active Watch stream if its generation still matches,
+  /// tearing down the stream and scheduling a reconnect on transport send failure so server and
+  /// client target sets cannot silently diverge.
+  @discardableResult
+  func sendOnWatchStream(_ bytes: Data, expectedStreamGen: UInt64) async -> Bool {
+    guard !isTerminated,
+          remoteStore.watchStream.generation == expectedStreamGen,
+          let ws = remoteStore.watchStream.stream
+    else {
+      return false
+    }
+    do {
+      try await ws.send(bytes)
+      return true
+    } catch {
+      if remoteStore.watchStream.generation == expectedStreamGen {
+        await closeWatchStream()
+        let hasActiveTargets = !syncEngine.activeTargetDataByID.isEmpty ||
+          !syncEngine.limboResolutionsByTarget.isEmpty
+        if transport.supportsAutoReconnect,
+           remoteStore.networkEnabled,
+           !isTerminated,
+           hasActiveTargets,
+           remoteStore.watchStream.reconnectTask == nil {
+          scheduleWatchReconnect()
+        }
+      }
+      return false
+    }
   }
 
   @discardableResult

@@ -292,10 +292,30 @@ extension FirestoreClient {
         return
       }
       // OS reachability explicitly reported no network path; move directly to `.offline` so active
-      // views transition to cached state and reads do not strand in `.unknown`.
+      // views transition to cached state and reads do not strand in `.unknown`. Keep backoff
+      // reconnects armed when `networkEnabled` so connectivity still recovers if a subsequent OS
+      // reachability-up callback is delayed or omitted (matching Android/C++/Web `RemoteStore`).
       cancelOnlineStateTimer()
       if let nextState = remoteStore.onlineStateTracker.updateState(.offline) {
         broadcastOnlineState(nextState)
+      }
+      if remoteStore.networkEnabled, transport.supportsAutoReconnect {
+        let now = clock.now()
+        let hasActiveTargets = !syncEngine.activeTargetDataByID.isEmpty || !syncEngine
+          .limboResolutionsByTarget.isEmpty
+        if hasActiveTargets, remoteStore.watchStream.reconnectTask == nil {
+          if remoteStore.watchStream.backoff.currentBase == 0 {
+            _ = remoteStore.watchStream.backoff.nextDelay(random: random, now: now)
+          }
+          scheduleWatchReconnect()
+        }
+        let hasPendingWrites = (try? localStore.hasPendingMutations()) == true
+        if hasPendingWrites, remoteStore.writeStream.reconnectTask == nil {
+          if remoteStore.writeStream.backoff.currentBase == 0 {
+            _ = remoteStore.writeStream.backoff.nextDelay(random: random, now: now)
+          }
+          scheduleWriteReconnect()
+        }
       }
     }
   }

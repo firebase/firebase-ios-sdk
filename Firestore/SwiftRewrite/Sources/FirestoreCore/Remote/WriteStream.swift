@@ -488,11 +488,10 @@ extension FirestoreClient {
     }
     if !remoteStore.writeStream.handshakeComplete {
       // The first response on a new Write stream is always the handshake ack
-      // (`write_stream.cc:143-152`), even if a server populates `commit_time`. Persist the stream
-      // token, enable pipeline refill, and return without resetting backoff or popping a batch.
-      if !resp.streamToken.isEmpty {
-        try? localStore.setLastStreamToken(resp.streamToken)
-      }
+      // (`write_stream.cc:143-152`), even if a server populates `commit_time`. Always persist the
+      // stream token (including empty), enable pipeline refill, and return without resetting
+      // backoff or popping a batch.
+      try? localStore.setLastStreamToken(resp.streamToken)
       remoteStore.writeStream.handshakeComplete = true
       // Trigger pipeline refill asynchronously so `writeReaderTask` stays free to read
       // subsequent `WriteResponse` frames while outbound `ws.send` awaits flow control.
@@ -506,17 +505,13 @@ extension FirestoreClient {
       return
     }
     if resp.writeResults.isEmpty && resp.commitTime == nil {
-      if !resp.streamToken.isEmpty {
-        try? localStore.setLastStreamToken(resp.streamToken)
-      }
+      try? localStore.setLastStreamToken(resp.streamToken)
       return
     }
 
     remoteStore.writeStream.backoff.reset(now: clock.now())
     guard !remoteStore.writeStream.inFlightBatchIDs.isEmpty else {
-      if !resp.streamToken.isEmpty {
-        try? localStore.setLastStreamToken(resp.streamToken)
-      }
+      try? localStore.setLastStreamToken(resp.streamToken)
       return
     }
     let batchID = remoteStore.writeStream.inFlightBatchIDs.removeFirst()
@@ -533,9 +528,9 @@ extension FirestoreClient {
         commitVersion: commitVer,
         mutationResults: results,
         preloadedBatch: batch,
-        streamToken: resp.streamToken.isEmpty ? nil : resp.streamToken
+        streamToken: resp.streamToken
       )) ?? [:]
-    } else if !resp.streamToken.isEmpty {
+    } else {
       try? localStore.setLastStreamToken(resp.streamToken)
     }
     // Invoke user write completion and pending-writes callbacks before raising snapshot listener
@@ -586,7 +581,9 @@ extension FirestoreClient {
       let hasPending = (try? localStore.hasPendingMutations()) == true
       if remoteStore.networkEnabled, !isTerminated, hasPending {
         if transport.supportsAutoReconnect {
-          scheduleWriteReconnect()
+          Task { [weak self] in
+            await self?.fillWritePipelineInBackground()
+          }
         } else {
           try? await fillWritePipeline()
         }

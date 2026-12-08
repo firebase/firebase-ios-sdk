@@ -177,11 +177,16 @@ public protocol FirestoreTransport: Sendable {
   )
 
   func shutdown() async
+
+  /// Registers a callback invoked when OS connectivity monitoring detects reachability changes.
+  /// Transports without connectivity monitoring inherit the default no-op implementation.
+  func setReachabilityObserver(_ observer: (@Sendable (Bool) async -> Void)?) async
 }
 
 public extension FirestoreTransport {
   nonisolated var requiresWriteStreamHandshakeAck: Bool { true }
   nonisolated var supportsAutoReconnect: Bool { true }
+  func setReachabilityObserver(_ observer: (@Sendable (Bool) async -> Void)?) async {}
 }
 
 /// Application lifecycle transitions forwarded to `NWConnectionHTTP2Transport` for iOS socket

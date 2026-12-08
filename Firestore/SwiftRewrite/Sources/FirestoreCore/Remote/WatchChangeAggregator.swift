@@ -30,19 +30,22 @@ public struct ExistenceFilterMismatchInfo: Sendable {
   public let databaseID: String
   public let bloomFilter: BloomFilter?
   public let bloomFilterApplied: Bool
+  public let bloomFilterParameters: BloomFilterParameters?
 
   public init(localCacheCount: Int32,
               existenceFilterCount: Int32,
               projectID: String,
               databaseID: String,
               bloomFilter: BloomFilter?,
-              bloomFilterApplied: Bool) {
+              bloomFilterApplied: Bool,
+              bloomFilterParameters: BloomFilterParameters? = nil) {
     self.localCacheCount = localCacheCount
     self.existenceFilterCount = existenceFilterCount
     self.projectID = projectID
     self.databaseID = databaseID
     self.bloomFilter = bloomFilter
     self.bloomFilterApplied = bloomFilterApplied
+    self.bloomFilterParameters = bloomFilterParameters
   }
 }
 
@@ -358,7 +361,7 @@ final class WatchChangeAggregator {
 
   func handleExistenceFilter(targetID: Int32,
                              expectedCount: Int32,
-                             bloomFilter: BloomFilter?,
+                             bloomFilterParameters: BloomFilterParameters?,
                              serializer: FirestoreSerializer,
                              targetDataProvider: (Int32) -> TargetData?,
                              hasRemoteKey: (Int32, DocumentKey) -> Bool,
@@ -395,6 +398,19 @@ final class WatchChangeAggregator {
       // the local count to exact parity with `expectedCount` do we avoid a full target reset;
       // otherwise a false positive hid a deletion and we must reset with
       // `.existenceFilterMismatchBloom`.
+      let bloomFilter: BloomFilter?
+      if let params = bloomFilterParameters,
+         let parsed = try? BloomFilter(
+           bitmap: params.bitmap,
+           padding: params.padding,
+           hashCount: params.hashCount
+         ),
+         parsed.bitCount > 0 {
+        bloomFilter = parsed
+      } else {
+        bloomFilter = nil
+      }
+
       var bloomSuccess = false
       if let bloomFilter {
         let existingKeys = remoteKeysProvider(targetID)
@@ -432,7 +448,8 @@ final class WatchChangeAggregator {
           projectID: serializer.databaseID.projectID,
           databaseID: serializer.databaseID.databaseID,
           bloomFilter: bloomFilter,
-          bloomFilterApplied: bloomSuccess
+          bloomFilterApplied: bloomSuccess,
+          bloomFilterParameters: bloomFilterParameters
         )
       )
     }

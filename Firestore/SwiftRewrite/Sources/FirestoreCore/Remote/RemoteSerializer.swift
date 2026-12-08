@@ -21,6 +21,77 @@
 
 import FirestoreTransport
 import Foundation
+import os
+
+private struct ClientTelemetryState: Sendable {
+  var sdkVersion: String = FirestoreSerializer.defaultSDKVersion
+  var clientLanguage: String = "gl-swift/"
+}
+
+private protocol ClientTelemetryStorage: Sendable {
+  func sdkVersion() -> String
+  func setSDKVersion(_ version: String)
+  func clientLanguage() -> String
+  func setClientLanguage(_ languageToken: String)
+}
+
+@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
+private final class UnfairLockClientTelemetryStorage: ClientTelemetryStorage, Sendable {
+  private let lock = OSAllocatedUnfairLock(initialState: ClientTelemetryState())
+
+  func sdkVersion() -> String {
+    lock.withLock { $0.sdkVersion }
+  }
+
+  func setSDKVersion(_ version: String) {
+    lock.withLock { $0.sdkVersion = version }
+  }
+
+  func clientLanguage() -> String {
+    lock.withLock { $0.clientLanguage }
+  }
+
+  func setClientLanguage(_ languageToken: String) {
+    lock.withLock { $0.clientLanguage = languageToken }
+  }
+}
+
+private final class LockClientTelemetryStorage: ClientTelemetryStorage, Sendable {
+  private let lock = NSLock()
+  // SAFETY: All reads and writes to `state` are serialized by `lock`.
+  private nonisolated(unsafe) var state = ClientTelemetryState()
+
+  func sdkVersion() -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return state.sdkVersion
+  }
+
+  func setSDKVersion(_ version: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    state.sdkVersion = version
+  }
+
+  func clientLanguage() -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return state.clientLanguage
+  }
+
+  func setClientLanguage(_ languageToken: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    state.clientLanguage = languageToken
+  }
+}
+
+private let clientTelemetryStorage: any ClientTelemetryStorage = {
+  if #available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *) {
+    return UnfairLockClientTelemetryStorage()
+  }
+  return LockClientTelemetryStorage()
+}()
 
 public enum SerializerError: Error, Sendable, Equatable {
   case unimplemented(String)
@@ -59,8 +130,32 @@ public enum DecodedBatchGetDocument: Sendable, Equatable {
 /// Preserves exact raw-UTF-8 map keys (`RawUTF8Key`) across wire encode/decode so NFD and NFC
 /// sibling keys never collapse under Swift `String` canonical Unicode equality.
 public struct FirestoreSerializer: Sendable {
+  /// Fallback Firestore SDK version used in standalone builds without `FirebaseCore`.
+  public static let defaultSDKVersion = "13.3.0"
+
   /// Firestore SDK version sent in `x-goog-api-client` telemetry headers.
-  public static let sdkVersion = "13.3.0"
+  public static var sdkVersion: String {
+    clientTelemetryStorage.sdkVersion()
+  }
+
+  /// Overrides the SDK version reported in `x-goog-api-client` headers (for example, from
+  /// `FirebaseCore.FirebaseVersion()`).
+  public static func setSDKVersion(_ version: String) {
+    guard !version.isEmpty else { return }
+    clientTelemetryStorage.setSDKVersion(version)
+  }
+
+  /// Client language token sent in `x-goog-api-client` telemetry headers (defaults to
+  /// `"gl-swift/"`).
+  public static var clientLanguage: String {
+    clientTelemetryStorage.clientLanguage()
+  }
+
+  /// Overrides the client language token sent in `x-goog-api-client` headers for wrapper SDKs
+  /// such as FlutterFire, Unity, and C++ (mirrors `GrpcConnection::SetClientLanguage`).
+  public static func setClientLanguage(_ languageToken: String) {
+    clientTelemetryStorage.setClientLanguage(languageToken)
+  }
 
   /// Standard protobuf `Timestamp` inclusive bounds (`0001-01-01T00:00:00Z` ..
   /// `9999-12-31T23:59:59Z`).
@@ -146,10 +241,11 @@ public struct FirestoreSerializer: Sendable {
                                    appCheckToken: String?,
                                    gmpAppID: String? = nil,
                                    extraHeaders: [(String, String)] = []) -> GRPCMetadata {
+    let languagePrefix = Self.clientLanguage.isEmpty ? "" : "\(Self.clientLanguage) "
     var md = GRPCMetadata([
       ("google-cloud-resource-prefix", databaseName),
       ("x-goog-request-params", databaseName),
-      ("x-goog-api-client", "gl-swift/ fire/\(Self.sdkVersion) grpc/swift"),
+      ("x-goog-api-client", "\(languagePrefix)fire/\(Self.sdkVersion) grpc/swift"),
     ])
     if let authToken, !authToken.isEmpty {
       md.append(name: "authorization", value: "Bearer \(authToken)")

@@ -31,6 +31,7 @@ public struct ExponentialBackoff: Sendable {
 
   public private(set) var currentBase: TimeInterval = 0
   public private(set) var lastAttemptTime: Date? = nil
+  private var lastAttemptUptime: TimeInterval? = nil
 
   public init(initialDelay: TimeInterval = 1.0,
               backoffFactor: Double = 1.5,
@@ -44,11 +45,13 @@ public struct ExponentialBackoff: Sendable {
     self.maxDelay = validMaxDelay
     self.jitterFactor = max(0.0, jitterFactor)
     lastAttemptTime = now
+    lastAttemptUptime = now != nil ? ProcessInfo.processInfo.systemUptime : nil
   }
 
   /// Records the timestamp of the most recent connection or retry attempt.
-  public mutating func markAttempt(now: Date) {
-    lastAttemptTime = now
+  public mutating func markAttempt(now: Date? = nil) {
+    lastAttemptTime = now ?? Date()
+    lastAttemptUptime = ProcessInfo.processInfo.systemUptime
   }
 
   /// Resets the backoff delay to zero (called after a successful stream message or reachability
@@ -57,6 +60,7 @@ public struct ExponentialBackoff: Sendable {
     currentBase = 0
     if let now {
       lastAttemptTime = now
+      lastAttemptUptime = ProcessInfo.processInfo.systemUptime
     }
   }
 
@@ -65,8 +69,9 @@ public struct ExponentialBackoff: Sendable {
     currentBase = maxDelay
   }
 
-  /// Computes the next jittered delay in seconds (subtracting elapsed time since `lastAttemptTime`
-  /// when `now` is supplied) and advances `currentBase`.
+  /// Computes the next jittered delay in seconds (subtracting elapsed time since the previous
+  /// attempt using the injected `now` clock or monotonic `systemUptime`) and advances
+  /// `currentBase`.
   public mutating func nextDelay(random: any FirestoreRandomSource,
                                  now: Date? = nil) -> TimeInterval {
     let jitter = computeJitter(base: currentBase, random: random)
@@ -75,6 +80,9 @@ public struct ExponentialBackoff: Sendable {
     let remaining: TimeInterval
     if let now, let lastAttempt = lastAttemptTime {
       let elapsed = max(0.0, now.timeIntervalSince(lastAttempt))
+      remaining = max(0.0, desired - elapsed)
+    } else if now == nil, let lastUptime = lastAttemptUptime {
+      let elapsed = max(0.0, ProcessInfo.processInfo.systemUptime - lastUptime)
       remaining = max(0.0, desired - elapsed)
     } else {
       remaining = desired

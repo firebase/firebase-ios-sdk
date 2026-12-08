@@ -129,7 +129,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
 
   private func installLifecycleObserversIfNeeded() {
     #if canImport(UIKit) && !os(watchOS)
-      guard configuration.enablePathMonitor, lifecycleObservers.isEmpty, !isShutDown else { return }
+      guard lifecycleObservers.isEmpty, !isShutDown else { return }
       let bgToken = NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification,
         object: nil,
@@ -150,7 +150,7 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
       }
       lifecycleObservers = [bgToken, fgToken]
     #elseif canImport(AppKit)
-      guard configuration.enablePathMonitor, lifecycleObservers.isEmpty, !isShutDown else { return }
+      guard lifecycleObservers.isEmpty, !isShutDown else { return }
       let sleepToken = NSWorkspace.shared.notificationCenter.addObserver(
         forName: NSWorkspace.willSleepNotification,
         object: nil,

@@ -290,12 +290,16 @@ public enum FirestoreValue: Sendable, Equatable {
 
 /// Exact normalized decimal representation used to order and equate Firestore Decimal128
 /// strings (`{"__decimal128__": "<str>"}`) against integers, doubles, and other Decimal128 values.
-enum Decimal128Number: Sendable {
+public enum Decimal128Number: Sendable, Hashable {
   case nan
   case infinity(negative: Bool)
   /// Normalized finite decimal `(-1)^isNegative * (0.<digits>) * 10^scale`.
   /// Zero is canonically represented as `finite(isNegative: false, digits: [], scale: 0)`.
   case finite(isNegative: Bool, digits: [UInt8], scale: Int)
+
+  private static let maxIEEE754SignificandDigits = 34
+  private static let minIEEE754AdjustedExponent = -6176
+  private static let maxIEEE754AdjustedExponent = 6144
 
   var isNaN: Bool {
     if case .nan = self { return true }
@@ -328,10 +332,20 @@ enum Decimal128Number: Sendable {
     return parse(String(value)) ?? .nan
   }
 
-  static func parse(_ raw: String) -> Decimal128Number? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    var slice = trimmed[...]
+  public static func parse(_ raw: String) -> Decimal128Number? {
+    parse(raw, strictIEEE754: false)
+  }
+
+  /// Strict IEEE 754-2008 Decimal128 lexical parser enforcing no surrounding whitespace,
+  /// at most 34 significand digits, and adjusted exponent in `[-6176, 6144]`.
+  public static func parseStrict(_ raw: String) -> Decimal128Number? {
+    parse(raw, strictIEEE754: true)
+  }
+
+  private static func parse(_ raw: String, strictIEEE754: Bool) -> Decimal128Number? {
+    let source = strictIEEE754 ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !source.isEmpty else { return nil }
+    var slice = source[...]
     var isNegative = false
     if let first = slice.first {
       if first == "-" {
@@ -343,7 +357,7 @@ enum Decimal128Number: Sendable {
     }
     guard !slice.isEmpty else { return nil }
     let lower = slice.lowercased()
-    if lower == "nan" || lower == "snan" || lower == "qnan" {
+    if lower == "nan" || (!strictIEEE754 && (lower == "snan" || lower == "qnan")) {
       return .nan
     }
     if lower == "inf" || lower == "infinity" {
@@ -393,6 +407,18 @@ enum Decimal128Number: Sendable {
     }
     if digits.isEmpty {
       return .finite(isNegative: false, digits: [], scale: 0)
+    }
+    if strictIEEE754 {
+      guard digits.count <= maxIEEE754SignificandDigits else { return nil }
+      let (scale, overflow) = decimalOffset.addingReportingOverflow(exp)
+      guard !overflow else { return nil }
+      let adjustedExponent = scale - 1
+      guard adjustedExponent >= minIEEE754AdjustedExponent,
+            adjustedExponent <= maxIEEE754AdjustedExponent
+      else {
+        return nil
+      }
+      return .finite(isNegative: isNegative, digits: digits, scale: scale)
     }
     let scale = saturatingAdd(decimalOffset, exp)
     return .finite(isNegative: isNegative, digits: digits, scale: scale)
