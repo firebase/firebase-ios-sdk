@@ -21,44 +21,6 @@
 
 import Foundation
 
-/// A single field ordering or array-contains segment in a local composite `FieldIndex`.
-public struct FieldIndexSegment: Sendable, Equatable, Hashable {
-  /// Sort direction or array membership indexing mode for a field segment.
-  public enum Kind: String, Sendable, Equatable, Hashable {
-    case ascending
-    case descending
-    case contains
-  }
-
-  /// Field path indexed by this segment.
-  public let fieldPath: FieldPath
-  /// Ordering or array-contains mode for this segment.
-  public let kind: Kind
-
-  /// Creates a `FieldIndexSegment` for `fieldPath` and `kind`.
-  public init(fieldPath: FieldPath, kind: Kind) {
-    self.fieldPath = fieldPath
-    self.kind = kind
-  }
-}
-
-/// Composite index configuration persisted in `index_configuration`.
-public struct FieldIndex: Sendable, Equatable, Hashable {
-  /// Locally assigned index identifier (`-1` prior to persistence).
-  public let indexID: Int32
-  /// Collection group indexed by this configuration.
-  public let collectionGroup: String
-  /// Ordered list of indexed field segments.
-  public let segments: [FieldIndexSegment]
-
-  /// Creates a `FieldIndex` definition for `collectionGroup` and `segments`.
-  public init(indexID: Int32 = -1, collectionGroup: String, segments: [FieldIndexSegment]) {
-    self.indexID = indexID
-    self.collectionGroup = collectionGroup
-    self.segments = segments
-  }
-}
-
 /// Core local store facade (owned inside `FirestoreClient`'s serial worker actor),
 /// mirroring `local/local_store.cc` and Android `LocalStore.java`.
 public final class LocalStore {

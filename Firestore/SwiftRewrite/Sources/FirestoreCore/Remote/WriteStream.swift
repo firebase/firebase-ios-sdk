@@ -57,10 +57,10 @@ extension FirestoreClient {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
     if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
-      let waiterID = nextListenerToken
-      nextListenerToken += 1
-      pendingWritesWaiters[lastBatchID, default: []].append(
-        PendingWritesWaiter(id: waiterID) { _ in completion() }
+      let waiterID = syncEngine.nextListenerToken
+      syncEngine.nextListenerToken += 1
+      syncEngine.pendingWritesWaiters[lastBatchID, default: []].append(
+        SyncEngine.PendingWritesWaiter(id: waiterID) { _ in completion() }
       )
     } else {
       completion()
@@ -73,10 +73,10 @@ extension FirestoreClient {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
     if let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() {
-      let waiterID = nextListenerToken
-      nextListenerToken += 1
-      pendingWritesWaiters[lastBatchID, default: []].append(
-        PendingWritesWaiter(id: waiterID) { result in
+      let waiterID = syncEngine.nextListenerToken
+      syncEngine.nextListenerToken += 1
+      syncEngine.pendingWritesWaiters[lastBatchID, default: []].append(
+        SyncEngine.PendingWritesWaiter(id: waiterID) { result in
           switch result {
           case .success:
             completion(nil)
@@ -100,8 +100,8 @@ extension FirestoreClient {
     }
     try Task.checkCancellation()
     guard let lastBatchID = try localStore.mutationQueue.highestPendingBatchID() else { return }
-    let waiterID = nextListenerToken
-    nextListenerToken += 1
+    let waiterID = syncEngine.nextListenerToken
+    syncEngine.nextListenerToken += 1
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
         if isTerminated {
@@ -114,8 +114,8 @@ extension FirestoreClient {
           cont.resume(throwing: CancellationError())
           return
         }
-        pendingWritesWaiters[lastBatchID, default: []].append(
-          PendingWritesWaiter(id: waiterID) { result in
+        syncEngine.pendingWritesWaiters[lastBatchID, default: []].append(
+          SyncEngine.PendingWritesWaiter(id: waiterID) { result in
             cont.resume(with: result)
           }
         )
@@ -128,16 +128,16 @@ extension FirestoreClient {
   }
 
   private func cancelPendingWritesWaiter(batchID: Int32, waiterID: Int32) {
-    guard var list = pendingWritesWaiters[batchID],
+    guard var list = syncEngine.pendingWritesWaiters[batchID],
           let idx = list.firstIndex(where: { $0.id == waiterID })
     else {
       return
     }
     let waiter = list.remove(at: idx)
     if list.isEmpty {
-      pendingWritesWaiters.removeValue(forKey: batchID)
+      syncEngine.pendingWritesWaiters.removeValue(forKey: batchID)
     } else {
-      pendingWritesWaiters[batchID] = list
+      syncEngine.pendingWritesWaiters[batchID] = list
     }
     waiter.onComplete(.failure(CancellationError()))
   }
@@ -151,14 +151,14 @@ extension FirestoreClient {
     )
     let currentUser = localStore.currentUser
     let key = UserBatchKey(user: currentUser, batchID: batchID)
-    sessionWriteBatchIDs[currentUser, default: []].insert(batchID)
-    remoteState.pendingWriteAndWaitKeys.insert(key)
+    syncEngine.sessionWriteBatchIDs[currentUser, default: []].insert(batchID)
+    syncEngine.pendingWriteAndWaitKeys.insert(key)
 
-    if !queryViewsByQuery.isEmpty {
+    if !syncEngine.queryViewsByQuery.isEmpty {
       await emitLocalDocChanges(updatedDocs)
     }
 
-    if networkEnabled {
+    if remoteStore.networkEnabled {
       if transport.supportsAutoReconnect {
         Task { [weak self] in
           await self?.fillWritePipelineInBackground()
@@ -167,8 +167,8 @@ extension FirestoreClient {
         do {
           try await fillWritePipeline()
         } catch {
-          remoteState.pendingWriteAndWaitKeys.remove(key)
-          remoteState.userEarlyWriteResults.removeValue(forKey: key)
+          syncEngine.pendingWriteAndWaitKeys.remove(key)
+          syncEngine.userEarlyWriteResults.removeValue(forKey: key)
           throw error
         }
       }
@@ -178,8 +178,8 @@ extension FirestoreClient {
     // `fillWritePipeline`, so check `userEarlyWriteResults` before storing the continuation.
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-        if let early = remoteState.userEarlyWriteResults.removeValue(forKey: key) {
-          remoteState.pendingWriteAndWaitKeys.remove(key)
+        if let early = syncEngine.userEarlyWriteResults.removeValue(forKey: key) {
+          syncEngine.pendingWriteAndWaitKeys.remove(key)
           if let err = early, err.code != .ok {
             cont.resume(throwing: err)
           } else {
@@ -188,16 +188,16 @@ extension FirestoreClient {
           return
         }
         if isTerminated {
-          remoteState.pendingWriteAndWaitKeys.remove(key)
+          syncEngine.pendingWriteAndWaitKeys.remove(key)
           cont.resume(throwing: EngineError.failedPrecondition("Engine terminated"))
           return
         }
         if Task.isCancelled {
-          remoteState.pendingWriteAndWaitKeys.remove(key)
+          syncEngine.pendingWriteAndWaitKeys.remove(key)
           cont.resume(throwing: CancellationError())
           return
         }
-        remoteState.userWriteWaiters[key] = cont
+        syncEngine.userWriteWaiters[key] = cont
       }
     } onCancel: {
       Task {
@@ -207,24 +207,24 @@ extension FirestoreClient {
   }
 
   private func cancelWriteAndWaitWaiter(for key: UserBatchKey) {
-    remoteState.pendingWriteAndWaitKeys.remove(key)
-    remoteState.userEarlyWriteResults.removeValue(forKey: key)
-    if let cont = remoteState.userWriteWaiters.removeValue(forKey: key) {
+    syncEngine.pendingWriteAndWaitKeys.remove(key)
+    syncEngine.userEarlyWriteResults.removeValue(forKey: key)
+    if let cont = syncEngine.userWriteWaiters.removeValue(forKey: key) {
       cont.resume(throwing: CancellationError())
     }
   }
 
   private func completeWrite(for key: UserBatchKey, status: GRPCStatus?) {
-    remoteState.userWriteCompletions.removeValue(forKey: key)?(status)
-    if let cont = remoteState.userWriteWaiters.removeValue(forKey: key) {
-      remoteState.pendingWriteAndWaitKeys.remove(key)
+    syncEngine.userWriteCompletions.removeValue(forKey: key)?(status)
+    if let cont = syncEngine.userWriteWaiters.removeValue(forKey: key) {
+      syncEngine.pendingWriteAndWaitKeys.remove(key)
       if let status, status.code != .ok {
         cont.resume(throwing: status)
       } else {
         cont.resume()
       }
-    } else if remoteState.pendingWriteAndWaitKeys.contains(key) {
-      remoteState.userEarlyWriteResults[key] = status
+    } else if syncEngine.pendingWriteAndWaitKeys.contains(key) {
+      syncEngine.userEarlyWriteResults[key] = status
     }
   }
 
@@ -237,16 +237,16 @@ extension FirestoreClient {
     )
     let currentUser = localStore.currentUser
     let key = UserBatchKey(user: currentUser, batchID: batchID)
-    sessionWriteBatchIDs[currentUser, default: []].insert(batchID)
+    syncEngine.sessionWriteBatchIDs[currentUser, default: []].insert(batchID)
     if let completion {
-      remoteState.userWriteCompletions[key] = completion
+      syncEngine.userWriteCompletions[key] = completion
     }
 
-    if !queryViewsByQuery.isEmpty {
+    if !syncEngine.queryViewsByQuery.isEmpty {
       await emitLocalDocChanges(updatedDocs)
     }
 
-    if networkEnabled {
+    if remoteStore.networkEnabled {
       if transport.supportsAutoReconnect {
         Task { [weak self] in
           await self?.fillWritePipelineInBackground()
@@ -262,7 +262,7 @@ extension FirestoreClient {
 
   func fillWritePipelineInBackground() async {
     let gen = userGeneration
-    guard !isTerminated, networkEnabled else { return }
+    guard !isTerminated, remoteStore.networkEnabled else { return }
     do {
       try await fillWritePipeline()
     } catch {
@@ -271,30 +271,34 @@ extension FirestoreClient {
   }
 
   private func handleWriteOpenFailure(_ error: any Error, expectedUserGen: Int) async {
-    guard !isTerminated, expectedUserGen == userGeneration, networkEnabled, writeStream == nil
+    guard !isTerminated, expectedUserGen == userGeneration, remoteStore.networkEnabled,
+          remoteStore.writeStream.stream == nil
     else { return }
     if let status = error as? GRPCStatus {
       if status.code == .unauthenticated {
         guard await invalidateTokensGuarded(
           expectedUserGen: expectedUserGen,
           requireWriteStreamNil: true
-        ), networkEnabled else { return }
+        ), remoteStore.networkEnabled else { return }
       } else if status.code == .resourceExhausted {
-        writeBackoff.resetToMax()
+        remoteStore.writeStream.backoff.resetToMax()
       }
     }
     let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
-    if transport.supportsAutoReconnect, hasPending, writeReconnectTask == nil {
+    if transport.supportsAutoReconnect, hasPending, remoteStore.writeStream.reconnectTask == nil {
       scheduleWriteReconnect()
     }
   }
 
   func fillWritePipeline() async throws {
-    guard !isTerminated, networkEnabled else { return }
+    guard !isTerminated, remoteStore.networkEnabled else { return }
     let gen = userGeneration
-    let availableSlots = max(0, Self.maxPendingWrites - inFlightBatchIDs.count)
+    let availableSlots = max(
+      0,
+      Self.maxPendingWrites - remoteStore.writeStream.inFlightBatchIDs.count
+    )
     guard availableSlots > 0 else { return }
-    let lastQueuedBatchID = inFlightBatchIDs.last ?? -1
+    let lastQueuedBatchID = remoteStore.writeStream.inFlightBatchIDs.last ?? -1
     let initialBatches = try localStore.mutationQueue.nextMutationBatches(
       after: lastQueuedBatchID,
       limit: 1
@@ -306,8 +310,8 @@ extension FirestoreClient {
 
     cancelWriteIdleTimer()
 
-    if writeStream == nil {
-      if transport.supportsAutoReconnect, writeReconnectTask != nil {
+    if remoteStore.writeStream.stream == nil {
+      if transport.supportsAutoReconnect, remoteStore.writeStream.reconnectTask != nil {
         return
       }
       try await ensureWriteStreamOpen(expectedUserGeneration: gen)
@@ -315,28 +319,29 @@ extension FirestoreClient {
 
     // Production `firestore.googleapis.com` requires waiting for the handshake `WriteResponse`
     // and echoing its `stream_token` before sending mutation batches.
-    guard !isTerminated, gen == userGeneration, networkEnabled else { return }
-    guard writeStreamHandshakeComplete, writeStream != nil else { return }
-    let streamGen = remoteState.writeStreamGeneration
+    guard !isTerminated, gen == userGeneration, remoteStore.networkEnabled else { return }
+    guard remoteStore.writeStream.handshakeComplete,
+          remoteStore.writeStream.stream != nil else { return }
+    let streamGen = remoteStore.writeStream.generation
 
-    if remoteState.activeWriteSendStreamGen == streamGen {
+    if remoteStore.writeStream.activeSendStreamGen == streamGen {
       return
     }
-    remoteState.activeWriteSendStreamGen = streamGen
+    remoteStore.writeStream.activeSendStreamGen = streamGen
     defer {
-      if remoteState.activeWriteSendStreamGen == streamGen {
-        remoteState.activeWriteSendStreamGen = nil
+      if remoteStore.writeStream.activeSendStreamGen == streamGen {
+        remoteStore.writeStream.activeSendStreamGen = nil
       }
     }
 
     while !isTerminated,
-          networkEnabled,
+          remoteStore.networkEnabled,
           gen == userGeneration,
-          writeStreamHandshakeComplete,
-          remoteState.writeStreamGeneration == streamGen,
-          let currentWS = writeStream,
-          inFlightBatchIDs.count < Self.maxPendingWrites {
-      let afterBatchID = inFlightBatchIDs.last ?? -1
+          remoteStore.writeStream.handshakeComplete,
+          remoteStore.writeStream.generation == streamGen,
+          let currentWS = remoteStore.writeStream.stream,
+          remoteStore.writeStream.inFlightBatchIDs.count < Self.maxPendingWrites {
+      let afterBatchID = remoteStore.writeStream.inFlightBatchIDs.last ?? -1
       let nextBatches = try localStore.mutationQueue.nextMutationBatches(
         after: afterBatchID,
         limit: 1
@@ -344,7 +349,7 @@ extension FirestoreClient {
       guard let batch = nextBatches.first else {
         break
       }
-      if inFlightBatchIDs.contains(batch.batchID) {
+      if remoteStore.writeStream.inFlightBatchIDs.contains(batch.batchID) {
         break
       }
       let streamToken = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
@@ -352,12 +357,12 @@ extension FirestoreClient {
         mutations: batch.mutations,
         streamToken: streamToken
       )
-      inFlightBatchIDs.append(batch.batchID)
-      writeStreamRequestCount += 1
+      remoteStore.writeStream.inFlightBatchIDs.append(batch.batchID)
+      remoteStore.writeStream.requestCount += 1
       do {
         try await currentWS.send(reqBytes)
       } catch {
-        if remoteState.writeStreamGeneration == streamGen {
+        if remoteStore.writeStream.generation == streamGen {
           await closeWriteStream(countStop: false)
         }
         throw error
@@ -366,58 +371,60 @@ extension FirestoreClient {
   }
 
   private func ensureWriteStreamOpen(expectedUserGeneration gen: Int) async throws {
-    if let existingOpen = remoteState.writeOpenTask, remoteState.writeOpenTaskUserGen == gen {
+    if let existingOpen = remoteStore.writeStream.openTask,
+       remoteStore.writeStream.openTaskUserGen == gen {
       try await existingOpen.value
       return
     }
     let openTask = Task<Void, any Error> {
       try await self.openWriteStreamAndSendHandshake(expectedUserGeneration: gen)
     }
-    remoteState.writeOpenTask = openTask
-    remoteState.writeOpenTaskUserGen = gen
+    remoteStore.writeStream.openTask = openTask
+    remoteStore.writeStream.openTaskUserGen = gen
     do {
       try await openTask.value
     } catch {
-      if remoteState.writeOpenTask == openTask {
-        remoteState.writeOpenTask = nil
+      if remoteStore.writeStream.openTask == openTask {
+        remoteStore.writeStream.openTask = nil
       }
       throw error
     }
-    if remoteState.writeOpenTask == openTask {
-      remoteState.writeOpenTask = nil
+    if remoteStore.writeStream.openTask == openTask {
+      remoteStore.writeStream.openTask = nil
     }
   }
 
   private func openWriteStreamAndSendHandshake(expectedUserGeneration gen: Int) async throws {
-    guard !isTerminated, gen == userGeneration, networkEnabled, writeStream == nil else { return }
+    guard !isTerminated, gen == userGeneration, remoteStore.networkEnabled,
+          remoteStore.writeStream.stream == nil else { return }
     guard let md = try await fetchCurrentMetadata(expectedGeneration: gen) else { return }
     let stream = try await transport.openBidiStream(path: Self.writeRPCPath, metadata: md)
     // Re-check lifecycle state after suspending across token fetch and stream open, cancelling the
     // stream if terminated, user changed, network disabled, or another open completed first.
-    guard !isTerminated, gen == userGeneration, networkEnabled else {
+    guard !isTerminated, gen == userGeneration, remoteStore.networkEnabled else {
       await stream.cancel()
       return
     }
-    if writeStream != nil {
+    if remoteStore.writeStream.stream != nil {
       await stream.cancel()
       return
     }
-    remoteState.writeStreamGeneration &+= 1
-    let streamGen = remoteState.writeStreamGeneration
-    writeStream = stream
-    writeStreamHandshakeComplete = !transport.requiresWriteStreamHandshakeAck
+    remoteStore.writeStream.generation &+= 1
+    let streamGen = remoteStore.writeStream.generation
+    remoteStore.writeStream.stream = stream
+    remoteStore.writeStream.handshakeComplete = !transport.requiresWriteStreamHandshakeAck
     scheduleWriteHealthTimer(streamGeneration: streamGen)
-    writeBackoff.markAttempt(now: clock.now())
-    writeReaderTask = Task { [weak self] in
+    remoteStore.writeStream.backoff.markAttempt(now: clock.now())
+    remoteStore.writeStream.readerTask = Task { [weak self] in
       for await ev in stream.incoming {
         await self?.handleWriteEvent(ev, streamGeneration: streamGen, userGeneration: gen)
       }
     }
-    writeStreamRequestCount += 1
+    remoteStore.writeStream.requestCount += 1
     do {
       try await stream.send(serializer.encodeWriteHandshakeBytes())
     } catch {
-      if remoteState.writeStreamGeneration == streamGen {
+      if remoteStore.writeStream.generation == streamGen {
         await closeWriteStream(countStop: false)
       }
       throw error
@@ -425,30 +432,21 @@ extension FirestoreClient {
   }
 
   private func scheduleWriteHealthTimer(streamGeneration: UInt64) {
-    cancelWriteHealthTimer()
-    let clock = self.clock
-    remoteState.writeHealthTimerTask = Task { [weak self] in
-      do {
-        try await clock.sleep(nanoseconds: Self.writeHealthyTimeoutNanoseconds)
-      } catch {
-        return
-      }
-      guard !Task.isCancelled else { return }
-      await self?.markWriteStreamHealthy(streamGeneration: streamGeneration)
+    remoteStore.writeStream.scheduleHealthTimer(
+      generation: streamGeneration,
+      clock: clock
+    ) { [weak self] gen in
+      await self?.markWriteStreamHealthy(streamGeneration: gen)
     }
   }
 
   private func cancelWriteHealthTimer() {
-    remoteState.writeHealthTimerTask?.cancel()
-    remoteState.writeHealthTimerTask = nil
-    remoteState.writeStreamHealthy = false
+    remoteStore.writeStream.cancelHealthTimer()
   }
 
   private func markWriteStreamHealthy(streamGeneration: UInt64) {
-    guard !isTerminated, streamGeneration == remoteState.writeStreamGeneration, writeStream != nil
-    else { return }
-    remoteState.writeHealthTimerTask = nil
-    remoteState.writeStreamHealthy = true
+    guard !isTerminated else { return }
+    _ = remoteStore.writeStream.markHealthyIfMatching(generation: streamGeneration)
   }
 
   func handleWriteEvent(
@@ -457,7 +455,7 @@ extension FirestoreClient {
     userGeneration expectedUserGen: Int
   ) async {
     guard !isTerminated,
-          streamGeneration == remoteState.writeStreamGeneration,
+          streamGeneration == remoteStore.writeStream.generation,
           expectedUserGen == userGeneration
     else {
       return
@@ -488,14 +486,14 @@ extension FirestoreClient {
       )
       return
     }
-    if !writeStreamHandshakeComplete {
+    if !remoteStore.writeStream.handshakeComplete {
       // The first response on a new Write stream is always the handshake ack
       // (`write_stream.cc:143-152`), even if a server populates `commit_time`. Persist the stream
       // token, enable pipeline refill, and return without resetting backoff or popping a batch.
       if !resp.streamToken.isEmpty {
         try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
       }
-      writeStreamHandshakeComplete = true
+      remoteStore.writeStream.handshakeComplete = true
       // Trigger pipeline refill asynchronously so `writeReaderTask` stays free to read
       // subsequent `WriteResponse` frames while outbound `ws.send` awaits flow control.
       if transport.requiresWriteStreamHandshakeAck || transport.supportsAutoReconnect {
@@ -514,24 +512,24 @@ extension FirestoreClient {
       return
     }
 
-    writeBackoff.reset(now: clock.now())
-    guard !inFlightBatchIDs.isEmpty else {
+    remoteStore.writeStream.backoff.reset(now: clock.now())
+    guard !remoteStore.writeStream.inFlightBatchIDs.isEmpty else {
       if !resp.streamToken.isEmpty {
         try? localStore.mutationQueue.setLastStreamToken(resp.streamToken)
       }
       return
     }
-    let batchID = inFlightBatchIDs.removeFirst()
+    let batchID = remoteStore.writeStream.inFlightBatchIDs.removeFirst()
     let commitVer = resp.commitTime ?? .zero
     let results = resp.writeResults
     let currentUser = localStore.currentUser
     var updatedDocs: [DocumentKey: MutableDocument] = [:]
     if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
-      if sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
+      if syncEngine.sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
         writeObserver?.didAcknowledge(keys: batch.keys.sorted())
       }
       let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
-        ? Set(queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
+        ? Set(syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
         : []
       updatedDocs = (try? localStore.acknowledgeBatchReturningChanges(
         batchID: batchID,
@@ -547,12 +545,12 @@ extension FirestoreClient {
     // Invoke user write completion and pending-writes callbacks before raising snapshot listener
     // callbacks so completion ordering matches `sync_engine.cc:407-412`.
     completeWrite(for: UserBatchKey(user: currentUser, batchID: batchID), status: nil)
-    if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
+    if let waiters = syncEngine.pendingWritesWaiters.removeValue(forKey: batchID) {
       for w in waiters {
         w.onComplete(.success(()))
       }
     }
-    if !queryViewsByQuery.isEmpty {
+    if !syncEngine.queryViewsByQuery.isEmpty {
       await emitLocalDocChanges(updatedDocs)
     }
     guard !isTerminated, expectedUserGen == userGeneration else { return }
@@ -578,18 +576,19 @@ extension FirestoreClient {
   private func handleWriteStreamClosed(_ status: GRPCStatus,
                                        cancelReader: Bool,
                                        expectedUserGen: Int) async {
-    let wasHandshakeComplete = writeStreamHandshakeComplete
-    let firstInFlight = inFlightBatchIDs.first
-    let wasHealthy = remoteState.writeStreamHealthy
+    let wasHandshakeComplete = remoteStore.writeStream.handshakeComplete
+    let firstInFlight = remoteStore.writeStream.inFlightBatchIDs.first
+    let wasHealthy = remoteStore.writeStream.isHealthy
     let closedStreamGen = await closeWriteStream(countStop: false, cancelReader: cancelReader)
     guard !isTerminated, expectedUserGen == userGeneration,
-          remoteState.writeStreamGeneration == closedStreamGen, writeStream == nil
+          remoteStore.writeStream.generation == closedStreamGen,
+          remoteStore.writeStream.stream == nil
     else { return }
 
     if status.isOK {
-      writeBackoff.reset(now: clock.now())
+      remoteStore.writeStream.backoff.reset(now: clock.now())
       let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
-      if networkEnabled, !isTerminated, hasPending {
+      if remoteStore.networkEnabled, !isTerminated, hasPending {
         if transport.supportsAutoReconnect {
           scheduleWriteReconnect()
         } else {
@@ -602,15 +601,15 @@ extension FirestoreClient {
     if wasHandshakeComplete,
        DatastoreErrorClassifier.isPermanentWriteError(status.code),
        let batchID = firstInFlight {
-      writeBackoff.reset(now: clock.now())
+      remoteStore.writeStream.backoff.reset(now: clock.now())
       let currentUser = localStore.currentUser
       var updatedDocs: [DocumentKey: MutableDocument] = [:]
       if let batch = try? localStore.mutationQueue.lookupMutationBatch(batchID) {
-        if sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
+        if syncEngine.sessionWriteBatchIDs[currentUser]?.remove(batchID) != nil {
           writeObserver?.didReject(keys: batch.keys.sorted())
         }
         let viewKeys: Set<DocumentKey> = localStore.needsPinnedViewKeys
-          ? Set(queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
+          ? Set(syncEngine.queryViewsByQuery.values.flatMap { $0.view.documents.map(\.key) })
           : []
         updatedDocs = (try? localStore.rejectBatchReturningChanges(
           batchID: batchID,
@@ -620,18 +619,19 @@ extension FirestoreClient {
       // Invoke user rejection and pending-writes callbacks before snapshot events
       // (`sync_engine.cc:431-435`).
       completeWrite(for: UserBatchKey(user: currentUser, batchID: batchID), status: status)
-      if let waiters = pendingWritesWaiters.removeValue(forKey: batchID) {
+      if let waiters = syncEngine.pendingWritesWaiters.removeValue(forKey: batchID) {
         for w in waiters {
           w.onComplete(.success(()))
         }
       }
-      if !queryViewsByQuery.isEmpty {
+      if !syncEngine.queryViewsByQuery.isEmpty {
         await emitLocalDocChanges(updatedDocs)
       }
       guard !isTerminated, expectedUserGen == userGeneration,
-            remoteState.writeStreamGeneration == closedStreamGen, writeStream == nil
+            remoteStore.writeStream.generation == closedStreamGen,
+            remoteStore.writeStream.stream == nil
       else { return }
-      if networkEnabled {
+      if remoteStore.networkEnabled {
         if transport.supportsAutoReconnect {
           await fillWritePipelineInBackground()
         } else {
@@ -652,11 +652,11 @@ extension FirestoreClient {
         requireWriteStreamNil: true
       ) else { return }
     } else if status.code == .resourceExhausted {
-      writeBackoff.resetToMax()
+      remoteStore.writeStream.backoff.resetToMax()
     }
 
     let hasPending = (try? localStore.mutationQueue.hasPendingMutations()) == true
-    if networkEnabled, !isTerminated, hasPending {
+    if remoteStore.networkEnabled, !isTerminated, hasPending {
       if transport.supportsAutoReconnect {
         scheduleWriteReconnect()
       } else {
@@ -670,39 +670,28 @@ extension FirestoreClient {
   func scheduleWriteIdleTimerIfNeeded() {
     guard transport.supportsAutoReconnect,
           !isTerminated,
-          networkEnabled,
-          writeStream != nil,
-          inFlightBatchIDs.isEmpty,
+          remoteStore.networkEnabled,
+          remoteStore.writeStream.stream != nil,
+          remoteStore.writeStream.inFlightBatchIDs.isEmpty,
           (try? localStore.mutationQueue.hasPendingMutations()) != true
     else {
       return
     }
-    guard remoteState.writeIdleTimerTask == nil else { return }
-    remoteState.writeIdleTimerGeneration &+= 1
-    let idleGen = remoteState.writeIdleTimerGeneration
-    let clock = self.clock
-    remoteState.writeIdleTimerTask = Task { [weak self] in
-      do {
-        try await clock.sleep(nanoseconds: Self.writeIdleTimeoutNanoseconds)
-      } catch {
-        return
-      }
-      guard !Task.isCancelled else { return }
+    remoteStore.writeStream.scheduleIdleTimerIfNeeded(clock: clock) { [weak self] idleGen in
       await self?.fireWriteIdleTimeout(generation: idleGen)
     }
   }
 
   func cancelWriteIdleTimer() {
-    remoteState.writeIdleTimerGeneration &+= 1
-    remoteState.writeIdleTimerTask?.cancel()
-    remoteState.writeIdleTimerTask = nil
+    remoteStore.writeStream.cancelIdleTimer()
   }
 
   private func fireWriteIdleTimeout(generation: UInt64) async {
-    guard !isTerminated, generation == remoteState.writeIdleTimerGeneration else { return }
-    remoteState.writeIdleTimerTask = nil
-    guard writeStream != nil,
-          inFlightBatchIDs.isEmpty,
+    guard !isTerminated, remoteStore.writeStream.consumeIdleTimer(generation: generation) else {
+      return
+    }
+    guard remoteStore.writeStream.isOpen,
+          remoteStore.writeStream.inFlightBatchIDs.isEmpty,
           (try? localStore.mutationQueue.hasPendingMutations()) != true
     else {
       return
@@ -711,11 +700,11 @@ extension FirestoreClient {
   }
 
   func scheduleWriteReconnect() {
-    writeReconnectTask?.cancel()
-    let delaySeconds = writeBackoff.nextDelay(random: random, now: clock.now())
+    remoteStore.writeStream.reconnectTask?.cancel()
+    let delaySeconds = remoteStore.writeStream.backoff.nextDelay(random: random, now: clock.now())
     let delayNanos = UInt64(max(0, delaySeconds) * 1_000_000_000)
     let clock = self.clock
-    writeReconnectTask = Task { [weak self] in
+    remoteStore.writeStream.reconnectTask = Task { [weak self] in
       if delayNanos > 0 {
         do {
           try await clock.sleep(nanoseconds: delayNanos)
@@ -729,10 +718,11 @@ extension FirestoreClient {
   }
 
   private func performScheduledWriteReconnect() async {
-    writeReconnectTask = nil
+    remoteStore.writeStream.reconnectTask = nil
     let gen = userGeneration
-    guard networkEnabled, !isTerminated, writeStream == nil else { return }
-    writeBackoff.markAttempt(now: clock.now())
+    guard remoteStore.networkEnabled, !isTerminated,
+          remoteStore.writeStream.stream == nil else { return }
+    remoteStore.writeStream.backoff.markAttempt(now: clock.now())
     do {
       try await fillWritePipeline()
     } catch {
@@ -743,25 +733,25 @@ extension FirestoreClient {
   func detachWriteStream(countStop: Bool,
                          cancelReader: Bool = true,
                          graceful: Bool = false) -> DetachedWriteStream {
-    let wasHandshakeComplete = writeStreamHandshakeComplete
+    let wasHandshakeComplete = remoteStore.writeStream.handshakeComplete
     let token = (try? localStore.mutationQueue.lastStreamToken()) ?? Data()
-    remoteState.writeStreamGeneration &+= 1
-    let closedGen = remoteState.writeStreamGeneration
+    remoteStore.writeStream.generation &+= 1
+    let closedGen = remoteStore.writeStream.generation
     cancelWriteHealthTimer()
-    remoteState.activeWriteSendStreamGen = nil
-    remoteState.writeOpenTask?.cancel()
-    remoteState.writeOpenTask = nil
+    remoteStore.writeStream.activeSendStreamGen = nil
+    remoteStore.writeStream.openTask?.cancel()
+    remoteStore.writeStream.openTask = nil
     cancelWriteIdleTimer()
-    writeReconnectTask?.cancel()
-    writeReconnectTask = nil
-    if cancelReader { writeReaderTask?.cancel() }
-    writeReaderTask = nil
-    writeStreamHandshakeComplete = false
-    inFlightBatchIDs.removeAll()
-    let ws = writeStream
+    remoteStore.writeStream.reconnectTask?.cancel()
+    remoteStore.writeStream.reconnectTask = nil
+    if cancelReader { remoteStore.writeStream.readerTask?.cancel() }
+    remoteStore.writeStream.readerTask = nil
+    remoteStore.writeStream.handshakeComplete = false
+    remoteStore.writeStream.inFlightBatchIDs.removeAll()
+    let ws = remoteStore.writeStream.stream
     if ws != nil {
-      if countStop { writeStreamRequestCount += 1 }
-      writeStream = nil
+      if countStop { remoteStore.writeStream.requestCount += 1 }
+      remoteStore.writeStream.stream = nil
     }
     return DetachedWriteStream(
       stream: ws, closedGeneration: closedGen, graceful: graceful,

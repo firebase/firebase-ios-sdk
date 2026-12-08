@@ -20,38 +20,6 @@
 
 import Foundation
 
-public enum OnlineState: Sendable, Equatable {
-  case unknown
-  case online
-  case offline
-}
-
-public enum ListenSource: Sendable, Equatable {
-  case `default`
-  case cache
-}
-
-/// Mirrors `remote/remote_event.h`'s `TargetChange`.
-struct TargetChange: Sendable, Equatable {
-  let resumeToken: Data
-  let current: Bool
-  let addedDocuments: Set<DocumentKey>
-  let modifiedDocuments: Set<DocumentKey>
-  let removedDocuments: Set<DocumentKey>
-
-  init(resumeToken: Data = Data(),
-       current: Bool = false,
-       addedDocuments: Set<DocumentKey> = [],
-       modifiedDocuments: Set<DocumentKey> = [],
-       removedDocuments: Set<DocumentKey> = []) {
-    self.resumeToken = resumeToken
-    self.current = current
-    self.addedDocuments = addedDocuments
-    self.modifiedDocuments = modifiedDocuments
-    self.removedDocuments = removedDocuments
-  }
-}
-
 /// Mirrors `firebase-ios-sdk/Firestore/core/src/core/view.cc` 1:1:
 /// Computes ordered query snapshots, `DocumentChange` deltas, `isFromCache`, `hasPendingWrites`,
 /// `syncStateChanged`, `hasCachedResults`, and limbo document transitions.

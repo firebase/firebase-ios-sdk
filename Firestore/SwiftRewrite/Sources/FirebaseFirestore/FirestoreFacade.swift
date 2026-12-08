@@ -29,6 +29,17 @@ enum FirestoreLogger {
   )
 
   static func setDebugLoggingEnabled(_ enabled: Bool) {
+    FirestoreCoreLogger.logLevel = enabled ? .debug : .warning
+    FirestoreCoreLogger.setHandler { level, tag, text in
+      switch level {
+      case .debug:
+        FirestoreLogger.debug("[\(tag)] \(text)")
+      case .warning:
+        FirestoreLogger.warning("[\(tag)] \(text)")
+      case .none:
+        break
+      }
+    }
     #if canImport(FirebaseCoreExtension)
       if enabled {
         FIRSetLoggerLevelDebug()

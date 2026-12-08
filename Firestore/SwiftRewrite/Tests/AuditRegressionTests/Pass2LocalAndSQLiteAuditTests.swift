@@ -80,7 +80,7 @@ private final class Pass2TraceSentinel: Sendable {
 /// Actor-isolated inspection helpers for `FirestoreClient` under Swift 6 strict concurrency.
 private extension FirestoreClient {
   func pass2TargetID(for target: Target) -> Int32? {
-    activeTargetDataByID.values.first(where: { $0.target == target })?.targetID
+    syncEngine.activeTargetDataByID.values.first(where: { $0.target == target })?.targetID
   }
 
   func pass2RemoteDocExists(_ key: DocumentKey) throws -> Bool {

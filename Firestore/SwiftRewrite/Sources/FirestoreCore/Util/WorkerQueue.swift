@@ -50,25 +50,6 @@ final class FirestoreWorkerExecutor: SerialExecutor {
   }
 }
 
-/// Single-actor isolation boundary for Firestore engine work on iOS 15+ / macOS 11+ / tvOS 15+.
-public actor WorkerQueue {
-  private let executor: FirestoreWorkerExecutor
-  public let label: String
-
-  public nonisolated var unownedExecutor: UnownedSerialExecutor {
-    executor.asUnownedSerialExecutor()
-  }
-
-  public init(label: String = "com.google.firebase.firestore.worker") {
-    self.label = label
-    executor = FirestoreWorkerExecutor(label: label)
-  }
-
-  public func run<T: Sendable>(_ work: @Sendable () throws -> T) rethrows -> T {
-    try work()
-  }
-}
-
 /// Injectable clock seam for deterministic backoff, idle timers, and `Timestamp.now()` in tests.
 public protocol FirestoreClock: Sendable {
   func now() -> Date

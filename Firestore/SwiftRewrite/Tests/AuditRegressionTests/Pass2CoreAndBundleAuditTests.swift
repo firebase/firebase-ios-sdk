@@ -335,11 +335,11 @@ private extension FirestoreClient {
   }
 
   func pass2IsWatchStreamOpen() -> Bool {
-    watchStream != nil
+    remoteStore.watchStream.isOpen
   }
 
   func pass2WatchStreamGeneration() -> UInt64 {
-    remoteState.watchStreamGeneration
+    remoteStore.watchStream.generation
   }
 }
 

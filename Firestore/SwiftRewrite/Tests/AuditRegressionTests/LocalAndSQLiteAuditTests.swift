@@ -204,15 +204,16 @@ private extension FirestoreClient {
   }
 
   func auditTargetID(for target: Target) -> Int32? {
-    activeTargetDataByID.values.first(where: { $0.target == target })?.targetID
+    syncEngine.activeTargetDataByID.values.first(where: { $0.target == target })?.targetID
   }
 
   func auditActiveTargetSnapshotVersion(for target: Target) -> SnapshotVersion? {
-    activeTargetDataByID.values.first(where: { $0.target == target })?.snapshotVersion
+    syncEngine.activeTargetDataByID.values.first(where: { $0.target == target })?.snapshotVersion
   }
 
   func auditActiveTargetLastLimboFreeVersion(for target: Target) -> SnapshotVersion? {
-    activeTargetDataByID.values.first(where: { $0.target == target })?.lastLimboFreeSnapshotVersion
+    syncEngine.activeTargetDataByID.values.first(where: { $0.target == target })?
+      .lastLimboFreeSnapshotVersion
   }
 
   func auditPersistedTargetLastLimboFreeVersion(for target: Target) throws -> SnapshotVersion? {

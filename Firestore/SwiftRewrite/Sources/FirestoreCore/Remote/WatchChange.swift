@@ -53,16 +53,6 @@ enum WatchChange: Sendable {
   )
 }
 
-/// Aggregated atomic update emitted at a global Watch snapshot boundary.
-struct RemoteEvent: Sendable {
-  let snapshotVersion: SnapshotVersion
-  let targetChanges: [Int32: TargetChange]
-  let targetMismatches: Set<Int32>
-  let targetMismatchPurposes: [Int32: QueryPurpose]
-  let documentUpdates: [DocumentKey: MutableDocument]
-  let resolvedLimboDocuments: Set<DocumentKey>
-}
-
 extension FirestoreSerializer {
   /// Decodes a `google.firestore.v1.ListenResponse` binary payload into a `WatchChange`.
   func decodeListenResponseBytes(_ data: Data) throws -> WatchChange? {

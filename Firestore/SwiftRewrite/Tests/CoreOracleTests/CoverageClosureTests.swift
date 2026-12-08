@@ -365,13 +365,9 @@ final class CoverageClosureTests: XCTestCase {
     }
   }
 
-  // MARK: - WorkerQueue, Clock, Random
+  // MARK: - Clock, Random
 
-  func testWorkerQueueClockAndRandomHelpers() async throws {
-    let wq = WorkerQueue()
-    let val = await wq.run { 40 + 2 }
-    XCTAssertEqual(val, 42)
-
+  func testClockAndRandomHelpers() async throws {
     let clock = SystemFirestoreClock()
     let before = clock.now()
     try await clock.sleep(nanoseconds: 1000)

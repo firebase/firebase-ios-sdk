@@ -32,34 +32,9 @@ public enum EngineError: Error, Sendable, Equatable {
   case aborted(String)
 }
 
-public struct User: Sendable, Equatable, Hashable {
-  public let uid: String?
-  public static let unauthenticated = User(uid: nil)
-
-  public init(uid: String?) {
-    self.uid = uid
-  }
-}
-
 public enum PersistenceMode: Sendable, Equatable {
   case memory(eagerGC: Bool)
   case sqlite(fileURL: URL)
-}
-
-public protocol AuthTokenProvider: Sendable {
-  func token(forceRefresh: Bool) async throws -> String?
-  func invalidateToken() async
-}
-
-public protocol AppCheckTokenProvider: Sendable {
-  func token(forceRefresh: Bool) async throws -> String?
-  func invalidateToken() async
-}
-
-/// Supplies Firebase platform metadata headers (`x-firebase-client`, `x-firebase-client-log-type`,
-/// `x-firebase-gmpid`), mirroring `firebase_metadata_provider.h`.
-public protocol FirebaseMetadataProvider: Sendable {
-  func metadataHeaders() -> [(String, String)]
 }
 
 /// Optional observer for write acknowledgements and rejections (defaults to `nil` in production
@@ -109,29 +84,12 @@ public typealias FirestoreEngine = FirestoreClient
 /// and `EventManager` state. Enforces Swift 6 compile-time isolation with zero `@unchecked
 /// Sendable`.
 public actor FirestoreClient {
-  static let listenRPCPath = "/google.firestore.v1.Firestore/Listen"
-  static let writeRPCPath = "/google.firestore.v1.Firestore/Write"
-  static let commitRPCPath = "/google.firestore.v1.Firestore/Commit"
-  static let batchGetRPCPath = "/google.firestore.v1.Firestore/BatchGetDocuments"
-  static let runAggregationQueryRPCPath = "/google.firestore.v1.Firestore/RunAggregationQuery"
+  static let listenRPCPath = Datastore.listenRPCPath
+  static let writeRPCPath = Datastore.writeRPCPath
+  static let commitRPCPath = Datastore.commitRPCPath
+  static let batchGetRPCPath = Datastore.batchGetRPCPath
+  static let runAggregationQueryRPCPath = Datastore.runAggregationQueryRPCPath
   static let maxPendingWrites = 10
-
-  struct OneShotRead {
-    let source: GetSource
-    let isDocumentQuery: Bool
-    let token: Int32
-    let onComplete: @Sendable (Result<ViewSnapshot, any Error>) -> Void
-  }
-
-  struct OneShotPendingMeta {
-    let source: GetSource
-    let isDocumentQuery: Bool
-  }
-
-  struct PendingWritesWaiter {
-    let id: Int32
-    let onComplete: @Sendable (Result<Void, any Error>) -> Void
-  }
 
   public static let defaultCacheSizeBytes: Int64 = LruParams.defaultCacheSizeBytes
   public static let cacheSizeUnlimited: Int64 = LruParams.cacheSizeUnlimited
@@ -150,6 +108,11 @@ public actor FirestoreClient {
   public let cacheSizeBytes: Int64
   let serializer: FirestoreSerializer
   var localStore: LocalStore
+  let datastore: Datastore
+  let transactionRunner: TransactionRunner
+  let eventManager = EventManager()
+  let remoteStore = RemoteStore()
+  let syncEngine = SyncEngine()
   let transport: any FirestoreTransport
   let clock: any FirestoreClock
   let random: any FirestoreRandomSource
@@ -159,48 +122,14 @@ public actor FirestoreClient {
   let writeObserver: (any WriteAcknowledgementObserver)?
   public let maxConcurrentLimboResolutions: Int
 
-  // SyncEngine & RemoteStore state
-  var networkEnabled: Bool = true
-  public var isNetworkEnabled: Bool { networkEnabled }
-  let onlineStateTracker = OnlineStateTracker()
+  public var isNetworkEnabled: Bool { remoteStore.networkEnabled }
   var isTerminated: Bool = false
   var userGeneration: Int = 0
 
-  var nextListenerToken: Int32 = 1
-  var nextLimboTargetID: Int32 = 1 // Odd target IDs (1, 3, 5, ...) mirroring TargetIdGenerator
-
-  // Separate Target tracking (targetID -> TargetData) from Query View tracking (Query ->
-  // ActiveQueryView) so mirror queries (e.g. limitToFirst & limitToLast with same Target) share
-  // one TargetID without string canonicalID collisions.
-  var activeTargetDataByID: [Int32: TargetData] = [:]
-  var sentWatchTargets: [Int32: Data] = [:]
-  var sentWatchTargetReadTimes: [Int32: SnapshotVersion] = [:]
-  var targetIDByTarget: [Target: Int32] = [:]
-  var queryViewsByQuery: [Query: ActiveQueryView] = [:]
-  var queriesByTargetID: [Int32: Set<Query>] = [:]
-  var queryByListenerToken: [Int32: Query] = [:]
-
   // Compatibility view for audit helpers reading active listener counts by token.
   var queryCanonicalByListenerToken: [Int32: String] {
-    queryByListenerToken.mapValues(\.canonicalID)
+    eventManager.queryByListenerToken.mapValues(\.canonicalID)
   }
-
-  // Limbo reference tracking (mirrors SyncEngine::limbo_document_refs_)
-  var limboRefCountByKey: [DocumentKey: Set<Int32>] = [:]
-  var limboTargetsByKey: [DocumentKey: Int32] = [:]
-  var limboResolutionsByTarget: [Int32: LimboResolution] = [:]
-  var enqueuedLimboDocs: [DocumentKey] = []
-
-  var snapshotsInSyncListeners: [Int32: @Sendable () -> Void] = [:]
-  var pendingWritesWaiters: [Int32: [PendingWritesWaiter]] = [:]
-  var sessionWriteBatchIDs: [User: Set<Int32>] = [:]
-  var inFlightBatchIDs: [Int32] = []
-
-  // One-shot read waiters (100% actor-isolated, zero `@unchecked Sendable`)
-  var oneShotReads: [Int32: OneShotRead] = [:]
-  var oneShotPendingMeta: [Int32: OneShotPendingMeta] = [:]
-  var oneShotPendingCallbacks: [Int32: @Sendable (Result<ViewSnapshot, any Error>) -> Void] = [:]
-  var earlyOneShotResults: [Int32: Result<ViewSnapshot, any Error>] = [:]
 
   // Background maintenance tasks & termination state
   private var lruGCTask: Task<Void, Never>?
@@ -208,21 +137,6 @@ public actor FirestoreClient {
   private var terminationTask: Task<Void, Never>?
   private var hasTerminated = false
   var skipTransactionRetryDelays = false
-
-  // Streams
-  var watchStream: (any TransportBidiStream)?
-  var watchReaderTask: Task<Void, Never>?
-  var watchReconnectTask: Task<Void, Never>?
-  var watchBackoff = ExponentialBackoff()
-  var watchAggregator = WatchChangeAggregator()
-  var watchStreamRequestCount: Int = 0
-
-  var writeStream: (any TransportBidiStream)?
-  var writeReaderTask: Task<Void, Never>?
-  var writeReconnectTask: Task<Void, Never>?
-  var writeBackoff = ExponentialBackoff()
-  var writeStreamHandshakeComplete: Bool = false
-  var writeStreamRequestCount: Int = 0
 
   public init(databaseID: DatabaseID,
               persistenceMode: PersistenceMode,
@@ -240,7 +154,8 @@ public actor FirestoreClient {
     workerExecutor = FirestoreWorkerExecutor(label: queueLabel)
     self.databaseID = databaseID
     self.cacheSizeBytes = cacheSizeBytes
-    serializer = FirestoreSerializer(databaseID: databaseID)
+    let ser = FirestoreSerializer(databaseID: databaseID)
+    serializer = ser
     self.transport = transport
     self.clock = clock
     self.random = random
@@ -249,6 +164,16 @@ public actor FirestoreClient {
     self.metadataProvider = metadataProvider
     self.writeObserver = writeObserver
     self.maxConcurrentLimboResolutions = maxConcurrentLimboResolutions
+    let ds = Datastore(
+      databaseID: databaseID,
+      serializer: ser,
+      transport: transport,
+      authProvider: authProvider,
+      appCheckProvider: appCheckProvider,
+      metadataProvider: metadataProvider
+    )
+    datastore = ds
+    transactionRunner = TransactionRunner(datastore: ds, clock: clock, random: random)
     switch persistenceMode {
     case let .sqlite(url):
       let sqlite = try SQLitePersistence(fileURL: url)
@@ -270,10 +195,6 @@ public actor FirestoreClient {
   deinit {
     lruGCTask?.cancel()
     indexBackfillTask?.cancel()
-    watchReaderTask?.cancel()
-    watchReconnectTask?.cancel()
-    writeReaderTask?.cancel()
-    writeReconnectTask?.cancel()
   }
 
   private var isLruGCEnabled: Bool {
@@ -283,20 +204,8 @@ public actor FirestoreClient {
     return cacheSizeBytes >= 0 && localStore.lruParams.isEnabled
   }
 
-  /// Collects all document keys pinned in memory by active views (including cache-only views)
-  /// and active or enqueued limbo document resolutions so LRU GC never evicts them.
   private func activePinnedDocumentKeys() -> Set<DocumentKey> {
-    var pinned = Set<DocumentKey>()
-    for qv in queryViewsByQuery.values {
-      for doc in qv.view.documents {
-        pinned.insert(doc.key)
-      }
-      pinned.formUnion(qv.view.limboDocuments)
-    }
-    pinned.formUnion(limboRefCountByKey.keys)
-    pinned.formUnion(limboTargetsByKey.keys)
-    pinned.formUnion(enqueuedLimboDocs)
-    return pinned
+    syncEngine.activePinnedDocumentKeys()
   }
 
   /// Starts network write-pipeline draining for persisted mutations and schedules periodic
@@ -304,7 +213,7 @@ public actor FirestoreClient {
   public func start() async throws {
     guard !isTerminated else { return }
     scheduleBackgroundMaintenanceIfNeeded()
-    if networkEnabled {
+    if remoteStore.networkEnabled {
       if transport.supportsAutoReconnect {
         await fillWritePipelineInBackground()
       } else {
@@ -351,10 +260,10 @@ public actor FirestoreClient {
     }
   }
 
-  private func runScheduledLruGCCycle() -> Bool {
+  func runScheduledLruGCCycle() -> Bool {
     guard !isTerminated else { return false }
     if isLruGCEnabled {
-      let active = Set(activeTargetDataByID.keys)
+      let active = Set(syncEngine.activeTargetDataByID.keys)
       let pinned = activePinnedDocumentKeys()
       _ = try? localStore.triggerScheduledLruGC(
         activeTargets: active,
@@ -364,7 +273,7 @@ public actor FirestoreClient {
     return true
   }
 
-  private func runScheduledIndexBackfillCycle() -> Bool {
+  func runScheduledIndexBackfillCycle() -> Bool {
     guard !isTerminated else { return false }
     _ = try? backfillIndexes()
     return true
@@ -409,7 +318,7 @@ public actor FirestoreClient {
   }
 
   func activeTargetData(for target: Target) -> TargetData? {
-    targetIDByTarget[target].flatMap { activeTargetDataByID[$0] }
+    syncEngine.activeTargetData(for: target)
   }
 
   public func executeQuery(_ query: Query) throws -> [MutableDocument] {
@@ -470,7 +379,7 @@ public actor FirestoreClient {
     guard !isTerminated else {
       throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-    let active = Set(activeTargetDataByID.keys)
+    let active = Set(syncEngine.activeTargetDataByID.keys)
     let pinned = activePinnedDocumentKeys()
     return try localStore.triggerLruGC(
       targetByteSize: targetByteSize,
@@ -481,13 +390,13 @@ public actor FirestoreClient {
 
   public func diagnostics() -> SyncEngineDiagnostics {
     SyncEngineDiagnostics(
-      activeTargets: sentWatchTargets,
-      activeTargetReadTimes: sentWatchTargetReadTimes,
-      activeLimboDocs: Set(limboTargetsByKey.keys),
-      enqueuedLimboDocs: Set(enqueuedLimboDocs),
-      numOutstandingWrites: inFlightBatchIDs.count,
-      watchStreamRequestCount: watchStreamRequestCount,
-      writeStreamRequestCount: writeStreamRequestCount
+      activeTargets: remoteStore.watchStream.sentTargets,
+      activeTargetReadTimes: remoteStore.watchStream.sentTargetReadTimes,
+      activeLimboDocs: Set(syncEngine.limboTargetsByKey.keys),
+      enqueuedLimboDocs: Set(syncEngine.enqueuedLimboDocs),
+      numOutstandingWrites: remoteStore.writeStream.inFlightBatchIDs.count,
+      watchStreamRequestCount: remoteStore.watchStream.requestCount,
+      writeStreamRequestCount: remoteStore.writeStream.requestCount
     )
   }
 
@@ -511,52 +420,136 @@ public actor FirestoreClient {
     lruGCTask = nil
     indexBackfillTask?.cancel()
     indexBackfillTask = nil
-    let reads = oneShotReads
-    let pendingCallbacks = oneShotPendingCallbacks
-    oneShotReads.removeAll()
-    oneShotPendingMeta.removeAll()
-    oneShotPendingCallbacks.removeAll()
-    earlyOneShotResults.removeAll()
-    for (_, entry) in reads {
-      entry.onComplete(.failure(EngineError.failedPrecondition("Engine terminated")))
-    }
-    for (_, callback) in pendingCallbacks {
-      callback(.failure(EngineError.failedPrecondition("Engine terminated")))
-    }
-    let terminatedErr = EngineError.failedPrecondition("The client has already been terminated.")
-    let pendingWaiters = pendingWritesWaiters
-    pendingWritesWaiters.removeAll(keepingCapacity: false)
-    for waiters in pendingWaiters.values {
-      for w in waiters {
-        w.onComplete(.failure(terminatedErr))
-      }
-    }
+    syncEngine.failWaitersOnTermination()
     await closeStreams(countWriteStop: false)
-    activeTargetDataByID.removeAll(keepingCapacity: false)
-    sentWatchTargets.removeAll(keepingCapacity: false)
-    sentWatchTargetReadTimes.removeAll(keepingCapacity: false)
-    targetIDByTarget.removeAll(keepingCapacity: false)
-    queryViewsByQuery.removeAll(keepingCapacity: false)
-    queriesByTargetID.removeAll(keepingCapacity: false)
-    queryByListenerToken.removeAll(keepingCapacity: false)
-    limboRefCountByKey.removeAll(keepingCapacity: false)
-    limboTargetsByKey.removeAll(keepingCapacity: false)
-    limboResolutionsByTarget.removeAll(keepingCapacity: false)
-    enqueuedLimboDocs.removeAll(keepingCapacity: false)
-    snapshotsInSyncListeners.removeAll(keepingCapacity: false)
-    let lateWaiters = pendingWritesWaiters
-    pendingWritesWaiters.removeAll(keepingCapacity: false)
-    for waiters in lateWaiters.values {
-      for w in waiters {
-        w.onComplete(.failure(terminatedErr))
-      }
-    }
-    sessionWriteBatchIDs.removeAll(keepingCapacity: false)
-    inFlightBatchIDs.removeAll(keepingCapacity: false)
-    watchAggregator.reset()
+    syncEngine.clearOnTermination()
+    eventManager.clearAll()
+    remoteStore.clearOnTermination()
     localStore.close()
     await transport.shutdown()
     hasTerminated = true
     terminationTask = nil
+  }
+
+  // MARK: - RPC & Transaction Facade (delegated to Datastore & TransactionRunner)
+
+  public typealias TransactionUpdateBlock<T: Sendable> =
+    @Sendable (TransactionContext) async throws -> T
+
+  func fetchMetadataForRPC() async throws -> GRPCMetadata {
+    for _ in 0 ..< 3 {
+      guard !isTerminated else {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+      let gen = userGeneration
+      if let md = try await fetchCurrentMetadata(expectedGeneration: gen) {
+        guard !isTerminated else {
+          throw EngineError.failedPrecondition("The client has already been terminated.")
+        }
+        return md
+      }
+      guard !isTerminated else {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+    }
+    throw GRPCStatus(code: .cancelled, message: "Credentials changed before RPC started.")
+  }
+
+  public func runAggregationQuery(_ query: Query,
+                                  aggregates: [AggregateField]) async throws
+    -> AggregateQuerySnapshot {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get aggregate result because the client is offline."
+      )
+    }
+    let md = try await fetchMetadataForRPC()
+    try Task.checkCancellation()
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to get aggregate result because the client is offline."
+      )
+    }
+    return try await datastore.runAggregationQuery(query, aggregates: aggregates, metadata: md)
+  }
+
+  func runRawServerStreamPipeline(path: String,
+                                  requestBytes: Data) async throws -> PipelineExecutionResult {
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to execute pipeline because the client is offline."
+      )
+    }
+    let md = try await fetchMetadataForRPC()
+    try Task.checkCancellation()
+    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(
+        code: .unavailable,
+        message: "Failed to execute pipeline because the client is offline."
+      )
+    }
+    return try await datastore.executeRawPipeline(
+      path: path,
+      requestBytes: requestBytes,
+      metadata: md
+    )
+  }
+
+  private func sleepForTransactionRetry(nanoseconds: UInt64) async throws {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+    let (sleepID, sleepTask) = remoteStore.registerTransactionRetrySleep(
+      nanoseconds: nanoseconds,
+      clock: clock
+    )
+    defer {
+      remoteStore.finishTransactionRetrySleep(id: sleepID)
+    }
+    do {
+      try await withTaskCancellationHandler {
+        try await sleepTask.value
+      } onCancel: {
+        sleepTask.cancel()
+      }
+    } catch is CancellationError {
+      if isTerminated {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+      throw CancellationError()
+    }
+  }
+
+  public func runTransaction<T: Sendable>(maxAttempts: Int = 5,
+                                          _ update: @escaping TransactionUpdateBlock<T>)
+    async throws -> T {
+    try await transactionRunner.run(
+      maxAttempts: maxAttempts,
+      skipRetryDelays: skipTransactionRetryDelays,
+      isTerminated: { [weak self] in
+        guard let self else { return true }
+        return await self.isTerminated
+      },
+      fetchMetadata: { [weak self] in
+        guard let self else {
+          throw EngineError.failedPrecondition("The client has already been terminated.")
+        }
+        return try await self.fetchMetadataForRPC()
+      },
+      sleepForRetry: { [weak self] nanos in
+        guard let self else {
+          throw EngineError.failedPrecondition("The client has already been terminated.")
+        }
+        try await self.sleepForTransactionRetry(nanoseconds: nanos)
+      },
+      update
+    )
   }
 }

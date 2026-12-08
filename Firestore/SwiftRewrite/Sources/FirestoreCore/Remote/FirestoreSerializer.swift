@@ -27,30 +27,6 @@ public enum SerializerError: Error, Sendable, Equatable {
   case invalidProto(String)
 }
 
-/// Aggregation field specification for `RunAggregationQuery` (`count`, `sum`, `avg`).
-public enum AggregateField: Sendable, Equatable, Hashable {
-  case count(alias: String, upTo: Int64? = nil)
-  case sum(field: FieldPath, alias: String)
-  case average(field: FieldPath, alias: String)
-
-  public var alias: String {
-    switch self {
-    case let .count(a, _), let .sum(_, a), let .average(_, a): return a
-    }
-  }
-}
-
-/// Result of `FirestoreEngine.runAggregationQuery`.
-public struct AggregateQuerySnapshot: Sendable, Equatable {
-  public let query: Query
-  public let results: [String: FirestoreValue]
-
-  public init(query: Query, results: [String: FirestoreValue]) {
-    self.query = query
-    self.results = results
-  }
-}
-
 /// Decoded `google.firestore.v1.WriteResponse` payload.
 public struct DecodedWriteResponse: Sendable, Equatable {
   public let streamID: String

@@ -13,191 +13,153 @@
 // limitations under the License.
 
 // Cross-SDK provenance:
-//   C++:     Firestore/core/src/core/transaction.{h,cc}, transaction_runner.{h,cc}
-//   Android: firebase-firestore/.../core/Transaction.java, TransactionRunner.java
-//   Web:     packages/firestore/src/core/transaction.ts, transaction_runner.ts
-// Swift divergence: Swift 6 `actor TransactionContext` enforces read-before-write invariants
-// and per-document version preconditions without explicit locks.
+//   C++:     Firestore/core/src/core/transaction_runner.{h,cc}
+//   Android: firebase-firestore/.../core/TransactionRunner.java
+//   Web:     packages/firestore/src/core/transaction_runner.ts
 
 import FirestoreTransport
 import Foundation
 
-/// Transaction state machine mirroring `core/transaction.cc` (tracks read versions,
-/// enforces read-before-write and single-commit invariants, and builds `VerifyMutation`
-/// preconditions; the `ABORTED` retry loop lives in `Remote/Datastore.swift`).
-public actor TransactionContext {
-  private enum RecordedReadVersion: Equatable {
-    case missing
-    case found(SnapshotVersion)
+/// Runs a Firestore transaction update callback with exponential backoff and retry classification,
+/// mirroring `core/transaction_runner.cc` and Android `TransactionRunner.java`.
+final class TransactionRunner: Sendable {
+  let datastore: Datastore
+  let clock: any FirestoreClock
+  let random: any FirestoreRandomSource
+
+  init(datastore: Datastore,
+       clock: any FirestoreClock,
+       random: any FirestoreRandomSource) {
+    self.datastore = datastore
+    self.clock = clock
+    self.random = random
   }
 
-  private let localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])?
-
-  private var readVersions: [DocumentKey: RecordedReadVersion] = [:]
-  private var mutations: [Mutation] = []
-  private var writtenKeys: Set<DocumentKey> = []
-  private var lastWriteError: GRPCStatus?
-  private var isCommitted: Bool = false
-
-  init(databaseID: DatabaseID,
-       transport: any FirestoreTransport,
-       metadata: GRPCMetadata,
-       localLookup: (@Sendable ([DocumentKey]) async throws -> [MutableDocument])? = nil) {
-    _ = (databaseID, transport, metadata)
-    self.localLookup = localLookup
+  static func isRetryableStatus(_ code: GRPCStatusCode) -> Bool {
+    // Mirrors `transaction_runner.cc:34-43` (`IsRetryableTransactionError`).
+    code == .aborted
+      || code == .alreadyExists
+      || code == .failedPrecondition
+      || !DatastoreErrorClassifier.isPermanentError(code)
   }
 
-  private func ensureNotCommitted() throws {
-    if isCommitted {
-      throw GRPCStatus(
-        code: .failedPrecondition,
-        message: "A transaction object cannot be used after its update callback has been invoked."
-      )
+  static func isRetryableTransportError(_ error: TransportError) -> Bool {
+    switch error {
+    case .connectionClosed, .tlsFailed:
+      return true
+    case .unimplemented, .protocolViolation, .headerListTooLarge, .messageTooLarge,
+         .alpnNegotiationFailed:
+      return false
     }
   }
 
-  public func lookup(_ keys: [DocumentKey]) async throws -> [MutableDocument] {
-    try ensureNotCommitted()
-    if !mutations.isEmpty {
-      throw GRPCStatus(
-        code: .invalidArgument,
-        message: "Firestore transactions require all reads to be executed before all writes."
-      )
+  func run<T: Sendable>(maxAttempts: Int = 5,
+                        skipRetryDelays: Bool,
+                        isTerminated: @escaping @Sendable () async -> Bool,
+                        fetchMetadata: @escaping @Sendable () async throws -> GRPCMetadata,
+                        sleepForRetry: @escaping @Sendable (UInt64) async throws -> Void,
+                        _ update: @escaping @Sendable (TransactionContext) async throws -> T)
+    async throws -> T {
+    if await isTerminated() {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
     }
-    var results: [MutableDocument] = []
-    if let localLookup {
-      results = try await localLookup(keys)
-    } else {
-      // Fall back to empty missing docs if transport is an unconfigured mock.
-      results = keys.map { MutableDocument(key: $0, state: .noDocument, version: .zero) }
-    }
-    // Re-check commit and write invariants after suspension so concurrent writes interleaved
-    // across `await` cannot violate transaction read-before-write or post-commit guarantees.
-    try ensureNotCommitted()
-    if !mutations.isEmpty {
-      throw GRPCStatus(
-        code: .invalidArgument,
-        message: "Firestore transactions require all reads to be executed before all writes."
-      )
-    }
-    // Mirrors transaction.cc:RecordVersion — fail with ABORTED if the same doc's version changed.
-    for doc in results {
-      let recorded: RecordedReadVersion = doc.isFoundDocument ? .found(doc.version) : .missing
-      if let existingEntry = readVersions[doc.key] {
-        if existingEntry != recorded {
-          throw GRPCStatus(
-            code: .aborted,
-            message: "Document version changed between two reads."
-          )
+    var backoff = ExponentialBackoff(now: clock.now())
+    var lastError: (any Error)?
+    let totalAttempts = max(1, maxAttempts)
+
+    for attempt in 0 ..< totalAttempts {
+      try Task.checkCancellation()
+      if await isTerminated() {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+
+      let delaySeconds = backoff.nextDelay(random: random, now: clock.now())
+      if delaySeconds > 0, !skipRetryDelays {
+        try await sleepForRetry(UInt64(delaySeconds * 1_000_000_000))
+      }
+      try Task.checkCancellation()
+      if await isTerminated() {
+        throw EngineError.failedPrecondition("The client has already been terminated.")
+      }
+      backoff.markAttempt(now: clock.now())
+
+      let md: GRPCMetadata
+      do {
+        md = try await fetchMetadata()
+      } catch let status as GRPCStatus {
+        await datastore.handleCallStatus(status)
+        if status.code == .resourceExhausted { backoff.resetToMax() }
+        if Task.isCancelled { throw CancellationError() }
+        lastError = status
+        let terminated = await isTerminated()
+        if terminated || !Self.isRetryableStatus(status.code) || attempt + 1 >= totalAttempts {
+          throw status
         }
-      } else {
-        readVersions[doc.key] = recorded
+        continue
+      }
+
+      let tx = TransactionContext(localLookup: { [datastore] keys in
+        try await datastore.lookup(keys, metadata: md)
+      })
+
+      do {
+        let value = try await update(tx)
+        try Task.checkCancellation()
+        if await isTerminated() {
+          throw EngineError.failedPrecondition("The client has already been terminated.")
+        }
+        let commitMuts = try await tx.buildCommitMutations()
+        if commitMuts.isEmpty { return value }
+        try await datastore.commit(commitMuts, metadata: md)
+        return value
+      } catch let status as GRPCStatus {
+        await datastore.handleCallStatus(status)
+        if status.code == .resourceExhausted {
+          backoff.resetToMax()
+        }
+        if Task.isCancelled {
+          throw CancellationError()
+        }
+        lastError = status
+        let permFailed = await tx.isPermanentlyFailed
+        let terminated = await isTerminated()
+        let retriable = !permFailed && Self.isRetryableStatus(status.code)
+        if terminated || !retriable || attempt + 1 >= totalAttempts { throw status }
+      } catch let transportErr as TransportError {
+        if Task.isCancelled {
+          throw CancellationError()
+        }
+        lastError = transportErr
+        let permFailed = await tx.isPermanentlyFailed
+        let terminated = await isTerminated()
+        let retriable = !permFailed && Self.isRetryableTransportError(transportErr)
+        if terminated || !retriable || attempt + 1 >= totalAttempts { throw transportErr }
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        if Task.isCancelled { throw error }
+        if await isTerminated() { throw error }
+        let permFailed = await tx.isPermanentlyFailed
+        let nsErr = error as NSError
+        if !permFailed,
+           nsErr.domain == "FIRFirestoreErrorDomain",
+           let code = GRPCStatusCode(rawValue: Int32(nsErr.code)),
+           Self.isRetryableStatus(code) {
+          if code == .unauthenticated {
+            await datastore.handleCallStatus(GRPCStatus(
+              code: .unauthenticated,
+              message: nsErr.localizedDescription
+            ))
+          } else if code == .resourceExhausted {
+            backoff.resetToMax()
+          }
+          lastError = error
+          if attempt + 1 >= totalAttempts { throw error }
+        } else {
+          throw error
+        }
       }
     }
-    return results
-  }
-
-  /// Mirrors `Transaction::CreatePrecondition` (`transaction.cc:132-143`).
-  private func precondition(for key: DocumentKey) -> Precondition {
-    if !writtenKeys.contains(key), let recorded = readVersions[key] {
-      switch recorded {
-      case let .found(ver):
-        return .updateTime(ver)
-      case .missing:
-        return .exists(false)
-      }
-    }
-    return .none
-  }
-
-  public func set(_ key: DocumentKey,
-                  data: ObjectValue,
-                  mergeMask: Set<FieldPath>? = nil,
-                  transforms: [FieldTransform] = []) throws {
-    try ensureNotCommitted()
-    let pre = precondition(for: key)
-    writtenKeys.insert(key)
-    if let mask = mergeMask {
-      mutations.append(
-        .patch(
-          key: key,
-          data: data,
-          mask: mask,
-          precondition: pre,
-          transforms: transforms
-        )
-      )
-    } else {
-      mutations.append(
-        .set(
-          key: key,
-          data: data,
-          precondition: pre,
-          transforms: transforms
-        )
-      )
-    }
-  }
-
-  /// Mirrors `Transaction::CreateUpdatePrecondition` & `Transaction::Update`
-  /// (`transaction.cc:145-189`).
-  public func update(_ key: DocumentKey,
-                     data: ObjectValue,
-                     mask: Set<FieldPath>,
-                     transforms: [FieldTransform] = []) throws {
-    try ensureNotCommitted()
-    defer { writtenKeys.insert(key) }
-    let pre: Precondition
-    if !writtenKeys.contains(key), let recorded = readVersions[key] {
-      switch recorded {
-      case let .found(ver):
-        pre = .updateTime(ver)
-      case .missing:
-        lastWriteError = GRPCStatus(
-          code: .invalidArgument,
-          message: "Can't update a document that doesn't exist."
-        )
-        return
-      }
-    } else {
-      pre = .exists(true)
-    }
-    mutations.append(.patch(
-      key: key,
-      data: data,
-      mask: mask,
-      precondition: pre,
-      transforms: transforms
-    ))
-  }
-
-  public func delete(_ key: DocumentKey) throws {
-    try ensureNotCommitted()
-    let pre = precondition(for: key)
-    writtenKeys.insert(key)
-    mutations.append(.delete(key: key, precondition: pre))
-  }
-
-  /// Finalizes transaction mutations, throwing any deferred write error and appending
-  /// `VerifyMutation` for every read-only document (`transaction.cc:197-220`).
-  func buildCommitMutations() throws -> [Mutation] {
-    try ensureNotCommitted()
-    defer { isCommitted = true }
-    if let lastWriteError {
-      throw lastWriteError
-    }
-    var all = mutations
-    for key in readVersions.keys.sorted() where !writtenKeys.contains(key) {
-      guard let recorded = readVersions[key] else { continue }
-      let pre: Precondition
-      switch recorded {
-      case let .found(ver):
-        pre = .updateTime(ver)
-      case .missing:
-        pre = .exists(false)
-      }
-      all.append(.verify(key: key, precondition: pre))
-    }
-    return all
+    throw lastError ?? EngineError.aborted("Transaction failed after \(maxAttempts) attempts")
   }
 }

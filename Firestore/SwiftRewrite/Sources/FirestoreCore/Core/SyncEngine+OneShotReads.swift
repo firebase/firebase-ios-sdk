@@ -35,10 +35,10 @@ extension FirestoreClient {
     hasPendingWrites: Bool
   ) {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
-    if source == .cache || (source == .default && !networkEnabled) {
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
       return try readLocalOneShotDocument(key: key, source: source)
     }
-    if source == .server, !networkEnabled {
+    if source == .server, !remoteStore.networkEnabled {
       throw GRPCStatus(
         code: .unavailable,
         message: "Failed to get document from server because the client is offline."
@@ -64,7 +64,7 @@ extension FirestoreClient {
       completion(.failure(EngineError.failedPrecondition("Engine terminated")))
       return
     }
-    if source == .cache || (source == .default && !networkEnabled) {
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
       do {
         try completion(.success(readLocalOneShotDocument(key: key, source: source)))
       } catch {
@@ -72,7 +72,7 @@ extension FirestoreClient {
       }
       return
     }
-    if source == .server, !networkEnabled {
+    if source == .server, !remoteStore.networkEnabled {
       completion(.failure(GRPCStatus(
         code: .unavailable,
         message: "Failed to get document from server because the client is offline."
@@ -183,10 +183,10 @@ extension FirestoreClient {
   public func getDocuments(query: Query,
                            source: GetSource = .default) async throws -> ViewSnapshot {
     guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
-    if source == .cache || (source == .default && !networkEnabled) {
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
       return try readLocalOneShotDocuments(query: query)
     }
-    if source == .server && !networkEnabled {
+    if source == .server && !remoteStore.networkEnabled {
       throw GRPCStatus(
         code: .unavailable,
         message: "Failed to get documents from server because the client is offline."
@@ -209,7 +209,7 @@ extension FirestoreClient {
       completion(.failure(EngineError.failedPrecondition("Engine terminated")))
       return
     }
-    if source == .cache || (source == .default && !networkEnabled) {
+    if source == .cache || (source == .default && !remoteStore.networkEnabled) {
       do {
         try completion(.success(readLocalOneShotDocuments(query: query)))
       } catch {
@@ -217,7 +217,7 @@ extension FirestoreClient {
       }
       return
     }
-    if source == .server, !networkEnabled {
+    if source == .server, !remoteStore.networkEnabled {
       completion(.failure(GRPCStatus(
         code: .unavailable,
         message: "Failed to get documents from server because the client is offline."
@@ -271,8 +271,8 @@ extension FirestoreClient {
                                   source: GetSource,
                                   isDocumentQuery: Bool) async throws -> ViewSnapshot {
     try Task.checkCancellation()
-    let readID = nextListenerToken
-    nextListenerToken += 1
+    let readID = syncEngine.nextListenerToken
+    syncEngine.nextListenerToken += 1
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { cont in
         if isTerminated {
@@ -283,11 +283,11 @@ extension FirestoreClient {
           cont.resume(throwing: CancellationError())
           return
         }
-        oneShotPendingMeta[readID] = OneShotPendingMeta(
+        syncEngine.oneShotPendingMeta[readID] = SyncEngine.OneShotPendingMeta(
           source: source,
           isDocumentQuery: isDocumentQuery
         )
-        oneShotPendingCallbacks[readID] = { result in
+        syncEngine.oneShotPendingCallbacks[readID] = { result in
           cont.resume(with: result)
         }
         Task {
@@ -312,13 +312,13 @@ extension FirestoreClient {
     isDocumentQuery: Bool,
     onComplete: @escaping @Sendable (Result<ViewSnapshot, any Error>) -> Void
   ) async {
-    let readID = nextListenerToken
-    nextListenerToken += 1
-    oneShotPendingMeta[readID] = OneShotPendingMeta(
+    let readID = syncEngine.nextListenerToken
+    syncEngine.nextListenerToken += 1
+    syncEngine.oneShotPendingMeta[readID] = SyncEngine.OneShotPendingMeta(
       source: source,
       isDocumentQuery: isDocumentQuery
     )
-    oneShotPendingCallbacks[readID] = onComplete
+    syncEngine.oneShotPendingCallbacks[readID] = onComplete
     await runPendingOneShotSnapshot(
       readID: readID,
       query: query,
@@ -333,7 +333,7 @@ extension FirestoreClient {
     source: GetSource,
     isDocumentQuery: Bool
   ) async {
-    guard oneShotPendingMeta[readID] != nil else { return }
+    guard syncEngine.oneShotPendingMeta[readID] != nil else { return }
     // INVARIANT: `listenInternal(...)` may suspend across Watch stream setup and fire
     // `handleOneShotSnapshot` before returning; `earlyOneShotResults` captures any resolution
     // that arrives before `oneShotReads` is registered.
@@ -350,37 +350,37 @@ extension FirestoreClient {
         }
       }
     } catch {
-      oneShotPendingMeta.removeValue(forKey: readID)
-      earlyOneShotResults.removeValue(forKey: readID)
-      if let callback = oneShotPendingCallbacks.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
+      if let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) {
         callback(.failure(error))
       }
       return
     }
 
-    guard let callback = oneShotPendingCallbacks.removeValue(forKey: readID) else {
+    guard let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) else {
       // Cancelled or terminated while `listenInternal` was suspended.
-      oneShotPendingMeta.removeValue(forKey: readID)
-      earlyOneShotResults.removeValue(forKey: readID)
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
       let work = detachOneShotListenerLocally(token: token)
       Task { await self.flushDetachedWatchWork(work) }
       return
     }
-    if let early = earlyOneShotResults.removeValue(forKey: readID) {
-      oneShotPendingMeta.removeValue(forKey: readID)
+    if let early = syncEngine.earlyOneShotResults.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
       let work = detachOneShotListenerLocally(token: token)
       Task { await self.flushDetachedWatchWork(work) }
       callback(early)
       return
     }
     if isTerminated {
-      oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
       let work = detachOneShotListenerLocally(token: token)
       Task { await self.flushDetachedWatchWork(work) }
       callback(.failure(EngineError.failedPrecondition("Engine terminated")))
       return
     }
-    oneShotReads[readID] = OneShotRead(
+    syncEngine.oneShotReads[readID] = SyncEngine.OneShotRead(
       source: source,
       isDocumentQuery: isDocumentQuery,
       token: token,
@@ -389,17 +389,17 @@ extension FirestoreClient {
   }
 
   private func cancelOneShotSnapshot(readID: Int32) async {
-    if let entry = oneShotReads.removeValue(forKey: readID) {
-      oneShotPendingMeta.removeValue(forKey: readID)
-      earlyOneShotResults.removeValue(forKey: readID)
+    if let entry = syncEngine.oneShotReads.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
       let work = detachOneShotListenerLocally(token: entry.token)
       entry.onComplete(.failure(CancellationError()))
       await flushDetachedWatchWork(work)
       return
     }
-    if let callback = oneShotPendingCallbacks.removeValue(forKey: readID) {
-      oneShotPendingMeta.removeValue(forKey: readID)
-      earlyOneShotResults.removeValue(forKey: readID)
+    if let callback = syncEngine.oneShotPendingCallbacks.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
+      syncEngine.earlyOneShotResults.removeValue(forKey: readID)
       callback(.failure(CancellationError()))
     }
   }
@@ -407,10 +407,10 @@ extension FirestoreClient {
   private func handleOneShotSnapshot(readID: Int32, result: Result<ViewSnapshot, GRPCStatus>) {
     let source: GetSource
     let isDocumentQuery: Bool
-    if let active = oneShotReads[readID] {
+    if let active = syncEngine.oneShotReads[readID] {
       source = active.source
       isDocumentQuery = active.isDocumentQuery
-    } else if let pending = oneShotPendingMeta[readID] {
+    } else if let pending = syncEngine.oneShotPendingMeta[readID] {
       source = pending.source
       isDocumentQuery = pending.isDocumentQuery
     } else {
@@ -436,13 +436,13 @@ extension FirestoreClient {
       }
     }
 
-    if let entry = oneShotReads.removeValue(forKey: readID) {
-      oneShotPendingMeta.removeValue(forKey: readID)
+    if let entry = syncEngine.oneShotReads.removeValue(forKey: readID) {
+      syncEngine.oneShotPendingMeta.removeValue(forKey: readID)
       let work = detachOneShotListenerLocally(token: entry.token)
       Task { await self.flushDetachedWatchWork(work) }
       entry.onComplete(resolved)
-    } else if earlyOneShotResults[readID] == nil {
-      earlyOneShotResults[readID] = resolved
+    } else if syncEngine.earlyOneShotResults[readID] == nil {
+      syncEngine.earlyOneShotResults[readID] = resolved
     }
   }
 }

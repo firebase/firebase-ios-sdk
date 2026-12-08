@@ -22,19 +22,19 @@ import XCTest
 
 private extension FirestoreClient {
   func auditOnlineState() -> OnlineState {
-    onlineStateTracker.state
+    remoteStore.onlineStateTracker.state
   }
 
   func auditHasWatchStream() -> Bool {
-    watchStream != nil
+    remoteStore.watchStream.isOpen
   }
 
   func auditHasWriteStream() -> Bool {
-    writeStream != nil
+    remoteStore.writeStream.isOpen
   }
 
   func auditInFlightBatchIDs() -> [Int32] {
-    inFlightBatchIDs
+    remoteStore.writeStream.inFlightBatchIDs
   }
 
   func auditLastStreamToken() throws -> Data {
@@ -54,7 +54,7 @@ private extension FirestoreClient {
   }
 
   func auditSentWatchTargetReadTimes() -> [Int32: SnapshotVersion] {
-    sentWatchTargetReadTimes
+    remoteStore.watchStream.sentTargetReadTimes
   }
 
   func auditSeedTargetData(_ td: TargetData) throws {

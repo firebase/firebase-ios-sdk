@@ -120,18 +120,7 @@ public final class CollectionReference: Query, @unchecked Sendable {
     return ref
   }
 
-  private static let autoIDAlphabet = Array(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-  )
-
   static func generateAutoID() -> String {
-    var rng = SystemRandomNumberGenerator()
-    var chars: [Character] = []
-    chars.reserveCapacity(20)
-    for _ in 0 ..< 20 {
-      let idx = Int.random(in: 0 ..< autoIDAlphabet.count, using: &rng)
-      chars.append(autoIDAlphabet[idx])
-    }
-    return String(chars)
+    AutoId.newId()
   }
 }

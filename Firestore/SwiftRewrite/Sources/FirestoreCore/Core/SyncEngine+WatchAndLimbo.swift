@@ -26,10 +26,10 @@ extension FirestoreClient {
   // MARK: - Watch Snapshot Application & Limbo Tracking
 
   func commitWatchSnapshot(version: SnapshotVersion) async {
-    let remoteEvent = watchAggregator.createRemoteEvent(
+    let remoteEvent = remoteStore.watchStream.aggregator.createRemoteEvent(
       snapshotVersion: version,
       targetDataProvider: { self.targetDataForAggregator($0) },
-      isLimboTarget: { self.limboResolutionsByTarget[$0] != nil },
+      isLimboTarget: { self.syncEngine.limboResolutionsByTarget[$0] != nil },
       hasRemoteKey: { self.hasRemoteKeyForAggregator($0, key: $1) }
     )
 
@@ -45,9 +45,9 @@ extension FirestoreClient {
     } catch {
       await closeWatchStream(cancelReader: true)
       if transport.supportsAutoReconnect,
-         networkEnabled,
+         remoteStore.networkEnabled,
          !isTerminated,
-         !activeTargetDataByID.isEmpty || !limboResolutionsByTarget.isEmpty {
+         !syncEngine.activeTargetDataByID.isEmpty || !syncEngine.limboResolutionsByTarget.isEmpty {
         scheduleWatchReconnect()
       }
       return
@@ -55,7 +55,7 @@ extension FirestoreClient {
 
     updateLimboResolutionReceipts(for: remoteEvent)
     for (tid, td) in updatedTargets {
-      activeTargetDataByID[tid] = td
+      syncEngine.activeTargetDataByID[tid] = td
     }
 
     let (emittedAny, removedLimboTIDs, freedLimboSlot) = recomputeViewsForRemoteEvent(
@@ -70,7 +70,7 @@ extension FirestoreClient {
       remoteEvent.targetMismatches,
       purposes: remoteEvent.targetMismatchPurposes
     )
-    if freedLimboSlot || !enqueuedLimboDocs.isEmpty {
+    if freedLimboSlot || !syncEngine.enqueuedLimboDocs.isEmpty {
       await pumpEnqueuedLimboDocs()
     }
   }
@@ -78,13 +78,13 @@ extension FirestoreClient {
   private func updateLimboResolutionReceipts(for remoteEvent: RemoteEvent) {
     // Limbo targets are removed only when `View.updateLimboDocuments()` emits removal.
     for (tid, tc) in remoteEvent.targetChanges {
-      guard var limbo = limboResolutionsByTarget[tid] else { continue }
+      guard var limbo = syncEngine.limboResolutionsByTarget[tid] else { continue }
       if !tc.addedDocuments.isEmpty {
         limbo.documentReceived = true
-        limboResolutionsByTarget[tid] = limbo
+        syncEngine.limboResolutionsByTarget[tid] = limbo
       } else if !tc.removedDocuments.isEmpty {
         limbo.documentReceived = false
-        limboResolutionsByTarget[tid] = limbo
+        syncEngine.limboResolutionsByTarget[tid] = limbo
       }
     }
   }
@@ -114,7 +114,7 @@ extension FirestoreClient {
     let affectedTargetIDs = Set(remoteEvent.targetChanges.keys)
       .union(remoteEvent.targetMismatches)
     for tid in affectedTargetIDs {
-      guard let oldTD = activeTargetDataByID[tid] else { continue }
+      guard let oldTD = syncEngine.activeTargetDataByID[tid] else { continue }
       var td = oldTD
       let tc = remoteEvent.targetChanges[tid]
       if let tc {
@@ -159,9 +159,10 @@ extension FirestoreClient {
     var emittedAny = false
     var removedLimboTargetIDs: [Int32] = []
     var freedLimboSlot = false
-    let orderedQueries = queryViewsByQuery.keys.sorted { $0.canonicalID < $1.canonicalID }
+    let orderedQueries = syncEngine.queryViewsByQuery.keys
+      .sorted { $0.canonicalID < $1.canonicalID }
     for query in orderedQueries {
-      guard var qv = queryViewsByQuery[query] else { continue }
+      guard let qv = syncEngine.queryViewsByQuery[query] else { continue }
       let tid = qv.targetID
       let tc = tid.flatMap { remoteEvent.targetChanges[$0] }
       let isPendingReset = tid.map { remoteEvent.targetMismatches.contains($0) } ?? false
@@ -177,9 +178,7 @@ extension FirestoreClient {
             code: .internal,
             message: "Failed to refill limit query from local cache: \(error)"
           )
-          for reg in qv.registrations.values {
-            reg.onSnapshot(.failure(status))
-          }
+          eventManager.deliverError(for: query, status: status)
           continue
         }
       }
@@ -212,14 +211,11 @@ extension FirestoreClient {
       }
 
       if let snap = res.snapshot {
-        for (tok, var reg) in qv.registrations {
-          if reg.onViewSnapshot(snap, onlineState: onlineStateTracker.state) {
-            emittedAny = true
-          }
-          qv.registrations[tok] = reg
+        if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
+          emittedAny = true
         }
       }
-      queryViewsByQuery[query] = qv
+      syncEngine.queryViewsByQuery[query] = qv
     }
     return (emittedAny, removedLimboTargetIDs, freedLimboSlot)
   }
@@ -236,7 +232,7 @@ extension FirestoreClient {
           !snap.isFromCache,
           view.syncState == .synced,
           view.limboDocuments.isEmpty,
-          let oldTD = activeTargetDataByID[tid],
+          let oldTD = syncEngine.activeTargetDataByID[tid],
           oldTD.snapshotVersion != .zero,
           oldTD.snapshotVersion > oldTD.lastLimboFreeSnapshotVersion
     else {
@@ -244,7 +240,7 @@ extension FirestoreClient {
     }
     var td = oldTD
     td.lastLimboFreeSnapshotVersion = oldTD.snapshotVersion
-    activeTargetDataByID[tid] = td
+    syncEngine.activeTargetDataByID[tid] = td
     let limboFreeDelta =
       td.lastLimboFreeSnapshotVersion.seconds - oldTD.lastLimboFreeSnapshotVersion.seconds
     if oldTD.lastLimboFreeSnapshotVersion == .zero || limboFreeDelta >= 300 {
@@ -260,36 +256,36 @@ extension FirestoreClient {
   ) async {
     for tid in mismatches.sorted() {
       guard !isTerminated,
-            networkEnabled,
-            var td = activeTargetDataByID[tid],
-            let ws = watchStream
+            remoteStore.networkEnabled,
+            var td = syncEngine.activeTargetDataByID[tid],
+            let ws = remoteStore.watchStream.stream
       else {
         continue
       }
-      let startStreamGen = remoteState.watchStreamGeneration
+      let startStreamGen = remoteStore.watchStream.generation
       let purpose = purposes[tid] ?? .existenceFilterMismatch
       td.resumeToken = Data()
       td.snapshotVersion = .zero
       td.lastLimboFreeSnapshotVersion = .zero
       td.expectedCount = nil
-      activeTargetDataByID[tid] = td
-      sentWatchTargets[tid] = Data()
-      sentWatchTargetReadTimes.removeValue(forKey: tid)
-      watchAggregator.recordPendingTargetRequest(tid)
+      syncEngine.activeTargetDataByID[tid] = td
+      remoteStore.watchStream.sentTargets[tid] = Data()
+      remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
       try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
 
       // Re-verify stream and target liveness after `await` so targets unlistened during
       // `ws.send(removeTarget)` never emit a zombie `addTarget`.
       guard !isTerminated,
-            networkEnabled,
-            remoteState.watchStreamGeneration == startStreamGen,
-            let liveWS = watchStream,
-            let liveTD = activeTargetDataByID[tid]
+            remoteStore.networkEnabled,
+            remoteStore.watchStream.generation == startStreamGen,
+            let liveWS = remoteStore.watchStream.stream,
+            let liveTD = syncEngine.activeTargetDataByID[tid]
       else {
         continue
       }
-      watchAggregator.recordPendingTargetRequest(tid)
-      watchStreamRequestCount += 1
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
+      remoteStore.watchStream.requestCount += 1
       if let add = try? serializer
         .encodeListenAddTargetBytes(targetData: liveTD, purpose: purpose) {
         try? await liveWS.send(add)
@@ -298,22 +294,23 @@ extension FirestoreClient {
   }
 
   func recordAddLimboRef(key: DocumentKey, targetID: Int32) {
-    limboRefCountByKey[key, default: []].insert(targetID)
-    if limboTargetsByKey[key] == nil, !enqueuedLimboDocs.contains(key) {
-      enqueuedLimboDocs.append(key)
+    syncEngine.limboRefCountByKey[key, default: []].insert(targetID)
+    if syncEngine.limboTargetsByKey[key] == nil, !syncEngine.enqueuedLimboDocs.contains(key) {
+      syncEngine.enqueuedLimboDocs.append(key)
     }
   }
 
   func recordRemoveLimboRefOutcome(key: DocumentKey,
                                    targetID: Int32) -> (freedSlot: Bool, wireTargetID: Int32?) {
-    limboRefCountByKey[key]?.remove(targetID)
-    guard limboRefCountByKey[key]?.isEmpty ?? true else { return (false, nil) }
-    limboRefCountByKey.removeValue(forKey: key)
-    enqueuedLimboDocs.removeAll(where: { $0 == key })
-    guard let tid = limboTargetsByKey.removeValue(forKey: key) else { return (false, nil) }
-    limboResolutionsByTarget.removeValue(forKey: tid)
-    let wasSent = sentWatchTargets.removeValue(forKey: tid) != nil
-    sentWatchTargetReadTimes.removeValue(forKey: tid)
+    syncEngine.limboRefCountByKey[key]?.remove(targetID)
+    guard syncEngine.limboRefCountByKey[key]?.isEmpty ?? true else { return (false, nil) }
+    syncEngine.limboRefCountByKey.removeValue(forKey: key)
+    syncEngine.enqueuedLimboDocs.removeAll(where: { $0 == key })
+    guard let tid = syncEngine.limboTargetsByKey.removeValue(forKey: key)
+    else { return (false, nil) }
+    syncEngine.limboResolutionsByTarget.removeValue(forKey: tid)
+    let wasSent = remoteStore.watchStream.sentTargets.removeValue(forKey: tid) != nil
+    remoteStore.watchStream.sentTargetReadTimes.removeValue(forKey: tid)
     return (true, wasSent ? tid : nil)
   }
 
@@ -323,16 +320,16 @@ extension FirestoreClient {
 
   private func flushRemovedLimboTargets(_ limboTargetIDs: [Int32]) async {
     guard !limboTargetIDs.isEmpty else { return }
-    let startStreamGen = remoteState.watchStreamGeneration
+    let startStreamGen = remoteStore.watchStream.generation
     for tid in limboTargetIDs {
       guard !isTerminated,
-            remoteState.watchStreamGeneration == startStreamGen,
-            limboResolutionsByTarget[tid] == nil,
-            let ws = watchStream
+            remoteStore.watchStream.generation == startStreamGen,
+            syncEngine.limboResolutionsByTarget[tid] == nil,
+            let ws = remoteStore.watchStream.stream
       else {
         return
       }
-      watchAggregator.recordPendingTargetRequest(tid)
+      remoteStore.watchStream.aggregator.recordPendingTargetRequest(tid)
       try? await ws.send(serializer.encodeListenRemoveTargetBytes(targetID: tid))
     }
   }
@@ -353,16 +350,15 @@ extension FirestoreClient {
   }
 
   func pumpEnqueuedLimboDocs() async {
-    while !isTerminated, limboTargetsByKey.count < maxConcurrentLimboResolutions,
-          !enqueuedLimboDocs.isEmpty {
-      let key = enqueuedLimboDocs.removeFirst()
-      guard !(limboRefCountByKey[key]?.isEmpty ?? true) else { continue }
-      let tid = nextLimboTargetID
-      nextLimboTargetID += 2
-      limboTargetsByKey[key] = tid
-      limboResolutionsByTarget[tid] = LimboResolution(key: key, documentReceived: false)
+    while !isTerminated, syncEngine.limboTargetsByKey.count < maxConcurrentLimboResolutions,
+          !syncEngine.enqueuedLimboDocs.isEmpty {
+      let key = syncEngine.enqueuedLimboDocs.removeFirst()
+      guard !(syncEngine.limboRefCountByKey[key]?.isEmpty ?? true) else { continue }
+      let tid = syncEngine.limboTargetIDGenerator.nextTargetID()
+      syncEngine.limboTargetsByKey[key] = tid
+      syncEngine.limboResolutionsByTarget[tid] = LimboResolution(key: key, documentReceived: false)
       let td = TargetData(target: Target(path: key.path), targetID: tid)
-      if networkEnabled {
+      if remoteStore.networkEnabled {
         try? await ensureWatchStreamAndSendTarget(td)
       }
     }
@@ -375,9 +371,10 @@ extension FirestoreClient {
     var addedLimbo = false
     var freedLimboSlot = false
 
-    let orderedQueries = queryViewsByQuery.keys.sorted { $0.canonicalID < $1.canonicalID }
+    let orderedQueries = syncEngine.queryViewsByQuery.keys
+      .sorted { $0.canonicalID < $1.canonicalID }
     for query in orderedQueries {
-      guard var qv = queryViewsByQuery[query] else { continue }
+      guard let qv = syncEngine.queryViewsByQuery[query] else { continue }
       var docChanges = qv.view.computeDocumentChanges(docs)
       if docChanges.needsRefill {
         do {
@@ -389,9 +386,7 @@ extension FirestoreClient {
             code: .internal,
             message: "Failed to refill limit query from local cache: \(error)"
           )
-          for reg in qv.registrations.values {
-            reg.onSnapshot(.failure(status))
-          }
+          eventManager.deliverError(for: query, status: status)
           continue
         }
       }
@@ -413,14 +408,11 @@ extension FirestoreClient {
         }
       }
       if let snap = res.snapshot {
-        for (tok, var reg) in qv.registrations {
-          if reg.onViewSnapshot(snap, onlineState: onlineStateTracker.state) {
-            emitted = true
-          }
-          qv.registrations[tok] = reg
+        if eventManager.onViewSnapshot(snap, onlineState: remoteStore.onlineStateTracker.state) {
+          emitted = true
         }
       }
-      queryViewsByQuery[query] = qv
+      syncEngine.queryViewsByQuery[query] = qv
     }
 
     if emitted {

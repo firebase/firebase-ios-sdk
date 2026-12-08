@@ -21,47 +21,47 @@ import XCTest
 
 private extension FirestoreClient {
   func p2OnlineState() -> OnlineState {
-    onlineStateTracker.state
+    remoteStore.onlineStateTracker.state
   }
 
   func p2HasOnlineStateTimer() -> Bool {
-    onlineStateTracker.hasOnlineStateTimer
+    remoteStore.onlineStateTracker.hasOnlineStateTimer
   }
 
   func p2HasWatchStream() -> Bool {
-    watchStream != nil
+    remoteStore.watchStream.isOpen
   }
 
   func p2HasWriteStream() -> Bool {
-    writeStream != nil
+    remoteStore.writeStream.isOpen
   }
 
   func p2HasWatchReconnectTask() -> Bool {
-    watchReconnectTask != nil
+    remoteStore.watchStream.reconnectTask != nil
   }
 
   func p2HasWriteReconnectTask() -> Bool {
-    writeReconnectTask != nil
+    remoteStore.writeStream.reconnectTask != nil
   }
 
   func p2WatchBackoffBase() -> TimeInterval {
-    watchBackoff.currentBase
+    remoteStore.watchStream.backoff.currentBase
   }
 
   func p2WriteBackoffBase() -> TimeInterval {
-    writeBackoff.currentBase
+    remoteStore.writeStream.backoff.currentBase
   }
 
   func p2InFlightBatchIDs() -> [Int32] {
-    inFlightBatchIDs
+    remoteStore.writeStream.inFlightBatchIDs
   }
 
   func p2ActiveTargetIDs() -> Set<Int32> {
-    Set(activeTargetDataByID.keys)
+    Set(syncEngine.activeTargetDataByID.keys)
   }
 
   func p2HasUserWriteWaiters() -> Bool {
-    !remoteState.userWriteWaiters.isEmpty
+    !syncEngine.userWriteWaiters.isEmpty
   }
 
   func p2LastStreamToken() throws -> Data {

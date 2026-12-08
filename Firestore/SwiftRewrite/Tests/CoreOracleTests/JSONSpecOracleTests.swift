@@ -1330,7 +1330,7 @@ final class JSONSpecOracleTests: XCTestCase {
 
 private extension FirestoreClient {
   func specFirstInFlightWriteBatchID() -> Int32? {
-    inFlightBatchIDs.first
+    remoteStore.writeStream.inFlightBatchIDs.first
   }
 
   func specHasPendingMutationBatch(id: Int32) throws -> Bool {
