@@ -26,9 +26,19 @@ internal import FirebaseCoreExtension
 #endif
 
 class StorageTokenAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
+  private enum HeaderField {
+    static let storageVersion = "x-firebase-storage-version"
+    static let gmpID = "x-firebase-gmpid"
+    static let authorization = "Authorization"
+    static let appCheck = "X-Firebase-AppCheck"
+  }
+
   /// The headers that `authorize(_:)` adds or removes.
   private static let authorizationHeaderFields = [
-    "x-firebase-storage-version", "x-firebase-gmpid", "Authorization", "X-Firebase-AppCheck",
+    HeaderField.storageVersion,
+    HeaderField.gmpID,
+    HeaderField.authorization,
+    HeaderField.appCheck,
   ]
 
   /// Returns `request` with the headers that every Storage request carries: the SDK version, the
@@ -42,10 +52,10 @@ class StorageTokenAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
     var request = request
     // Set version header on each request
     let versionString = "ios/\(FirebaseVersion())"
-    request.setValue(versionString, forHTTPHeaderField: "x-firebase-storage-version")
+    request.setValue(versionString, forHTTPHeaderField: HeaderField.storageVersion)
 
     // Set GMP ID on each request
-    request.setValue(googleAppID, forHTTPHeaderField: "x-firebase-gmpid")
+    request.setValue(googleAppID, forHTTPHeaderField: HeaderField.gmpID)
 
     let scheme = request.url?.scheme?.lowercased()
     let isHttps = scheme == "https"
@@ -64,26 +74,24 @@ class StorageTokenAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
     var tokenError: NSError?
     switch await authToken {
     case let .success(token?):
-      request.setValue("Firebase \(token)", forHTTPHeaderField: "Authorization")
+      request.setValue("Firebase \(token)", forHTTPHeaderField: HeaderField.authorization)
     case .success(nil):
-      break
+      request.setValue(nil, forHTTPHeaderField: HeaderField.authorization)
     case let .failure(error):
       var errorDictionary = error.userInfo
       errorDictionary["ResponseErrorDomain"] = error.domain
       errorDictionary["ResponseErrorCode"] = error.code
       tokenError = StorageError.unauthenticated(serverError: errorDictionary) as NSError
     }
-    if let appCheckToken = await appCheckToken {
-      request.setValue(appCheckToken, forHTTPHeaderField: "X-Firebase-AppCheck")
-    }
+    request.setValue(await appCheckToken, forHTTPHeaderField: HeaderField.appCheck)
 
-    let tokensWereAttached = request.value(forHTTPHeaderField: "Authorization") != nil ||
-      request.value(forHTTPHeaderField: "X-Firebase-AppCheck") != nil
+    let tokensWereAttached = request.value(forHTTPHeaderField: HeaderField.authorization) != nil ||
+      request.value(forHTTPHeaderField: HeaderField.appCheck) != nil
 
     if tokensWereAttached && !shouldAttachTokens && scheme == "http" {
       // Strip tokens so credentials aren't transmitted over cleartext HTTP
-      request.setValue(nil, forHTTPHeaderField: "Authorization")
-      request.setValue(nil, forHTTPHeaderField: "X-Firebase-AppCheck")
+      request.setValue(nil, forHTTPHeaderField: HeaderField.authorization)
+      request.setValue(nil, forHTTPHeaderField: HeaderField.appCheck)
 
       FirebaseLogger.log(
         level: .warning,
@@ -191,7 +199,7 @@ class StorageTokenAuthorizer: NSObject, GTMSessionFetcherAuthorizer {
   }
 
   func isAuthorizedRequest(_ request: URLRequest) -> Bool {
-    guard let authHeader = request.allHTTPHeaderFields?["Authorization"] else {
+    guard let authHeader = request.allHTTPHeaderFields?[HeaderField.authorization] else {
       return false
     }
     return authHeader.hasPrefix("Firebase")

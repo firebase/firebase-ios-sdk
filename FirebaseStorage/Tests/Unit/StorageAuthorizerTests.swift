@@ -559,6 +559,20 @@ class StorageAuthorizerTests: StorageTestHelpers {
     XCTAssertEqual(request.value(forHTTPHeaderField: "x-firebase-gmpid"), "dummyAppID")
   }
 
+  func testAuthorizeClearsExistingTokensWhenUnavailable() async throws {
+    let authorizer = StorageTokenAuthorizer(googleAppID: "dummyAppID", authProvider: nil,
+                                            appCheck: nil)
+    var request = URLRequest(url: objectURL())
+    request.setValue("Firebase stale-token", forHTTPHeaderField: "Authorization")
+    request.setValue("stale-app-check-token", forHTTPHeaderField: "X-Firebase-AppCheck")
+
+    let authorized = try await authorizer.authorize(request)
+
+    XCTAssertNil(authorized.value(forHTTPHeaderField: "Authorization"))
+    XCTAssertNil(authorized.value(forHTTPHeaderField: "X-Firebase-AppCheck"))
+    XCTAssertEqual(authorized.value(forHTTPHeaderField: "x-firebase-gmpid"), "dummyAppID")
+  }
+
   // MARK: Helpers
 
   private func setFetcherTestBlock(with statusCode: Int,

@@ -59,6 +59,31 @@ class StorageHTTPServiceTests: StorageTestHelpers {
     XCTAssertEqual(transport.requests.count, 0)
   }
 
+  func testAuthorizationFailureOnRetryIncludesRetryMetadata() async throws {
+    let authError = NSError(domain: "AuthErrorDomain", code: 17020)
+    let auth = SequenceAuthFake(results: [.success("token-1"), .failure(authError)])
+    let storage = Storage(app: app, bucket: "bucket", auth: auth, appCheck: nil)
+    let transport = scriptedTransport([.http(status: 503), .http(status: 200, body: metadataJSON)])
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+
+    do {
+      _ = try await send(for: storage)
+      XCTFail("Expected an error")
+    } catch {
+      let nsError = error as NSError
+      XCTAssertEqual(nsError.domain, StorageErrorDomain)
+      XCTAssertEqual(nsError.code, StorageErrorCode.unauthenticated.rawValue)
+      XCTAssertEqual(nsError.userInfo["ResponseErrorDomain"] as? String, "AuthErrorDomain")
+      XCTAssertEqual(nsError.userInfo["ResponseErrorCode"] as? Int, 17020)
+      XCTAssertEqual(nsError.userInfo[StorageHTTPService.numberOfRetriesKey] as? Int, 1)
+      let elapsedTime = try XCTUnwrap(nsError
+        .userInfo[StorageHTTPService.elapsedTimeKey] as? Double)
+      XCTAssertGreaterThan(elapsedTime, 0)
+    }
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
   // MARK: - Retry limits
 
   func testNoRetriesWhenTheRetryTimeIsZero() async throws {
@@ -84,7 +109,7 @@ class StorageHTTPServiceTests: StorageTestHelpers {
     await StorageHTTPService.shared.updateTestTransport(transport)
     await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
     let storage = storage()
-    storage.maxOperationRetryTime = 0.05
+    storage.maxOperationRetryTime = 0.25
 
     do {
       _ = try await storage.reference(withPath: "object").getMetadata()
@@ -103,27 +128,45 @@ class StorageHTTPServiceTests: StorageTestHelpers {
     }
   }
 
-  func testRetryAfterReplacesTheBackoffDelay() async throws {
-    let transport = scriptedTransport([
+  func testRetryAfterActsAsAFloorAndRespectsTheRetryTime() async throws {
+    // Retry-After: 0 does not shorten the backoff below initialRetryInterval.
+    let zeroRetryAfterTransport = scriptedTransport([
       .http(status: 503, headers: ["Retry-After": "0"]),
       .http(status: 200, body: metadataJSON),
     ])
-    await StorageHTTPService.shared.updateTestTransport(transport)
-    // Without the Retry-After header, the retry would wait a minute.
-    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(60)
-    let start = Date()
+    await StorageHTTPService.shared.updateTestTransport(zeroRetryAfterTransport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.1)
 
-    _ = try await send(for: storage())
+    do {
+      _ = try await send(for: storage(), maxRetryTime: 0.05)
+      XCTFail("Expected an error")
+    } catch {
+      XCTAssertEqual((error as NSError).code, 503)
+    }
+    XCTAssertEqual(zeroRetryAfterTransport.requests.count, 1)
 
-    XCTAssertEqual(transport.requests.count, 2)
-    XCTAssertLessThan(Date().timeIntervalSince(start), 30)
+    // Retry-After longer than maxRetryTime stops retrying instead of being capped to maxInterval.
+    let longRetryAfterTransport = scriptedTransport([
+      .http(status: 503, headers: ["Retry-After": "300"]),
+      .http(status: 200, body: metadataJSON),
+    ])
+    await StorageHTTPService.shared.updateTestTransport(longRetryAfterTransport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+
+    do {
+      _ = try await send(for: storage(), maxRetryTime: 120)
+      XCTFail("Expected an error")
+    } catch {
+      XCTAssertEqual((error as NSError).code, 503)
+    }
+    XCTAssertEqual(longRetryAfterTransport.requests.count, 1)
   }
 
   func testVeryLongRetryAfterDelaysDoNotOverflow() async throws {
     // About 31,700 years, within an even longer retry time. In nanoseconds, the wait doesn't fit
-    // in a UInt64.
+    // in a UInt64. `RetryBackoffTests.testAVeryLongSleepLastsUntilItIsCancelled` covers the sleep
+    // not returning early; this test verifies the retry loop doesn't overflow converting it.
     let requestSent = expectation(description: "Request sent")
-    // A retry would mean the wait ended early. The request count check below reports that.
     requestSent.assertForOverFulfill = false
     let transport = StorageTestTransport { request in
       requestSent.fulfill()
@@ -227,6 +270,31 @@ private final class FailingAuthFake: NSObject, AuthInterop, @unchecked Sendable 
 
   func getToken(forcingRefresh: Bool, completion handler: @escaping (String?, Error?) -> Void) {
     handler(nil, error)
+  }
+
+  func getUserID() -> String? { nil }
+}
+
+/// Returns each result in `results` in order, repeating the last one once it runs out.
+private final class SequenceAuthFake: NSObject, AuthInterop, @unchecked Sendable {
+  private let results: [Result<String?, Error>]
+  private let nextIndex = UnfairLock(0)
+
+  init(results: [Result<String?, Error>]) {
+    self.results = results
+  }
+
+  func getToken(forcingRefresh: Bool, completion handler: @escaping (String?, Error?) -> Void) {
+    let index = nextIndex.withLock { index -> Int in
+      defer { index += 1 }
+      return min(index, results.count - 1)
+    }
+    switch results[index] {
+    case let .success(token):
+      handler(token, nil)
+    case let .failure(error):
+      handler(nil, error)
+    }
   }
 
   func getUserID() -> String? { nil }

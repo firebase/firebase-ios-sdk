@@ -32,16 +32,17 @@ class StorageInternalTask: StorageTask, @unchecked Sendable {
       }
       Task {
         let storage = self.reference.storage
+        let maxRetryTime = storage.maxOperationRetryTime
         var request = request ?? self.baseRequest
         request.httpMethod = httpMethod
-        request.timeoutInterval = storage.maxOperationRetryTime
+        request.timeoutInterval = maxRetryTime
 
         let callbackQueue = storage.callbackQueue
         do {
           let data = try await StorageHTTPService.shared.data(
             for: request,
             storage: storage,
-            maxRetryTime: storage.maxOperationRetryTime
+            maxRetryTime: maxRetryTime
           )
           callbackQueue.async {
             completion?(data, nil)

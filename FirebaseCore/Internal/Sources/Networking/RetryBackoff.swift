@@ -81,11 +81,12 @@ public struct RetryBackoff: Sendable {
   /// `maxRetryTime` of the backoff's creation.
   ///
   /// - Parameter suggestedDelay: A wait that the server asked for, for example in a `Retry-After`
-  ///   header. It replaces the computed wait, and is still limited to `maxInterval`. Later waits
-  ///   double from it.
+  ///   header. It acts as a floor on the computed wait: if it's longer than the exponential wait,
+  ///   it's used directly (without being shortened to `maxInterval`) as long as it fits in
+  ///   `maxRetryTime`, and later waits double from it up to `maxInterval`.
   public mutating func nextDelay(suggestedDelay: TimeInterval? = nil) -> TimeInterval? {
-    let exponentialDelay = max(lastInterval * 2, initialInterval)
-    let delay = min(max(suggestedDelay ?? exponentialDelay, 0), maxInterval)
+    let exponentialDelay = min(max(lastInterval * 2, initialInterval), maxInterval)
+    let delay = max(exponentialDelay, suggestedDelay ?? 0)
     guard elapsedTime + delay <= maxRetryTime else {
       return nil
     }
@@ -120,7 +121,8 @@ public struct RetryBackoff: Sendable {
   }
 
   /// Returns the wait that the `Retry-After` header of `response` asks for, or `nil` if the
-  /// response has no such header or its value isn't a number of seconds or an HTTP date.
+  /// response has no such header or its value isn't a non-negative integer number of seconds
+  /// (RFC 9110 `delay-seconds`) or an HTTP date.
   ///
   /// - Parameters:
   ///   - response: The response to read.
@@ -128,11 +130,13 @@ public struct RetryBackoff: Sendable {
   public static func retryAfterDelay(of response: HTTPURLResponse,
                                      now: Date = Date()) -> TimeInterval? {
     guard let value = response.value(forHTTPHeaderField: "Retry-After")?
-      .trimmingCharacters(in: .whitespaces) else {
+      .trimmingCharacters(in: .whitespaces),
+      !value.isEmpty else {
       return nil
     }
-    if let seconds = Int(value) {
-      return TimeInterval(max(seconds, 0))
+    if value.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+       let seconds = Int64(value) {
+      return TimeInterval(seconds)
     }
     guard let date = httpDateFormatter.date(from: value) else {
       return nil

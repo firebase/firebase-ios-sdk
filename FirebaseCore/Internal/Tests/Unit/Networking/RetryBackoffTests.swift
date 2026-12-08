@@ -65,24 +65,29 @@ class RetryBackoffTests: XCTestCase {
     XCTAssertNil(backoff.nextDelay())
   }
 
-  func testSuggestedDelayReplacesTheComputedDelay() {
+  func testSuggestedDelayActsAsAFloorForTheComputedDelay() {
     var backoff = makeBackoff(maxRetryTime: 1000, initialInterval: 1.5)
 
+    // A smaller suggested delay does not shorten the computed backoff.
+    XCTAssertEqual(backoff.nextDelay(suggestedDelay: 0), 1.5)
+    XCTAssertEqual(backoff.nextDelay(suggestedDelay: 1), 3)
+    // A larger suggested delay raises the wait, and later waits double from it.
     XCTAssertEqual(backoff.nextDelay(suggestedDelay: 10), 10)
-    // Later delays double from the suggested delay.
     XCTAssertEqual(backoff.nextDelay(), 20)
   }
 
-  func testSuggestedDelayIsLimitedToTheMaxInterval() {
+  func testSuggestedDelayIsNotShortenedByTheMaxInterval() {
     var backoff = makeBackoff(maxRetryTime: 1000, maxInterval: 5, initialInterval: 1.5)
 
-    XCTAssertEqual(backoff.nextDelay(suggestedDelay: 30), 5)
+    XCTAssertEqual(backoff.nextDelay(suggestedDelay: 30), 30)
+    // Subsequent computed waits are still capped at maxInterval.
+    XCTAssertEqual(backoff.nextDelay(), 5)
   }
 
   func testSuggestedDelayMustFitInTheMaxRetryTime() {
-    var backoff = makeBackoff(maxRetryTime: 10, initialInterval: 1.5)
+    var backoff = makeBackoff(maxRetryTime: 120, maxInterval: 64, initialInterval: 1.5)
 
-    XCTAssertNil(backoff.nextDelay(suggestedDelay: 11))
+    XCTAssertNil(backoff.nextDelay(suggestedDelay: 300))
     XCTAssertEqual(backoff.retryCount, 0)
   }
 
@@ -159,6 +164,8 @@ class RetryBackoffTests: XCTestCase {
   func testRetryAfterInSeconds() {
     XCTAssertEqual(RetryBackoff.retryAfterDelay(of: response(retryAfter: "120")), 120)
     XCTAssertEqual(RetryBackoff.retryAfterDelay(of: response(retryAfter: " 0 ")), 0)
+    XCTAssertEqual(RetryBackoff.retryAfterDelay(of: response(retryAfter: "3000000000")),
+                   3_000_000_000)
   }
 
   func testRetryAfterAsAnHTTPDate() {
@@ -178,11 +185,13 @@ class RetryBackoffTests: XCTestCase {
     XCTAssertEqual(RetryBackoff.retryAfterDelay(
       of: response(retryAfter: "Wed, 21 Oct 2015 07:28:00 GMT"), now: now
     ), 0)
-    XCTAssertEqual(RetryBackoff.retryAfterDelay(of: response(retryAfter: "-5")), 0)
   }
 
   func testMissingOrUnreadableRetryAfter() {
     XCTAssertNil(RetryBackoff.retryAfterDelay(of: response(retryAfter: nil)))
+    XCTAssertNil(RetryBackoff.retryAfterDelay(of: response(retryAfter: "")))
+    XCTAssertNil(RetryBackoff.retryAfterDelay(of: response(retryAfter: "-5")))
+    XCTAssertNil(RetryBackoff.retryAfterDelay(of: response(retryAfter: "+5")))
     XCTAssertNil(RetryBackoff.retryAfterDelay(of: response(retryAfter: "soon")))
   }
 

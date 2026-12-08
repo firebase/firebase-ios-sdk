@@ -76,11 +76,11 @@ actor StorageHTTPService {
       initialInterval: configuration.initialRetryInterval ?? RetryBackoff.randomInitialInterval()
     )
     while true {
-      // Tokens can expire while a request is retried, so authorize every attempt again.
-      let authorizedRequest = try await authorizer.authorize(request)
       let failure: NSError
       var retryAfter: TimeInterval?
       do {
+        // Tokens can expire while a request is retried, so authorize every attempt again.
+        let authorizedRequest = try await authorizer.authorize(request)
         let (body, response) = try await configuration.client.data(for: authorizedRequest,
                                                                    policy: policy)
         guard let statusError = HTTPStatusError.error(for: response, body: body) else {
@@ -106,7 +106,9 @@ actor StorageHTTPService {
   /// Whether Storage retries a request that failed with `error`.
   ///
   /// Storage retries the HTTP status codes 408, 502, 503, and 504, timeouts, lost connections,
-  /// and requests that failed because the device is offline.
+  /// and requests that failed because the device is offline. For control-plane operations, each
+  /// attempt's `timeoutInterval` equals `maxOperationRetryTime`, so a timeout is only retried if
+  /// it fails before `maxOperationRetryTime` has elapsed since the operation began.
   static func isRetryable(_ error: NSError) -> Bool {
     switch error.domain {
     case HTTPStatusError.domain:
