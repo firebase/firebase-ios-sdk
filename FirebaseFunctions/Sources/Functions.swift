@@ -353,8 +353,9 @@ enum FunctionsConstants {
     self.httpClient = httpClient
   }
 
-  /// Creates an instance that sends requests with the shared HTTP client. The Objective-C tests
-  /// use this initializer.
+  /// Creates an instance that sends requests with the shared HTTP client. Used by
+  /// `init(app:region:customDomain:)` and by tests that send requests with the shared client,
+  /// including the Objective-C tests.
   @objc convenience init(projectID: String,
                          region: String,
                          customDomain: String?,
@@ -392,6 +393,10 @@ enum FunctionsConstants {
               appCheck: appCheck)
   }
 
+  private var defaultHost: String {
+    "\(region)-\(projectID).cloudfunctions.net"
+  }
+
   func functionURL(for name: String) -> URL? {
     assert(!name.isEmpty, "Name cannot be empty")
 
@@ -405,20 +410,23 @@ enum FunctionsConstants {
       return URL(string: "\(customDomain)/\(name)")
     }
 
-    return URL(string: "https://\(region)-\(projectID).cloudfunctions.net/\(name)")
+    return URL(string: "https://\(defaultHost)/\(name)")
   }
 
   func callFunction(at url: URL,
                     withObject data: Any?,
                     options: HTTPSCallableOptions?,
                     timeout: TimeInterval) async throws -> sending HTTPSCallableResult {
+    try Task.checkCancellation()
     let context = try await contextProvider.context(options: options)
+    try Task.checkCancellation()
     let request = try makeRequest(
       url: url,
       data: data,
       options: options,
       timeout: timeout,
-      context: context
+      context: context,
+      logCode: "I-FUN000002"
     )
 
     do {
@@ -437,12 +445,10 @@ enum FunctionsConstants {
   /// The emulator can be reached over `http`. After a redirect to a different origin, credentials
   /// are only sent to the project's default Cloud Functions host and the default trusted hosts.
   private var requestPolicy: HTTPRequestPolicy {
-    let usesEmulator = emulatorOrigin != nil
-    return HTTPRequestPolicy(
-      allowsInsecureHTTP: usesEmulator,
-      allowsLoopbackHTTP: usesEmulator,
+    HTTPRequestPolicy(
+      allowsInsecureHTTP: emulatorOrigin != nil,
       trustedRedirectHosts: HTTPRequestPolicy.defaultTrustedRedirectHosts
-        .union(["\(region)-\(projectID).cloudfunctions.net"])
+        .union([defaultHost])
     )
   }
 
@@ -457,12 +463,14 @@ enum FunctionsConstants {
         let urlRequest: URLRequest
         do {
           let context = try await contextProvider.context(options: options)
-          urlRequest = try makeRequestForStreamableContent(
+          urlRequest = try makeRequest(
             url: url,
             data: data?.value,
             options: options,
             timeout: timeout,
-            context: context
+            context: context,
+            accept: "text/event-stream",
+            logCode: "I-FUN000001"
           )
         } catch {
           continuation.finish(throwing: FunctionsError(
@@ -600,64 +608,13 @@ enum FunctionsConstants {
     return data
   }
 
-  private func makeRequestForStreamableContent(url: URL,
-                                               data: Any?,
-                                               options: HTTPSCallableOptions?,
-                                               timeout: TimeInterval,
-                                               context: FunctionsContext) throws
-    -> URLRequest {
-    var urlRequest = URLRequest(
-      url: url,
-      cachePolicy: .useProtocolCachePolicy,
-      timeoutInterval: timeout
-    )
-
-    let data = data ?? NSNull()
-    let encoded = try serializer.encode(data)
-    let body = ["data": encoded]
-    let payload = try JSONSerialization.data(withJSONObject: body, options: [.fragmentsAllowed])
-    urlRequest.httpBody = payload
-
-    // Set the headers for starting a streaming session.
-    urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-    urlRequest.httpMethod = "POST"
-
-    guard try shouldAttachTokens(to: url, context: context, logCode: "I-FUN000001") else {
-      return urlRequest
-    }
-
-    if let authToken = context.authToken {
-      let value = "Bearer \(authToken)"
-      urlRequest.setValue(value, forHTTPHeaderField: "Authorization")
-    }
-
-    if let fcmToken = context.fcmToken {
-      urlRequest.setValue(fcmToken, forHTTPHeaderField: Constants.fcmTokenHeader)
-    }
-
-    if options?.requireLimitedUseAppCheckTokens == true {
-      if let appCheckToken = context.limitedUseAppCheckToken {
-        urlRequest.setValue(
-          appCheckToken,
-          forHTTPHeaderField: Constants.appCheckTokenHeader
-        )
-      }
-    } else if let appCheckToken = context.appCheckToken {
-      urlRequest.setValue(
-        appCheckToken,
-        forHTTPHeaderField: Constants.appCheckTokenHeader
-      )
-    }
-
-    return urlRequest
-  }
-
   private func makeRequest(url: URL,
                            data: Any?,
                            options: HTTPSCallableOptions?,
                            timeout: TimeInterval,
-                           context: FunctionsContext) throws -> URLRequest {
+                           context: FunctionsContext,
+                           accept: String? = nil,
+                           logCode: String) throws -> URLRequest {
     var request = URLRequest(
       url: url,
       cachePolicy: .useProtocolCachePolicy,
@@ -673,8 +630,11 @@ enum FunctionsConstants {
 
     // Set the headers.
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let accept {
+      request.setValue(accept, forHTTPHeaderField: "Accept")
+    }
 
-    guard try shouldAttachTokens(to: url, context: context, logCode: "I-FUN000002") else {
+    guard try shouldAttachTokens(to: url, context: context, logCode: logCode) else {
       return request
     }
 

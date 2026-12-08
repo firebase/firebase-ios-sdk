@@ -240,6 +240,7 @@ import XCTest
     /// without its credentials.
     func testRedirectToAnotherOriginDropsCredentials() async throws {
       for target in [
+        "https://europe-west1-my-project.cloudfunctions.net/echo",
         "https://us-central1-other-project.cloudfunctions.net/echo",
         "https://echo-abc123-uc.a.run.app/echo",
         "https://example.com/echo",

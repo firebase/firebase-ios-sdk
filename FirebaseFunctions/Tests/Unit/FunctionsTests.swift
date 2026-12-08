@@ -14,6 +14,7 @@
 
 import Foundation
 
+import FirebaseAppCheckInterop
 import FirebaseCore
 import FirebaseCoreInternal
 @testable import FirebaseFunctions
@@ -24,7 +25,7 @@ import XCTest
 class FunctionsTests: XCTestCase {
   var functions: Functions?
   var functionsCustomDomain: Functions?
-  let transport = TestTransport()
+  private let transport = TestTransport()
   let appCheckFake = FIRAppCheckFake()
 
   override func setUp() {
@@ -47,6 +48,8 @@ class FunctionsTests: XCTestCase {
   override func tearDown() {
     functions = nil
     functionsCustomDomain = nil
+    transport.handler = nil
+    transport.lastPolicy = nil
     super.tearDown()
   }
 
@@ -438,7 +441,44 @@ class FunctionsTests: XCTestCase {
     waitForExpectations(timeout: 1.5)
   }
 
-  func testCancellingTheCallingTaskCancelsTheRequest() async throws {
+  func testDefaultRequestPolicy() async throws {
+    transport.handler = { request in
+      TestTransport.ok(#"{"data":"ok"}"#, for: request)
+    }
+    let functions = try XCTUnwrap(self.functions)
+
+    _ = try await functions.httpsCallable("fake_func").call()
+
+    let policy = try XCTUnwrap(transport.lastPolicy)
+    XCTAssertFalse(policy.allowsInsecureHTTP)
+    XCTAssertFalse(policy.allowsLoopbackHTTP)
+    XCTAssertEqual(
+      policy.trustedRedirectHosts,
+      HTTPRequestPolicy.defaultTrustedRedirectHosts
+        .union(["my-region-my-project.cloudfunctions.net"])
+    )
+  }
+
+  func testEmulatorRequestPolicyAllowsInsecureHTTP() async throws {
+    transport.handler = { request in
+      TestTransport.ok(#"{"data":"ok"}"#, for: request)
+    }
+    let functions = try XCTUnwrap(self.functions)
+    functions.useEmulator(withHost: "localhost", port: 5005)
+
+    _ = try await functions.httpsCallable("fake_func").call()
+
+    let policy = try XCTUnwrap(transport.lastPolicy)
+    XCTAssertTrue(policy.allowsInsecureHTTP)
+    XCTAssertFalse(policy.allowsLoopbackHTTP)
+    XCTAssertEqual(
+      policy.trustedRedirectHosts,
+      HTTPRequestPolicy.defaultTrustedRedirectHosts
+        .union(["my-region-my-project.cloudfunctions.net"])
+    )
+  }
+
+  func testCancellingTheCallingTaskThrowsCancellationError() async throws {
     let requestStarted = expectation(description: "requestStarted")
     transport.handler = { _ in
       requestStarted.fulfill()
@@ -459,18 +499,86 @@ class FunctionsTests: XCTestCase {
       XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
     }
   }
+
+  func testAlreadyCancelledTaskDoesNotFetchTokensOrSendRequest() async throws {
+    let spyAppCheck = SpyAppCheckFake()
+    let functions = Functions(
+      projectID: "my-project",
+      region: "my-region",
+      customDomain: nil,
+      auth: nil,
+      messaging: nil,
+      appCheck: spyAppCheck,
+      httpClient: FirebaseHTTPClient(transport: transport)
+    )
+    let options = HTTPSCallableOptions(requireLimitedUseAppCheckTokens: true)
+
+    let call = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      _ = try await functions.httpsCallable("fake_func", options: options).call()
+    }
+
+    do {
+      try await call.value
+      XCTFail("Expected the call to be cancelled")
+    } catch {
+      XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
+    }
+    XCTAssertEqual(spyAppCheck.tokenCallCount, 0)
+    XCTAssertEqual(spyAppCheck.limitedUseTokenCallCount, 0)
+  }
+
+  func testTaskCancelledDuringTokenFetchThrowsCancellationError() async throws {
+    let tokenFetchStarted = expectation(description: "tokenFetchStarted")
+    let spyAppCheck = SpyAppCheckFake {
+      tokenFetchStarted.fulfill()
+    }
+    let functions = Functions(
+      projectID: "my-project",
+      region: "my-region",
+      customDomain: nil,
+      auth: nil,
+      messaging: nil,
+      appCheck: spyAppCheck,
+      httpClient: FirebaseHTTPClient(transport: transport)
+    )
+    // Non-loopback HTTP causes `makeRequest` to throw `FunctionsError.unauthenticated` if reached.
+    functions.useEmulator(withHost: "10.0.0.1", port: 5005)
+    let options = HTTPSCallableOptions(requireLimitedUseAppCheckTokens: true)
+
+    let call = Task {
+      _ = try await functions.httpsCallable("fake_func", options: options).call()
+    }
+    await fulfillment(of: [tokenFetchStarted], timeout: 1.5)
+    call.cancel()
+    spyAppCheck.completePendingLimitedUseTokenFetch()
+
+    do {
+      try await call.value
+      XCTFail("Expected the call to be cancelled")
+    } catch {
+      XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
+    }
+    XCTAssertEqual(spyAppCheck.limitedUseTokenCallCount, 1)
+  }
 }
 
 /// Answers each request with `handler` instead of sending it.
-final class TestTransport: HTTPTransport, @unchecked Sendable {
+private final class TestTransport: HTTPTransport, @unchecked Sendable {
   typealias Handler = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
   private let lock = NSLock()
   private var _handler: Handler?
+  private var _lastPolicy: HTTPRequestPolicy?
 
   var handler: Handler? {
     get { lock.withLock { _handler } }
     set { lock.withLock { _handler = newValue } }
+  }
+
+  var lastPolicy: HTTPRequestPolicy? {
+    get { lock.withLock { _lastPolicy } }
+    set { lock.withLock { _lastPolicy = newValue } }
   }
 
   /// A 200 response with a JSON body.
@@ -482,10 +590,58 @@ final class TestTransport: HTTPTransport, @unchecked Sendable {
 
   func data(for request: URLRequest,
             policy: HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse) {
+    lastPolicy = policy
     guard let handler else {
       XCTFail("Unexpected request to \(request.url?.absoluteString ?? "nil")")
       throw URLError(.resourceUnavailable)
     }
     return try await handler(request)
+  }
+}
+
+private final class SpyAppCheckFake: FIRAppCheckFake, @unchecked Sendable {
+  private let lock = NSLock()
+  private var _tokenCallCount = 0
+  private var _limitedUseTokenCallCount = 0
+  private let onLimitedUseTokenRequest: (@Sendable () -> Void)?
+  private var _pendingLimitedUseCompletion: AppCheckTokenHandlerInterop?
+
+  var tokenCallCount: Int { lock.withLock { _tokenCallCount } }
+  var limitedUseTokenCallCount: Int { lock.withLock { _limitedUseTokenCallCount } }
+
+  init(onLimitedUseTokenRequest: (@Sendable () -> Void)? = nil) {
+    self.onLimitedUseTokenRequest = onLimitedUseTokenRequest
+    super.init()
+  }
+
+  override func getToken(forcingRefresh: Bool,
+                         completion handler: @escaping AppCheckTokenHandlerInterop) {
+    lock.withLock { _tokenCallCount += 1 }
+    super.getToken(forcingRefresh: forcingRefresh, completion: handler)
+  }
+
+  override func getLimitedUseToken(completion handler: @escaping AppCheckTokenHandlerInterop) {
+    let shouldHold = lock.withLock { () -> Bool in
+      _limitedUseTokenCallCount += 1
+      if onLimitedUseTokenRequest != nil {
+        _pendingLimitedUseCompletion = handler
+        return true
+      }
+      return false
+    }
+    if shouldHold {
+      onLimitedUseTokenRequest?()
+    } else {
+      super.getLimitedUseToken(completion: handler)
+    }
+  }
+
+  func completePendingLimitedUseTokenFetch() {
+    let completion = lock.withLock {
+      let pending = _pendingLimitedUseCompletion
+      _pendingLimitedUseCompletion = nil
+      return pending
+    }
+    completion?(limitedUseTokenResult)
   }
 }
