@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 from typing import Any
 import unittest
 
@@ -461,6 +463,280 @@ class TestSchemaProcessor(unittest.TestCase):
     self.assertEqual(len(swift_types), 1)
     prop_names = [p.swift_name for p in swift_types[0].properties]
     self.assertEqual(prop_names, ["responseJSONSchema"])
+
+  def test_config_oneofs_defaults_and_custom_names(self):
+    config = config_lib.GeneratorConfig(
+        oneofs={
+            "Part": config_lib.OneOfConfig(properties=("text", "inlineData")),
+            "ClientMessage": config_lib.OneOfConfig(
+                properties=("setup", "realtimeInput"),
+                property="messageType",
+            ),
+            "Envelope": config_lib.OneOfConfig(
+                properties=("body",),
+                property="payload",
+                enum_name="BodyKind",
+            ),
+        },
+        excluded_properties={"Part": {"inlineData"}},
+    )
+    resolved = {
+        "Part": {
+            "type": "object",
+            "properties": {
+                "thought": {"type": "boolean"},
+                "text": {"type": "string"},
+                "inlineData": {"type": "string"},
+            },
+        },
+        "ClientMessage": {
+            "type": "object",
+            "properties": {
+                "setup": {"type": "string"},
+                "realtimeInput": {"type": "string"},
+            },
+        },
+        "Envelope": {
+            "type": "object",
+            "properties": {"body": {"type": "string"}},
+        },
+    }
+    by_name = {t.name: t for t in process(resolved, config=config)}
+
+    part = by_name["Part"]
+    self.assertTrue(part.has_oneof)
+    self.assertEqual(part.oneof_property_name, "data")
+    self.assertEqual(part.oneof_name, "PartData")
+    self.assertEqual([p.swift_name for p in part.properties], ["thought"])
+    self.assertEqual([p.swift_name for p in part.oneof_properties], ["text"])
+
+    client = by_name["ClientMessage"]
+    self.assertTrue(client.has_oneof)
+    self.assertEqual(client.oneof_property_name, "messageType")
+    self.assertEqual(client.oneof_name, "MessageType")
+    self.assertEqual(
+        [p.swift_name for p in client.oneof_properties],
+        ["realtimeInput", "setup"],
+    )
+
+    envelope = by_name["Envelope"]
+    self.assertTrue(envelope.has_oneof)
+    self.assertEqual(envelope.oneof_property_name, "payload")
+    self.assertEqual(envelope.oneof_name, "BodyKind")
+
+  def test_config_oneofs_warns_on_unknown_and_skips_empty_oneof(self):
+    config = config_lib.GeneratorConfig(
+        oneofs={"Part": config_lib.OneOfConfig(properties=("missing",))}
+    )
+    resolved = {
+        "Part": {"type": "object", "properties": {"text": {"type": "string"}}}
+    }
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      (part,) = process(resolved, config=config)
+    self.assertFalse(part.has_oneof)
+    self.assertIn("unknown property: ['missing']", out.getvalue())
+
+  def test_config_oneofs_rejects_property_collision_and_reserved_enum_name(
+      self,
+  ):
+    colliding = config_lib.GeneratorConfig(
+        oneofs={
+            "Msg": config_lib.OneOfConfig(properties=("text",), property="meta")
+        }
+    )
+    resolved = {
+        "Msg": {
+            "type": "object",
+            "properties": {
+                "meta": {"type": "string"},
+                "text": {"type": "string"},
+            },
+        }
+    }
+    with self.assertRaisesRegex(ValueError, "collides with an existing"):
+      process(resolved, config=colliding)
+
+    for bad_property in ("type", "_1", "__"):
+      with self.subTest(property=bad_property):
+        bad_derived = config_lib.GeneratorConfig(
+            oneofs={
+                "Msg": config_lib.OneOfConfig(
+                    properties=("text",), property=bad_property
+                )
+            }
+        )
+        with self.assertRaisesRegex(
+            ValueError, "invalid or reserved in Swift"
+        ):
+          process(resolved, config=bad_derived)
+
+    same_name_derived = config_lib.GeneratorConfig(
+        oneofs={
+            "Msg": config_lib.OneOfConfig(
+                properties=("text",), property="Payload"
+            )
+        }
+    )
+    with self.assertRaisesRegex(ValueError, "same name as its nested enum"):
+      process(resolved, config=same_name_derived)
+
+  def test_config_oneofs_rejects_struct_and_synthesized_type_collisions(self):
+    resolved = {
+        "Msg": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["A", "B"]},
+                "text": {"type": "string"},
+            },
+        }
+    }
+    for oneof_cfg, pattern in (
+        (
+            config_lib.OneOfConfig(properties=("text",), property="msg"),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(
+                properties=("text",), property="payload", enum_name="Msg"
+            ),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(properties=("text",), property="codingKeys"),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(
+                properties=("text",),
+                property="payload",
+                enum_name="DynamicCodingKey",
+            ),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(
+                properties=("text",), property="payload", enum_name="Mode"
+            ),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(
+                properties=("text",),
+                property="CodingKeys",
+                enum_name="Payload",
+            ),
+            "collides with a nested or synthesized Swift type",
+        ),
+    ):
+      with self.subTest(oneof_cfg=oneof_cfg):
+        cfg = config_lib.GeneratorConfig(oneofs={"Msg": oneof_cfg})
+        with self.assertRaisesRegex(ValueError, pattern):
+          process(resolved, config=cfg)
+
+  def test_config_oneofs_rejects_dotted_nested_schema_collisions(self):
+    resolved = {
+        "Part": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "inlineData": {"type": "string"},
+            },
+        },
+        "Part.MediaResolution": {
+            "type": "string",
+            "enum": ["LOW", "HIGH"],
+        },
+        "Part.Nested.Detail": {
+            "type": "object",
+            "properties": {},
+        },
+    }
+    for ns in ("", "GoogleAI"):
+      for oneof_cfg, pattern in (
+          (
+              config_lib.OneOfConfig(
+                  properties=("text",),
+                  property="payload",
+                  enum_name="MediaResolution",
+              ),
+              "collides with an existing or synthesized Swift declaration",
+          ),
+          (
+              config_lib.OneOfConfig(
+                  properties=("text",), property="mediaResolution"
+              ),
+              "collides with an existing or synthesized Swift declaration",
+          ),
+          (
+              config_lib.OneOfConfig(
+                  properties=("text",),
+                  property="MediaResolution",
+                  enum_name="Payload",
+              ),
+              "collides with a nested or synthesized Swift type",
+          ),
+          (
+              config_lib.OneOfConfig(
+                  properties=("text",), property="payload", enum_name="Nested"
+              ),
+              "collides with an existing or synthesized Swift declaration",
+          ),
+      ):
+        with self.subTest(namespace=ns, oneof_cfg=oneof_cfg):
+          cfg = config_lib.GeneratorConfig(oneofs={"Part": oneof_cfg})
+          with self.assertRaisesRegex(ValueError, pattern):
+            process(resolved, namespace=ns, config=cfg)
+
+      with self.subTest(namespace=ns, non_colliding=True):
+        ok_cfg = config_lib.GeneratorConfig(
+            oneofs={
+                "Part": config_lib.OneOfConfig(
+                    properties=("text",), property="data", enum_name="PartData"
+                )
+            }
+        )
+        types = process(resolved, namespace=ns, config=ok_cfg)
+        self.assertTrue(any(t.name == "Part" and t.has_oneof for t in types))
+
+  def test_config_oneofs_rejects_qualified_name_nested_schema_collisions(self):
+    resolved = {
+        "Part": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+        },
+        "ZResolution": {
+            "type": "string",
+            "enum": ["LOW", "HIGH"],
+        },
+    }
+    qualified = {
+        "Part": "Shared.Part",
+        "ZResolution": "Shared.Part.MediaResolution",
+    }
+    for oneof_cfg, pattern in (
+        (
+            config_lib.OneOfConfig(
+                properties=("text",),
+                property="payload",
+                enum_name="MediaResolution",
+            ),
+            "collides with an existing or synthesized Swift declaration",
+        ),
+        (
+            config_lib.OneOfConfig(
+                properties=("text",),
+                property="MediaResolution",
+                enum_name="Payload",
+            ),
+            "collides with a nested or synthesized Swift type",
+        ),
+    ):
+      with self.subTest(oneof_cfg=oneof_cfg):
+        cfg = config_lib.GeneratorConfig(oneofs={"Part": oneof_cfg})
+        with self.assertRaisesRegex(ValueError, pattern):
+          processor.SchemaProcessor(
+              cfg, qualified_names=qualified
+          ).process(resolved)
 
 
 class TestQualifiedNames(unittest.TestCase):

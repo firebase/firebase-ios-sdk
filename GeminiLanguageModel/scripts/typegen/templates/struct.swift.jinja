@@ -67,7 +67,7 @@ extension {{ namespace }} {
       case unrecognized([String: {{ json_value_type }}])
     }
 
-    {{ access_level }} var data: {{ oneof_name }}?
+    {{ access_level }} var {{ oneof_property_name }}: {{ oneof_name }}?
     {% endif %}
     {% if properties or has_oneof %}
 
@@ -118,7 +118,7 @@ extension {{ namespace }} {
 
       {% for prop in oneof_properties %}
       {% if loop.first %}if{% else %}else if{% endif %} let {{ prop.swift_name }} = try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.swift_name }}) {
-        self.data = .{{ prop.swift_name }}({{ prop.swift_name }})
+        self.{{ oneof_property_name }} = .{{ prop.swift_name }}({{ prop.swift_name }})
       }
       {% endfor %}
       {% if oneof_properties %}else {% endif %}{
@@ -130,7 +130,7 @@ extension {{ namespace }} {
             unrecognizedFields[key.stringValue] = value
           }
         }
-        self.data = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
+        self.{{ oneof_property_name }} = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
       }
       {% endif %}
     }
@@ -151,7 +151,7 @@ extension {{ namespace }} {
       {% endfor %}
       {% if has_oneof %}
 
-      switch data {
+      switch {{ oneof_property_name }} {
       case .none: break
       {% for prop in oneof_properties %}
       case let .{{ prop.swift_name }}(val): try container.encode(val, forKey: .{{ prop.swift_name }})

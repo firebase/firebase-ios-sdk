@@ -492,6 +492,34 @@ class TestSPIRendering(unittest.TestCase):
     )
     self.assertNotIn(" JSONValue", content)
 
+  def test_oneof_uses_custom_property_and_enum_names(self):
+    st = models.SwiftType(
+        name="ClientMessage", namespace="BidiGenerateContent", kind="struct"
+    )
+    st.has_oneof = True
+    st.oneof_name = "MessageType"
+    st.oneof_property_name = "messageType"
+    st.oneof_properties = [
+        models.SwiftProperty(
+            swift_name="setup", json_name="setup", swift_type="Setup"
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn(
+        "public enum MessageType: Sendable, Equatable, Hashable {", content
+    )
+    self.assertIn("public var messageType: MessageType?", content)
+    self.assertIn("self.messageType = .setup(setup)", content)
+    self.assertIn(
+        "self.messageType = unrecognizedFields.isEmpty ? nil :"
+        " .unrecognized(unrecognizedFields)",
+        content,
+    )
+    self.assertIn("switch messageType {", content)
+    self.assertNotIn("var data:", content)
+    self.assertNotIn("self.data", content)
+    self.assertNotIn("switch data", content)
+
   def test_render_namespace(self):
     filename, content = self.renderer.render_namespace(
         "Shared", "Types used by more than one surface."

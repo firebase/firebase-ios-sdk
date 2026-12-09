@@ -82,6 +82,7 @@ class SwiftType:
       cases: List of Swift enum cases for an enum.
       has_oneof: Whether this type contains a oneOf polymorphic union.
       oneof_name: Nested enum name for oneOf handling.
+      oneof_property_name: Swift property name holding the oneOf union value.
       oneof_properties: Properties belonging to the oneOf union.
   """
 
@@ -94,6 +95,7 @@ class SwiftType:
   cases: list[SwiftEnumCase] = dataclasses.field(default_factory=list)
   has_oneof: bool = False
   oneof_name: str | None = None
+  oneof_property_name: str = "data"
   oneof_properties: list[SwiftProperty] = dataclasses.field(
       default_factory=list
   )
