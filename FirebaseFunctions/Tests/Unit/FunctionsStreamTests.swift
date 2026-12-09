@@ -66,7 +66,6 @@ import XCTest
       let receivedFirstItemExpectation =
         XCTestExpectation(description: "Stream should receive first item before cancellation")
 
-      // Using test-specific initialization so we don't need a real FirebaseApp
       let functions = makeFunctions()
       let callable: Callable<EmptyRequest, String> = functions.httpsCallable("testStream")
 

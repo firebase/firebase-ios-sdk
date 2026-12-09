@@ -323,13 +323,21 @@ import XCTest
 
         let requests = HTTPWireRecorder.requests
         XCTAssertEqual(requests.count, 2, target)
-        XCTAssertEqual(requests.first?.header("Authorization"), "Bearer auth-token", target)
+        let original = try XCTUnwrap(requests.first)
+        XCTAssertEqual(original.header("Authorization"), "Bearer auth-token", target)
         let replayed = try XCTUnwrap(requests.last)
         XCTAssertEqual(replayed.url, targetURL)
         XCTAssertEqual(replayed.method, "POST", target)
         XCTAssertEqual(replayed.header("Accept"), "text/event-stream", target)
-        for header in ["Authorization", "Firebase-Instance-ID-Token", "X-Firebase-AppCheck"] {
-          XCTAssertEqual(replayed.header(header) != nil, keepsCredentials,
+        XCTAssertEqual(replayed.header("Content-Type"), "application/json", target)
+        XCTAssertEqual(replayed.body, original.body, target)
+        let credentials = [
+          "Authorization": "Bearer auth-token",
+          "Firebase-Instance-ID-Token": "fakeFCMToken",
+          "X-Firebase-AppCheck": "fake_valid_token",
+        ]
+        for (header, value) in credentials {
+          XCTAssertEqual(replayed.header(header), keepsCredentials ? value : nil,
                          "\(header) sent to \(target)")
         }
       }
