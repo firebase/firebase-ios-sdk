@@ -179,9 +179,69 @@ class AuthWebUtils {
       .removingPercentEncoding ?? ""
   }
 
+  private static let uppercaseHexDigits: [Character] = Array("0123456789ABCDEF")
+
+  private static func isASCIIHexDigit(_ byte: UInt8) -> Bool {
+    (0x30 ... 0x39).contains(byte) ||
+      (0x41 ... 0x46).contains(byte) ||
+      (0x61 ... 0x66).contains(byte)
+  }
+
+  /// Percent-encodes invalid query characters while preserving valid `%HH` escapes and excluding
+  /// any `#fragment` component. Avoids double-encoding existing percent-escapes and prevents
+  /// smuggling fragment text into query parameters.
+  private static func sanitizeQuery(in urlString: String) -> String {
+    let withoutFragment = urlString.prefix { $0 != "#" }
+    guard let queryStart = withoutFragment.firstIndex(of: "?") else {
+      return String(withoutFragment)
+    }
+    let prefix = withoutFragment[...queryStart]
+    let rawQuery = withoutFragment[withoutFragment.index(after: queryStart)...]
+
+    let bytes = Array(rawQuery.utf8)
+    var encodedQuery = ""
+    encodedQuery.reserveCapacity(bytes.count)
+    var i = 0
+    while i < bytes.count {
+      let byte = bytes[i]
+      if byte == 0x25, // '%'
+         i + 2 < bytes.count,
+         isASCIIHexDigit(bytes[i + 1]),
+         isASCIIHexDigit(bytes[i + 2]) {
+        encodedQuery.append("%")
+        encodedQuery.append(Character(UnicodeScalar(bytes[i + 1])))
+        encodedQuery.append(Character(UnicodeScalar(bytes[i + 2])))
+        i += 3
+      } else if byte < 0x80, CharacterSet.urlQueryAllowed.contains(UnicodeScalar(byte)) {
+        encodedQuery.append(Character(UnicodeScalar(byte)))
+        i += 1
+      } else {
+        encodedQuery.append("%")
+        encodedQuery.append(uppercaseHexDigits[Int(byte >> 4)])
+        encodedQuery.append(uppercaseHexDigits[Int(byte & 0x0F)])
+        i += 1
+      }
+    }
+    return String(prefix) + encodedQuery
+  }
+
+  private static func parseURLComponents(from urlString: String) -> URLComponents? {
+    if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
+      if let components = URLComponents(string: urlString, encodingInvalidCharacters: false) {
+        return components
+      }
+      return URLComponents(string: sanitizeQuery(in: urlString))
+    } else {
+      if let components = URLComponents(string: urlString) {
+        return components
+      }
+      return URLComponents(string: sanitizeQuery(in: urlString))
+    }
+  }
+
   static func parseURL(_ urlString: String) -> [String: String] {
     func queryDict(from string: String) -> [String: String] {
-      guard let items = URLComponents(string: string)?.queryItems else {
+      guard let items = parseURLComponents(from: string)?.queryItems else {
         return [:]
       }
       var result: [String: String] = [:]

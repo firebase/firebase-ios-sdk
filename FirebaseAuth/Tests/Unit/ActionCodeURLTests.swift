@@ -215,5 +215,7 @@ class ActionCodeURLTests: XCTestCase {
     let bareEncodedQuery =
       "https://myapp.example.com/share?https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
     XCTAssertNil(ActionCodeURL(link: bareEncodedQuery))
+
+    XCTAssertNil(ActionCodeURL(link: "https://myapp.example.com/?=value"))
   }
 }
