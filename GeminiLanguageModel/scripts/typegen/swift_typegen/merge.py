@@ -46,6 +46,9 @@ def _annotate_backend(
         p_data[description_key] = p_data.get("description", "")
         if isinstance(p_data.get("enum"), list):
           p_data[enum_key] = list(p_data["enum"])
+        items = p_data.get("items")
+        if isinstance(items, dict) and isinstance(items.get("enum"), list):
+          items[enum_key] = list(items["enum"])
   stripped[config_lib.provenance_key(backend_tag, "original-name")] = (
       schema_name
   )
@@ -147,8 +150,8 @@ def _merge_provenance(
   Args:
       merged: The merged definition to update in place.
       developer: Definition from the Gemini Developer API (first) backend.
-      enterprise: Definition from the Gemini Enterprise Agent Platform
-          (second) backend.
+      enterprise: Definition from the Gemini Enterprise Agent Platform (second)
+        backend.
   """
   by_tag = (
       (config_lib.DEVELOPER_TAG, developer, enterprise),
@@ -183,7 +186,7 @@ def strip_prefix_from_schemas(
       schemas: Dictionary of schemas.
       backend: Backend whose prefix to strip and tag to annotate with.
       divergences: Divergence resolutions keyed by schema, then property,
-          applied when a stripped name collides with an unprefixed schema.
+        applied when a stripped name collides with an unprefixed schema.
 
   Returns:
       Dictionary with stripped schema keys and updated $ref pointers.
@@ -228,12 +231,20 @@ def strip_prefix_from_schemas(
       if isinstance(stripped, dict):
         _annotate_backend(stripped, schema_name, schema_data, backend_tag)
       if new_name in new_schemas:
-        new_schemas[new_name] = merge_schemas(
-            new_name,
-            new_schemas[new_name],
-            stripped,
-            divergences=divergences,
-        )
+        if isinstance(stripped.get("enum"), list) and isinstance(
+            new_schemas[new_name].get("enum"), list
+        ):
+          # A prefixed enum belongs to this backend; replace any colliding
+          # unprefixed enum (which may belong to another backend) so foreign
+          # cases do not leak into this backend's `x-<tag>-enum` provenance.
+          new_schemas[new_name] = stripped
+        else:
+          new_schemas[new_name] = merge_schemas(
+              new_name,
+              new_schemas[new_name],
+              stripped,
+              divergences=divergences,
+          )
       else:
         new_schemas[new_name] = stripped
 

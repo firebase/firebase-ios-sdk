@@ -26,12 +26,25 @@ extension Shared {
   /// For media types that are not text, `Part` must have a fixed IANA MIME type identifying the
   /// type and subtype of the media if `inline_data` or `file_data` field is filled with raw bytes.
   public struct Part: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Audio metadata. The metadata should only be specified while the audio data is presented in
+    /// inline_data or file_data.
+    public var audioMetadata: Shared.AudioMetadata?
+
     /// Audio (input or output) transcription. This is only set when this `Part` contains audio
     /// data.
     public var audioTranscription: Shared.AudioTranscription?
 
-    /// How the model processes this part's media for understanding. Only meaningful for video parts
-    /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
+    /// Document metadata. The metadata should only be specified while the document data is
+    /// presented in inline_data or file_data.
+    public var documentMetadata: Shared.DocumentMetadata?
+
+    /// Metadata describing how the model uses an input image. Only valid on parts that contain an
+    /// image.
+    public var imageMetadata: Shared.ImageMetadata?
+
+    /// The strategy used by the model to process this part's media. This field is only meaningful
+    /// for video parts (`inline_data` or `file_data` with a video MIME type). Non-video parts
+    /// ignore this field.
     public var mediaProcessing: MediaProcessing?
 
     /// Per part media resolution. Media resolution for the input media.
@@ -48,11 +61,19 @@ extension Shared {
     /// `text` to attach speaker and style information to a text part.
     public var speechMetadata: Shared.SpeechMetadata?
 
+    /// Spreadsheet metadata. The metadata should only be specified while the spreadsheet data is
+    /// presented in inline_data or file_data.
+    public var spreadsheetMetadata: Shared.SpreadsheetMetadata?
+
     /// Indicates whether the `part` represents the model's thought process or reasoning.
     public var thought: Bool?
 
     /// An opaque signature for the thought so it can be reused in subsequent requests.
     public var thoughtSignature: String?
+
+    /// Video metadata. The metadata should only be specified while the video data is presented in
+    /// inline_data or file_data.
+    public var videoMetadata: Shared.VideoMetadata?
 
     public enum PartData: Sendable, Equatable, Hashable {
       case codeExecutionResult(Shared.CodeExecutionResult)
@@ -73,13 +94,18 @@ extension Shared {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
+      case audioMetadata
       case audioTranscription
+      case documentMetadata
+      case imageMetadata
       case mediaProcessing
       case mediaResolution
       case partMetadata
       case speechMetadata
+      case spreadsheetMetadata
       case thought
       case thoughtSignature
+      case videoMetadata
       case codeExecutionResult
       case executableCode
       case fileData
@@ -100,8 +126,14 @@ extension Shared {
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
+      self.audioMetadata = try container.decodeIfPresent(
+        Shared.AudioMetadata.self, forKey: .audioMetadata)
       self.audioTranscription = try container.decodeIfPresent(
         Shared.AudioTranscription.self, forKey: .audioTranscription)
+      self.documentMetadata = try container.decodeIfPresent(
+        Shared.DocumentMetadata.self, forKey: .documentMetadata)
+      self.imageMetadata = try container.decodeIfPresent(
+        Shared.ImageMetadata.self, forKey: .imageMetadata)
       self.mediaProcessing = try container.decodeIfPresent(
         MediaProcessing.self, forKey: .mediaProcessing)
       self.mediaResolution = try container.decodeIfPresent(
@@ -109,8 +141,12 @@ extension Shared {
       self.partMetadata = try container.decodeIfPresent(Core.JSONObject.self, forKey: .partMetadata)
       self.speechMetadata = try container.decodeIfPresent(
         Shared.SpeechMetadata.self, forKey: .speechMetadata)
+      self.spreadsheetMetadata = try container.decodeIfPresent(
+        Shared.SpreadsheetMetadata.self, forKey: .spreadsheetMetadata)
       self.thought = try container.decodeIfPresent(Bool.self, forKey: .thought)
       self.thoughtSignature = try container.decodeIfPresent(String.self, forKey: .thoughtSignature)
+      self.videoMetadata = try container.decodeIfPresent(
+        Shared.VideoMetadata.self, forKey: .videoMetadata)
 
       if let codeExecutionResult = try container.decodeIfPresent(
         Shared.CodeExecutionResult.self, forKey: .codeExecutionResult)
@@ -162,13 +198,18 @@ extension Shared {
 
     public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encodeIfPresent(audioMetadata, forKey: .audioMetadata)
       try container.encodeIfPresent(audioTranscription, forKey: .audioTranscription)
+      try container.encodeIfPresent(documentMetadata, forKey: .documentMetadata)
+      try container.encodeIfPresent(imageMetadata, forKey: .imageMetadata)
       try container.encodeIfPresent(mediaProcessing, forKey: .mediaProcessing)
       try container.encodeIfPresent(mediaResolution, forKey: .mediaResolution)
       try container.encodeIfPresent(partMetadata, forKey: .partMetadata)
       try container.encodeIfPresent(speechMetadata, forKey: .speechMetadata)
+      try container.encodeIfPresent(spreadsheetMetadata, forKey: .spreadsheetMetadata)
       try container.encodeIfPresent(thought, forKey: .thought)
       try container.encodeIfPresent(thoughtSignature, forKey: .thoughtSignature)
+      try container.encodeIfPresent(videoMetadata, forKey: .videoMetadata)
 
       switch data {
       case .none: break

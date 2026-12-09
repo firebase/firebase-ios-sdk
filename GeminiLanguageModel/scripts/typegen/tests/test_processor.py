@@ -263,6 +263,82 @@ class TestSchemaProcessor(unittest.TestCase):
     struct_type = next(t for t in swift_types if t.kind == "struct")
     self.assertEqual(struct_type.properties[0].swift_type, "Threshold")
 
+  def test_array_items_enum_becomes_nested_singular_enum(self):
+    resolved = {
+        "DocumentMetadata": {
+            "type": "object",
+            "properties": {
+                "contentLayers": {
+                    "type": "array",
+                    "description": "Optional. Content layers to return.",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "CONTENT_LAYER_UNSPECIFIED",
+                            "PAGE_IMAGE",
+                            "PAGE_TEXT",
+                        ],
+                        "enumDescriptions": [
+                            "Default value.",
+                            "Rendered page images.",
+                            "Extracted page text.",
+                        ],
+                        "enumDeprecated": [False, False, True],
+                        "x-gl-developer-enum": [
+                            "CONTENT_LAYER_UNSPECIFIED",
+                            "PAGE_IMAGE",
+                            "PAGE_TEXT",
+                        ],
+                        "x-ai-enterprise-enum": [
+                            "CONTENT_LAYER_UNSPECIFIED",
+                            "PAGE_IMAGE",
+                        ],
+                    },
+                }
+            },
+        }
+    }
+    swift_types = process(resolved, namespace="Shared")
+    enum_type = next(t for t in swift_types if t.kind == "enum")
+    self.assertEqual(enum_type.name, "ContentLayer")
+    self.assertEqual(enum_type.namespace, "Shared.DocumentMetadata")
+    self.assertEqual(enum_type.description, "Content layers to return.")
+    self.assertEqual(
+        [(c.swift_name, c.raw_value) for c in enum_type.cases],
+        [("image", "PAGE_IMAGE"), ("text", "PAGE_TEXT")],
+    )
+    self.assertEqual(enum_type.cases[0].description, "Rendered page images.")
+    self.assertEqual(
+        enum_type.cases[1].description,
+        "Extracted page text.\n\n> Important: This case is not supported in"
+        " the Gemini Enterprise Agent Platform.",
+    )
+    self.assertEqual([c.is_deprecated for c in enum_type.cases], [False, True])
+    struct_type = next(t for t in swift_types if t.kind == "struct")
+    self.assertEqual(struct_type.properties[0].swift_type, "[ContentLayer]")
+
+  def test_property_type_override_skips_nested_array_enum(self):
+    config = config_lib.GeneratorConfig(
+        property_type_overrides={"DocumentMetadata.contentLayers": "[String]"}
+    )
+    resolved = {
+        "DocumentMetadata": {
+            "type": "object",
+            "properties": {
+                "contentLayers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["PAGE_IMAGE", "PAGE_TEXT"],
+                    },
+                }
+            },
+        }
+    }
+    swift_types = process(resolved, config=config)
+    self.assertEqual([t.kind for t in swift_types], ["struct"])
+    self.assertEqual(swift_types[0].properties[0].swift_type, "[String]")
+
   def test_single_value_enum_becomes_constant_without_nested_enum(self):
     resolved = {
         "Schema": {
