@@ -367,6 +367,7 @@ class StorageAuthorizerTests: StorageTestHelpers {
     XCTAssertNil(authorized.value(forHTTPHeaderField: "X-Firebase-AppCheck"))
     XCTAssertEqual(authorized.value(forHTTPHeaderField: "x-firebase-gmpid"), "dummyAppID")
   }
+
   // MARK: Helpers
 
   /// Asserts that authorizing `request` fails with `StorageErrorCode.unauthenticated`, because

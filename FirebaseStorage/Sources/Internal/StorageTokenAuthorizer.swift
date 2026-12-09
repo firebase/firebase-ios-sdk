@@ -27,6 +27,7 @@ final class StorageTokenAuthorizer {
     static let authorization = "Authorization"
     static let appCheck = "X-Firebase-AppCheck"
   }
+
   /// Returns `request` with the headers that every Storage request carries: the SDK version, the
   /// app ID, and the Auth and App Check tokens when they're available.
   ///
