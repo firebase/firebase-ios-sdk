@@ -1,3 +1,13 @@
+# Unreleased
+- [fixed] Fixed parsing of out-of-band and email sign-in links in
+  `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`), `Auth.signIn(withEmail:link:)`, and
+  `User.link(with:)`. Percent-encoded parameters inside `continueUrl` or other
+  query parameters can no longer override `mode` or `oobCode`, `continueUrl`
+  query parameters and `%` characters are preserved without truncation or
+  double-decoding, and `ActionCodeURL.apiKey` (`APIKey`) is now populated on
+  wrapped links. (#17201)
+
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
   initializer, `Auth.setAPNSToken(_:type:)`, `Auth.apnsToken`, and

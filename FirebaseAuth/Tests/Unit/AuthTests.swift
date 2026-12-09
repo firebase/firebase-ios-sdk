@@ -240,6 +240,17 @@ class AuthTests: RPCBaseTests {
     try signInWithEmailLinkSuccessWithLinkOrDeeplink(link: kFakeEmailSignInDeeplink)
   }
 
+  /** @fn testSignInWithEmailLinkIgnoresSmuggledOobCodeInContinueURL
+      @brief Tests that a smuggled @c oobCode in @c continueUrl does not overwrite the top-level
+          @c oobCode sent to the backend.
+   */
+  func testSignInWithEmailLinkIgnoresSmuggledOobCodeInContinueURL() throws {
+    let smuggledLink =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=testAPIKey&mode=signIn&oobCode=testoobcode" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fmode%3DsignIn%26oobCode%3DSPOOF_CODE"
+    try signInWithEmailLinkSuccessWithLinkOrDeeplink(link: smuggledLink)
+  }
+
   private func signInWithEmailLinkSuccessWithLinkOrDeeplink(link: String) throws {
     let fakeCode = "testoobcode"
     let expectation = self.expectation(description: #function)
@@ -2184,10 +2195,25 @@ class AuthTests: RPCBaseTests {
   func testIsSignInWithEmailLink() throws {
     let auth = try XCTUnwrap(auth)
     let kBadSignInEmailLink = "http://www.facebook.com"
+    let hostingEmailSignInLink =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3FapiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode"
+    let smuggledRedirectLink =
+      "https://myapp.example.com/share?redirect=https%3A%2F%2Fmyapp.example.com%2Fitem%3Fid%3D1%26mode%3DsignIn%26oobCode%3Dfake"
+    let smuggledResetPasswordLink =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=resetPassword&oobCode=REAL_CODE" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fnext%3D%2Fhome%26mode%3DsignIn%26oobCode%3DSPOOF_CODE"
+    let smuggledBareQueryLink =
+      "https://myapp.example.com/share?https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
+
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInLink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInDeeplink))
+    XCTAssertTrue(auth.isSignIn(withEmailLink: hostingEmailSignInLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: kBadSignInEmailLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: ""))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledRedirectLink))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledResetPasswordLink))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledBareQueryLink))
   }
 
   /** @fn testAuthStateChanges

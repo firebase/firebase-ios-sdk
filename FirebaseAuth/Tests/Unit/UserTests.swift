@@ -1570,6 +1570,77 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkWithEmailLinkCredentialIgnoresSmuggledOobCode
+      @brief Tests linking with an email link credential whose @c continueUrl contains a smuggled
+          @c oobCode parameter.
+   */
+  func testLinkWithEmailLinkCredentialIgnoresSmuggledOobCode() throws {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    let auth = try XCTUnwrap(auth)
+    signInWithFacebookCredential { user in
+      XCTAssertNotNil(user)
+      self.rpcIssuer.respondBlock = {
+        let request = try XCTUnwrap(self.rpcIssuer?.request as? EmailLinkSignInRequest)
+        XCTAssertEqual(request.email, self.kEmail)
+        XCTAssertEqual(request.oobCode, "REAL_CODE")
+        let (data, error) = try self.rpcIssuer.respond(withJSON: [
+          "idToken": RPCBaseTests.kFakeAccessToken,
+          "refreshToken": self.kRefreshToken,
+        ])
+        self.setFakeGetAccountProvider(withProviderID: EmailAuthProvider.id)
+        return (data, error)
+      }
+      let link =
+        "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=signIn&oobCode=REAL_CODE" +
+        "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fmode%3DsignIn%26oobCode%3DSPOOF_CODE"
+      let emailCredential = EmailAuthProvider.credential(withEmail: self.kEmail, link: link)
+      user.link(with: emailCredential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(error)
+        XCTAssertEqual(auth.currentUser, user)
+        XCTAssertEqual(user, linkAuthResult?.user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
+  /** @fn testLinkWithWrappedEmailLinkCredential
+      @brief Tests linking with a wrapped Dynamic Link email link credential.
+   */
+  func testLinkWithWrappedEmailLinkCredential() throws {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    let auth = try XCTUnwrap(auth)
+    signInWithFacebookCredential { user in
+      XCTAssertNotNil(user)
+      self.rpcIssuer.respondBlock = {
+        let request = try XCTUnwrap(self.rpcIssuer?.request as? EmailLinkSignInRequest)
+        XCTAssertEqual(request.email, self.kEmail)
+        XCTAssertEqual(request.oobCode, "testoobcode")
+        let (data, error) = try self.rpcIssuer.respond(withJSON: [
+          "idToken": RPCBaseTests.kFakeAccessToken,
+          "refreshToken": self.kRefreshToken,
+        ])
+        self.setFakeGetAccountProvider(withProviderID: EmailAuthProvider.id)
+        return (data, error)
+      }
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: self.kFakeEmailSignInLink
+      )
+      user.link(with: emailCredential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(error)
+        XCTAssertEqual(auth.currentUser, user)
+        XCTAssertEqual(user, linkAuthResult?.user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn tesLlinkEmailProviderAlreadyLinkedError
       @brief Tests the flow of an unsuccessful @c linkWithCredential:completion:
           invocation for email credential and FIRAuthErrorCodeProviderAlreadyLinked which is a client

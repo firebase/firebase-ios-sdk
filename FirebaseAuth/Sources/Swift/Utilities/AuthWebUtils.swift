@@ -180,22 +180,31 @@ class AuthWebUtils {
   }
 
   static func parseURL(_ urlString: String) -> [String: String] {
-    let urlComponents = URLComponents(string: urlString)
-    guard let linkURL = urlComponents?.query else {
-      return [:]
-    }
-    let queryComponents = linkURL.components(separatedBy: "&")
-    var queryItems = [String: String]()
-    for component in queryComponents {
-      if let equalRange = component.range(of: "=") {
-        let queryItemKey = component[..<equalRange.lowerBound].removingPercentEncoding
-        let queryItemValue = component[equalRange.upperBound...].removingPercentEncoding
-        if let queryItemKey = queryItemKey, let queryItemValue = queryItemValue {
-          queryItems[queryItemKey] = queryItemValue
+    func queryDict(from string: String) -> [String: String] {
+      guard let items = URLComponents(string: string)?.queryItems else {
+        return [:]
+      }
+      var result: [String: String] = [:]
+      for item in items {
+        if !item.name.isEmpty, let value = item.value {
+          result[item.name] = value
         }
       }
+      return result
     }
-    return queryItems
+
+    let topLevel = queryDict(from: urlString)
+    // Preserve Firebase Dynamic Links and Firebase Hosting link wrappers
+    // (`?link=<innerAuthURL>&...`) without flattening arbitrary parameters
+    // such as `continueUrl` or `redirect`.
+    if topLevel["oobCode"] == nil, topLevel["mode"] == nil,
+       let wrappedLink = topLevel["link"] {
+      let nested = queryDict(from: wrappedLink)
+      if !nested.isEmpty {
+        return nested
+      }
+    }
+    return topLevel
   }
 
   static var supportedAuthDomains: [String] {

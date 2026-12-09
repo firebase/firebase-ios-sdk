@@ -115,4 +115,105 @@ class ActionCodeURLTests: XCTestCase {
     XCTAssertEqual(actionCodeURL?.operation, .passwordReset)
     XCTAssertEqual(actionCodeURL?.code, "OOB_CODE")
   }
+
+  /// Tests that percent-encoded parameters inside `continueUrl` cannot smuggle or overwrite
+  /// top-level `mode` and `oobCode`, and that `=` inside `continueUrl` is not truncated.
+  func testParseURLSmuggledParametersInContinueURL() {
+    let urlString =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=resetPassword&oobCode=REAL_CODE" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fnext%3D%2Fhome%26mode%3DsignIn%26oobCode%3DSPOOF_CODE"
+    let actionCodeURL = ActionCodeURL(link: urlString)
+    XCTAssertNotNil(actionCodeURL)
+    XCTAssertEqual(actionCodeURL?.apiKey, "REAL_KEY")
+    XCTAssertEqual(actionCodeURL?.operation, .passwordReset)
+    XCTAssertEqual(actionCodeURL?.code, "REAL_CODE")
+    XCTAssertEqual(
+      actionCodeURL?.continueURL?.absoluteString,
+      "https://app.example.com/done?next=/home&mode=signIn&oobCode=SPOOF_CODE"
+    )
+  }
+
+  /// Tests that a benign `continueUrl` containing its own query string is preserved intact.
+  func testParseURLContinueURLWithQueryParameters() {
+    let urlString =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fcb%3Ftab%3Dprofile"
+    let actionCodeURL = ActionCodeURL(link: urlString)
+    XCTAssertNotNil(actionCodeURL)
+    XCTAssertEqual(actionCodeURL?.apiKey, "KEY")
+    XCTAssertEqual(actionCodeURL?.operation, .verifyEmail)
+    XCTAssertEqual(actionCodeURL?.code, "CODE123")
+    XCTAssertEqual(
+      actionCodeURL?.continueURL?.absoluteString,
+      "https://app.example.com/cb?tab=profile"
+    )
+  }
+
+  /// Tests that percent-encoded values are decoded once, not double-decoded or dropped.
+  func testParseURLSinglePercentDecoding() {
+    let encodedAmpersand =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fsearch%3Fq%3Da%2526b"
+    let parsedAmpersand = ActionCodeURL(link: encodedAmpersand)
+    XCTAssertEqual(
+      parsedAmpersand?.continueURL?.absoluteString,
+      "https://app.example.com/search?q=a%26b"
+    )
+
+    if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
+      let literalPercent =
+        "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+        "&continueUrl=https%3A%2F%2Fapp.example.com%2F100%25+off"
+      let parsedPercent = ActionCodeURL(link: literalPercent)
+      XCTAssertEqual(
+        parsedPercent?.continueURL?.absoluteString,
+        "https://app.example.com/100%25+off"
+      )
+    }
+  }
+
+  /// Tests unwrapping legacy Dynamic Links and Firebase Hosting `/__/auth/links` wrappers,
+  /// including preserving `apiKey` and preventing smuggling from `continueUrl` or `ifl`.
+  func testParseURLWrappedDynamicAndHostingLinks() {
+    let dynamicLink =
+      "https://test.app.goo.gl/?link=https://test.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com" +
+      "&ibi=com.test.com&ifl=https://evil.example.com/?mode%3DresetPassword%26oobCode%3DSPOOF"
+    let parsedDynamicLink = ActionCodeURL(link: dynamicLink)
+    XCTAssertNotNil(parsedDynamicLink)
+    XCTAssertEqual(parsedDynamicLink?.apiKey, "testAPIKey")
+    XCTAssertEqual(parsedDynamicLink?.operation, .emailLink)
+    XCTAssertEqual(parsedDynamicLink?.code, "testoobcode")
+    XCTAssertEqual(parsedDynamicLink?.continueURL?.absoluteString, "https://test.apps.com")
+
+    let hostingLink =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3FapiKey%3DREAL_KEY%26mode%3DresetPassword%26oobCode%3DREAL_CODE" +
+      "%26continueUrl%3Dhttps%253A%252F%252Fapp.example.com%252Fdone%253Fnext%253D%252Fhome%2526mode%253DsignIn%2526oobCode%253DSPOOF_CODE"
+    let parsedHostingLink = ActionCodeURL(link: hostingLink)
+    XCTAssertNotNil(parsedHostingLink)
+    XCTAssertEqual(parsedHostingLink?.apiKey, "REAL_KEY")
+    XCTAssertEqual(parsedHostingLink?.operation, .passwordReset)
+    XCTAssertEqual(parsedHostingLink?.code, "REAL_CODE")
+    XCTAssertEqual(
+      parsedHostingLink?.continueURL?.absoluteString,
+      "https://app.example.com/done?next=/home&mode=signIn&oobCode=SPOOF_CODE"
+    )
+  }
+
+  /// Tests that a top-level `link` parameter is not unwrapped when top-level `mode` or `oobCode`
+  /// is already present, and that a query without `=` cannot smuggle an embedded URL.
+  func testParseURLDoesNotSmuggleViaLinkOrBareQuery() {
+    let withTopLevelAction =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=resetPassword&oobCode=REAL_CODE" +
+      "&link=https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3DSPOOF_CODE"
+    let parsedTopLevel = ActionCodeURL(link: withTopLevelAction)
+    XCTAssertEqual(parsedTopLevel?.apiKey, "REAL_KEY")
+    XCTAssertEqual(parsedTopLevel?.operation, .passwordReset)
+    XCTAssertEqual(parsedTopLevel?.code, "REAL_CODE")
+
+    let bareEncodedQuery =
+      "https://myapp.example.com/share?https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
+    XCTAssertNil(ActionCodeURL(link: bareEncodedQuery))
+  }
 }
