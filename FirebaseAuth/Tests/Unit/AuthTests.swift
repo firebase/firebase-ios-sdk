@@ -2195,8 +2195,13 @@ class AuthTests: RPCBaseTests {
   func testIsSignInWithEmailLink() throws {
     let auth = try XCTUnwrap(auth)
     let kBadSignInEmailLink = "http://www.facebook.com"
-    let hostingEmailSignInLink =
+    let encodedHostingEmailSignInLink =
       "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3FapiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode"
+    // Only the `link` parameter is unwrapped. Firebase Dynamic Links wrapped the sign-in link in
+    // `deep_link_id` when it opened an app through a custom URL scheme.
+    let deepLinkIDWrappedLink =
+      "com.example.app://google/link/?deep_link_id=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
       "%3FapiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode"
     let smuggledRedirectLink =
       "https://myapp.example.com/share?redirect=https%3A%2F%2Fmyapp.example.com%2Fitem%3Fid%3D1%26mode%3DsignIn%26oobCode%3Dfake"
@@ -2208,9 +2213,10 @@ class AuthTests: RPCBaseTests {
 
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInLink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInDeeplink))
-    XCTAssertTrue(auth.isSignIn(withEmailLink: hostingEmailSignInLink))
+    XCTAssertTrue(auth.isSignIn(withEmailLink: encodedHostingEmailSignInLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: kBadSignInEmailLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: ""))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: deepLinkIDWrappedLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledRedirectLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledResetPasswordLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledBareQueryLink))

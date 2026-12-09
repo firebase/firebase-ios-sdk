@@ -7,6 +7,12 @@
   query parameters and `%` characters are preserved without truncation or
   double-decoding, and `ActionCodeURL.apiKey` (`APIKey`) is now populated on
   wrapped links. (#17201)
+- [changed] Action code and email sign-in links are now unwrapped only from
+  the `link` parameter that Firebase Hosting uses for mobile apps. A link
+  wrapped in another parameter, such as the `deep_link_id` parameter of the
+  discontinued Firebase Dynamic Links, is no longer recognized by
+  `ActionCodeURL` (`FIRActionCodeURL`) or `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`). (#17203)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`

@@ -172,31 +172,36 @@ class ActionCodeURLTests: XCTestCase {
     }
   }
 
-  /// Tests unwrapping legacy Dynamic Links and Firebase Hosting `/__/auth/links` wrappers,
-  /// including preserving `apiKey` and preventing smuggling from `continueUrl` or `ifl`.
-  func testParseURLWrappedDynamicAndHostingLinks() {
-    let dynamicLink =
-      "https://test.app.goo.gl/?link=https://test.firebaseapp.com/__/auth/action?" +
-      "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com" +
-      "&ibi=com.test.com&ifl=https://evil.example.com/?mode%3DresetPassword%26oobCode%3DSPOOF"
-    let parsedDynamicLink = ActionCodeURL(link: dynamicLink)
-    XCTAssertNotNil(parsedDynamicLink)
-    XCTAssertEqual(parsedDynamicLink?.apiKey, "testAPIKey")
-    XCTAssertEqual(parsedDynamicLink?.operation, .emailLink)
-    XCTAssertEqual(parsedDynamicLink?.code, "testoobcode")
-    XCTAssertEqual(parsedDynamicLink?.continueURL?.absoluteString, "https://test.apps.com")
-
+  /// Tests links that Firebase Hosting wraps for mobile apps in the `link` parameter of a
+  /// `/__/auth/links` URL: `apiKey` is set, and encoded text inside `continueUrl` can't replace
+  /// the wrapped link's parameters.
+  func testParseURLHostingWrappedLink() {
     let hostingLink =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https://myapp.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode" +
+      "%26continueUrl%3Dhttps://test.apps.com/finish%26lang%3Den"
+    let parsedHostingLink = ActionCodeURL(link: hostingLink)
+    XCTAssertNotNil(parsedHostingLink)
+    XCTAssertEqual(parsedHostingLink?.apiKey, "testAPIKey")
+    XCTAssertEqual(parsedHostingLink?.operation, .emailLink)
+    XCTAssertEqual(parsedHostingLink?.code, "testoobcode")
+    XCTAssertEqual(
+      parsedHostingLink?.continueURL?.absoluteString,
+      "https://test.apps.com/finish"
+    )
+    XCTAssertEqual(parsedHostingLink?.languageCode, "en")
+
+    let encodedHostingLink =
       "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
       "%3FapiKey%3DREAL_KEY%26mode%3DresetPassword%26oobCode%3DREAL_CODE" +
       "%26continueUrl%3Dhttps%253A%252F%252Fapp.example.com%252Fdone%253Fnext%253D%252Fhome%2526mode%253DsignIn%2526oobCode%253DSPOOF_CODE"
-    let parsedHostingLink = ActionCodeURL(link: hostingLink)
-    XCTAssertNotNil(parsedHostingLink)
-    XCTAssertEqual(parsedHostingLink?.apiKey, "REAL_KEY")
-    XCTAssertEqual(parsedHostingLink?.operation, .passwordReset)
-    XCTAssertEqual(parsedHostingLink?.code, "REAL_CODE")
+    let parsedEncodedHostingLink = ActionCodeURL(link: encodedHostingLink)
+    XCTAssertNotNil(parsedEncodedHostingLink)
+    XCTAssertEqual(parsedEncodedHostingLink?.apiKey, "REAL_KEY")
+    XCTAssertEqual(parsedEncodedHostingLink?.operation, .passwordReset)
+    XCTAssertEqual(parsedEncodedHostingLink?.code, "REAL_CODE")
     XCTAssertEqual(
-      parsedHostingLink?.continueURL?.absoluteString,
+      parsedEncodedHostingLink?.continueURL?.absoluteString,
       "https://app.example.com/done?next=/home&mode=signIn&oobCode=SPOOF_CODE"
     )
   }

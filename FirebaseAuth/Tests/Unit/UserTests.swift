@@ -1607,7 +1607,8 @@ class UserTests: RPCBaseTests {
   }
 
   /** @fn testLinkWithWrappedEmailLinkCredential
-      @brief Tests linking with a wrapped Dynamic Link email link credential.
+      @brief Tests linking with an email link credential whose link Firebase Hosting wrapped in a
+          @c link parameter.
    */
   func testLinkWithWrappedEmailLinkCredential() throws {
     setFakeGetAccountProvider()

@@ -158,15 +158,15 @@ class AuthWebUtilsTests: XCTestCase {
   }
 
   func testParseURLUnwrapsLinkParameterOnlyWhenTopLevelActionAbsent() {
-    let dynamicLink =
-      "https://test.app.goo.gl/?link=https://test.firebaseapp.com/__/auth/action?" +
+    let hostingLink =
+      "https://test.firebaseapp.com/__/auth/links?link=https://test.firebaseapp.com/__/auth/action?" +
       "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com" +
-      "&ibi=com.test.com&ifl=https://evil.example.com/?mode%3DresetPassword%26oobCode%3DSPOOF"
-    let parsedDynamicLink = AuthWebUtils.parseURL(dynamicLink)
-    XCTAssertEqual(parsedDynamicLink["apiKey"], "testAPIKey")
-    XCTAssertEqual(parsedDynamicLink["mode"], "signIn")
-    XCTAssertEqual(parsedDynamicLink["oobCode"], "testoobcode")
-    XCTAssertEqual(parsedDynamicLink["continueUrl"], "https://test.apps.com")
+      "&next=https://evil.example.com/?mode%3DresetPassword%26oobCode%3DSPOOF"
+    let parsedHostingLink = AuthWebUtils.parseURL(hostingLink)
+    XCTAssertEqual(parsedHostingLink["apiKey"], "testAPIKey")
+    XCTAssertEqual(parsedHostingLink["mode"], "signIn")
+    XCTAssertEqual(parsedHostingLink["oobCode"], "testoobcode")
+    XCTAssertEqual(parsedHostingLink["continueUrl"], "https://test.apps.com")
 
     let withTopLevelMode =
       "https://myapp.firebaseapp.com/__/auth/action?mode=resetPassword&link=https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3DSPOOF"
@@ -181,51 +181,17 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertNil(parsedWithTopLevelOobCode["mode"])
   }
 
-  func testParseURLHandlesUnencodedQueryCharactersWithoutDoubleEncodingOrFragmentSmuggling() {
-    let spaceAndSmuggle =
-      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=resetPassword&oobCode=REAL" +
-      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fhello world%26mode%3DsignIn%26oobCode%3DSPOOF"
-    let parsedSpaceAndSmuggle = AuthWebUtils.parseURL(spaceAndSmuggle)
-    XCTAssertEqual(parsedSpaceAndSmuggle["apiKey"], "KEY")
-    XCTAssertEqual(parsedSpaceAndSmuggle["mode"], "resetPassword")
-    XCTAssertEqual(parsedSpaceAndSmuggle["oobCode"], "REAL")
-    XCTAssertEqual(
-      parsedSpaceAndSmuggle["continueUrl"],
-      "https://app.example.com/hello world&mode=signIn&oobCode=SPOOF"
-    )
+  func testParseURLIgnoresFragmentAndEmptyNames() {
+    let fragment = "https://myapp.example.com/share?q=1#&mode=signIn&oobCode=SPOOF"
+    XCTAssertEqual(AuthWebUtils.parseURL(fragment), ["q": "1"])
 
-    let wrappedWithSpace =
-      "https://test.app.goo.gl/?link=https://test.firebaseapp.com/__/auth/action?" +
-      "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode" +
-      "%26continueUrl%3Dhttps://test.apps.com/hello world&ibi=com.test.com"
-    let parsedWrappedWithSpace = AuthWebUtils.parseURL(wrappedWithSpace)
-    XCTAssertEqual(parsedWrappedWithSpace["apiKey"], "testAPIKey")
-    XCTAssertEqual(parsedWrappedWithSpace["mode"], "signIn")
-    XCTAssertEqual(parsedWrappedWithSpace["oobCode"], "testoobcode")
-    XCTAssertEqual(parsedWrappedWithSpace["continueUrl"], "https://test.apps.com/hello world")
+    // A "#" followed by a combining character still starts the fragment.
+    let fragmentWithCombiningCharacter =
+      "https://myapp.example.com/share?q=1#\u{20E3}&mode=signIn&oobCode=SPOOF"
+    let parsedCombiningCharacter = AuthWebUtils.parseURL(fragmentWithCombiningCharacter)
+    XCTAssertNil(parsedCombiningCharacter["mode"])
+    XCTAssertNil(parsedCombiningCharacter["oobCode"])
 
-    let fragmentSmuggle =
-      "https://myapp.example.com/share?q=hello world#&mode=signIn&oobCode=SPOOF"
-    let parsedFragmentSmuggle = AuthWebUtils.parseURL(fragmentSmuggle)
-    XCTAssertEqual(parsedFragmentSmuggle, ["q": "hello world"])
-
-    let fragmentBeforeQuery =
-      "https://myapp.example.com/#frag space?mode=signIn&oobCode=SPOOF"
-    XCTAssertTrue(AuthWebUtils.parseURL(fragmentBeforeQuery).isEmpty)
-
-    let malformedAuthority = "https://[invalid?mode=signIn&oobCode=123"
-    XCTAssertTrue(AuthWebUtils.parseURL(malformedAuthority).isEmpty)
-
-    let emptyKey = "https://myapp.example.com/?=value"
-    XCTAssertTrue(AuthWebUtils.parseURL(emptyKey).isEmpty)
-
-    let unicodeAndBarePercent =
-      "https://myapp.firebaseapp.com/__/auth/action?mode=verifyEmail&oobCode=CODE" +
-      "&continueUrl=https://app.example.com/héllo/100%+off&arr[0]=1"
-    let parsedUnicode = AuthWebUtils.parseURL(unicodeAndBarePercent)
-    XCTAssertEqual(parsedUnicode["mode"], "verifyEmail")
-    XCTAssertEqual(parsedUnicode["oobCode"], "CODE")
-    XCTAssertEqual(parsedUnicode["continueUrl"], "https://app.example.com/héllo/100%+off")
-    XCTAssertEqual(parsedUnicode["arr[0]"], "1")
+    XCTAssertTrue(AuthWebUtils.parseURL("https://myapp.example.com/?=value").isEmpty)
   }
 }

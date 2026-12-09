@@ -25,11 +25,11 @@ class RPCBaseTests: XCTestCase {
   let kFakeOobCode = "fakeOobCode"
   let kRefreshToken = "fakeRefreshToken"
   let kCustomToken = "CUSTOM_TOKEN"
-  let kFakeEmailSignInLink = "https://test.app.goo.gl/?link=https://test.firebase" +
-    "app.com/__/auth/action?apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueU" +
-    "rl%3Dhttps://test.apps.com&ibi=com.test.com&ifl=https://test.firebaseapp.com/__/auth/" +
-    "action?apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://" +
-    "test.apps.com"
+  /// An email sign-in link in the form Firebase Hosting sends to mobile apps: the action link is
+  /// the `link` parameter of a `/__/auth/links` URL.
+  let kFakeEmailSignInLink = "https://test.firebaseapp.com/__/auth/links?link=" +
+    "https://test.firebaseapp.com/__/auth/action?apiKey%3DtestAPIKey%26mode%3DsignIn" +
+    "%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com%26lang%3Den"
   let kFakeEmailSignInDeeplink =
     "https://example.domain.com/?apiKey=testAPIKey&oobCode=testoobcode&mode=signIn"
   let kContinueURL = "continueURL"
