@@ -27,14 +27,17 @@
   deletes a file that was already at the destination. (#17067)
 - [changed] Storage no longer depends on `GTMSessionFetcher`. Apps that use
   `GTMSessionFetcher` directly must declare their own dependency on it.
+  (#17068)
 - [changed] `maxUploadRetryTime` now limits how long an upload keeps retrying
   after a failure: no retry starts once that much time has passed since the
   first of a series of failures. The series ends when the server confirms that
   it received more of the upload, so uploads over unreliable connections keep
   going while they make progress. After a failure, uploads now wait before
   asking the server how much it received, and retry that request if it fails.
+  (#17068)
 - [changed] When an upload stops retrying, its error now describes the last
   failure, such as its HTTP status code, and includes the number of retries.
+  (#17068)
 
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`

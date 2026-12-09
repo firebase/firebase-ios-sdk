@@ -221,10 +221,6 @@ func packageDependencies() -> [Package.Dependency] {
       "8.1.5" ..< "9.0.0"
     ),
     .package(
-      url: "https://github.com/google/gtm-session-fetcher.git",
-      "4.0.0" ..< "6.0.0"
-    ),
-    .package(
       url: "https://github.com/firebase/nanopb.git",
       "2.30910.1" ..< "2.30911.0"
     ),

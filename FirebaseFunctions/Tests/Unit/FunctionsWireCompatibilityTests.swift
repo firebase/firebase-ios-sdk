@@ -67,7 +67,6 @@ import XCTest
       XCTAssertEqual(request.header("Authorization"), "Bearer auth-token")
       XCTAssertEqual(request.header("Firebase-Instance-ID-Token"), "fakeFCMToken")
       XCTAssertEqual(request.header("X-Firebase-AppCheck"), "fake_valid_token")
-      // The Storage wire tests check that this is the User-Agent that GTMSessionFetcher sends.
       XCTAssertEqual(request.header("User-Agent"), HTTPUserAgent.standard)
       XCTAssertEqual(request.timeoutInterval, 70)
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? NSDictionary)
