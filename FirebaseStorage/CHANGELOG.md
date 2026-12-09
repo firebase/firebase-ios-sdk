@@ -1,3 +1,17 @@
+# Unreleased
+- [changed] `maxOperationRetryTime` is now a limit on the total time that
+  getting and updating metadata, listing, deleting, and getting download URLs
+  spend retrying: no retry starts once that time has passed since the operation
+  began. Because each attempt's timeout equals `maxOperationRetryTime`, a
+  request that takes the full timeout to fail is no longer retried. It was
+  previously turned into a limit on the wait between retries, so failures that
+  took a long time, such as timeouts, could be retried well past it. Changes to
+  `maxOperationRetryTime` now also apply to `Storage` instances that have
+  already sent requests. (#17066)
+- [changed] Getting and updating metadata, listing, deleting, and getting
+  download URLs now get fresh Auth and App Check tokens for every retry, so a
+  token that expires while an operation is retried is replaced. (#17066)
+
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`
   now cancel the underlying download or upload and throw `StorageError.cancelled` when the
