@@ -70,12 +70,17 @@ def main():
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
 
-    symlink_name = os.path.join(output_dir, os.path.basename(xcresult_path))
-    if os.path.islink(symlink_name):
+    normalized_xcresult_path = os.path.normpath(xcresult_path)
+    symlink_name = os.path.join(
+        output_dir, os.path.basename(normalized_xcresult_path))
+    xcresult_real = os.path.realpath(normalized_xcresult_path)
+    symlink_real = os.path.realpath(symlink_name)
+    if xcresult_real != symlink_real:
+      if os.path.islink(symlink_name):
         os.remove(symlink_name)
 
-    os.symlink(xcresult_path, symlink_name)
-    _logger.info('Created symlink to xcresult at %s', symlink_name)
+      os.symlink(normalized_xcresult_path, symlink_name)
+      _logger.info('Created symlink to xcresult at %s', symlink_name)
   except Exception as e:
     _logger.warning('Failed to create symlink to xcresult: %s', e)
 
