@@ -22,18 +22,12 @@ extension Shared {
   /// about a tool that the model wants to invoke. The client is NOT expected to execute this
   /// `ToolCall`. Instead, the client should pass this `ToolCall` back to the API in a subsequent
   /// turn within a `Content` message, along with the corresponding `ToolResponse`.
-  ///
-  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
   public struct ToolCall: Codable, Sendable, Equatable, Hashable, Buildable {
     /// The tool call arguments. Example: {"arg1" : "value1", "arg2" : "value2" , ...}
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
     public var args: Core.JSONObject?
 
     /// Unique identifier of the tool call. The server returns the tool response with the matching
     /// `id`.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
     public var id: String?
 
     /// The name of the tool that was called.
@@ -41,9 +35,7 @@ extension Shared {
     /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
     public var toolName: String?
 
-    /// Required. The type of tool that was called.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    /// The type of tool that was called.
     public var toolType: Shared.ToolType?
 
     /// Initializes a new `ToolCall`.

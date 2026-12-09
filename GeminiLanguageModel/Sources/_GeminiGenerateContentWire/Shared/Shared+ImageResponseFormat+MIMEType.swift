@@ -23,6 +23,9 @@ extension Shared.ImageResponseFormat {
     /// JPEG image format.
     case jpeg
 
+    /// PNG image format.
+    case png
+
     /// Unrecognized case.
     ///
     /// - Parameter value: The raw string value of the unrecognized enum case.
@@ -36,6 +39,7 @@ extension Shared.ImageResponseFormat.MIMEType: RawRepresentable {
   public var rawValue: String {
     switch self {
     case .jpeg: "IMAGE_JPEG"
+    case .png: "IMAGE_PNG"
     case .unrecognized(let value): value
     }
   }
@@ -43,6 +47,7 @@ extension Shared.ImageResponseFormat.MIMEType: RawRepresentable {
   public init(rawValue: String) {
     switch rawValue {
     case "IMAGE_JPEG": self = .jpeg
+    case "IMAGE_PNG": self = .png
     default: self = .unrecognized(rawValue)
     }
   }

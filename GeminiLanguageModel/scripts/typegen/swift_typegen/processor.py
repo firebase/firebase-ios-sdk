@@ -292,30 +292,47 @@ class SchemaProcessor:
       ):
         const_val = prop_data["enum"][0]
 
+      override_type = self._property_type_override(prop_name, lookup_name)
+      prop_type = prop_data.get("type")
+      if isinstance(prop_type, list):
+        non_null_types = [item for item in prop_type if item != "null"]
+        prop_type = non_null_types[0] if non_null_types else None
+      items_data = prop_data.get("items")
+
       if const_val is not None:
         swift_type_str = ""  # Set from const_val below.
 
+      elif override_type is not None:
+        swift_type_str = override_type
+
       elif "enum" in prop_data:
         enum_name = naming.to_camel_case(prop_name, lower=False)
-        enum_namespace = (
-            f"{actual_namespace}.{actual_name}"
-            if actual_namespace
-            else actual_name
+        self._append_nested_enum(
+            enum_name=enum_name,
+            enum_data=prop_data,
+            doc_data=prop_data,
+            actual_name=actual_name,
+            actual_namespace=actual_namespace,
         )
-        cases = self._build_enum_cases(prop_data)
-
-        enum_st = models.SwiftType(
-            name=enum_name,
-            namespace=enum_namespace,
-            kind="enum",
-            description=docc.format_property_docc(
-                prop_data, wrap_width=self.member_wrap_width
-            ),
-            is_deprecated=prop_data.get("deprecated", False),
-        )
-        enum_st.cases = cases
-        self.swift_types.append(enum_st)
         swift_type_str = enum_name
+
+      elif (
+          prop_type == "array"
+          and isinstance(items_data, dict)
+          and isinstance(items_data.get("enum"), list)
+          and items_data["enum"]
+      ):
+        enum_name = naming.to_camel_case(
+            naming.singularize(prop_name), lower=False
+        )
+        self._append_nested_enum(
+            enum_name=enum_name,
+            enum_data=items_data,
+            doc_data=prop_data,
+            actual_name=actual_name,
+            actual_namespace=actual_namespace,
+        )
+        swift_type_str = f"[{enum_name}]"
 
       elif prop_data.get("type") == "object" and "properties" in prop_data:
         nested_name = naming.to_camel_case(prop_name, lower=False)
@@ -388,6 +405,45 @@ class SchemaProcessor:
     st.oneof_properties.sort(key=lambda p: p.swift_name)
     self.swift_types.append(st)
 
+  def _append_nested_enum(
+      self,
+      *,
+      enum_name: str,
+      enum_data: dict[str, Any],
+      doc_data: dict[str, Any],
+      actual_name: str,
+      actual_namespace: str,
+  ) -> None:
+    """Appends a nested Swift enum for an inline scalar or array-item enum."""
+    enum_namespace = (
+        f"{actual_namespace}.{actual_name}" if actual_namespace else actual_name
+    )
+    enum_st = models.SwiftType(
+        name=enum_name,
+        namespace=enum_namespace,
+        kind="enum",
+        description=docc.format_property_docc(
+            doc_data, wrap_width=self.member_wrap_width
+        ),
+        is_deprecated=bool(
+            doc_data.get("deprecated", False)
+            or enum_data.get("deprecated", False)
+        ),
+    )
+    enum_st.cases = self._build_enum_cases(enum_data)
+    self.swift_types.append(enum_st)
+
+  def _property_type_override(
+      self, prop_name: str, parent_name: str
+  ) -> str | None:
+    """Returns a configured `propertyTypeOverrides` entry, if any."""
+    full_key = f"{parent_name}.{prop_name}" if parent_name else prop_name
+    if full_key in self.config.property_type_overrides:
+      return self.config.property_type_overrides[full_key]
+    if prop_name in self.config.property_type_overrides:
+      return self.config.property_type_overrides[prop_name]
+    return None
+
   def _resolve_swift_type_string(
       self,
       prop_name: str,
@@ -406,11 +462,9 @@ class SchemaProcessor:
         prop_data: The OpenAPI property schema.
         parent_name: The name of the schema declaring the property.
     """
-    full_key = f"{parent_name}.{prop_name}" if parent_name else prop_name
-    if full_key in self.config.property_type_overrides:
-      return self.config.property_type_overrides[full_key]
-    if prop_name in self.config.property_type_overrides:
-      return self.config.property_type_overrides[prop_name]
+    override = self._property_type_override(prop_name, parent_name)
+    if override is not None:
+      return override
 
     prim = get_primitive_type(prop_data)
     if prim == "JSONValue":
