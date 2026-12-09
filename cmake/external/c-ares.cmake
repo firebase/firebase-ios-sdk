@@ -18,9 +18,8 @@ if(TARGET c-ares)
   return()
 endif()
 
-# Based on https://github.com/grpc/grpc/blob/v1.44.0/bazel/grpc_deps.bzl
-# v1.15.0, master@{2018-10-23}
-set(commit e982924acee7f7313b4baa4ee5ec000c5e373c30)
+# Based on https://github.com/grpc/grpc/blob/v1.83.1/bazel/grpc_deps.bzl
+set(commit d3a507e920e7af18a5efb7f9f1d8044ed4750013)
 
 ExternalProject_Add(
   c-ares
@@ -28,7 +27,7 @@ ExternalProject_Add(
   DOWNLOAD_DIR ${FIREBASE_DOWNLOAD_DIR}
   DOWNLOAD_NAME c-ares-${commit}.tar.gz
   URL https://github.com/c-ares/c-ares/archive/${commit}.tar.gz
-  URL_HASH SHA256=e8c2751ddc70fed9dc6f999acd92e232d5846f009ee1674f8aee81f19b2b915a
+  URL_HASH SHA256=cd1968cd09d384a5c553c82bf53ba458e47e9bfcdc253a3627f1b36ea6f814e2
 
   PREFIX ${PROJECT_BINARY_DIR}
   SOURCE_DIR ${PROJECT_BINARY_DIR}/src/cares
