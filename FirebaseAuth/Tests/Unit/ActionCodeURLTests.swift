@@ -173,13 +173,14 @@ class ActionCodeURLTests: XCTestCase {
   }
 
   /// Tests links that Firebase Hosting wraps for mobile apps in the `link` parameter of a
-  /// `/__/auth/links` URL: `apiKey` is set, and encoded text inside `continueUrl` can't replace
-  /// the wrapped link's parameters.
+  /// `/__/auth/links` URL: `apiKey` is set, the continue URL keeps its query and fragment, and
+  /// encoded text inside `continueUrl` can't replace the wrapped link's parameters.
   func testParseURLHostingWrappedLink() {
+    // A link the backend emailed for an iOS app, with the project, API key, and code replaced.
     let hostingLink =
-      "https://myapp.firebaseapp.com/__/auth/links?link=https://myapp.firebaseapp.com/__/auth/action?" +
+      "https://test.firebaseapp.com/__/auth/links?link=https://test.firebaseapp.com/__/auth/action?" +
       "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode" +
-      "%26continueUrl%3Dhttps://test.apps.com/finish%26lang%3Den"
+      "%26continueUrl%3Dhttps://test.firebaseapp.com/finish?tab%253D1%2526x%253D2%2523section%26lang%3Den"
     let parsedHostingLink = ActionCodeURL(link: hostingLink)
     XCTAssertNotNil(parsedHostingLink)
     XCTAssertEqual(parsedHostingLink?.apiKey, "testAPIKey")
@@ -187,7 +188,7 @@ class ActionCodeURLTests: XCTestCase {
     XCTAssertEqual(parsedHostingLink?.code, "testoobcode")
     XCTAssertEqual(
       parsedHostingLink?.continueURL?.absoluteString,
-      "https://test.apps.com/finish"
+      "https://test.firebaseapp.com/finish?tab=1&x=2#section"
     )
     XCTAssertEqual(parsedHostingLink?.languageCode, "en")
 
