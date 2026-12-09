@@ -1,3 +1,8 @@
+# Unreleased
+- [fixed] Sync message IDs that contain non-ASCII characters are no longer
+  truncated in the RMQ database, so a message is no longer dropped as a
+  duplicate of a different message whose ID shares a prefix with it.
+
 # 13.3.0
 - [fixed] Fixed a potential crash when
   `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`
