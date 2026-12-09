@@ -16,9 +16,14 @@ on:
     - 'FirebaseAuth/Interop/*.h'
     - 'FirebaseMessaging/Interop/*.h'
     - 'FirebaseTestingSupport/Functions/**'
+    # The wire compatibility unit tests use the shared HTTPWireRecorder.
+    - 'FirebaseTestingSupport/WireCompatibility/**'
+    # Callable requests go through FirebaseCoreInternal's HTTP client.
+    - 'FirebaseCore/Internal/Sources/Networking/**'
     - 'FirebaseCombineSwift/Sources/Functions/**'
     - 'scripts/setup_quickstart.sh'
     - 'Gemfile*'
+    - '!**/CHANGELOG.md'
 
   schedule:
     # Run every day at 2am (PDT) / 5am (EDT) - cron uses UTC times
@@ -43,7 +48,7 @@ jobs:
         target: [FirebaseFunctionsIntegration, FirebaseFunctionsObjCIntegration, FunctionsCombineUnit]
     with:
       target: ${{ matrix.target }}
-      platforms: iOS
+      platforms: '["iOS"]'
       setup_command: FirebaseFunctions/Backend/start.sh synchronous
 
   spm-unit:

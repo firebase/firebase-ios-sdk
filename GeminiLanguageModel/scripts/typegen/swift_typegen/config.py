@@ -1,0 +1,458 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Generator configuration loaded from the overrides YAML file."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+import yaml
+
+from swift_typegen import naming
+
+# Extension tags used for 'x-<tag>-*' provenance fields on merged schemas.
+# The set is closed: merge.py and docc.py read the provenance fields of these
+# specific tags, so supporting another backend requires code changes, not just
+# configuration.
+DEVELOPER_TAG = "gl-developer"
+ENTERPRISE_TAG = "ai-enterprise"
+BACKEND_TAGS = (DEVELOPER_TAG, ENTERPRISE_TAG)
+
+
+def provenance_key(tag: str, field_name: str) -> str:
+  """Returns the extension key recording a backend's provenance for a field.
+
+  Tags contain hyphens, so keys must be built (or matched against
+  BACKEND_TAGS) rather than parsed by splitting on '-'.
+
+  Args:
+      tag: A backend tag from BACKEND_TAGS.
+      field_name: The provenance field: 'description', 'enum', or
+          'original-name'.
+
+  Returns:
+      The 'x-<tag>-<field_name>' extension key.
+  """
+  return f"x-{tag}-{field_name}"
+
+
+@dataclasses.dataclass(frozen=True)
+class Backend:
+  """A backend whose schemas share a vendor prefix in the OpenAPI spec.
+
+  Attributes:
+      prefix: Schema name prefix to strip (e.g.
+          'GoogleAiGenerativelanguageV1beta').
+      tag: Provenance extension tag: 'gl-developer' (Gemini Developer API)
+          or 'ai-enterprise' (Gemini Enterprise Agent Platform).
+  """
+
+  prefix: str
+  tag: str
+
+  def __post_init__(self) -> None:
+    if not self.prefix:
+      raise ValueError("Backend prefix must be non-empty.")
+    if self.tag not in BACKEND_TAGS:
+      raise ValueError(
+          f"Backend tag for prefix '{self.prefix}' must be one of"
+          f" {BACKEND_TAGS}, got '{self.tag}'."
+      )
+
+
+def _is_swift_identifier(name: Any) -> bool:
+  """Returns whether name is a non-keyword Swift identifier."""
+  return (
+      isinstance(name, str)
+      and name.isidentifier()
+      and name not in naming.SWIFT_KEYWORDS
+  )
+
+
+def _validate_directory_name(name: Any, field_name: str) -> None:
+  """Raises if name is not a usable output directory and filename prefix.
+
+  Args:
+      name: The configured name.
+      field_name: Config field name used in the error message.
+
+  Raises:
+      ValueError: If name is empty, not a string, or contains a path
+          separator or the '+' filename component separator.
+  """
+  if (
+      not isinstance(name, str)
+      or not name
+      or any(c in name for c in ("/", "\\", "+", "."))
+  ):
+    raise ValueError(
+        f"{field_name} must be a non-empty name without '/', '\\', '+',"
+        f" or '.', got {name!r}."
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Surface:
+  """An RPC surface whose exclusively reachable schemas share a directory.
+
+  Attributes:
+      name: Output subdirectory name, also used as the generated file name
+        prefix (e.g. 'GenerateContent' writes
+        'GenerateContent/GenerateContent+Candidate.swift').
+      roots: Root schema names (after prefix stripping and renaming) whose
+        transitive references belong to this surface.
+      generate: Whether to emit Swift types for this surface. When False, the
+        surface still participates in `shared_directory` placement so enabling
+        generation later does not move existing files, but no directory or
+        surface-exclusive files are written.
+  """
+
+  name: str
+  roots: tuple[str, ...]
+  generate: bool = True
+
+  def __post_init__(self) -> None:
+    _validate_directory_name(self.name, "Surface name")
+    if not self.roots:
+      raise ValueError(f"Surface '{self.name}' must list at least one root.")
+    if not isinstance(self.generate, bool):
+      raise ValueError(
+          f"Surface '{self.name}' generate must be a boolean, got"
+          f" {self.generate!r}."
+      )
+
+
+@dataclasses.dataclass(frozen=True)
+class OutputLayout:
+  """Partitions generated types into per-surface and shared directories.
+
+  A schema reachable from exactly one surface's roots is written to that
+  surface's directory; a schema reachable from more than one surface is
+  written to `shared_directory`. Each directory name is also the generated
+  file name prefix.
+
+  Attributes:
+      shared_directory: Directory for schemas used by multiple surfaces.
+      surfaces: Surfaces in configuration order.
+      namespaces: Whether each directory is also a Swift namespace (a caseless
+        enum of the same name). Generated types are then nested in their
+        directory's namespace, with a redundant leading directory name dropped
+        from type names (e.g. 'GenerateContentRequest' becomes
+        'GenerateContent.Request').
+  """
+
+  shared_directory: str
+  surfaces: tuple[Surface, ...]
+  namespaces: bool = False
+
+  def __post_init__(self) -> None:
+    _validate_directory_name(self.shared_directory, "output.sharedDirectory")
+    if not isinstance(self.namespaces, bool):
+      raise ValueError(
+          f"output.namespaces must be a boolean, got {self.namespaces!r}."
+      )
+    if not self.surfaces:
+      raise ValueError("output.surfaces must list at least one surface.")
+    names = [s.name for s in self.surfaces]
+    duplicates = sorted({n for n in names if names.count(n) > 1})
+    if duplicates:
+      raise ValueError(f"Duplicate output surface name(s): {duplicates}.")
+    if self.shared_directory in names:
+      raise ValueError(
+          f"output.sharedDirectory '{self.shared_directory}' must not"
+          " also be a surface name."
+      )
+    if not any(s.generate for s in self.surfaces):
+      raise ValueError(
+          "output.surfaces must enable 'generate' on at least one surface."
+      )
+    if self.namespaces:
+      for field_name, directory in (
+          ("output.sharedDirectory", self.shared_directory),
+          *((f"Surface '{s.name}'", s.name) for s in self.surfaces),
+      ):
+        if not _is_swift_identifier(directory):
+          raise ValueError(
+              f"{field_name} must be a Swift identifier when"
+              f" output.namespaces is true, got {directory!r}."
+          )
+
+  @property
+  def roots(self) -> tuple[str, ...]:
+    """Returns generated surfaces' roots, de-duplicated in config order."""
+    return tuple(
+        dict.fromkeys(r for s in self.surfaces if s.generate for r in s.roots)
+    )
+
+  @property
+  def directories(self) -> tuple[str, ...]:
+    """Returns generator-owned directories, shared directory first."""
+    return (
+        self.shared_directory,
+        *(s.name for s in self.surfaces if s.generate),
+    )
+
+
+@dataclasses.dataclass
+class GeneratorConfig:
+  """Configuration options and overrides for Swift type generation.
+
+  Attributes:
+      type_overrides: Schema reference to Swift type string overrides.
+      property_type_overrides: Property-specific type overrides.
+      excluded_schemas: Set of schema names to exclude from generation.
+      manual_override_schemas: Schema names manually implemented elsewhere.
+      type_divergences_resolutions: Resolutions for diverging property types.
+      rename_mappings: Schema and reference renaming mappings.
+      excluded_properties: Mapping of schema name to set of property names
+          to exclude.
+      backends: Backends to strip and merge. Prefixes and tags must be
+          unique. List order is not significant: backends are always
+          merged in BACKEND_TAGS order (Developer API first).
+      preserved_files: Hand-written file names in the output directory that
+          must never be pruned as stale.
+      output_layout: Optional multi-directory output layout. When None, all
+          types are written to a single output directory without file name
+          prefixes.
+      spi_group: Optional `@_spi` group name. When set, generated declarations
+        are `public` and top-level declarations (namespace enums, or types
+        without a namespace) are marked `@_spi(<spi_group>)`, overriding the
+        access level option.
+      json_value_type: Swift type for arbitrary JSON values.
+      json_object_type: Swift type for JSON objects (maps of `json_value_type`).
+        Defaults to 'JSONObject' when `json_value_type` is 'JSONValue', or
+        '[String: <json_value_type>]' otherwise.
+  """
+
+  type_overrides: dict[str, str] = dataclasses.field(default_factory=dict)
+  property_type_overrides: dict[str, Any] = dataclasses.field(
+      default_factory=dict
+  )
+  excluded_schemas: set[str] = dataclasses.field(default_factory=set)
+  manual_override_schemas: set[str] = dataclasses.field(default_factory=set)
+  type_divergences_resolutions: dict[str, Any] = dataclasses.field(
+      default_factory=dict
+  )
+  rename_mappings: dict[str, str] = dataclasses.field(default_factory=dict)
+  excluded_properties: dict[str, set[str]] = dataclasses.field(
+      default_factory=dict
+  )
+  backends: list[Backend] = dataclasses.field(default_factory=list)
+  preserved_files: set[str] = dataclasses.field(default_factory=set)
+  output_layout: OutputLayout | None = None
+  spi_group: str = ""
+  json_value_type: str = "JSONValue"
+  json_object_type: str = ""
+
+  def __post_init__(self) -> None:
+    if not isinstance(self.spi_group, str) or (
+        self.spi_group and not _is_swift_identifier(self.spi_group)
+    ):
+      raise ValueError(
+          "generatorConfig.spiGroup must be a Swift identifier, got"
+          f" {self.spi_group!r}."
+      )
+    if (
+        not isinstance(self.json_value_type, str)
+        or not self.json_value_type.strip()
+    ):
+      raise ValueError(
+          "generatorConfig.jsonValueType must be a non-empty string, got"
+          f" {self.json_value_type!r}."
+      )
+    if not isinstance(self.json_object_type, str) or (
+        self.json_object_type and not self.json_object_type.strip()
+    ):
+      raise ValueError(
+          "generatorConfig.jsonObjectType must be a non-empty string, got"
+          f" {self.json_object_type!r}."
+      )
+    if not self.json_object_type:
+      self.json_object_type = (
+          "JSONObject"
+          if self.json_value_type == "JSONValue"
+          else f"[String: {self.json_value_type}]"
+      )
+    for attr in ("prefix", "tag"):
+      values = [getattr(b, attr) for b in self.backends]
+      duplicates = sorted({v for v in values if values.count(v) > 1})
+      if duplicates:
+        raise ValueError(
+            f"Duplicate backend {attr}(s) in"
+            f" generatorConfig.backends: {duplicates}."
+        )
+
+  def backend_for_prefix(self, prefix: str) -> Backend:
+    """Returns the configured backend for a schema prefix.
+
+    Args:
+        prefix: Schema name prefix.
+
+    Returns:
+        The matching Backend.
+
+    Raises:
+        ValueError: If no backend is configured for the prefix.
+    """
+    for backend in self.backends:
+      if backend.prefix == prefix:
+        return backend
+    raise ValueError(
+        f"No backend configured for prefix '{prefix}'. Add it to"
+        " generatorConfig.backends in the overrides file."
+    )
+
+  @classmethod
+  def from_file(cls, path: str) -> GeneratorConfig:
+    """Loads generator configuration from a YAML overrides file.
+
+    Args:
+        path: Path to the YAML overrides file.
+
+    Returns:
+        A GeneratorConfig instance initialized from the file contents.
+
+    Raises:
+        FileNotFoundError: If the overrides file does not exist.
+        ValueError: If generatorConfig.backends or generatorConfig.output
+            is malformed.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+      overrides = yaml.safe_load(f) or {}
+    gen_config = overrides.get("generatorConfig") or {}
+    output_config = gen_config.get("output")
+    spi_group = gen_config.get("spiGroup")
+    json_value_type = gen_config.get("jsonValueType")
+    json_object_type = gen_config.get("jsonObjectType")
+    if json_object_type == "":
+      raise ValueError(
+          "generatorConfig.jsonObjectType must be a non-empty string, got"
+          f" {json_object_type!r}."
+      )
+    return cls(
+        type_overrides=gen_config.get("typeOverrides") or {},
+        property_type_overrides=(gen_config.get("propertyTypeOverrides") or {}),
+        excluded_schemas=set(gen_config.get("excludedSchemas") or []),
+        manual_override_schemas=set(
+            gen_config.get("manualOverrideSchemas") or []
+        ),
+        type_divergences_resolutions=(
+            gen_config.get("typeDivergencesResolutions") or {}
+        ),
+        rename_mappings=gen_config.get("renameMappings") or {},
+        excluded_properties={
+            k: set(v or [])
+            for k, v in (gen_config.get("excludedProperties") or {}).items()
+        },
+        backends=[
+            _parse_backend(entry) for entry in gen_config.get("backends") or []
+        ],
+        preserved_files=set(gen_config.get("preservedFiles") or []),
+        output_layout=(
+            None
+            if output_config is None
+            else _parse_output_layout(output_config)
+        ),
+        spi_group="" if spi_group is None else spi_group,
+        json_value_type=(
+            "JSONValue" if json_value_type is None else json_value_type
+        ),
+        json_object_type="" if json_object_type is None else json_object_type,
+    )
+
+
+def _parse_output_layout(entry: Any) -> OutputLayout:
+  """Parses the generatorConfig.output block.
+
+  Args:
+      entry: A mapping with 'sharedDirectory' and 'surfaces' keys (and an
+        optional boolean 'namespaces' key), where each surface is a mapping with
+        'name' and 'roots' keys.
+
+  Returns:
+      The parsed OutputLayout.
+
+  Raises:
+      ValueError: If the block is malformed.
+  """
+  if (
+      not isinstance(entry, dict)
+      or not {"sharedDirectory", "surfaces"} <= entry.keys()
+  ):
+    raise ValueError(
+        "generatorConfig.output must be a mapping with 'sharedDirectory'"
+        f" and 'surfaces' keys, got {entry!r}."
+    )
+  surfaces = entry["surfaces"]
+  if not isinstance(surfaces, list):
+    raise ValueError(
+        f"generatorConfig.output.surfaces must be a list, got {surfaces!r}."
+    )
+  parsed: list[Surface] = []
+  for surface in surfaces:
+    if (
+        not isinstance(surface, dict)
+        or not {"name", "roots"} <= surface.keys()
+        or not isinstance(surface["roots"], list)
+    ):
+      raise ValueError(
+          "Each generatorConfig.output.surfaces entry must be a mapping"
+          f" with 'name' and a 'roots' list, got {surface!r}."
+      )
+    generate = surface.get("generate", True)
+    if not isinstance(generate, bool):
+      raise ValueError(
+          "generatorConfig.output.surfaces[].generate must be a boolean,"
+          f" got {generate!r}."
+      )
+    parsed.append(
+        Surface(
+            name=surface["name"],
+            roots=tuple(surface["roots"]),
+            generate=generate,
+        )
+    )
+  namespaces = entry.get("namespaces", False)
+  if not isinstance(namespaces, bool):
+    raise ValueError(
+        "generatorConfig.output.namespaces must be a boolean, got"
+        f" {namespaces!r}."
+    )
+  return OutputLayout(
+      shared_directory=entry["sharedDirectory"],
+      surfaces=tuple(parsed),
+      namespaces=namespaces,
+  )
+
+
+def _parse_backend(entry: Any) -> Backend:
+  """Parses one generatorConfig.backends entry.
+
+  Args:
+      entry: A mapping with 'prefix' and 'tag' keys.
+
+  Returns:
+      The parsed Backend.
+
+  Raises:
+      ValueError: If the entry is not a mapping with 'prefix' and 'tag'.
+  """
+  if not isinstance(entry, dict) or not {"prefix", "tag"} <= entry.keys():
+    raise ValueError(
+        "Each generatorConfig.backends entry must be a mapping with"
+        f" 'prefix' and 'tag' keys, got {entry!r}."
+    )
+  return Backend(prefix=entry["prefix"], tag=entry["tag"])

@@ -1,3 +1,9 @@
+# Firebase 13.3.0
+- [fixed] Fixed a rare crash when several threads used the same
+  `FirebaseOptions` (`FIROptions`) instance at the same time before its
+  Analytics settings had been read, for example by comparing it with `==`
+  (`isEqual:`). (#17150)
+
 # Firebase 13.0.0
 - [feature] Added support for Swift Package Traits (SE-0450) to allow developers
   to opt out of unused features and prune heavy dependencies. To opt out of
@@ -30,10 +36,9 @@
   `GTMSessionFetcher` is now `4.0.0` (support for `3.x` has been dropped).
 - [changed] **Breaking change**: Bundle ID prefixes in the zip distribution are now
   properly scoped to `com.google.firebase`, instead of `org.cocoapods.`. (#16678)
-- [changed] Firebase now requires Swift tools version 6.2.1 and the Swift 6.2.3
-  compiler for the Swift Package. The package will no longer resolve in Xcode
-  versions older than 26.2, which remains the minimum officially supported
-  version for the SDK. (#16696)
+- [changed] Firebase now requires the Swift 6.2.3 compiler or newer. The SwiftPM
+  package will no longer resolve in Xcode versions older than 26.2, which
+  remains the minimum officially supported version for the SDK. (#16696)
 
 # Firebase 12.19.1
 - [fixed] Fixed the zip distribution artifact naming on the GitHub release

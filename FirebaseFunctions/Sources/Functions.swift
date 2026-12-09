@@ -18,14 +18,9 @@ import FirebaseCore
 import FirebaseMessagingInterop
 import FirebaseSharedSwift
 import Foundation
-#if COCOAPODS
-  @preconcurrency import GTMSessionFetcher
-#else
-  @preconcurrency import GTMSessionFetcherCore
-#endif
 
 internal import FirebaseCoreExtension
-private import FirebaseCoreInternal
+internal import FirebaseCoreInternal
 
 /// File specific constants.
 private enum Constants {
@@ -43,7 +38,7 @@ enum FunctionsConstants {
   // MARK: - Private Variables
 
   /// The network client to use for http requests.
-  private let fetcherService: GTMSessionFetcherService
+  private let httpClient: FirebaseHTTPClient
   /// The projectID to use for all function references.
   private let projectID: String
   /// A serializer to encode/decode data and return values.
@@ -339,13 +334,15 @@ enum FunctionsConstants {
     }
   }
 
-  @objc init(projectID: String,
-             region: String,
-             customDomain: String?,
-             auth: AuthInterop?,
-             messaging: MessagingInterop?,
-             appCheck: AppCheckInterop?,
-             fetcherService: GTMSessionFetcherService = GTMSessionFetcherService()) {
+  /// Creates an instance that sends requests with `httpClient`. Tests pass a client with a test
+  /// transport.
+  init(projectID: String,
+       region: String,
+       customDomain: String?,
+       auth: AuthInterop?,
+       messaging: MessagingInterop?,
+       appCheck: AppCheckInterop?,
+       httpClient: FirebaseHTTPClient) {
     self.projectID = projectID
     self.region = region
     self.customDomain = customDomain
@@ -353,7 +350,25 @@ enum FunctionsConstants {
     contextProvider = FunctionsContextProvider(auth: auth,
                                                messaging: messaging,
                                                appCheck: appCheck)
-    self.fetcherService = fetcherService
+    self.httpClient = httpClient
+  }
+
+  /// Creates an instance that sends requests with the shared HTTP client. Used by
+  /// `init(app:region:customDomain:)` and by tests that send requests with the shared client,
+  /// including the Objective-C tests.
+  @objc convenience init(projectID: String,
+                         region: String,
+                         customDomain: String?,
+                         auth: AuthInterop?,
+                         messaging: MessagingInterop?,
+                         appCheck: AppCheckInterop?) {
+    self.init(projectID: projectID,
+              region: region,
+              customDomain: customDomain,
+              auth: auth,
+              messaging: messaging,
+              appCheck: appCheck,
+              httpClient: .shared)
   }
 
   /// Using the component system for initialization.
@@ -378,6 +393,10 @@ enum FunctionsConstants {
               appCheck: appCheck)
   }
 
+  private var defaultHost: String {
+    "\(region)-\(projectID).cloudfunctions.net"
+  }
+
   func functionURL(for name: String) -> URL? {
     assert(!name.isEmpty, "Name cannot be empty")
 
@@ -391,28 +410,46 @@ enum FunctionsConstants {
       return URL(string: "\(customDomain)/\(name)")
     }
 
-    return URL(string: "https://\(region)-\(projectID).cloudfunctions.net/\(name)")
+    return URL(string: "https://\(defaultHost)/\(name)")
   }
 
   func callFunction(at url: URL,
                     withObject data: Any?,
                     options: HTTPSCallableOptions?,
                     timeout: TimeInterval) async throws -> sending HTTPSCallableResult {
+    try Task.checkCancellation()
     let context = try await contextProvider.context(options: options)
-    let fetcher = try makeFetcher(
+    try Task.checkCancellation()
+    let request = try makeRequest(
       url: url,
       data: data,
       options: options,
       timeout: timeout,
-      context: context
+      context: context,
+      logCode: "I-FUN000002"
     )
 
     do {
-      let rawData = try await fetcher.beginFetch()
+      let (rawData, response) = try await httpClient.data(for: request, policy: requestPolicy)
+      if let statusError = HTTPStatusError.error(for: response, body: rawData) {
+        throw statusError
+      }
       return try callableResult(fromResponseData: rawData, endpointURL: url)
     } catch {
       throw processedError(fromResponseError: error, endpointURL: url)
     }
+  }
+
+  /// The rules for callable requests.
+  ///
+  /// The emulator can be reached over `http`. After a redirect to a different origin, credentials
+  /// are only sent to the project's default Cloud Functions host and the default trusted hosts.
+  private var requestPolicy: HTTPRequestPolicy {
+    HTTPRequestPolicy(
+      allowsInsecureHTTP: emulatorOrigin != nil,
+      trustedRedirectHosts: HTTPRequestPolicy.defaultTrustedRedirectHosts
+        .union([defaultHost])
+    )
   }
 
   @available(macOS 12.0, watchOS 8.0, *)
@@ -426,12 +463,14 @@ enum FunctionsConstants {
         let urlRequest: URLRequest
         do {
           let context = try await contextProvider.context(options: options)
-          urlRequest = try makeRequestForStreamableContent(
+          urlRequest = try makeRequest(
             url: url,
             data: data?.value,
             options: options,
             timeout: timeout,
-            context: context
+            context: context,
+            accept: "text/event-stream",
+            logCode: "I-FUN000001"
           )
         } catch {
           continuation.finish(throwing: FunctionsError(
@@ -480,6 +519,11 @@ enum FunctionsConstants {
 
         do {
           for try await line in stream.lines {
+            // SSE comment lines (e.g. the server's `: ping` heartbeat) and blank
+            // event separators carry no data and must be ignored.
+            if line.isEmpty || line.hasPrefix(":") {
+              continue
+            }
             guard line.hasPrefix("data:") else {
               continuation.finish(
                 throwing: FunctionsError(
@@ -564,124 +608,71 @@ enum FunctionsConstants {
     return data
   }
 
-  private func makeRequestForStreamableContent(url: URL,
-                                               data: Any?,
-                                               options: HTTPSCallableOptions?,
-                                               timeout: TimeInterval,
-                                               context: FunctionsContext) throws
-    -> URLRequest {
-    var urlRequest = URLRequest(
-      url: url,
-      cachePolicy: .useProtocolCachePolicy,
-      timeoutInterval: timeout
-    )
-
-    let data = data ?? NSNull()
-    let encoded = try serializer.encode(data)
-    let body = ["data": encoded]
-    let payload = try JSONSerialization.data(withJSONObject: body, options: [.fragmentsAllowed])
-    urlRequest.httpBody = payload
-
-    // Set the headers for starting a streaming session.
-    urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-    urlRequest.httpMethod = "POST"
-
-    guard try shouldAttachTokens(to: url, context: context, logCode: "I-FUN000001") else {
-      return urlRequest
-    }
-
-    if let authToken = context.authToken {
-      let value = "Bearer \(authToken)"
-      urlRequest.setValue(value, forHTTPHeaderField: "Authorization")
-    }
-
-    if let fcmToken = context.fcmToken {
-      urlRequest.setValue(fcmToken, forHTTPHeaderField: Constants.fcmTokenHeader)
-    }
-
-    if options?.requireLimitedUseAppCheckTokens == true {
-      if let appCheckToken = context.limitedUseAppCheckToken {
-        urlRequest.setValue(
-          appCheckToken,
-          forHTTPHeaderField: Constants.appCheckTokenHeader
-        )
-      }
-    } else if let appCheckToken = context.appCheckToken {
-      urlRequest.setValue(
-        appCheckToken,
-        forHTTPHeaderField: Constants.appCheckTokenHeader
-      )
-    }
-
-    return urlRequest
-  }
-
-  private func makeFetcher(url: URL,
+  private func makeRequest(url: URL,
                            data: Any?,
                            options: HTTPSCallableOptions?,
                            timeout: TimeInterval,
-                           context: FunctionsContext) throws -> GTMSessionFetcher {
-    let request = URLRequest(
+                           context: FunctionsContext,
+                           accept: String? = nil,
+                           logCode: String) throws -> URLRequest {
+    var request = URLRequest(
       url: url,
       cachePolicy: .useProtocolCachePolicy,
       timeoutInterval: timeout
     )
-    let fetcher = fetcherService.fetcher(with: request)
 
     let data = data ?? NSNull()
     let encoded = try serializer.encode(data)
     let body = ["data": encoded]
     let payload = try JSONSerialization.data(withJSONObject: body)
-    fetcher.bodyData = payload
+    request.httpMethod = "POST"
+    request.httpBody = payload
 
     // Set the headers.
-    fetcher.setRequestValue("application/json", forHTTPHeaderField: "Content-Type")
-    // Override normal security rules if this is a local test.
-    if emulatorOrigin != nil {
-      fetcher.allowLocalhostRequest = true
-      fetcher.allowedInsecureSchemes = ["http"]
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let accept {
+      request.setValue(accept, forHTTPHeaderField: "Accept")
     }
 
-    guard try shouldAttachTokens(to: url, context: context, logCode: "I-FUN000002") else {
-      return fetcher
+    guard try shouldAttachTokens(to: url, context: context, logCode: logCode) else {
+      return request
     }
 
     if let authToken = context.authToken {
       let value = "Bearer \(authToken)"
-      fetcher.setRequestValue(value, forHTTPHeaderField: "Authorization")
+      request.setValue(value, forHTTPHeaderField: "Authorization")
     }
 
     if let fcmToken = context.fcmToken {
-      fetcher.setRequestValue(fcmToken, forHTTPHeaderField: Constants.fcmTokenHeader)
+      request.setValue(fcmToken, forHTTPHeaderField: Constants.fcmTokenHeader)
     }
 
     if options?.requireLimitedUseAppCheckTokens == true {
       if let appCheckToken = context.limitedUseAppCheckToken {
-        fetcher.setRequestValue(
+        request.setValue(
           appCheckToken,
           forHTTPHeaderField: Constants.appCheckTokenHeader
         )
       }
     } else if let appCheckToken = context.appCheckToken {
-      fetcher.setRequestValue(
+      request.setValue(
         appCheckToken,
         forHTTPHeaderField: Constants.appCheckTokenHeader
       )
     }
 
-    return fetcher
+    return request
   }
 
   private func processedError(fromResponseError error: any Error,
                               endpointURL url: URL) -> any Error {
     let error = error as NSError
-    let localError: (any Error)? = if error.domain == kGTMSessionFetcherStatusDomain {
+    let localError: (any Error)? = if error.domain == HTTPStatusError.domain {
       FunctionsError(
         httpStatusCode: error.code,
         region: region,
         url: url,
-        body: error.userInfo["data"] as? Data,
+        body: error.userInfo[HTTPStatusError.dataKey] as? Data,
         serializer: serializer
       )
     } else if error.domain == NSURLErrorDomain, error.code == NSURLErrorTimedOut {

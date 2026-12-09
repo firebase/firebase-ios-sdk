@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       changed: ${{ steps.firestore_src_changes.outputs.sources == 'true' || steps.related_changes.outputs.other_changes == 'true' }}
     steps:
@@ -76,7 +76,6 @@ jobs:
               #
               # Note that this doesn't include check scripts because changing those will
               # already trigger the check workflow.
-              - 'scripts/binary_to_array.py'
               - 'scripts/build.sh'
               - 'scripts/install_prereqs.sh'
               - 'scripts/localize_podfile.swift'
@@ -103,7 +102,7 @@ jobs:
     if: |
       (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
       (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       MINT_PATH: ${{ github.workspace }}/mint
     steps:
@@ -142,11 +141,16 @@ jobs:
       (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
     strategy:
       matrix:
-        os: [macos-26, ubuntu-latest]
+        os: [macos-26, ubuntu-24.04]
 
     env:
       MINT_PATH: ${{ github.workspace }}/mint
       USE_LATEST_CMAKE: false
+      # Runs GrpcTlsProdSmokeTest (grpc_tls_prod_smoke_test.cc), which performs
+      # real TLS handshakes with firestore.googleapis.com through the platform
+      # TLS credentials provider. With this set, an unreachable network fails
+      # the job instead of skipping the test.
+      FIRESTORE_TLS_PROD_SMOKE: 1
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -186,6 +190,130 @@ jobs:
         export CCACHE_DIR=${{ runner.temp }}/ccache
         scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
 
+  cmake-windows:
+    needs: [changes, check]
+    # Either a scheduled run from public repo, or a pull request with firestore changes.
+    if: |
+      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
+
+    runs-on: windows-2022
+    # A cold Debug build of gRPC and its dependencies with MSVC is slow.
+    timeout-minutes: 120
+
+    env:
+      # Enables GrpcTlsProdSmokeTest (in firestore_remote_test), which performs
+      # real TLS handshakes with firestore.googleapis.com through the Windows
+      # TLS credentials provider. With this set, an unreachable network fails
+      # the job instead of skipping the test.
+      FIRESTORE_TLS_PROD_SMOKE: 1
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    # Check out with LF line endings: the runner's default core.autocrlf=true
+    # converts cmake/external/*.patch to CRLF, and those patches then fail to
+    # apply to the LF sources of the downloaded dependencies (e.g. snappy).
+    - name: Configure Git
+      run: |
+        git config --global core.longpaths true
+        git config --global core.autocrlf false
+
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+
+    - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+      with:
+        python-version: '3.11'
+
+    # Load the x64 MSVC developer environment (vcvars64.bat) into $GITHUB_ENV
+    # so later steps can find cl, link, and the Windows SDK. This is done
+    # inline because the repository only allows a fixed set of actions.
+    - name: Setup MSVC
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * `
+          -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+          -property installationPath
+        if (-not $vs) { throw "Visual Studio with the x64 C++ tools not found" }
+        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+        $vars = cmd /c "`"$vcvars`" >nul && set"
+        if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
+        foreach ($line in $vars) {
+          if ($line -match '^([^=]+)=(.*)$') {
+            "$($Matches[1])=$($Matches[2])" |
+              Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+        }
+
+    # Set up CMake after MSVC so that the pinned version takes precedence over
+    # the copy bundled with Visual Studio.
+    - name: Setup cmake
+      uses: jwlawson/actions-setup-cmake@802fa1a2c4e212495c05bf94dba2704a92a472be
+      with:
+        cmake-version: '3.31.2'
+
+    - name: Setup ninja
+      run: python -m pip install 'ninja==1.13.2'
+
+    - name: Show toolchain
+      run: |
+        # Git Bash's /usr/bin/link must not shadow the MSVC linker.
+        which cmake ninja cl link
+        cmake --version
+        ninja --version
+
+    # Build the bundled BoringSSL and zlib rather than picking up copies that
+    # happen to be installed on the runner (for example, by Strawberry Perl).
+    # OPENSSL_NO_ASM avoids a dependency on NASM, which the runner lacks.
+    - name: Configure
+      run: |
+        cmake -S . -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_C_COMPILER=cl \
+          -DCMAKE_CXX_COMPILER=cl \
+          -DFIREBASE_IOS_BUILD_TESTS=ON \
+          -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
+          -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=TRUE \
+          -DOPENSSL_NO_ASM=ON
+
+    - name: Build
+      run: |
+        cmake --build build --target \
+          firestore_model_test \
+          firestore_remote_test \
+          firestore_util_test
+
+    # ctest shows test output only on failure, so run the production TLS smoke
+    # test on its own to log its results and to fail if it was skipped.
+    - name: Production TLS smoke test
+      run: |
+        set -euo pipefail
+        exe=$(find build -name firestore_remote_test.exe -print -quit)
+        if [[ -z "$exe" ]]; then
+          echo "::error::firestore_remote_test.exe not found"
+          exit 1
+        fi
+        scripts/third_party/travis/retry.sh \
+          "$exe" --gtest_filter='GrpcTlsProdSmokeTest.*' | tee smoke.log
+        if grep -q '\[  SKIPPED \]' smoke.log; then
+          echo "::error::GrpcTlsProdSmokeTest was skipped"
+          exit 1
+        fi
+        if ! grep -q '\[       OK \] GrpcTlsProdSmokeTest\.' smoke.log; then
+          echo "::error::GrpcTlsProdSmokeTest did not run"
+          exit 1
+        fi
+
+    - name: Test
+      run: |
+        ctest --test-dir build --output-on-failure \
+          -R '^firestore_(model|remote|util)_test$'
+
   sanitizers-mac:
     needs: [changes, check]
     # Either a scheduled run from public repo, or a pull request with firestore changes.
@@ -203,6 +331,7 @@ jobs:
     env:
       SANITIZERS: ${{ matrix.sanitizer }}
       USE_LATEST_CMAKE: false
+      FIRESTORE_TLS_PROD_SMOKE: 1
 
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -244,7 +373,7 @@ jobs:
 
     strategy:
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-24.04]
         # Excluding TSAN on ubuntu because of the warnings it generates around schedule.cc.
         # This could be due to Apple Clang provide additional support for synchronization
         # on Apple platforms, which is what we primarily care about.
@@ -256,6 +385,7 @@ jobs:
       SANITIZERS: ${{ matrix.sanitizer }}
       ASAN_OPTIONS: detect_leaks=0
       USE_LATEST_CMAKE: false
+      FIRESTORE_TLS_PROD_SMOKE: 1
 
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
@@ -287,6 +417,128 @@ jobs:
         export CCACHE_DIR=${{ runner.temp }}/ccache
         scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
 
+  cmake-linux-boringssl:
+    needs: [changes, check]
+    # Either a scheduled run from public repo, or a pull request with firestore changes.
+    if: |
+      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    env:
+      USE_LATEST_CMAKE: false
+      FIRESTORE_TLS_PROD_SMOKE: 1
+
+    steps:
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+
+    - name: Prepare ccache
+      uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: boringssl-firestore-ccache-${{ runner.os }}-${{ github.sha }}
+        restore-keys: |
+          boringssl-firestore-ccache-${{ runner.os }}-
+
+    - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+      with:
+        python-version: '3.11'
+
+    - name: Setup cmake
+      uses: jwlawson/actions-setup-cmake@802fa1a2c4e212495c05bf94dba2704a92a472be
+      with:
+        cmake-version: '3.31.2'
+
+    - name: Setup build
+      run: scripts/install_prereqs.sh Firestore ${{ runner.os }} cmake
+
+    # The default Ubuntu CMake jobs pick up system OpenSSL 3 (`libssl-dev`).
+    # Disable OpenSSL package discovery here so `grpc_tls_credentials_provider_linux`
+    # is compiled and tested against the bundled BoringSSL target as well.
+    - name: Configure and build (bundled BoringSSL)
+      run: |
+        export CCACHE_DIR=${{ runner.temp }}/ccache
+        cmake -S . -B build -G Ninja \
+          -Wdeprecated \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DFIREBASE_IOS_BUILD_TESTS=ON \
+          -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+        cmake --build build --target firestore_remote_test
+
+    - name: Verify linked against bundled BoringSSL
+      run: |
+        set -euo pipefail
+        exe=build/Firestore/core/test/unit/remote/firestore_remote_test
+        ldd "$exe"
+        if ldd "$exe" | grep -E 'lib(ssl|crypto)\.so'; then
+          echo "::error::$exe dynamically linked system OpenSSL instead of bundled BoringSSL"
+          exit 1
+        fi
+
+    - name: Test on Ubuntu 24.04 (BoringSSL + production TLS smoke)
+      run: |
+        set -euo pipefail
+        exe=build/Firestore/core/test/unit/remote/firestore_remote_test
+        scripts/third_party/travis/retry.sh \
+          ctest --test-dir build --output-on-failure -R '^firestore_remote_test$'
+        scripts/third_party/travis/retry.sh \
+          "$exe" --gtest_filter='GrpcTlsProdSmokeTest.*' | tee smoke-ubuntu.log
+        if grep -q '\[  SKIPPED \]' smoke-ubuntu.log; then
+          echo "::error::GrpcTlsProdSmokeTest was skipped on Ubuntu"
+          exit 1
+        fi
+        if ! grep -q '\[       OK \] GrpcTlsProdSmokeTest\.' smoke-ubuntu.log; then
+          echo "::error::GrpcTlsProdSmokeTest did not run on Ubuntu"
+          exit 1
+        fi
+
+    # Because the BoringSSL test binary statically links BoringSSL, run the
+    # compiled executable inside non-Debian distro containers (pulled from
+    # first-party registries to avoid Docker Hub rate limits) to exercise
+    # p11-kit trust bundles, `TRUSTED CERTIFICATE` transcoding, and SUSE CA
+    # store layouts against firestore.googleapis.com without rebuilding.
+    - name: Test across Fedora and openSUSE CA stores
+      run: |
+        set -euo pipefail
+        exe="$PWD/build/Firestore/core/test/unit/remote/firestore_remote_test"
+        fedora_img="quay.io/fedora/fedora:42@sha256:e78cd1a688cd079c23864f289a89a49a3f4ad66d817864e325e1d058310ee95c"
+        opensuse_img="registry.opensuse.org/opensuse/leap:16.0@sha256:9c88da273b41600dfd12790849dfb198ddefed3a109eaf42ada944afb4282a9d"
+
+        scripts/third_party/travis/retry.sh docker pull "$fedora_img"
+        scripts/third_party/travis/retry.sh docker pull "$opensuse_img"
+
+        run_distro_smoke() {
+          local label="$1"
+          local image="$2"
+          shift 2
+          local log="smoke-${label}.log"
+          echo "=== ${label} (${image}) ==="
+          scripts/third_party/travis/retry.sh \
+            docker run --rm \
+              -e FIRESTORE_TLS_PROD_SMOKE=1 \
+              "$@" \
+              -v "${exe}:/tmp/firestore_remote_test:ro" \
+              "$image" \
+              /tmp/firestore_remote_test --gtest_filter='*Linux*:GrpcTlsProdSmokeTest.*' \
+            | tee "$log"
+          if grep -q '\[  SKIPPED \]' "$log"; then
+            echo "::error::GrpcTlsProdSmokeTest was skipped in ${label}"
+            exit 1
+          fi
+          if ! grep -q '\[       OK \] GrpcTlsProdSmokeTest\.' "$log"; then
+            echo "::error::GrpcTlsProdSmokeTest did not run in ${label}"
+            exit 1
+          fi
+        }
+
+        run_distro_smoke fedora-default "$fedora_img"
+        run_distro_smoke fedora-trust-bundle "$fedora_img" \
+          -e SSL_CERT_FILE=/etc/pki/ca-trust/extracted/openssl/ca-bundle.trust.crt
+        run_distro_smoke opensuse-leap "$opensuse_img"
+
   build_xcodetest:
     needs: check
     if: |
@@ -305,7 +557,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
@@ -387,7 +639,7 @@ jobs:
           key: ${{ runner.os }}-xctest-products-${{ matrix.target }}-${{ github.sha }}
 
       - if: steps.cache-products.outputs.cache-hit != 'true'
-        uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+        uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
 
       - name: Cache Pods
         if: steps.cache-products.outputs.cache-hit != 'true'
@@ -410,8 +662,12 @@ jobs:
           timeout_minutes: 60
           command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
+      # Fail a hung test after 5 minutes (XCTest attaches a spindump to the
+      # xcresult) instead of hanging until the job timeout.
       - name: Test
-        run: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
+        run: |
+          scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ failure() }}
         with:
@@ -421,10 +677,14 @@ jobs:
 
   xcodetest_nightly:
     needs: [check, build_xcodetest]
+    # TODO(b/577081204): Re-enable nightly tests once backend connectivity issues are resolved.
+    # To re-enable: uncomment the original `if:` block below, remove `if: false`,
+    # and re-add `xcodetest_nightly` to `check-required-tests.needs` below.
     # Either a scheduled run from public repo, or a pull request with firestore changes.
-    if: |
-      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
+    # if: |
+    #   (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+    #   (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
+    if: false
     runs-on: macos-26
     timeout-minutes: 60
 
@@ -464,7 +724,7 @@ jobs:
           key: ${{ runner.os }}-xctest-products-${{ matrix.target }}-${{ github.sha }}
 
       - if: steps.cache-products.outputs.cache-hit != 'true'
-        uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+        uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
 
       - name: Cache Pods
         if: steps.cache-products.outputs.cache-hit != 'true'
@@ -561,7 +821,7 @@ jobs:
         key: ${{ runner.os }}-xctest-products-${{ matrix.target }}-${{ github.sha }}
 
     - if: steps.cache-products.outputs.cache-hit != 'true'
-      uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+      uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
 
     - name: Cache Pods
       if: steps.cache-products.outputs.cache-hit != 'true'
@@ -602,7 +862,7 @@ jobs:
     uses: ./.github/workflows/_cocoapods.yml
     with:
       product: ${{ matrix.product }}
-      platforms: iOS
+      platforms: '["iOS"]'
       allow_warnings: true
       analyze: false # TODO(#9565, b/227461966): Remove when absl is fixed.
       timeout_minutes: 40
@@ -643,7 +903,7 @@ jobs:
       with:
         persist-credentials: false
 
-    - uses: ruby/setup-ruby@89f90524b88a01fe6e0b732220432cc6142926af # v1.313.0
+    - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
     - name: Setup Bundler
       run: ./scripts/setup_bundler.sh
     - name: Xcode
@@ -691,6 +951,11 @@ jobs:
         with:
           path: .build
           key: ${{ steps.generate_cache_key.outputs.cache_key }}
+      # Runs after saving the cache, so a rerun after fixing a warning still
+      # reuses the resolved packages. Checks the Firestore source build, which
+      # the other SPM workflows don't load.
+      - name: Check for Swift Package Manager warnings
+        run: scripts/check_spm_warnings.sh
 
   spm-source:
     needs: [check, spm-package-resolved]
@@ -743,7 +1008,7 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: FirebaseFirestoreTests
-      platforms: iOS
+      platforms: '["iOS"]'
 
   spm-source-cron:
     # Don't run on private repo.
@@ -796,11 +1061,13 @@ jobs:
   # A job that fails if any required job in the test matrix fails,
   # to be used as a required check for merging.
   check-required-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: Check all required Firestore tests results
     if: always()
     needs:
       - cmake
+      - cmake-linux-boringssl
+      - cmake-windows
       # - xcodetest_emulator
       - spm-source
       - spm-binary
@@ -808,7 +1075,8 @@ jobs:
       - sanitizers-ubuntu
       - pod_lib_lint
       - xcodetest_prod
-      - xcodetest_nightly
+      # TODO(b/577081204): Uncomment when xcodetest_nightly is re-enabled.
+      # - xcodetest_nightly
     steps:
       - name: Check test matrix
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

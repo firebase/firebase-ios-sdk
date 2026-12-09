@@ -12,10 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#if canImport(FoundationModels) && compiler(>=6.4)
+#if compiler(>=6.4) && (FoundationModelsFake || canImport(FoundationModels))
   import Foundation
-  import FoundationModels
-  import GeminiAPIDataModels
+  #if FoundationModelsFake
+    import FoundationModelsFake
+  #else
+    import FoundationModels
+  #endif
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import Synchronization
 
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
@@ -30,7 +34,7 @@
     /// - Returns: A `JSONObject` representing the Gemini-compatible JSON Schema.
     /// - Throws: `LanguageModelError.unsupportedGenerationGuide` if an unsupported regex pattern
     ///   guide is present, or an error if encoding or decoding fails.
-    func toGeminiJSONSchema() throws -> JSONObject {
+    func toGeminiJSONSchema() throws -> Core.JSONObject {
       let hasPatternGuide = Mutex(false)
       let encoder = JSONEncoder()
       encoder.keyEncodingStrategy = .custom { keys in
@@ -59,7 +63,7 @@
         )
       }
 
-      let jsonSchema = try JSONDecoder().decode(JSONObject.self, from: generationSchemaData)
+      let jsonSchema = try JSONDecoder().decode(Core.JSONObject.self, from: generationSchemaData)
 
       return jsonSchema
     }
@@ -69,7 +73,7 @@
     /// - Returns: A `JSONValue.object` representing the Gemini-compatible JSON Schema.
     /// - Throws: `LanguageModelError.unsupportedGenerationGuide` if an unsupported regex pattern
     ///   guide is present, or an error if encoding or decoding fails.
-    func toGeminiJSONValue() throws -> JSONValue {
+    func toGeminiJSONValue() throws -> Core.JSONValue {
       .object(try toGeminiJSONSchema())
     }
 
@@ -87,4 +91,4 @@
       }
     }
   }
-#endif  // canImport(FoundationModels) && compiler(>=6.4)
+#endif  // compiler(>=6.4) && (FoundationModelsFake || canImport(FoundationModels))

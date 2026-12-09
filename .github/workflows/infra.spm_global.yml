@@ -54,6 +54,10 @@ jobs:
         with:
           path: .build
           key: ${{ steps.generate_cache_key.outputs.cache_key }}
+      # Runs after saving the cache, so a rerun after fixing a warning still
+      # reuses the resolved packages.
+      - name: Check for Swift Package Manager warnings
+        run: scripts/check_spm_warnings.sh
 
   swift-build-run:
     # Don't run on private repo unless it is a PR.
@@ -94,7 +98,9 @@ jobs:
         timeout_minutes: 30
         max_attempts: 3
         retry_wait_seconds: 120
-        command: scripts/build.sh Firebase-Package iOS ${{ matrix.test }}
+        # DatabaseIntegration needs the Realtime Database emulator. It runs in
+        # sdk.database.yml, which starts the emulator.
+        command: scripts/build.sh Firebase-Package iOS ${{ matrix.test }} -skip-testing:DatabaseIntegration
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ failure() }}
       with:
