@@ -18,7 +18,7 @@ if(TARGET snappy)
   return()
 endif()
 
-set(version 1.1.9)
+set(version 1.2.2)
 
 ExternalProject_Add(
   snappy
@@ -26,7 +26,7 @@ ExternalProject_Add(
   DOWNLOAD_DIR ${FIREBASE_DOWNLOAD_DIR}
   DOWNLOAD_NAME snappy-${version}.tar.gz
   URL https://github.com/google/snappy/archive/refs/tags/${version}.tar.gz
-  URL_HASH SHA256=75c1fbb3d618dd3a0483bff0e26d0a92b495bbe5059c8b4f1c962b478b6e06e7
+  URL_HASH SHA256=90f74bc1fbf78a6c56b3c4a082a05103b3a56bb17bca1a27e052ea11723292dc
 
   PREFIX ${PROJECT_BINARY_DIR}
 
@@ -34,7 +34,6 @@ ExternalProject_Add(
   BUILD_COMMAND     ""
   INSTALL_COMMAND   ""
   TEST_COMMAND      ""
-  PATCH_COMMAND     patch -Np1 --binary -i ${CMAKE_CURRENT_LIST_DIR}/snappy.patch
 
   HTTP_HEADER "${EXTERNAL_PROJECT_HTTP_HEADER}"
 )
