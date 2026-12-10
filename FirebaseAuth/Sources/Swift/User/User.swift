@@ -1493,6 +1493,9 @@ extension User: NSSecureCoding {}
                                                         result: nil, error: error)
         return
       }
+      guard let accessToken else {
+        fatalError("Auth Internal Error: Both error and accessToken are nil.")
+      }
       guard let requestConfiguration = self.auth?.requestConfiguration else {
         fatalError("Internal auth error: missing auth on User")
       }
@@ -1577,6 +1580,9 @@ extension User: NSSecureCoding {}
                                                           result: nil, error: error)
           return
         }
+        guard let accessToken else {
+          fatalError("Auth Internal Error: Both error and accessToken are nil.")
+        }
         guard let requestConfiguration = self.auth?.requestConfiguration else {
           fatalError("Internal Auth Error: Missing requestConfiguration")
         }
@@ -1621,6 +1627,9 @@ extension User: NSSecureCoding {}
           User.callInMainThreadWithAuthDataResultAndError(callback: completion,
                                                           result: nil, error: error)
           return
+        }
+        guard let accessToken else {
+          fatalError("Auth Internal Error: Both error and accessToken are nil.")
         }
         guard let requestConfiguration = self.auth?.requestConfiguration,
               let publicKeyURL = gameCenterCredential.publicKeyURL,
