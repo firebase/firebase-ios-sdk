@@ -331,7 +331,7 @@ class AuthTests: RPCBaseTests {
         XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
         expectation.fulfill()
       }
-      waitForExpectations(timeout: 5)
+      wait(for: [expectation], timeout: 5)
     }
     XCTAssertNil(rpcIssuer.request)
     XCTAssertNil(auth?.currentUser)
