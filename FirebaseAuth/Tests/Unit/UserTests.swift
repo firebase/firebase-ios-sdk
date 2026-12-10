@@ -1711,6 +1711,75 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkEmailLinkResponseWithoutTokensError
+      @brief Tests that linking with an email link credential fails with an error, instead of
+          stopping the process, when the response has no ID token or refresh token.
+   */
+  func testLinkEmailLinkResponseWithoutTokensError() throws {
+    let expectation = self.expectation(description: #function)
+    signInWithFacebookCredential { user in
+      self.rpcIssuer.respondBlock = {
+        XCTAssertTrue(self.rpcIssuer.request is EmailLinkSignInRequest)
+        return try self.rpcIssuer.respond(withJSON: [:])
+      }
+      let credential = EmailAuthProvider.credential(withEmail: self.kEmail,
+                                                    link: self.kFakeEmailSignInDeeplink)
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.internalError.rawValue)
+        // The user is still signed in.
+        XCTAssertIdentical(self.auth?.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
+  /** @fn testLinkEmailLinkSecondFactorResponseError
+      @brief Tests that linking with an email link credential fails with an error, instead of
+          stopping the process, when the response is the one for an account with a second
+          factor: a pending credential and no tokens.
+   */
+  func testLinkEmailLinkSecondFactorResponseError() throws {
+    let expectation = self.expectation(description: #function)
+    signInWithFacebookCredential { user in
+      self.rpcIssuer.respondBlock = {
+        XCTAssertTrue(self.rpcIssuer.request is EmailLinkSignInRequest)
+        return try self.rpcIssuer.respond(withJSON: [
+          "mfaPendingCredential": "PENDING_CREDENTIAL",
+          "mfaInfo": [[
+            "phoneInfo": "+15555550100",
+            "mfaEnrollmentId": "phone-id",
+            "displayName": "phone",
+            "enrolledAt": "2023-01-01T00:00:00Z",
+          ]],
+        ])
+      }
+      let credential = EmailAuthProvider.credential(withEmail: self.kEmail,
+                                                    link: self.kFakeEmailSignInDeeplink)
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        let nsError = error as? NSError
+        #if os(iOS) || os(macOS)
+          // On the platforms with multi-factor support, `AuthBackend` reports this response as
+          // an error before `User` sees it.
+          XCTAssertEqual(nsError?.code, AuthErrorCode.secondFactorRequired.rawValue)
+          XCTAssertTrue(
+            nsError?.userInfo[AuthErrors.userInfoMultiFactorResolverKey] is MultiFactorResolver
+          )
+        #else
+          XCTAssertEqual(nsError?.code, AuthErrorCode.internalError.rawValue)
+        #endif
+        // The user is still signed in.
+        XCTAssertIdentical(self.auth?.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   #if os(iOS)
     private class FakeOAuthProvider: OAuthProvider {
       override func credential(with uiDelegate: AuthUIDelegate?) async throws -> AuthCredential {
