@@ -674,6 +674,8 @@ extension User: NSSecureCoding {}
   /// * `AuthErrorCodeOperationNotAllowed` - Indicates that accounts with the identity
   ///    provider represented by the credential are not enabled. Enable them in the Auth section
   ///    of the Firebase console.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates an email link credential whose link has no
+  ///    sign-in code.
   ///
   /// This method may also return error codes associated with `updateEmail(to:)` and
   /// `updatePassword(to:)` on `User`.
@@ -740,6 +742,8 @@ extension User: NSSecureCoding {}
   /// * `AuthErrorCodeOperationNotAllowed` - Indicates that accounts with the identity
   ///    provider represented by the credential are not enabled. Enable them in the Auth section
   ///    of the Firebase console.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates an email link credential whose link has no
+  ///    sign-in code.
   ///
   /// This method may also return error codes associated with `updateEmail(to:)` and
   /// `updatePassword(to:)` on `User`.
@@ -1552,11 +1556,17 @@ extension User: NSSecureCoding {}
       let result = AuthDataResult(withUser: self, additionalUserInfo: nil)
       link(withEmail: emailCredential.email, password: password, authResult: result, completion)
     case let .link(link):
+      guard let actionCode = AuthWebUtils.parseURL(link)["oobCode"] else {
+        User.callInMainThreadWithAuthDataResultAndError(
+          callback: completion,
+          result: nil,
+          error: AuthErrorUtils.invalidEmailLinkError()
+        )
+        return
+      }
       internalGetToken(backend: backend) { accessToken, error in
-        let queryItems = AuthWebUtils.parseURL(link)
-        guard let actionCode = queryItems["oobCode"],
-              let requestConfiguration = self.auth?.requestConfiguration else {
-          fatalError("Internal Auth Error: Missing oobCode or requestConfiguration")
+        guard let requestConfiguration = self.auth?.requestConfiguration else {
+          fatalError("Internal Auth Error: Missing requestConfiguration")
         }
         let request = EmailLinkSignInRequest(email: emailCredential.email,
                                              oobCode: actionCode,
