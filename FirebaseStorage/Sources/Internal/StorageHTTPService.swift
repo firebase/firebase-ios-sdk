@@ -98,7 +98,8 @@ actor StorageHTTPService {
     -> Data {
     try await send(request, storage: storage, maxRetryTime: maxRetryTime,
                    retryClock: retryClock) {
-      authorizedRequest, client, policy in
+      authorize, client, policy in
+      let authorizedRequest = try await authorize()
       let body: Data
       let response: HTTPURLResponse
       if let progress {
@@ -136,17 +137,22 @@ actor StorageHTTPService {
     var pendingResumeData = resumeData
     return try await send(request, storage: storage, maxRetryTime: maxRetryTime,
                           retryClock: .startsWithFirstFailure) {
-      authorizedRequest, client, policy in
+      authorize, client, policy in
       let resumeData = pendingResumeData
       pendingResumeData = nil
-      var (fileURL, response) = try await client.download(
-        resumeData.map { .resumeData($0) } ?? .request(authorizedRequest),
-        policy: policy, progress: progress
-      )
+      let source: HTTPDownloadSource
+      if let resumeData {
+        source = .resumeData(resumeData)
+      } else {
+        source = try .request(await authorize())
+      }
+      var (fileURL, response) = try await client.download(source, policy: policy,
+                                                          progress: progress)
       if resumeData != nil, [401, 403].contains(response.statusCode) {
         // The credentials saved with the paused download were rejected, for example because
         // they expired. Start over with fresh ones.
         try? FileManager.default.removeItem(at: fileURL)
+        let authorizedRequest = try await authorize()
         (fileURL, response) = try await client.download(.request(authorizedRequest),
                                                         policy: policy, progress: progress)
       }
@@ -162,12 +168,13 @@ actor StorageHTTPService {
   /// Sends `request` with `attempt` until an attempt succeeds, fails in a way that isn't retried,
   /// or the retry time limit passes.
   ///
-  /// - Parameter attempt: Sends the authorized request. It throws `StatusFailure` for HTTP
-  ///   errors.
+  /// - Parameter attempt: Runs one attempt, calling `authorize` whenever it sends a new request.
+  ///   Throws `StatusFailure` for HTTP errors.
   private nonisolated func send<Value>(_ request: URLRequest, storage: Storage,
                                        maxRetryTime: TimeInterval,
                                        retryClock: RetryClock,
-                                       attempt: (URLRequest, FirebaseHTTPClient,
+                                       attempt: (() async throws -> URLRequest,
+                                                 FirebaseHTTPClient,
                                                  HTTPRequestPolicy) async throws -> Value)
     async throws -> Value {
     let configuration = await configuration()
@@ -190,9 +197,9 @@ actor StorageHTTPService {
       let failure: NSError
       var retryAfter: TimeInterval?
       do {
-        // Tokens can expire while a request is retried, so authorize every attempt again.
-        let authorizedRequest = try await authorizer.authorize(request)
-        return try await attempt(authorizedRequest, configuration.client, policy)
+        // Tokens can expire while a request is retried, so authorize every new request again.
+        return try await attempt({ try await authorizer.authorize(request) },
+                                 configuration.client, policy)
       } catch let error as CancellationError {
         throw error
       } catch let error as HTTPDownloadCancellation {
@@ -261,15 +268,14 @@ actor StorageHTTPService {
   /// Returns `error` with the number of retries and the time they took in its `userInfo`, if
   /// `backoff` allowed any retries.
   ///
-  /// - Parameter elapsedTime: The time to report, in seconds. Defaults to the time since `backoff`
-  ///   was created.
+  /// - Parameter elapsedTime: The time to report, in seconds.
   private static func error(_ error: NSError, after backoff: RetryBackoff,
-                            elapsedTime: TimeInterval? = nil) -> NSError {
+                            elapsedTime: TimeInterval) -> NSError {
     guard backoff.retryCount > 0 else {
       return error
     }
     var userInfo = error.userInfo
-    userInfo[elapsedTimeKey] = elapsedTime ?? backoff.elapsedTime
+    userInfo[elapsedTimeKey] = elapsedTime
     userInfo[numberOfRetriesKey] = backoff.retryCount
     return NSError(domain: error.domain, code: error.code, userInfo: userInfo)
   }

@@ -183,6 +183,8 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
         await self.run(request, resumeData: resumeData, generation: generation)
       }
       transfer = (task, generation)
+      // This transfer consumes the resume data, so don't hand it to another one.
+      downloadData = nil
       state = .running
       return true
     }
@@ -203,6 +205,15 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
           for: request, resumeData: resumeData, storage: storage,
           maxRetryTime: storage.maxDownloadRetryTime, progress: progress
         )
+        let isCurrent = stateLock.withLock {
+          generation == enqueueGeneration && state != .cancelled
+        }
+        guard isCurrent else {
+          // A cancelled or superseded transfer must not replace the destination.
+          try? FileManager.default.removeItem(at: downloadedFile)
+          transferDidStop(resumeData: nil, generation: generation)
+          return
+        }
         try Self.moveDownloadedFile(at: downloadedFile, to: fileURL)
         fetchDidSucceed(with: Data(), generation: generation)
       } else {
@@ -222,14 +233,14 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
   }
 
   /// Moves a downloaded file to `destination`, replacing any file there and creating the
-  /// destination's directory if needed.
-  private static func moveDownloadedFile(at location: URL, to destination: URL) throws {
+  /// destination's directory if needed. Keeps an existing file at `destination` if replacement
+  /// fails.
+  static func moveDownloadedFile(at location: URL, to destination: URL) throws {
     let fileManager = FileManager.default
     do {
-      try? fileManager.removeItem(at: destination)
       try fileManager.createDirectory(at: destination.deletingLastPathComponent(),
                                       withIntermediateDirectories: true)
-      try fileManager.moveItem(at: location, to: destination)
+      _ = try fileManager.replaceItemAt(destination, withItemAt: location)
     } catch {
       try? fileManager.removeItem(at: location)
       throw error
@@ -288,12 +299,21 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
   }
 
   private func fetchDidSucceed(with data: Data, generation: UInt64) {
+    var pauseSnapshot: StorageTaskSnapshot?
     var progressSnapshot: StorageTaskSnapshot?
     var successSnapshot: StorageTaskSnapshot?
 
     stateLock.withLock {
       clearTransferUnderLock(generation: generation)
-      guard generation == enqueueGeneration else { return }
+      guard generation == enqueueGeneration else {
+        if state == .pausing, transfer == nil {
+          // A newer resume was paused while still waiting on this transfer.
+          downloadData = nil
+          state = .paused
+          pauseSnapshot = snapshotUnderLock()
+        }
+        return
+      }
       if state == .cancelled { return }
 
       state = .progress
@@ -304,6 +324,10 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
       successSnapshot = snapshotUnderLock()
     }
 
+    if let pauseSnapshot {
+      fire(for: .pause, snapshot: pauseSnapshot)
+      return
+    }
     if let progressSnapshot {
       fire(for: .progress, snapshot: progressSnapshot)
     }
@@ -314,17 +338,19 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
   }
 
   private func fetchDidFail(with error: Error, generation: UInt64) {
-    if stateLock.withLock({ state == .pausing }) {
-      // The download failed as it was being paused. Complete the pause.
-      transferDidStop(resumeData: nil, generation: generation)
-      return
-    }
-
+    var pauseSnapshot: StorageTaskSnapshot?
     var progressSnapshot: StorageTaskSnapshot?
     var failureSnapshot: StorageTaskSnapshot?
 
     stateLock.withLock {
       clearTransferUnderLock(generation: generation)
+      if state == .pausing, transfer == nil {
+        // The download failed as it was being paused. Complete the pause.
+        downloadData = nil
+        state = .paused
+        pauseSnapshot = snapshotUnderLock()
+        return
+      }
       guard generation == enqueueGeneration else { return }
       if state == .cancelled || state == .paused || state == .pausing { return }
 
@@ -339,6 +365,10 @@ open class StorageDownloadTask: StorageObservableTask, StorageTaskManagement, @u
       failureSnapshot = snapshotUnderLock()
     }
 
+    if let pauseSnapshot {
+      fire(for: .pause, snapshot: pauseSnapshot)
+      return
+    }
     if let progressSnapshot {
       fire(for: .progress, snapshot: progressSnapshot)
     }

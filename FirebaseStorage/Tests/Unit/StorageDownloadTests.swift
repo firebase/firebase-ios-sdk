@@ -37,22 +37,40 @@ class StorageDownloadTests: StorageTestHelpers {
   }
 
   func testResumedDownloadsStartOverWhenTheirSavedCredentialsAreRejected() async throws {
-    let storage = Storage(app: app, bucket: "bucket",
-                          auth: FIRAuthInteropFake(token: "fresh-token", userID: nil, error: nil),
-                          appCheck: nil)
-    let transport = DownloadTestTransport { source in
-      source.resumeData == nil ? .init(body: self.body) : .init(status: 401)
+    for status in [401, 403] {
+      let storage = Storage(app: app, bucket: "bucket",
+                            auth: FIRAuthInteropFake(token: "fresh-token", userID: nil, error: nil),
+                            appCheck: nil)
+      let transport = DownloadTestTransport { source in
+        source.resumeData == nil ? .init(body: self.body) : .init(status: status)
+      }
+      await StorageHTTPService.shared.updateTestTransport(transport)
+
+      let fileURL = try await download(for: storage, resumeData: resumeData)
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+
+      XCTAssertEqual(try Data(contentsOf: fileURL), body, "status \(status)")
+      XCTAssertEqual(transport.sources.map(\.resumeData), [resumeData, nil], "status \(status)")
+      XCTAssertEqual(transport.sources.last?.request?.value(forHTTPHeaderField: "Authorization"),
+                     "Firebase fresh-token", "status \(status)")
+      XCTAssertFalse(FileManager.default.fileExists(atPath: transport.files[0].path),
+                     "status \(status)")
     }
+  }
+
+  func testResumedDownloadDoesNotCallAuthUnlessItStartsOver() async throws {
+    let authError = NSError(domain: "AuthErrorDomain", code: 17020)
+    let storage = Storage(app: app, bucket: "bucket",
+                          auth: FIRAuthInteropFake(token: nil, userID: nil, error: authError),
+                          appCheck: nil)
+    let transport = DownloadTestTransport { _ in .init(body: self.body) }
     await StorageHTTPService.shared.updateTestTransport(transport)
 
     let fileURL = try await download(for: storage, resumeData: resumeData)
     defer { try? FileManager.default.removeItem(at: fileURL) }
 
     XCTAssertEqual(try Data(contentsOf: fileURL), body)
-    XCTAssertEqual(transport.sources.map(\.resumeData), [resumeData, nil])
-    XCTAssertEqual(transport.sources.last?.request?.value(forHTTPHeaderField: "Authorization"),
-                   "Firebase fresh-token")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: transport.files[0].path))
+    XCTAssertEqual(transport.sources.map(\.resumeData), [resumeData])
   }
 
   func testRetriesOfResumedDownloadsStartOver() async throws {
@@ -163,6 +181,52 @@ class StorageDownloadTests: StorageTestHelpers {
     XCTAssertEqual(try Data(contentsOf: fileURL), oldContents)
   }
 
+  func testFailedMoveKeepsAnExistingFile() throws {
+    let directory = try temporaryDirectory()
+    let destination = directory.appendingPathComponent("object.txt")
+    let oldContents = Data("old contents".utf8)
+    try oldContents.write(to: destination)
+    let missingSource = directory.appendingPathComponent("does-not-exist")
+
+    XCTAssertThrowsError(
+      try StorageDownloadTask.moveDownloadedFile(at: missingSource, to: destination)
+    )
+    XCTAssertEqual(try Data(contentsOf: destination), oldContents)
+  }
+
+  func testCancelledDownloadReturningAFileKeepsExistingDestination() async throws {
+    let fileURL = try temporaryDirectory().appendingPathComponent("object.txt")
+    let oldContents = Data("old contents".utf8)
+    try oldContents.write(to: fileURL)
+    let requestStarted = Gate()
+    let releaseDownload = Gate()
+    let transport = DownloadTestTransport { _ in
+      requestStarted.open()
+      // Ignore task cancellation so the download still returns a file after cancel() lands.
+      await releaseDownload.wait()
+      return .init(body: self.body)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let failed = expectation(description: "failed")
+    let task = rootReference().child("object").write(toFile: fileURL)
+    task.observe(.failure) { snapshot in
+      XCTAssertEqual((snapshot.error as NSError?)?.code, StorageErrorCode.cancelled.rawValue)
+      failed.fulfill()
+    }
+    await requestStarted.wait()
+
+    task.cancel()
+    await fulfillment(of: [failed], timeout: 10)
+    releaseDownload.open()
+    while task.hasTransferForTesting {
+      await Task.yield()
+    }
+
+    XCTAssertEqual(try Data(contentsOf: fileURL), oldContents)
+    XCTAssertEqual(transport.files.count, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: transport.files[0].path))
+  }
+
   // MARK: - Pausing
 
   func testPausedDownloadsToAFileResumeFromTheirResumeData() async throws {
@@ -226,6 +290,116 @@ class StorageDownloadTests: StorageTestHelpers {
     await fulfillment(of: [completed], timeout: 10)
 
     XCTAssertEqual(transport.requests.count, 2)
+  }
+
+  func testResumeWhilePausingDoesNotReuseResumeData() async throws {
+    let attemptCount = UnfairLock(0)
+    let firstStarted = Gate()
+    let secondStarted = Gate()
+    let thirdStarted = Gate()
+    let releaseSecondCancellation = Gate()
+    let transport = DownloadTestTransport { _ in
+      let attempt = attemptCount.withLock { count -> Int in
+        count += 1
+        return count
+      }
+      if attempt == 1 {
+        firstStarted.open()
+        try? await RetryBackoff.sleep(for: .infinity)
+        throw HTTPDownloadCancellation(resumeData: self.resumeData)
+      }
+      if attempt == 2 {
+        secondStarted.open()
+        try? await RetryBackoff.sleep(for: .infinity)
+        await releaseSecondCancellation.wait()
+        throw HTTPDownloadCancellation(resumeData: Data("newer resume data".utf8))
+      }
+      thirdStarted.open()
+      return .init(body: self.body)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let fileURL = try temporaryDirectory().appendingPathComponent("object.txt")
+    let paused = expectation(description: "paused")
+    let succeeded = expectation(description: "succeeded")
+    let task = rootReference().child("object").write(toFile: fileURL)
+    task.observe(.pause) { _ in paused.fulfill() }
+    task.observe(.success) { _ in succeeded.fulfill() }
+    await firstStarted.wait()
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    task.resume()
+    await secondStarted.wait()
+
+    // Pause attempt 2, then resume before attempt 2 finishes stopping. Attempt 3 must start over
+    // instead of reusing attempt 2's consumed resume data.
+    task.pause()
+    task.resume()
+    await thirdStarted.wait()
+    releaseSecondCancellation.open()
+    await fulfillment(of: [succeeded], timeout: 10)
+
+    XCTAssertEqual(try Data(contentsOf: fileURL), body)
+    XCTAssertEqual(transport.sources.map(\.resumeData), [nil, resumeData, nil])
+  }
+
+  func testFailureWhilePausingCompletesThePause() async throws {
+    let requestStarted = Gate()
+    let transport = DownloadTestTransport { _ in
+      requestStarted.open()
+      try? await RetryBackoff.sleep(for: .infinity)
+      throw URLError(.badURL)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let fileURL = try temporaryDirectory().appendingPathComponent("object.txt")
+    let paused = expectation(description: "paused")
+    let task = rootReference().child("object").write(toFile: fileURL)
+    task.observe(.pause) { _ in paused.fulfill() }
+    task.observe(.failure) { snapshot in
+      XCTFail("Unexpected failure while pausing: \(String(describing: snapshot.error))")
+    }
+    await requestStarted.wait()
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    XCTAssertFalse(task.hasTransferForTesting)
+  }
+
+  func testStaleInMemorySuccessWhilePausingCompletesThePause() async throws {
+    let firstStarted = Gate()
+    let releaseFirst = Gate()
+    let setupEntered = Gate()
+    let releaseSetup = Gate()
+    let transport = StorageTestTransport { request in
+      firstStarted.open()
+      // Ignore task cancellation so transfer 1 returns success after being superseded.
+      await releaseFirst.wait()
+      return try (self.body, StorageTestTransport.response(to: request, statusCode: 200))
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    addTeardownBlock {
+      await StorageHTTPService.shared.updateSetupWaiterForTesting(nil)
+    }
+    let paused = expectation(description: "paused")
+    let task = rootReference().child("object").getData(maxSize: 1024) { _, _ in
+      XCTFail("Stale transfer must not complete a paused task")
+    }
+    task.observe(.pause) { _ in paused.fulfill() }
+    await firstStarted.wait()
+
+    // Hold generation 2's setup so a second pause() still waits on transfer 1.
+    await StorageHTTPService.shared.updateSetupWaiterForTesting {
+      setupEntered.open()
+      await releaseSetup.wait()
+    }
+    task.pause()
+    task.resume()
+    await setupEntered.wait()
+    task.pause()
+    releaseSetup.open()
+    releaseFirst.open()
+    await fulfillment(of: [paused], timeout: 10)
+    XCTAssertFalse(task.hasTransferForTesting)
   }
 
   // MARK: - Helpers
@@ -318,5 +492,42 @@ private extension HTTPDownloadSource {
       return resumeData
     }
     return nil
+  }
+}
+
+/// A one-shot async barrier that tests can open from another task.
+private final class Gate: Sendable {
+  private struct State {
+    var isOpen = false
+    var waiters: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private let state = UnfairLock(State())
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      let shouldResume = state.withLock { state -> Bool in
+        if state.isOpen {
+          return true
+        }
+        state.waiters.append(continuation)
+        return false
+      }
+      if shouldResume {
+        continuation.resume()
+      }
+    }
+  }
+
+  func open() {
+    let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+      state.isOpen = true
+      let waiters = state.waiters
+      state.waiters.removeAll()
+      return waiters
+    }
+    for waiter in waiters {
+      waiter.resume()
+    }
   }
 }
