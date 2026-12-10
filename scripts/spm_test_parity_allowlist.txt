@@ -68,8 +68,6 @@ FirebaseDatabase/Tests/Integration/AppHost/  # gap: app host for the FirebaseDat
 FirebaseFunctions/Tests/ObjCIntegration/ObjCPPAPITests.mm  # gap: excluded from FirebaseFunctionsObjCIntegration; compile-only ObjC++ API test
 
 # In-App Messaging
-FirebaseInAppMessaging/Tests/Unit/  # gap: FirebaseInAppMessaging unit test spec; no SPM test target
-FirebaseInAppMessaging/Swift/Tests/Unit/  # gap: FirebaseInAppMessaging unit test spec; no SPM test target
 FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp/  # gap: Podfile UI test app; to be revived on the local package
 FirebaseInAppMessaging/Tests/Integration/FunctionalTestApp/  # dead: Podfile app with no CI; pending owner confirmation to delete
 FirebaseInAppMessaging/Swift/Tests/Integration/FIAMSwiftUI/  # dead: Podfile sample with no CI; pending owner confirmation to delete
