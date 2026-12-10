@@ -444,6 +444,8 @@ extension Auth: AuthInterop {
   /// * `AuthErrorCodeWrongPassword` - Indicates the user attempted
   /// sign in with an incorrect password.
   /// * `AuthErrorCodeInvalidEmail` - Indicates the email address is malformed.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates the link is not an email sign-in link.
+  /// Check the link with `isSignIn(withEmailLink:)` first.
   /// - Parameter email: The user's email address.
   /// - Parameter link: The email sign-in link.
   /// - Parameter completion: Optionally; a block which is invoked when the sign in flow finishes,
@@ -475,6 +477,8 @@ extension Auth: AuthInterop {
   /// * `AuthErrorCodeWrongPassword` - Indicates the user attempted
   /// sign in with an incorrect password.
   /// * `AuthErrorCodeInvalidEmail` - Indicates the email address is malformed.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates the link is not an email sign-in link.
+  /// Check the link with `isSignIn(withEmailLink:)` first.
   /// - Parameter email: The user's email address.
   /// - Parameter link: The email sign-in link.
   ///  - Returns: The `AuthDataResult` after a successful signin.
@@ -2286,14 +2290,9 @@ extension Auth: AuthInterop {
   /// - Parameter link: The email sign-in link.
   private func internalSignInAndRetrieveData(withEmail email: String,
                                              link: String) async throws -> AuthDataResult {
-    guard isSignIn(withEmailLink: link) else {
-      fatalError("The link provided is not valid for email/link sign-in. Please check the link by " +
-        "calling isSignIn(withEmailLink:) on the Auth instance before attempting to use it " +
-        "for email/link sign-in.")
-    }
-    let queryItems = AuthWebUtils.parseURL(link)
-    guard let actionCode = queryItems["oobCode"] else {
-      fatalError("Missing oobCode in link URL")
+    guard isSignIn(withEmailLink: link),
+          let actionCode = AuthWebUtils.parseURL(link)["oobCode"] else {
+      throw AuthErrorUtils.invalidEmailLinkError()
     }
     let request = EmailLinkSignInRequest(email: email,
                                          oobCode: actionCode,

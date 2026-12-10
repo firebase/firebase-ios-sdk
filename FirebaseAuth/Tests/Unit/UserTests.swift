@@ -1642,6 +1642,34 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkWithEmailLinkCredentialWithoutCode
+      @brief Tests that linking with an email link credential fails with an error, and sends no
+          request, when the link has no code.
+   */
+  func testLinkWithEmailLinkCredentialWithoutCode() throws {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    let auth = try XCTUnwrap(auth)
+    signInWithFacebookCredential { user in
+      XCTAssertNotNil(user)
+      self.rpcIssuer.request = nil
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: "https://www.example.com/?apiKey=testAPIKey&mode=signIn"
+      )
+      user.link(with: emailCredential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        XCTAssertNil(self.rpcIssuer.request)
+        // The user is still signed in.
+        XCTAssertEqual(auth.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn tesLlinkEmailProviderAlreadyLinkedError
       @brief Tests the flow of an unsuccessful @c linkWithCredential:completion:
           invocation for email credential and FIRAuthErrorCodeProviderAlreadyLinked which is a client

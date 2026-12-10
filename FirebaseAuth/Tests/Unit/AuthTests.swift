@@ -311,6 +311,54 @@ class AuthTests: RPCBaseTests {
     XCTAssertNil(auth?.currentUser)
   }
 
+  /** @fn testSignInWithEmailLinkNotASignInLink
+      @brief Tests that @c signInWithEmail:link:completion: fails with an error, and sends no
+          request, when the link is not an email sign-in link.
+   */
+  func testSignInWithEmailLinkNotASignInLink() throws {
+    let links = [
+      // No code.
+      "https://www.example.com/?apiKey=testAPIKey",
+      // A code for another operation.
+      "https://www.example.com/?apiKey=testAPIKey&mode=resetPassword&oobCode=testoobcode",
+    ]
+    try auth?.signOut()
+    for link in links {
+      let expectation = self.expectation(description: link)
+      auth?.signIn(withEmail: kEmail, link: link) { authResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(authResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        expectation.fulfill()
+      }
+      waitForExpectations(timeout: 5)
+    }
+    XCTAssertNil(rpcIssuer.request)
+    XCTAssertNil(auth?.currentUser)
+  }
+
+  /** @fn testSignInWithEmailLinkCredentialNotASignInLink
+      @brief Tests that @c signInWithCredential:completion: fails with an error, and sends no
+          request, when the credential's link is not an email sign-in link.
+   */
+  func testSignInWithEmailLinkCredentialNotASignInLink() throws {
+    let expectation = self.expectation(description: #function)
+    try auth?.signOut()
+    let emailCredential = EmailAuthProvider.credential(
+      withEmail: kEmail,
+      link: "https://www.example.com/?apiKey=testAPIKey"
+    )
+    auth?.signIn(with: emailCredential) { authResult, error in
+      XCTAssertTrue(Thread.isMainThread)
+      XCTAssertNil(authResult)
+      XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+      expectation.fulfill()
+    }
+    waitForExpectations(timeout: 5)
+    XCTAssertNil(rpcIssuer.request)
+    XCTAssertNil(auth?.currentUser)
+  }
+
   #if os(iOS)
     /** @fn testSignInWithEmailPasswordWithRecaptchaSuccess
         @brief Tests the flow of a successful @c signInWithEmail:password:completion: call.
