@@ -12,23 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-@testable import FirebaseAuth
-import Foundation
+// `PhoneAuthProvider` is iOS only.
+#if os(iOS)
 
-/// A fake object to replace a real `AuthAPNSTokenManager` in tests.
-public class PhoneAuthProviderFake: PhoneAuthProvider, @unchecked Sendable {
-  override init(auth: Auth) {
-    super.init(auth: auth)
-  }
+  @testable import FirebaseAuth
+  import Foundation
 
-  var verifyPhoneNumberHandler: ((@MainActor (String?, Error?) -> Void) -> Void)?
+  /// A fake object to replace a real `AuthAPNSTokenManager` in tests.
+  public class PhoneAuthProviderFake: PhoneAuthProvider, @unchecked Sendable {
+    override init(auth: Auth) {
+      super.init(auth: auth)
+    }
 
-  override public func verifyPhoneNumber(_ phoneNumber: String,
-                                         uiDelegate: AuthUIDelegate? = nil,
-                                         completion: (@MainActor (String?, Error?) -> Void)?) {
-    if let verifyPhoneNumberHandler,
-       let completion {
-      verifyPhoneNumberHandler(completion)
+    var verifyPhoneNumberHandler: ((@MainActor (String?, Error?) -> Void) -> Void)?
+
+    override public func verifyPhoneNumber(_ phoneNumber: String,
+                                           uiDelegate: AuthUIDelegate? = nil,
+                                           completion: (@MainActor (String?, Error?) -> Void)?) {
+      if let verifyPhoneNumberHandler,
+         let completion {
+        verifyPhoneNumberHandler(completion)
+      }
     }
   }
-}
+
+#endif // os(iOS)
