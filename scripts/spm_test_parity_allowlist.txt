@@ -34,7 +34,6 @@ FirebaseAI/Tests/TestApp/  # xcodeproj: FirebaseAITestApp.xcodeproj (FirebaseAIT
 
 # App Check
 FirebaseAppCheck/Tests/Integration/  # gap: AppCheck E2E tests (CocoaPods integration test spec)
-FirebaseAppCheck/Tests/Interop/  # gap: FirebaseAppCheckInterop ObjC and Swift API test specs
 
 # App Distribution
 FirebaseAppDistributionInternal/Tests/  # dead: no podspec, Package.swift target, or Xcode project references FirebaseAppDistributionInternal
