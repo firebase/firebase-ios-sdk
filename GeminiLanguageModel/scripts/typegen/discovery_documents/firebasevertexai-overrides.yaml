@@ -175,6 +175,14 @@ generatorConfig:
       - googleSearchRetrieval
       - mcpServers
       - parallelAiSearch
+  # Properties that represent the same concept under different wire (JSON) names
+  # across backends, keyed by post-prefix-strip/post-rename schema name, then by
+  # unified Swift property name.
+  backendFieldAliases:
+    CitationMetadata:
+      citations:
+        gl-developer: citationSources
+        ai-enterprise: citations
   # Polymorphic oneOf unions, keyed by post-prefix-strip/post-rename schema name.
   oneOfs:
     Part:

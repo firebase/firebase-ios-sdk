@@ -372,6 +372,104 @@ class TestGeneratorConfig(unittest.TestCase):
     self.assertNotIn("Manual", config.output_layout.directories)
     self.assertNotIn("BidiGenerateContent", config.output_layout.directories)
     self.assertIn("Part", config.oneofs)
+    self.assertIn("CitationMetadata", config.backend_field_aliases)
+
+  def test_from_file_parses_backend_field_aliases(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  backendFieldAliases:\n"
+            "    CitationMetadata:\n"
+            "      citations:\n"
+            "        gl-developer: citationSources\n"
+            "        ai-enterprise: citations\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(
+        config.backend_field_aliases,
+        {
+            "CitationMetadata": {
+                "citations": config_lib.BackendFieldAlias(
+                    developer_json_name="citationSources",
+                    enterprise_json_name="citations",
+                )
+            }
+        },
+    )
+
+  def test_from_file_rejects_malformed_backend_field_aliases(self):
+    for yaml_body, pattern in (
+        (
+            "  backendFieldAliases: [CitationMetadata]\n",
+            "generatorConfig.backendFieldAliases must be a mapping",
+        ),
+        (
+            "  backendFieldAliases:\n    CitationMetadata: {}\n",
+            "backendFieldAliases.CitationMetadata must be a non-empty mapping",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      class:\n"
+                "        gl-developer: a\n"
+                "        ai-enterprise: b\n"
+            ),
+            "must be a Swift identifier",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: citationSources\n"
+            ),
+            "exact backend tags",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: citationSources\n"
+                "        ai-enterprise: citations\n"
+                "        extra: other\n"
+            ),
+            "exact backend tags",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: same\n"
+                "        ai-enterprise: same\n"
+            ),
+            "must differ across backends",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      first:\n"
+                "        gl-developer: sharedWire\n"
+                "        ai-enterprise: entA\n"
+                "      second:\n"
+                "        gl-developer: devB\n"
+                "        ai-enterprise: sharedWire\n"
+            ),
+            "claims wire property 'sharedWire' more than once",
+        ),
+    ):
+      with self.subTest(yaml_body=yaml_body):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n{yaml_body}")
+          with self.assertRaisesRegex(ValueError, pattern):
+            config_lib.GeneratorConfig.from_file(path)
 
   def test_from_file_parses_oneofs(self):
     with tempfile.TemporaryDirectory() as tmp:
