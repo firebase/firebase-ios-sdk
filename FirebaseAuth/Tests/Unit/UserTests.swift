@@ -1737,6 +1737,42 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkLeavesUserUnchangedWhenTokenRefreshSignsOut
+      @brief Tests that linking fails, sends no sign-in request, and leaves the user object
+          unchanged when the request for a new ID token fails with an error that signs the user
+          out.
+   */
+  func testLinkLeavesUserUnchangedWhenTokenRefreshSignsOut() throws {
+    let expectation = self.expectation(description: #function)
+    signInWithFacebookCredential { user in
+      user.tokenService.accessTokenExpirationDate = Date()
+      self.rpcIssuer.secureTokenErrorString = "TOKEN_EXPIRED"
+      // A link request without the user's ID token is a sign-in request. The fake backend answers
+      // it for another account, the one that the credential belongs to.
+      self.setFakeGetAccountProvider(withLocalID: "otherLocalID")
+      self.rpcIssuer.respondBlock = {
+        XCTFail("The link request was sent without the user's ID token.")
+        return try self.rpcIssuer.respond(withJSON: ["idToken": RPCBaseTests.kFakeAccessToken,
+                                                     "refreshToken": "otherRefreshToken",
+                                                     "expiresIn": "3600"])
+      }
+      let credential = EmailAuthProvider.credential(withEmail: self.kEmail,
+                                                    link: self.kFakeEmailSignInLink)
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.userTokenExpired.rawValue)
+        // The failed token request signed the user out.
+        XCTAssertNil(self.auth?.currentUser)
+        // The user object still holds the account that it was created for.
+        XCTAssertEqual(user.uid, self.kLocalID)
+        XCTAssertEqual(user.refreshToken, self.kRefreshToken)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn tesLlinkEmailProviderAlreadyLinkedError
       @brief Tests the flow of an unsuccessful @c linkWithCredential:completion:
           invocation for email credential and FIRAuthErrorCodeProviderAlreadyLinked which is a client
