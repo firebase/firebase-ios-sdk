@@ -128,6 +128,7 @@ function RunXcodebuild() {
   # scripts/check_xcodebuild_warnings.py reads.
   local retry_log_filename="xcodebuild-${buildaction}-retry.log"
   rm -f "$retry_log_filename"
+  local active_log="$log_filename"
 
   local xcbeautify_cmd
   if command -v xcbeautify &> /dev/null; then
@@ -157,6 +158,7 @@ function RunXcodebuild() {
     echo "xcodebuild exited with 65, retrying" 1>&2
     sleep 5
 
+    active_log="$retry_log_filename"
     result=0
     NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$retry_log_filename" | \
       "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
@@ -167,6 +169,13 @@ function RunXcodebuild() {
     echo "xcodebuild exited with $result" 1>&2
 
     ExportLogs "$@" || echo "Warning: ExportLogs failed" 1>&2
+
+    if [[ "${xcbeautify_cmd[0]}" != "cat" && -f "$active_log" ]]; then
+      echo "--- Last 50 lines of ${active_log} ---" 1>&2
+      tail -n 50 "$active_log" 1>&2 || true
+      echo "--- End of ${active_log} ---" 1>&2
+    fi
+
     return $result
   fi
 }
@@ -207,7 +216,7 @@ else
   spm_watchos_deployment_target="8.0"
 fi
 
-# Extra flags for SPM `test` runs.
+# Extra flags for `test` and `test-without-building` runs.
 #
 # By default, xcodebuild collects verbose simulator diagnostics (`simctl
 # diagnose`) after a test run that records a failure or a runtime issue, such
@@ -215,7 +224,7 @@ fi
 # its 10 minute timeout even when every test passes, which pushes CI attempts
 # past their timeout. The result bundle still has the test logs and failures
 # without these diagnostics, so don't collect them.
-spm_test_flags=(
+test_flags=(
   -collect-test-diagnostics never
 )
 
@@ -678,6 +687,7 @@ case "$product-$platform-$method" in
       -project 'FirebaseAI/Tests/TestApp/FirebaseAITestApp.xcodeproj' \
       -scheme "FirebaseAITestApp-SPM" \
       "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
       -parallel-testing-enabled NO \
       -retry-tests-on-failure \
       -test-iterations 3 \
@@ -854,7 +864,7 @@ case "$product-$platform-$method" in
     RunXcodebuild \
       -scheme "$product" \
       "${xcb_flags[@]}" \
-      "${spm_test_flags[@]}" \
+      "${test_flags[@]}" \
       IPHONEOS_DEPLOYMENT_TARGET=15.0 \
       TVOS_DEPLOYMENT_TARGET=15.0 \
       test
@@ -864,7 +874,7 @@ case "$product-$platform-$method" in
     RunXcodebuild \
       -scheme "$product" \
       "${xcb_flags[@]}" \
-      "${spm_test_flags[@]}" \
+      "${test_flags[@]}" \
       IPHONEOS_DEPLOYMENT_TARGET=15.0 \
       MACOSX_DEPLOYMENT_TARGET="$spm_macosx_deployment_target" \
       TVOS_DEPLOYMENT_TARGET=15.0 \

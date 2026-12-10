@@ -27,6 +27,9 @@ extension Shared {
     /// exclusive with `voice_config`.
     public var multiSpeakerVoiceConfig: Shared.MultiSpeakerVoiceConfig?
 
+    /// Controls text normalization before speech synthesis.
+    public var textNormalization: TextNormalization?
+
     /// The configuration for the voice to use.
     public var voiceConfig: Shared.VoiceConfig?
 
@@ -36,6 +39,7 @@ extension Shared {
     enum CodingKeys: String, CodingKey {
       case languageCode
       case multiSpeakerVoiceConfig
+      case textNormalization
       case voiceConfig
     }
   }

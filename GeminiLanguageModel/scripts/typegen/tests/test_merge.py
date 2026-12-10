@@ -244,6 +244,13 @@ class TestMerge(unittest.TestCase):
             "type": "object",
             "properties": {
                 "kind": {"type": "string", "enum": ["A", "B"]},
+                "contentLayers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["PAGE_IMAGE", "PAGE_TEXT"],
+                    },
+                },
             },
         },
     }
@@ -258,6 +265,104 @@ class TestMerge(unittest.TestCase):
     self.assertEqual(
         stripped["Part"]["properties"]["kind"]["x-gl-developer-enum"],
         ["A", "B"],
+    )
+    self.assertEqual(
+        stripped["Part"]["properties"]["contentLayers"]["items"][
+            "x-gl-developer-enum"
+        ],
+        ["PAGE_IMAGE", "PAGE_TEXT"],
+    )
+
+  def test_strip_prefix_replaces_colliding_unprefixed_enum(self):
+    prefix = "GoogleCloudAiplatformV1beta1"
+    schemas = {
+        "ToolType": {
+            "type": "string",
+            "enum": [
+                "TOOL_TYPE_UNSPECIFIED",
+                "GOOGLE_SEARCH_WEB",
+                "FILE_SEARCH",
+            ],
+        },
+        f"{prefix}ToolType": {
+            "type": "string",
+            "enum": ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+        },
+    }
+    developer = merge.strip_prefix_from_schemas(
+        schemas,
+        config_lib.Backend("GoogleAiGenerativelanguageV1beta", "gl-developer"),
+        divergences={},
+    )["ToolType"]
+    enterprise = merge.strip_prefix_from_schemas(
+        schemas,
+        config_lib.Backend(prefix, "ai-enterprise"),
+        divergences={},
+    )["ToolType"]
+
+    self.assertEqual(
+        enterprise["x-ai-enterprise-original-name"], f"{prefix}ToolType"
+    )
+    self.assertEqual(
+        enterprise["x-ai-enterprise-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+    )
+
+    merged = merge.merge_schemas(
+        "ToolType", developer, enterprise, divergences={}
+    )
+    self.assertEqual(
+        merged["enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB", "FILE_SEARCH"],
+    )
+    self.assertEqual(
+        merged["x-gl-developer-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB", "FILE_SEARCH"],
+    )
+    self.assertEqual(
+        merged["x-ai-enterprise-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+    )
+
+  def test_merge_properties_unions_array_item_enum_cases(self):
+    developer = {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+            "x-gl-developer-enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "PAGE_IMAGE",
+                "PAGE_TEXT",
+            ],
+        },
+    }
+    enterprise = {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
+            "x-ai-enterprise-enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
+        },
+    }
+    merged = merge.merge_properties(
+        "DocumentMetadata",
+        "contentLayers",
+        developer,
+        enterprise,
+        divergences={},
+    )
+    self.assertEqual(
+        merged["items"]["enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+    )
+    self.assertEqual(
+        merged["items"]["x-gl-developer-enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+    )
+    self.assertEqual(
+        merged["items"]["x-ai-enterprise-enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
     )
 
   def test_rename_schemas_and_refs_applies_acronyms(self):
