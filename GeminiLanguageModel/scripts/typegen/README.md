@@ -9,11 +9,9 @@ pipeline used to generate the data models in
 | `Shared/` | Generated types used by more than one RPC surface (e.g. `Shared.Content`, `Shared.Part`, `Shared.GenerationConfig`). |
 | `GenerateContent/` | Generated types used only by `GenerateContent`, `StreamGenerateContent`, and `CountTokens` (e.g. `GenerateContent.Request`). |
 | `TemplateGenerateContent/` | Generated types used only by the `TemplateGenerateContent` RPCs (e.g. `TemplateGenerateContent.Request`). |
+| `BidiGenerateContent/` | Generated types used only by `BidiGenerateContent` (e.g. `BidiGenerateContent.ClientMessage`, `BidiGenerateContent.ServerMessage`). |
 | `Core/` | Hand-written cross-API support primitives: `Buildable`, `Core.WireBackend` (plus `CodingUserInfoKey.geminiWireBackend`), `TimeSpan` (for `format: google-duration` properties), and `GoogleCloudAPIError` at the top level, plus `Core.JSONValue` and `Core.JSONObject` in the `Core` namespace (because `FirebaseAILogic` declares public types with the same names). |
 | `Manual/` | Hand-written GenerateContent-specific overrides implementing `manualOverrideSchemas` (`Shared.ResponseFormatConfig` and `Shared.Schema`) and backend-specific helpers (`GenerateContent.CountTokensRequest.init(request:for:)`). |
-
-(`BidiGenerateContent` is configured with `generate: false` so shared types
-already land in `Shared/` and enabling Bidi later is purely additive.)
 
 Each generated directory is also a Swift namespace (for example,
 `Shared.Content` and `GenerateContent.Request`), and file names are prefixed
@@ -36,7 +34,7 @@ graph TD
     F -->|Parsed by| C("generate_types.py")
     E -->|Configures| C
     D["Jinja2 Swift Templates"] -->|Rendered by| C
-    C -->|Generates Swift Models| G["Sources/_GeminiGenerateContentWire/{Shared,GenerateContent,TemplateGenerateContent}"]
+    C -->|Generates Swift Models| G["Sources/_GeminiGenerateContentWire/{Shared,GenerateContent,TemplateGenerateContent,BidiGenerateContent}"]
 ```
 
 ## Setup
@@ -135,14 +133,14 @@ generatorConfig:
       - name: TemplateGenerateContent
         roots: [TemplateGenerateContentRequest]
       - name: BidiGenerateContent
-        generate: false
         roots: [BidiGenerateContentClientMessage, BidiGenerateContentServerMessage]
 ```
 
 Placement runs on the unpruned OpenAPI schema graph across all configured
-surfaces (including `generate: false` surfaces), so pruning unused properties
-or enabling deferred surfaces never moves surviving files. A schema reachable
-from exactly one surface's roots is written to `<output-dir>/<surface name>/`
+surfaces (including surfaces with `generate: false`), so pruning unused
+properties or enabling deferred surfaces never moves surviving files. A schema
+reachable from exactly one surface's roots is written to
+`<output-dir>/<surface name>/`
 (when `generate` is `true`); a schema reachable from several surfaces is
 written to `<output-dir>/<sharedDirectory>/`. Nested types stay with their
 enclosing type, and each file name is prefixed with its directory name (dropping
@@ -160,9 +158,9 @@ it are fully qualified (for example, `Shared.Content`). A leading directory name
 is dropped from type names when the rest starts with an uppercase letter, so
 `GenerateContentRequest` becomes `GenerateContent.Request` (in
 `GenerateContent/GenerateContent+Request.swift`). Two schemas that would get the
-same name are an error. `backendFieldAliases`, `excludedProperties`, `oneOfs`,
-`propertyTypeOverrides`, and `typeOverrides` stay keyed by the unqualified
-schema names.
+same name are an error. `backendFieldAliases`, `excludedProperties`,
+`nestedTypeRenames`, `oneOfs`, `propertyTypeOverrides`, and `typeOverrides`
+stay keyed by the unqualified schema names.
 `manualOverrideSchemas` are not automatically qualified; qualify them explicitly
 in `renameMappings` or `typeOverrides` if they are nested in a namespace (for
 example, `Shared.ResponseFormatConfig`). `--namespace` can't be combined with

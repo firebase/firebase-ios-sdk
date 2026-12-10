@@ -86,6 +86,44 @@ def _is_swift_identifier(name: Any) -> bool:
 RESERVED_NESTED_TYPE_NAMES = frozenset({"Type", "Protocol", "Self"})
 
 
+def _validate_nested_type_renames(renames: dict[str, str]) -> None:
+  """Validates generatorConfig.nestedTypeRenames keys and target type names."""
+  for key, target in renames.items():
+    if not isinstance(key, str) or "." not in key:
+      raise ValueError(
+          "generatorConfig.nestedTypeRenames key must be"
+          f" '<EnclosingType>.<DefaultName>', got {key!r}."
+      )
+    enclosing, default_name = key.rsplit(".", 1)
+    if (
+        not enclosing
+        or not default_name
+        or any(c.isspace() for c in enclosing)
+        or any(c.isspace() for c in default_name)
+    ):
+      raise ValueError(
+          "generatorConfig.nestedTypeRenames key must be"
+          f" '<EnclosingType>.<DefaultName>', got {key!r}."
+      )
+    if not _is_swift_identifier(target) or target in RESERVED_NESTED_TYPE_NAMES:
+      raise ValueError(
+          f"generatorConfig.nestedTypeRenames['{key}'] must be a valid nested"
+          f" Swift type name, got {target!r}."
+      )
+
+
+def _parse_nested_type_renames(raw: Any) -> dict[str, str]:
+  """Parses and validates generatorConfig.nestedTypeRenames."""
+  if raw is None:
+    return {}
+  if not isinstance(raw, dict):
+    raise ValueError(
+        f"generatorConfig.nestedTypeRenames must be a mapping, got {raw!r}."
+    )
+  _validate_nested_type_renames(raw)
+  return dict(raw)
+
+
 @dataclasses.dataclass(frozen=True)
 class BackendFieldAlias:
   """Maps backend-specific wire (JSON) property names to one Swift property.
@@ -305,6 +343,8 @@ class GeneratorConfig:
       manual_override_schemas: Schema names manually implemented elsewhere.
       type_divergences_resolutions: Resolutions for diverging property types.
       rename_mappings: Schema and reference renaming mappings.
+      nested_type_renames: Renames for inline nested Swift types, keyed by
+        '<EnclosingType>.<DefaultName>'.
       excluded_properties: Mapping of schema name to set of property names to
         exclude.
       oneofs: Mapping of schema name to polymorphic oneOf union configuration.
@@ -338,6 +378,7 @@ class GeneratorConfig:
       default_factory=dict
   )
   rename_mappings: dict[str, str] = dataclasses.field(default_factory=dict)
+  nested_type_renames: dict[str, str] = dataclasses.field(default_factory=dict)
   excluded_properties: dict[str, set[str]] = dataclasses.field(
       default_factory=dict
   )
@@ -389,6 +430,7 @@ class GeneratorConfig:
             f"Duplicate backend {attr}(s) in"
             f" generatorConfig.backends: {duplicates}."
         )
+    _validate_nested_type_renames(self.nested_type_renames)
 
   def backend_for_prefix(self, prefix: str) -> Backend:
     """Returns the configured backend for a schema prefix.
@@ -459,6 +501,9 @@ class GeneratorConfig:
             gen_config.get("typeDivergencesResolutions") or {}
         ),
         rename_mappings=gen_config.get("renameMappings") or {},
+        nested_type_renames=_parse_nested_type_renames(
+            gen_config.get("nestedTypeRenames")
+        ),
         excluded_properties={
             k: set(v or [])
             for k, v in (gen_config.get("excludedProperties") or {}).items()

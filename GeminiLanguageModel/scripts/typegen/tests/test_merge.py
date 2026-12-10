@@ -35,8 +35,16 @@ class TestMerge(unittest.TestCase):
     self.assertEqual(list(merged["properties"]), ["a", "b", "c"])
 
   def test_merge_properties_applies_divergence_resolution(self):
-    prop1 = {"type": "object", "description": "One."}
-    prop2 = {"type": "array", "description": "Two."}
+    prop1 = {
+        "type": "object",
+        "description": "One.",
+        "x-gl-developer-description": "One.",
+    }
+    prop2 = {
+        "type": "array",
+        "description": "Two.",
+        "x-ai-enterprise-description": "Two.",
+    }
     divergences = {"Parent": {"field": {"type": "string"}}}
     with contextlib.redirect_stdout(io.StringIO()):
       merged = merge.merge_properties(
@@ -44,6 +52,62 @@ class TestMerge(unittest.TestCase):
       )
     self.assertEqual(merged["type"], "string")
     self.assertEqual(merged["description"], "One.\n\nVariant:\nTwo.")
+    self.assertEqual(merged["x-gl-developer-description"], "One.")
+    self.assertEqual(merged["x-ai-enterprise-description"], "Two.")
+
+  def test_merge_properties_divergence_ref_strips_inline_type_fields(self):
+    prop1 = {
+        "type": "object",
+        "properties": {"cycle": {"$ref": "#/components/schemas/Self"}},
+        "required": ["cycle"],
+        "additionalProperties": {"type": "string"},
+        "format": "custom",
+        "const": "fixed",
+        "items": {"type": "string"},
+        "enum": ["A", "B"],
+        "enumDescriptions": ["A.", "B."],
+        "enumDeprecated": [False, False],
+        "description": "Dev audio.",
+        "x-gl-developer-description": "Dev audio.",
+    }
+    prop2 = {
+        "$ref": "#/components/schemas/AudioTranscriptionConfig",
+        "description": "Ent audio.",
+        "x-ai-enterprise-description": "Ent audio.",
+    }
+    divergences = {
+        "BidiGenerateContentSetup": {
+            "inputAudioTranscription": {
+                "$ref": "#/components/schemas/AudioTranscriptionConfig"
+            }
+        }
+    }
+    with contextlib.redirect_stdout(io.StringIO()):
+      merged = merge.merge_properties(
+          "BidiGenerateContentSetup",
+          "inputAudioTranscription",
+          prop1,
+          prop2,
+          divergences=divergences,
+      )
+    self.assertEqual(
+        merged["$ref"], "#/components/schemas/AudioTranscriptionConfig"
+    )
+    for stale_key in (
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "format",
+        "const",
+        "items",
+        "enum",
+        "enumDescriptions",
+        "enumDeprecated",
+    ):
+      self.assertNotIn(stale_key, merged)
+    self.assertEqual(merged["x-gl-developer-description"], "Dev audio.")
+    self.assertEqual(merged["x-ai-enterprise-description"], "Ent audio.")
 
   def test_merge_properties_promotes_numeric_types(self):
     with contextlib.redirect_stdout(io.StringIO()):
