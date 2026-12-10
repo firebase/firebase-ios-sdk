@@ -21,6 +21,8 @@ on:
     - '.github/workflows/_quickstart.yml'
     - '.github/workflows/_cocoapods.cron.yml'
     - 'scripts/gha-encrypted/AuthSample/SwiftApplication.plist.gpg'
+    - 'scripts/gha-encrypted/AuthSample/ServiceAccount.json.gpg'
+    - 'scripts/generate_access_token.sh'
     - 'Gemfile*'
     - '!**/CHANGELOG.md'
   schedule:
@@ -107,6 +109,15 @@ jobs:
           FirebaseAuth/Tests/SampleSwift/SwiftApiTests/Credentials.swift "$plist_secret"
     - name: Xcode
       run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+    # EmailLinkTests asks the backend for a sign-in link, which only an administrator can do.
+    - name: Generate the access token for the email link test
+      if: matrix.scheme == 'SwiftApiTests'
+      run: |
+        if [[ -n "$plist_secret" ]]; then
+          scripts/generate_access_token.sh "$plist_secret" \
+            scripts/gha-encrypted/AuthSample/ServiceAccount.json.gpg \
+            FirebaseAuth/Tests/SampleSwift/SwiftApiTests/AccessToken.json
+        fi
     - name: Setup simulator
       uses: ./.github/actions/setup_simulator
       with:
