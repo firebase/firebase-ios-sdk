@@ -1,6 +1,10 @@
 # Unreleased
 - [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
   import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
+- [fixed] `User.link(with:)` with an email link credential no longer crashes
+  when the response from the backend has no ID token. It now fails with
+  `AuthErrorCode.internalError`. This can happen on tvOS, watchOS, and
+  visionOS when the account has a second factor. (#17221)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
