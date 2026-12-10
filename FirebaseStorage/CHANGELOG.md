@@ -11,6 +11,20 @@
 - [changed] Getting and updating metadata, listing, deleting, and getting
   download URLs now get fresh Auth and App Check tokens for every retry, so a
   token that expires while an operation is retried is replaced. (#17066)
+- [changed] `maxDownloadRetryTime` is now a limit on the time that downloads
+  spend retrying: no retry starts once that time has passed since the first
+  failure. The time a download spends receiving data before it fails doesn't
+  count, so a large download can still be retried. Downloads also get fresh
+  tokens for every retry. (#17067)
+- [changed] Resuming a paused download to a file now gets fresh Auth and App
+  Check tokens and starts over if the server rejects the credentials that were
+  saved when the download paused, for example because they expired. Resumed
+  downloads are now also retried, from the start. (#17067)
+- [changed] Pausing a download to memory now completes: the task becomes
+  paused and its `.pause` observers are called. Resuming it starts the download
+  over, as before. (#17067)
+- [changed] A download to a file that fails with an HTTP error no longer
+  deletes a file that was already at the destination. (#17067)
 
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`
