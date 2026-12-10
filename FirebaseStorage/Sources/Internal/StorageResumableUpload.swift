@@ -556,7 +556,8 @@ struct StorageResumableUpload {
         changed = true
       }
     }
-    if let underlyingErrors = userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
+    if #available(macOS 11.3, *),
+       let underlyingErrors = userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
       let redacted = underlyingErrors.map { redactingQuery(in: $0) }
       if zip(underlyingErrors, redacted).contains(where: { $0 !== $1 }) {
         userInfo[NSMultipleUnderlyingErrorsKey] = redacted
