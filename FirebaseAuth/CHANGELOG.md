@@ -13,6 +13,8 @@
   discontinued Firebase Dynamic Links, is no longer recognized by
   `ActionCodeURL` (`FIRActionCodeURL`) or `Auth.isSignIn(withEmailLink:)`
   (`isSignInWithEmailLink:`). (#17203)
+- [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
+  import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`

@@ -31,7 +31,7 @@ Firebase SDK maintainers refresh and check in
 `firebasevertexai_public_openapi3_0_v1beta.json` from the public API definition
 when the API surface changes.
 
-*   **Source revision**: Matches public Discovery Document revision `20261109`
+*   **Source revision**: Matches public Discovery Document revision `20261208`
     (the `info.x-google-revision` field inside the OpenAPI 3.0 file itself is
     `"0"`).
 *   **Deterministic formatting**: Before committing an updated copy of

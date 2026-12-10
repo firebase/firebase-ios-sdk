@@ -18,8 +18,9 @@
 import Foundation
 
 extension Shared.Part {
-  /// How the model processes this part's media for understanding. Only meaningful for video parts
-  /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
+  /// The strategy used by the model to process this part's media. This field is only meaningful for
+  /// video parts (`inline_data` or `file_data` with a video MIME type). Non-video parts ignore this
+  /// field.
   public enum MediaProcessing: Codable, Sendable, Equatable, Hashable {
     /// Fixed-rate frame extraction. All frames placed in context.
     case `static`

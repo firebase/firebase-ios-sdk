@@ -141,6 +141,14 @@ schemas:
         properties:
           codeExecutionResult:
             $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1CodeExecutionResult"
+      - required: [toolCall]
+        properties:
+          toolCall:
+            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolCall"
+      - required: [toolResponse]
+        properties:
+          toolResponse:
+            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolResponse"
   GoogleCloudAiplatformV1beta1GenerationConfig:
     properties:
       topK:
@@ -235,8 +243,6 @@ generatorConfig:
       - groundingAttributions
     GenerationConfig:
       - _responseJsonSchema
-    Part:
-      - videoMetadata
     Tool:
       - computerUse
       - enterpriseWebSearch
@@ -267,6 +273,11 @@ generatorConfig:
     GoogleTypeLatLng: LatLng
     PartMediaResolution: Part.MediaResolution
     MediaResolution: Part.MediaResolution
+    FunctionResponseMediaResolution: Part.MediaResolution
+    DocumentMediaMetadata: DocumentMetadata
+    FunctionResponseVideoMetadata: VideoMetadata
+    PartToolCall: ToolCall
+    PartToolResponse: ToolResponse
     LogprobsResultTopCandidates: TopCandidates
     GoogleAiGenerativelanguageV1betaGroundingSupport: GroundingSupport
     GoogleAiGenerativelanguageV1betaSegment: Segment
