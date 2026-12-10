@@ -19,6 +19,10 @@
   `User.link(with:)` no longer crash when the email link is not a sign-in
   link. They now fail with `AuthErrorCode.invalidActionCode`
   (`FIRAuthErrorCodeInvalidActionCode`). (#17216)
+- [fixed] `User.link(with:)` with an email and password, email link, or Game
+  Center credential now fails when the user's ID token can't be fetched.
+  Before, the request was sent without the token, so it could create or sign
+  in to a separate account instead of linking. (#17217)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
