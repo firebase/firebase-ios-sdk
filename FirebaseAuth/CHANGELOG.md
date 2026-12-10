@@ -15,6 +15,10 @@
   (`isSignInWithEmailLink:`). (#17203)
 - [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
   import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
+- [fixed] `Auth.signIn(withEmail:link:)`, `Auth.signIn(with:)`, and
+  `User.link(with:)` no longer crash when the email link is not a sign-in
+  link. They now fail with `AuthErrorCode.invalidActionCode`
+  (`FIRAuthErrorCodeInvalidActionCode`). (#17216)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
