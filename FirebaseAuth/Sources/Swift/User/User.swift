@@ -1576,10 +1576,11 @@ extension User: NSSecureCoding {}
               // `AuthBackend` reports the response for an account with a second factor, which
               // has a pending credential instead of tokens, as an error on iOS and macOS only.
               let pendingCredential = response.mfaPendingCredential == nil ? "no" : "a"
+              let description = "The email link response has no ID token or refresh token. " +
+                "It has \(pendingCredential) multi-factor pending credential."
               throw AuthErrorUtils.error(
                 code: .internal(.unexpectedResponse),
-                userInfo: [NSLocalizedDescriptionKey: "The email link response has no ID token " +
-                  "or refresh token. It has \(pendingCredential) multi-factor pending credential."]
+                userInfo: [NSLocalizedDescriptionKey: description]
               )
             }
             try await self.updateTokenAndRefreshUser(
