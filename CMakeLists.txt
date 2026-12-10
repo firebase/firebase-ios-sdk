@@ -32,14 +32,6 @@ if(POLICY CMP0042)
   cmake_policy(SET CMP0042 NEW)
 endif()
 
-# Generate Ninja phony rules for unknown dependencies in the build tree and
-# don't complain about doing so. Our dependencies aren't good about declaring
-# BYPRODUCTS and we mix them all into a single superbuild so we can't enable
-# this policy until all dependencies are capable of doing so.
-if(POLICY CMP0058)
-  cmake_policy(SET CMP0058 OLD)
-endif()
-
 # Enable the ccache compilation cache, if available.
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)
@@ -191,6 +183,9 @@ if(ZLIB_FOUND)
   set(gRPC_ZLIB_PROVIDER package CACHE STRING "Use external ZLIB")
 else()
   set(ZLIB_ROOT_DIR ${FIREBASE_EXTERNAL_SOURCE_DIR}/zlib)
+  set(ZLIB_BUILD_SHARED OFF CACHE BOOL "Disable zlib shared library" FORCE)
+  set(ZLIB_BUILD_TESTING OFF CACHE BOOL "Disable zlib example tests" FORCE)
+  set(ZLIB_BUILD_STATIC ON CACHE BOOL "Enable zlib static library" FORCE)
 endif()
 
 find_package(re2 QUIET)
