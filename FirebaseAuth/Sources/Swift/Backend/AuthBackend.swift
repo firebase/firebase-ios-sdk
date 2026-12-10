@@ -453,6 +453,8 @@ final class AuthBackend: AuthBackendProtocol {
       .unsupportedTenantOperationError()
     case "UNVERIFIED_EMAIL": return AuthErrorUtils
       .error(code: AuthErrorCode.unverifiedEmail, message: serverDetailErrorMessage)
+    case "PROVIDER_ALREADY_LINKED": return AuthErrorUtils
+      .error(code: AuthErrorCode.providerAlreadyLinked, message: serverDetailErrorMessage)
     case "FEDERATED_USER_ID_ALREADY_LINKED":
       guard let verifyAssertion = response as? VerifyAssertionResponse else {
         return AuthErrorUtils.credentialAlreadyInUseError(
