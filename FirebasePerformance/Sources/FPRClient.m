@@ -141,7 +141,8 @@
     // Create the Logger for the Perf SDK events to be sent to Google Data Transport.
     self.gdtLogger = [[FPRGDTLogger alloc] initWithLogSource:logSource];
 
-#ifdef TARGET_HAS_MOBILE_CONNECTIVITY
+    // Older FirebaseSessions pods can define the shared macro on simulator.
+#if !TARGET_OS_SIMULATOR && defined(TARGET_HAS_MOBILE_CONNECTIVITY)
     // Create telephony network information object ahead of time to avoid runtime delays.
     FPRNetworkInfo();
 #endif
