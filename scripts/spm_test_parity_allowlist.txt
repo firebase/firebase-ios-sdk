@@ -74,9 +74,6 @@ FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp/  # gap: Podfile UI te
 FirebaseInAppMessaging/Tests/Integration/FunctionalTestApp/  # dead: Podfile app with no CI; pending owner confirmation to delete
 FirebaseInAppMessaging/Swift/Tests/Integration/FIAMSwiftUI/  # dead: Podfile sample with no CI; pending owner confirmation to delete
 
-# Installations
-FirebaseInstallations/Source/Tests/Integration/  # gap: integration test spec; needs a host app and secrets (#17114)
-
 # Messaging
 FirebaseMessaging/Tests/IntegrationTests/  # gap: FirebaseMessaging integration test spec
 FirebaseMessaging/Tests/UnitTestsSwift/  # gap: FirebaseMessaging unit test spec (Swift); needs a Swift test target
