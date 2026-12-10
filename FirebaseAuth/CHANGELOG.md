@@ -1,6 +1,10 @@
 # Unreleased
 - [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
   import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
+- [fixed] The backend error `PROVIDER_ALREADY_LINKED` is now reported as
+  `AuthErrorCode.providerAlreadyLinked`
+  (`FIRAuthErrorCodeProviderAlreadyLinked`) instead of
+  `AuthErrorCode.internalError`. (#17219)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
