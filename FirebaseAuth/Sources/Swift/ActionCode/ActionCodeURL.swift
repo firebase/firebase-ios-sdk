@@ -41,14 +41,8 @@ import Foundation
   /// - Parameter link: The oob link string used to construct the action code URL.
   /// - Returns: The ActionCodeURL object constructed based on the oob link provided.
   @objc(actionCodeURLWithLink:) public init?(link: String) {
-    var queryItems = ActionCodeURL.parseURL(link)
-    if queryItems.count == 0 {
-      let urlComponents = URLComponents(string: link)
-      if let query = urlComponents?.query {
-        queryItems = ActionCodeURL.parseURL(query)
-      }
-    }
-    guard queryItems.count > 0 else {
+    let queryItems = AuthWebUtils.parseURL(link)
+    guard !queryItems.isEmpty else {
       return nil
     }
     apiKey = queryItems["apiKey"]
@@ -60,23 +54,6 @@ import Foundation
       continueURL = nil
     }
     languageCode = queryItems["lang"]
-  }
-
-  class func parseURL(_ urlString: String) -> [String: String] {
-    guard let linkURL = URLComponents(string: urlString)?.query else {
-      return [:]
-    }
-    var queryItems: [String: String] = [:]
-    let urlComponents = linkURL.components(separatedBy: "&")
-    for component in urlComponents {
-      let splitArray = component.split(separator: "=")
-      guard splitArray.count >= 2 else { continue }
-      if let queryItemKey = String(splitArray[0]).removingPercentEncoding,
-         let queryItemValue = String(splitArray[1]).removingPercentEncoding {
-        queryItems[queryItemKey] = queryItemValue
-      }
-    }
-    return queryItems
   }
 
   /// Map the `mode` query parameter of an out of band link to the corresponding operation type.

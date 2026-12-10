@@ -1294,7 +1294,7 @@ extension Auth: AuthInterop {
     guard link.count > 0 else {
       return false
     }
-    let queryItems = getQueryItems(link)
+    let queryItems = AuthWebUtils.parseURL(link)
     if let _ = queryItems["oobCode"],
        let mode = queryItems["mode"],
        mode == "signIn" {
@@ -2291,7 +2291,7 @@ extension Auth: AuthInterop {
         "calling isSignIn(withEmailLink:) on the Auth instance before attempting to use it " +
         "for email/link sign-in.")
     }
-    let queryItems = getQueryItems(link)
+    let queryItems = AuthWebUtils.parseURL(link)
     guard let actionCode = queryItems["oobCode"] else {
       fatalError("Missing oobCode in link URL")
     }
@@ -2310,17 +2310,6 @@ extension Auth: AuthInterop {
                                                 username: nil,
                                                 isNewUser: response.isNewUser)
     return AuthDataResult(withUser: user, additionalUserInfo: additionalUserInfo)
-  }
-
-  private func getQueryItems(_ link: String) -> [String: String] {
-    var queryItems = AuthWebUtils.parseURL(link)
-    if queryItems.count == 0 {
-      let urlComponents = URLComponents(string: link)
-      if let query = urlComponents?.query {
-        queryItems = AuthWebUtils.parseURL(query)
-      }
-    }
-    return queryItems
   }
 
   /// Creates a AuthDataResultCallback block which wraps another AuthDataResultCallback;

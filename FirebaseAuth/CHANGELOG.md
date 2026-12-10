@@ -1,4 +1,18 @@
 # Unreleased
+- [fixed] Fixed parsing of out-of-band and email sign-in links in
+  `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`), `Auth.signIn(withEmail:link:)`, and
+  `User.link(with:)`. Percent-encoded parameters inside `continueUrl` or other
+  query parameters can no longer override `mode` or `oobCode`, `continueUrl`
+  query parameters and `%` characters are preserved without truncation or
+  double-decoding, and `ActionCodeURL.apiKey` (`APIKey`) is now populated on
+  wrapped links. (#17201)
+- [changed] Action code and email sign-in links are now unwrapped only from
+  the `link` parameter that Firebase Hosting uses for mobile apps. A link
+  wrapped in another parameter, such as the `deep_link_id` parameter of the
+  discontinued Firebase Dynamic Links, is no longer recognized by
+  `ActionCodeURL` (`FIRActionCodeURL`) or `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`). (#17203)
 - [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
   import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
 

@@ -118,4 +118,80 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertEqual(AuthWebUtils.randomString(withLength: 0), "")
     XCTAssertEqual(AuthWebUtils.randomString(withLength: -1), "")
   }
+
+  func testParseURLPreventsQueryParameterSmuggling() {
+    let smuggledActionURL =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=resetPassword&oobCode=REAL_CODE" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fnext%3D%2Fhome%26mode%3DsignIn%26oobCode%3DSPOOF_CODE"
+    let parsedAction = AuthWebUtils.parseURL(smuggledActionURL)
+    XCTAssertEqual(parsedAction["apiKey"], "REAL_KEY")
+    XCTAssertEqual(parsedAction["mode"], "resetPassword")
+    XCTAssertEqual(parsedAction["oobCode"], "REAL_CODE")
+    XCTAssertEqual(
+      parsedAction["continueUrl"],
+      "https://app.example.com/done?next=/home&mode=signIn&oobCode=SPOOF_CODE"
+    )
+
+    let nonSignInLink =
+      "https://myapp.example.com/share?redirect=https%3A%2F%2Fmyapp.example.com%2Fitem%3Fid%3D1%26mode%3DsignIn%26oobCode%3Dfake"
+    let parsedNonSignIn = AuthWebUtils.parseURL(nonSignInLink)
+    XCTAssertNil(parsedNonSignIn["mode"])
+    XCTAssertNil(parsedNonSignIn["oobCode"])
+    XCTAssertEqual(
+      parsedNonSignIn["redirect"],
+      "https://myapp.example.com/item?id=1&mode=signIn&oobCode=fake"
+    )
+  }
+
+  func testParseURLSinglePercentDecoding() {
+    let literalPercentURL =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2F100%25+off"
+    let parsedLiteralPercent = AuthWebUtils.parseURL(literalPercentURL)
+    XCTAssertEqual(parsedLiteralPercent["continueUrl"], "https://app.example.com/100%+off")
+
+    let doubleEncodedAmpersandURL =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fsearch%3Fq%3Da%2526b"
+    let parsedDoubleEncoded = AuthWebUtils.parseURL(doubleEncodedAmpersandURL)
+    XCTAssertEqual(parsedDoubleEncoded["continueUrl"], "https://app.example.com/search?q=a%26b")
+  }
+
+  func testParseURLUnwrapsLinkParameterOnlyWhenTopLevelActionAbsent() {
+    let hostingLink =
+      "https://test.firebaseapp.com/__/auth/links?link=https://test.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com" +
+      "&next=https://evil.example.com/?mode%3DresetPassword%26oobCode%3DSPOOF"
+    let parsedHostingLink = AuthWebUtils.parseURL(hostingLink)
+    XCTAssertEqual(parsedHostingLink["apiKey"], "testAPIKey")
+    XCTAssertEqual(parsedHostingLink["mode"], "signIn")
+    XCTAssertEqual(parsedHostingLink["oobCode"], "testoobcode")
+    XCTAssertEqual(parsedHostingLink["continueUrl"], "https://test.apps.com")
+
+    let withTopLevelMode =
+      "https://myapp.firebaseapp.com/__/auth/action?mode=resetPassword&link=https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3DSPOOF"
+    let parsedWithTopLevelMode = AuthWebUtils.parseURL(withTopLevelMode)
+    XCTAssertEqual(parsedWithTopLevelMode["mode"], "resetPassword")
+    XCTAssertNil(parsedWithTopLevelMode["oobCode"])
+
+    let withTopLevelOobCode =
+      "https://myapp.firebaseapp.com/__/auth/action?oobCode=REAL_CODE&link=https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3DSPOOF"
+    let parsedWithTopLevelOobCode = AuthWebUtils.parseURL(withTopLevelOobCode)
+    XCTAssertEqual(parsedWithTopLevelOobCode["oobCode"], "REAL_CODE")
+    XCTAssertNil(parsedWithTopLevelOobCode["mode"])
+  }
+
+  func testParseURLIgnoresFragmentAndEmptyNames() {
+    let fragment = "https://myapp.example.com/share?q=1#&mode=signIn&oobCode=SPOOF"
+    XCTAssertEqual(AuthWebUtils.parseURL(fragment), ["q": "1"])
+
+    // A "#" followed by a combining character still starts the fragment.
+    let fragmentWithCombiningCharacter =
+      "https://myapp.example.com/share?q=1#\u{20E3}&mode=signIn&oobCode=SPOOF"
+    let parsedCombiningCharacter = AuthWebUtils.parseURL(fragmentWithCombiningCharacter)
+    XCTAssertNil(parsedCombiningCharacter["mode"])
+    XCTAssertNil(parsedCombiningCharacter["oobCode"])
+
+    XCTAssertTrue(AuthWebUtils.parseURL("https://myapp.example.com/?=value").isEmpty)
+  }
 }

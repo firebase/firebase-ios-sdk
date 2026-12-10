@@ -179,23 +179,36 @@ class AuthWebUtils {
       .removingPercentEncoding ?? ""
   }
 
+  /// Returns the query parameters of an action code or email sign-in link.
+  ///
+  /// Parameters are split on `&` and the first `=` before they are percent-decoded, so encoded
+  /// text inside a value such as `continueUrl` can't add or replace a parameter.
   static func parseURL(_ urlString: String) -> [String: String] {
-    let urlComponents = URLComponents(string: urlString)
-    guard let linkURL = urlComponents?.query else {
-      return [:]
-    }
-    let queryComponents = linkURL.components(separatedBy: "&")
-    var queryItems = [String: String]()
-    for component in queryComponents {
-      if let equalRange = component.range(of: "=") {
-        let queryItemKey = component[..<equalRange.lowerBound].removingPercentEncoding
-        let queryItemValue = component[equalRange.upperBound...].removingPercentEncoding
-        if let queryItemKey = queryItemKey, let queryItemValue = queryItemValue {
-          queryItems[queryItemKey] = queryItemValue
+    func queryDict(from string: String) -> [String: String] {
+      guard let items = URLComponents(string: string)?.queryItems else {
+        return [:]
+      }
+      var result: [String: String] = [:]
+      for item in items {
+        if !item.name.isEmpty, let value = item.value {
+          result[item.name] = value
         }
       }
+      return result
     }
-    return queryItems
+
+    let topLevel = queryDict(from: urlString)
+    // For mobile apps, Firebase Hosting wraps the action link in a `link` parameter
+    // (`https://<domain>/__/auth/links?link=<action link>`). Read the wrapped link only when
+    // the URL has no action parameters of its own. No other parameter is unwrapped.
+    if topLevel["oobCode"] == nil, topLevel["mode"] == nil,
+       let wrappedLink = topLevel["link"] {
+      let nested = queryDict(from: wrappedLink)
+      if !nested.isEmpty {
+        return nested
+      }
+    }
+    return topLevel
   }
 
   static var supportedAuthDomains: [String] {
