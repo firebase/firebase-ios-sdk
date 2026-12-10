@@ -1670,6 +1670,109 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkWithEmailLinkCredentialFailsWhenTokenFetchFails
+      @brief Tests that linking with an email link credential fails, and sends no sign-in request,
+          when the user's ID token can't be fetched.
+   */
+  func testLinkWithEmailLinkCredentialFailsWhenTokenFetchFails() throws {
+    let credential = EmailAuthProvider.credential(withEmail: kEmail, link: kFakeEmailSignInLink)
+    assertLinkFailsWhenTokenFetchFails(with: credential)
+  }
+
+  /** @fn testLinkWithEmailPasswordCredentialFailsWhenTokenFetchFails
+      @brief Tests that linking with an email and password credential fails, and sends no sign-up
+          request, when the user's ID token can't be fetched.
+   */
+  func testLinkWithEmailPasswordCredentialFailsWhenTokenFetchFails() throws {
+    let credential = EmailAuthProvider.credential(withEmail: kEmail, password: kFakePassword)
+    assertLinkFailsWhenTokenFetchFails(with: credential)
+  }
+
+  #if !os(watchOS)
+    /** @fn testLinkWithGameCenterCredentialFailsWhenTokenFetchFails
+        @brief Tests that linking with a Game Center credential fails, and sends no sign-in
+            request, when the user's ID token can't be fetched.
+     */
+    func testLinkWithGameCenterCredentialFailsWhenTokenFetchFails() throws {
+      let credential = GameCenterAuthCredential(
+        withPlayerID: "playerID",
+        teamPlayerID: "teamPlayerID",
+        gamePlayerID: "gamePlayerID",
+        publicKeyURL: URL(string: "https://example.com/publicKey"),
+        signature: Data([1]),
+        salt: Data([2]),
+        timestamp: 1,
+        displayName: "Player"
+      )
+      assertLinkFailsWhenTokenFetchFails(with: credential)
+    }
+  #endif
+
+  /// Checks that `link(with:)` fails with the token error, and does not send its own request,
+  /// when the user's access token has expired and the request for a new one fails.
+  ///
+  /// A link request that goes out without the user's ID token is not a link. The backend signs
+  /// in or creates the account that the credential belongs to.
+  private func assertLinkFailsWhenTokenFetchFails(with credential: AuthCredential,
+                                                  function: String = #function) {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: function)
+    signInWithFacebookCredential { user in
+      user.tokenService.accessTokenExpirationDate = Date()
+      let underlying = NSError(domain: "Test Error", code: 1)
+      self.rpcIssuer.secureTokenNetworkError =
+        AuthErrorUtils.networkError(underlyingError: underlying) as NSError
+      self.rpcIssuer.respondBlock = {
+        XCTFail("The link request was sent without the user's ID token.")
+        return try self.rpcIssuer.respond(withJSON: ["idToken": RPCBaseTests.kFakeAccessToken,
+                                                     "refreshToken": self.kRefreshToken])
+      }
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.networkError.rawValue)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
+  /** @fn testLinkLeavesUserUnchangedWhenTokenRefreshSignsOut
+      @brief Tests that linking fails, sends no sign-in request, and leaves the user object
+          unchanged when the request for a new ID token fails with an error that signs the user
+          out.
+   */
+  func testLinkLeavesUserUnchangedWhenTokenRefreshSignsOut() throws {
+    let expectation = self.expectation(description: #function)
+    signInWithFacebookCredential { user in
+      user.tokenService.accessTokenExpirationDate = Date()
+      self.rpcIssuer.secureTokenErrorString = "TOKEN_EXPIRED"
+      // A link request without the user's ID token is a sign-in request. The fake backend answers
+      // it for another account, the one that the credential belongs to.
+      self.setFakeGetAccountProvider(withLocalID: "otherLocalID")
+      self.rpcIssuer.respondBlock = {
+        XCTFail("The link request was sent without the user's ID token.")
+        return try self.rpcIssuer.respond(withJSON: ["idToken": RPCBaseTests.kFakeAccessToken,
+                                                     "refreshToken": "otherRefreshToken",
+                                                     "expiresIn": "3600"])
+      }
+      let credential = EmailAuthProvider.credential(withEmail: self.kEmail,
+                                                    link: self.kFakeEmailSignInLink)
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.userTokenExpired.rawValue)
+        // The failed token request signed the user out.
+        XCTAssertNil(self.auth?.currentUser)
+        // The user object still holds the account that it was created for.
+        XCTAssertEqual(user.uid, self.kLocalID)
+        XCTAssertEqual(user.refreshToken, self.kRefreshToken)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn tesLlinkEmailProviderAlreadyLinkedError
       @brief Tests the flow of an unsuccessful @c linkWithCredential:completion:
           invocation for email credential and FIRAuthErrorCodeProviderAlreadyLinked which is a client

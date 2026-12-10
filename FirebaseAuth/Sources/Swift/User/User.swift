@@ -1487,6 +1487,15 @@ extension User: NSSecureCoding {}
                     authResult: AuthDataResult,
                     _ completion: ((AuthDataResult?, Error?) -> Void)?) {
     internalGetToken(backend: backend) { accessToken, error in
+      // Without the user's ID token, the request would create a separate account.
+      if let error {
+        User.callInMainThreadWithAuthDataResultAndError(callback: completion,
+                                                        result: nil, error: error)
+        return
+      }
+      guard let accessToken else {
+        fatalError("Auth Internal Error: Both error and accessToken are nil.")
+      }
       guard let requestConfiguration = self.auth?.requestConfiguration else {
         fatalError("Internal auth error: missing auth on User")
       }
@@ -1565,6 +1574,15 @@ extension User: NSSecureCoding {}
         return
       }
       internalGetToken(backend: backend) { accessToken, error in
+        // Without the user's ID token, the request would sign in instead of linking.
+        if let error {
+          User.callInMainThreadWithAuthDataResultAndError(callback: completion,
+                                                          result: nil, error: error)
+          return
+        }
+        guard let accessToken else {
+          fatalError("Auth Internal Error: Both error and accessToken are nil.")
+        }
         guard let requestConfiguration = self.auth?.requestConfiguration else {
           fatalError("Internal Auth Error: Missing requestConfiguration")
         }
@@ -1604,6 +1622,15 @@ extension User: NSSecureCoding {}
     private func link(withGameCenterCredential gameCenterCredential: GameCenterAuthCredential,
                       completion: ((AuthDataResult?, Error?) -> Void)?) {
       internalGetToken(backend: backend) { accessToken, error in
+        // Without the user's ID token, the request would sign in instead of linking.
+        if let error {
+          User.callInMainThreadWithAuthDataResultAndError(callback: completion,
+                                                          result: nil, error: error)
+          return
+        }
+        guard let accessToken else {
+          fatalError("Auth Internal Error: Both error and accessToken are nil.")
+        }
         guard let requestConfiguration = self.auth?.requestConfiguration,
               let publicKeyURL = gameCenterCredential.publicKeyURL,
               let signature = gameCenterCredential.signature,
