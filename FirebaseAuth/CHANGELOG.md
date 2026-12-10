@@ -23,6 +23,9 @@
   Center credential now fails when the user's ID token can't be fetched.
   Before, the request was sent without the token, so it could create or sign
   in to a separate account instead of linking. (#17217)
+- [fixed] `User.link(with:)` with an email link or Game Center credential now
+  signs the user out when the request fails because the session has ended, as
+  it already does for other credentials. (#17218)
 
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
