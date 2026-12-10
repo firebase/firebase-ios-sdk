@@ -36,8 +36,8 @@
   asking the server how much it received, and retry that request if it fails.
   (#17068)
 - [changed] When an upload stops retrying, its error now describes the last
-  failure, such as its HTTP status code, and includes the number of retries.
-  (#17068)
+  failure, such as its HTTP status code, and includes the number of retries in
+  that failure series. (#17068)
 
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`

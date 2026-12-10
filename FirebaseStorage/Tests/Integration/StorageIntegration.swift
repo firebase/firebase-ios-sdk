@@ -718,7 +718,7 @@ class StorageResultTests: StorageIntegrationCommon {
     waitForExpectations()
   }
 
-  func testResumeGetFile() {
+  func testResumeGetFile() throws {
     let expectation = self.expectation(description: #function)
     let expectationPause = self.expectation(description: "pause")
     let expectationResume = self.expectation(description: "resume")
@@ -764,9 +764,10 @@ class StorageResultTests: StorageIntegrationCommon {
     }
     waitForExpectations()
     XCTAssertEqual(resumeAtBytes, Int.max)
+    try XCTSkipUnless(paused, "Download finished before pause took effect")
   }
 
-  func testResumeGetFileInBackgroundQueue() {
+  func testResumeGetFileInBackgroundQueue() throws {
     let expectation = self.expectation(description: #function)
     let expectationPause = self.expectation(description: "pause")
     let expectationResume = self.expectation(description: "resume")
@@ -817,6 +818,7 @@ class StorageResultTests: StorageIntegrationCommon {
     }
     waitForExpectations()
     XCTAssertEqual(resumeAtBytes, Int.max)
+    try XCTSkipUnless(paused, "Download finished before pause took effect")
   }
 
   func testPagedListFiles() {

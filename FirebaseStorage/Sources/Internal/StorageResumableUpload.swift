@@ -79,6 +79,9 @@ struct StorageResumableUpload {
   /// continues while the app is suspended.
   let usesBackgroundSession: Bool
 
+  /// Where chunks are written to temporary files for background sessions.
+  var temporaryDirectory: URL = FileManager.default.temporaryDirectory
+
   /// Uploads the bytes, and returns the body of the final response: the object's metadata.
   ///
   /// - Parameters:
@@ -122,14 +125,19 @@ struct StorageResumableUpload {
     var backoff: RetryBackoff?
     var confirmedBytes: Int64 = 0
     while true {
+      try Task.checkCancellation()
       do {
         switch step {
         case .query:
           switch try await query(session, client: client) {
           case let .finished(body):
+            report(length)
             return body
           case let .active(receivedBytes, granularity):
-            session.granularity = granularity
+            if granularity > 0 {
+              session.granularity = granularity
+            }
+            report(receivedBytes)
             if receivedBytes > confirmedBytes {
               confirmedBytes = receivedBytes
               backoff = nil
@@ -141,6 +149,7 @@ struct StorageResumableUpload {
           defer { chunk.removeTemporaryFile() }
           switch try await send(chunk, to: session, client: client, report: report) {
           case let .finished(body):
+            report(length)
             return body
           case let .active(receivedBytes, _):
             if receivedBytes > confirmedBytes {
@@ -150,6 +159,8 @@ struct StorageResumableUpload {
             step = .upload(offset: receivedBytes)
           }
         }
+      } catch let error as CancellationError {
+        throw error
       } catch let failure as RetryableFailure {
         var failureBackoff = backoff ?? RetryBackoff(
           maxRetryTime: storage.maxUploadRetryTime,
@@ -165,6 +176,12 @@ struct StorageResumableUpload {
         try await RetryBackoff.sleep(for: delay)
         // The server may have received some of the bytes that failed. Ask it where to continue.
         step = .query
+      } catch {
+        if let backoff {
+          throw StorageHTTPService.error(error as NSError, after: backoff,
+                                         elapsedTime: backoff.elapsedTime)
+        }
+        throw error
       }
     }
   }
@@ -376,28 +393,32 @@ struct StorageResumableUpload {
   /// the first `offset` bytes. Internal for tests.
   func chunkLayout(at offset: Int64, granularity: Int64)
     -> (offset: Int64, length: Int64, command: String) {
-    var size = chunkSize
-    let isWholeFile: Bool
-    if case .file = source, offset == 0, size >= length {
-      isWholeFile = true
-    } else {
-      isWholeFile = false
-    }
-    if !isWholeFile {
-      // The chunk is read into memory.
-      size = min(size, Self.maxChunkBufferSize)
-    }
-    var offset = offset
-    if granularity > 0 {
-      size = size < granularity ? granularity : size - size % granularity
-      if offset < length {
-        offset -= offset % granularity
+    func alignedSize(for proposedSize: Int64) -> Int64 {
+      var size = proposedSize
+      if granularity > 0 {
+        size = size < granularity ? granularity : size - size % granularity
       }
+      // Chunks without bytes would never finish the upload.
+      return max(size, 1)
     }
-    // Chunks without bytes would never finish the upload.
-    size = max(size, 1)
+
+    var offset = offset
+    if granularity > 0, offset < length {
+      offset -= offset % granularity
+    }
     let remaining = length - offset
-    guard size >= remaining || remaining - Self.minimumFinalChunkRemainder < size else {
+    func isFinalChunk(ofSize size: Int64) -> Bool {
+      size >= remaining || remaining - Self.minimumFinalChunkRemainder < size
+    }
+
+    if case .file = source, offset == 0, chunkSize >= length,
+       isFinalChunk(ofSize: alignedSize(for: chunkSize)) {
+      return (0, length, length > 0 ? "upload, finalize" : "finalize")
+    }
+
+    // The chunk is read into memory.
+    let size = alignedSize(for: min(chunkSize, Self.maxChunkBufferSize))
+    guard isFinalChunk(ofSize: size) else {
       return (offset, size, "upload")
     }
     return (offset, remaining, remaining > 0 ? "upload, finalize" : "finalize")
@@ -418,6 +439,9 @@ struct StorageResumableUpload {
       let start = data.startIndex + Int(layout.offset)
       return chunk(.data(data.subdata(in: start ..< start + Int(layout.length))))
     case let .file(fileURL):
+      if layout.length == 0 {
+        return chunk(.data(Data()))
+      }
       if layout.offset == 0, layout.length == length {
         return chunk(.file(fileURL))
       }
@@ -425,10 +449,17 @@ struct StorageResumableUpload {
       guard usesBackgroundSession else {
         return chunk(.data(data))
       }
-      let temporaryFile = FileManager.default.temporaryDirectory
+      let temporaryFile = temporaryDirectory
         .appendingPathComponent("FirebaseStorageUpload-\(UUID().uuidString)")
-      try data.write(to: temporaryFile, options: .atomic)
-      return chunk(.file(temporaryFile), temporaryFile: temporaryFile)
+      do {
+        try data.write(to: temporaryFile, options: .atomic)
+        return chunk(.file(temporaryFile), temporaryFile: temporaryFile)
+      } catch {
+        try? FileManager.default.removeItem(at: temporaryFile)
+        // Fall back to sending the chunk in memory when a temporary file can't be written, for
+        // example because disk space is low.
+        return chunk(.data(data))
+      }
     }
   }
 

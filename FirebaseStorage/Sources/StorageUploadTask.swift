@@ -52,24 +52,48 @@ internal import FirebaseCoreInternal
   private func enqueueImplementation(generation: UInt64) {
     // Capturing self so that the upload is done whether or not there is a callback.
     dispatchQueue.async { [self] in
-      let contentValidationError = self.contentUploadError()
+      let lengthResult = self.resolveUploadLength()
       var failureSnapshot: StorageTaskSnapshot?
-      let shouldProceed = stateLock.withLock { () -> Bool in
-        guard generation == enqueueGeneration else { return false }
+      var sessionToCancel: StorageResumableUpload.Session?
+      let resolvedLength = stateLock.withLock { () -> Int64? in
+        guard generation == enqueueGeneration else { return nil }
         guard state == .unknown || state == .queueing || state == .resuming || state == .running ||
           state == .progress else {
-          return false
+          return nil
         }
-        if let contentValidationError {
-          self.error = contentValidationError
-          self.state = .failed
-          failureSnapshot = self.snapshotUnderLock()
-          return false
+        let failureError: NSError
+        switch lengthResult {
+        case let .success(length):
+          if let expectedLength = self.uploadFileLength, length != expectedLength {
+            var userInfo: [String: Any] = [:]
+            if let fileURL = self.fileURL {
+              userInfo[NSURLErrorKey] = fileURL
+            }
+            failureError = StorageErrorCode.error(
+              withServerError: CocoaError(.fileReadCorruptFile, userInfo: userInfo) as NSError,
+              ref: self.reference
+            )
+          } else {
+            if self.uploadData == nil {
+              self.uploadFileLength = length
+            }
+            self.state = .queueing
+            return length
+          }
+        case let .failure(error):
+          failureError = error
         }
-        self.state = .queueing
-        return true
+        sessionToCancel = self.uploadSession
+        self.uploadSession = nil
+        self.error = failureError
+        self.state = .failed
+        failureSnapshot = self.snapshotUnderLock()
+        return nil
       }
-      if !shouldProceed {
+      if let sessionToCancel {
+        cancelOnServer(sessionToCancel)
+      }
+      guard let resolvedLength else {
         if let failureSnapshot {
           self.finishTaskWithStatus(status: .failure, snapshot: failureSnapshot)
         } else {
@@ -78,7 +102,7 @@ internal import FirebaseCoreInternal
         return
       }
 
-      let upload = self.makeUpload()
+      let upload = self.makeUpload(length: resolvedLength)
       Task {
         await StorageHTTPService.shared.waitForSetup()
         self.startTransfer(of: upload, generation: generation)
@@ -99,15 +123,22 @@ internal import FirebaseCoreInternal
       }
       // The upload session stays open, so a resumed upload continues from the bytes that the
       // server has received.
-      state = .paused
       metadata = uploadMetadata
-      transferToStop = transfer?.task
-      pauseSnapshot = snapshotUnderLock()
+      if let transfer {
+        // The transfer reports the pause once it has stopped, so a resumed upload doesn't race
+        // with the previous request on the same session URL, and a final chunk that already
+        // finished can't fire `.success` after `.pause`.
+        state = .pausing
+        transferToStop = transfer.task
+      } else {
+        state = .paused
+        pauseSnapshot = snapshotUnderLock()
+      }
     }
     if let pauseSnapshot {
-      transferToStop?.cancel()
       fire(for: .pause, snapshot: pauseSnapshot)
     }
+    transferToStop?.cancel()
   }
 
   /**
@@ -185,6 +216,10 @@ internal import FirebaseCoreInternal
   /// The open upload session, which a resumed upload continues.
   private var uploadSession: StorageResumableUpload.Session?
 
+  /// The file's length when the upload started, preserved across `resume()` so the upload fails
+  /// cleanly if the file changes size while paused.
+  private var uploadFileLength: Int64?
+
   private var uploadMetadata: StorageMetadata
   private var uploadData: Data?
   // Hold completion in object to force it to be retained until completion block is called.
@@ -217,19 +252,24 @@ internal import FirebaseCoreInternal
     }
   }
 
-  private func contentUploadError() -> NSError? {
-    if uploadData != nil {
-      return nil
+  /// Validates the upload source and returns its byte length, or an error if the file isn't a
+  /// reachable regular file or its size can't be read.
+  private func resolveUploadLength() -> Result<Int64, NSError> {
+    if let uploadData {
+      return .success(Int64(uploadData.count))
     }
-    if let resourceValues = try? fileURL?.resourceValues(forKeys: [.isRegularFileKey]),
-       let isFile = resourceValues.isRegularFile,
-       isFile == true {
-      return nil
+    guard let fileURL, fileURL.isFileURL,
+          let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+          attributes[.type] as? FileAttributeType == .typeRegular,
+          let fileSize = attributes[.size] as? NSNumber else {
+      return .failure(StorageError.unknown(
+        message: "File at URL: \(fileURL?.absoluteString ?? "") is " +
+          "not reachable. Ensure file URL is not " +
+          "a directory, symbolic link, or invalid url.",
+        serverError: [:]
+      ) as NSError)
     }
-    return StorageError.unknown(message: "File at URL: \(fileURL?.absoluteString ?? "") is " +
-      "not reachable. Ensure file URL is not " +
-      "a directory, symbolic link, or invalid url.",
-      serverError: [:]) as NSError
+    return .success(fileSize.int64Value)
   }
 
   func finishTaskWithStatus(status: StorageTaskStatus, snapshot: StorageTaskSnapshot) {
@@ -238,7 +278,7 @@ internal import FirebaseCoreInternal
   }
 
   /// Returns the upload of the task's data or file, with the request that opens its session.
-  private func makeUpload() -> StorageResumableUpload {
+  private func makeUpload(length: Int64) -> StorageResumableUpload {
     let storage = reference.storage
     let dataRepresentation = uploadMetadata.dictionaryRepresentation()
     let bodyData = try? JSONSerialization.data(withJSONObject: dataRepresentation)
@@ -269,15 +309,11 @@ internal import FirebaseCoreInternal
     }
 
     let source: StorageResumableUpload.Source
-    let length: Int64
     var usesBackgroundSession = false
     if let uploadData {
       source = .data(uploadData)
-      length = Int64(uploadData.count)
     } else if let fileURL {
       source = .file(fileURL)
-      let fileSize = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-      length = Int64(fileSize ?? 0)
       // File uploads continue while the app is suspended where background sessions support
       // uploads. Simulators don't use them.
       #if !targetEnvironment(simulator)
@@ -399,25 +435,41 @@ internal import FirebaseCoreInternal
     }
   }
 
-  /// Clears the transfer after a pause or cancellation stopped it. `pause()` and `cancel()`
-  /// already reported the change.
+  /// Completes a pending pause once the transfer has stopped.
   private func transferDidStop(generation: UInt64) {
+    var pauseSnapshot: StorageTaskSnapshot?
     stateLock.withLock {
       clearTransferUnderLock(generation: generation)
+      guard state == .pausing, transfer == nil else { return }
+      state = .paused
+      metadata = uploadMetadata
+      pauseSnapshot = snapshotUnderLock()
+    }
+    if let pauseSnapshot {
+      fire(for: .pause, snapshot: pauseSnapshot)
     }
   }
 
   private func fetchDidSucceed(with data: Data, generation: UInt64) {
+    var pauseSnapshot: StorageTaskSnapshot?
     var progressSnapshot: StorageTaskSnapshot?
     var successSnapshot: StorageTaskSnapshot?
     var failureSnapshot: StorageTaskSnapshot?
 
     stateLock.withLock {
       clearTransferUnderLock(generation: generation)
-      guard generation == enqueueGeneration else { return }
+      guard generation == enqueueGeneration else {
+        if state == .pausing, transfer == nil {
+          // A newer resume was paused while still waiting on this transfer.
+          state = .paused
+          metadata = uploadMetadata
+          pauseSnapshot = snapshotUnderLock()
+        }
+        return
+      }
       // The upload is finished, so there's no session to continue or cancel.
       uploadSession = nil
-      if state == .cancelled { return }
+      if state == .cancelled || state == .paused { return }
 
       state = .progress
       progressSnapshot = snapshotUnderLock()
@@ -436,6 +488,10 @@ internal import FirebaseCoreInternal
       }
     }
 
+    if let pauseSnapshot {
+      fire(for: .pause, snapshot: pauseSnapshot)
+      return
+    }
     if let progressSnapshot {
       fire(for: .progress, snapshot: progressSnapshot)
     }
@@ -447,12 +503,21 @@ internal import FirebaseCoreInternal
   }
 
   private func fetchDidFail(with error: Error, generation: UInt64) {
+    var pauseSnapshot: StorageTaskSnapshot?
     var progressSnapshot: StorageTaskSnapshot?
     var failureSnapshot: StorageTaskSnapshot?
     var sessionToCancel: StorageResumableUpload.Session?
 
     stateLock.withLock {
       clearTransferUnderLock(generation: generation)
+      if state == .pausing, transfer == nil {
+        // The upload failed as it was being paused. Complete the pause, and keep the session so a
+        // resumed upload can query and continue it.
+        state = .paused
+        metadata = uploadMetadata
+        pauseSnapshot = snapshotUnderLock()
+        return
+      }
       guard generation == enqueueGeneration else { return }
       if state == .cancelled || state == .paused || state == .pausing { return }
 
@@ -469,6 +534,10 @@ internal import FirebaseCoreInternal
       failureSnapshot = snapshotUnderLock()
     }
 
+    if let pauseSnapshot {
+      fire(for: .pause, snapshot: pauseSnapshot)
+      return
+    }
     if let sessionToCancel {
       cancelOnServer(sessionToCancel)
     }

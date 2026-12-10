@@ -77,6 +77,16 @@ class StorageResumableUploadTests: StorageTestHelpers {
                  equals: (granularity, maxSize, "upload"))
   }
 
+  func testWholeFileLayoutFallsBackToBufferLimitWhenGranularitySplitsIt() {
+    let maxSize = StorageResumableUpload.maxChunkBufferSize
+    // `chunkSize >= length`, but rounding `chunkSize` down to `granularity` leaves more than
+    // `minimumFinalChunkRemainder` bytes, so the chunk isn't the whole file and must be capped.
+    let length = 2 * maxSize + 10000
+    let upload = makeUpload(source: .file(URL(fileURLWithPath: "/upload")), length: length,
+                            chunkSize: length)
+    assertLayout(of: upload, at: 0, granularity: granularity, equals: (0, maxSize, "upload"))
+  }
+
   func testChunkSizesBelowOneByteStillMakeProgress() {
     assertLayout(of: makeUpload(length: 10000, chunkSize: 0), at: 0, granularity: 0,
                  equals: (0, 1, "upload"))
@@ -118,12 +128,235 @@ class StorageResumableUploadTests: StorageTestHelpers {
       XCTAssertEqual(chunk.value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
                      "\(content.count)")
     }
-    // Chunks of files are only written to temporary files for background sessions, and those
-    // are deleted once sent.
-    let temporaryFiles = try FileManager.default
-      .contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
-      .filter { $0.hasPrefix("FirebaseStorageUpload-") }
-    XCTAssertEqual(temporaryFiles, [])
+  }
+
+  func testBackgroundFileUploadWritesAndDeletesTemporaryChunkFiles() async throws {
+    let content = Data((0 ..< (2 * granularity + 1000)).map { UInt8($0 % 251) })
+    let fileURL = try temporaryFileURL()
+    try content.write(to: fileURL)
+    let tempDir = try temporaryDirectory()
+    let transport = UploadRecordingTransport { request, _ in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "upload":
+        let offset = Int(request.value(forHTTPHeaderField: "X-Goog-Upload-Offset") ?? "") ?? 0
+        let length = Int(request.value(forHTTPHeaderField: "Content-Length") ?? "") ?? 0
+        return try self.activeReply(to: request, receivedBytes: offset + length)
+      default:
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let upload = makeUpload(source: .file(fileURL), length: Int64(content.count), chunkSize: 1,
+                            usesBackgroundSession: true, temporaryDirectory: tempDir)
+
+    let data = try await upload.run(resuming: nil, didOpenSession: { _ in }, progress: { _ in })
+
+    XCTAssertEqual(data, metadataJSON)
+    let uploads = transport.uploads
+    XCTAssertEqual(uploads.count, 2)
+    XCTAssertEqual(uploads.map { Self.command(of: $0.request) }, ["upload", "upload, finalize"])
+    XCTAssertEqual(uploads.map(\.bytes),
+                   [content.prefix(Int(granularity)), content.dropFirst(Int(granularity))])
+    for record in uploads {
+      XCTAssertTrue(record.policy.usesBackgroundSession)
+      let uploadedFile = try XCTUnwrap(record.fileURL)
+      XCTAssertNotEqual(uploadedFile.standardizedFileURL, fileURL.standardizedFileURL)
+      XCTAssertEqual(uploadedFile.deletingLastPathComponent().standardizedFileURL,
+                     tempDir.standardizedFileURL)
+    }
+    let remainingFiles = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+    XCTAssertEqual(remainingFiles, [])
+  }
+
+  func testBackgroundFileUploadFallsBackToMemoryWhenTemporaryFileWriteFails() async throws {
+    let content = Data((0 ..< (2 * granularity + 1000)).map { UInt8($0 % 251) })
+    let fileURL = try temporaryFileURL()
+    try content.write(to: fileURL)
+    let missingDir = try temporaryDirectory().appendingPathComponent("does-not-exist")
+    let transport = UploadRecordingTransport { request, _ in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "upload":
+        let offset = Int(request.value(forHTTPHeaderField: "X-Goog-Upload-Offset") ?? "") ?? 0
+        let length = Int(request.value(forHTTPHeaderField: "Content-Length") ?? "") ?? 0
+        return try self.activeReply(to: request, receivedBytes: offset + length)
+      default:
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let upload = makeUpload(source: .file(fileURL), length: Int64(content.count), chunkSize: 1,
+                            usesBackgroundSession: true, temporaryDirectory: missingDir)
+
+    let data = try await upload.run(resuming: nil, didOpenSession: { _ in }, progress: { _ in })
+
+    XCTAssertEqual(data, metadataJSON)
+    let uploads = transport.uploads
+    XCTAssertEqual(uploads.count, 2)
+    XCTAssertEqual(uploads.map(\.bytes),
+                   [content.prefix(Int(granularity)), content.dropFirst(Int(granularity))])
+    XCTAssertEqual(uploads.map(\.fileURL), [nil, nil])
+  }
+
+  func testZeroByteDataAndFileUploadsSucceedEndToEnd() async throws {
+    let emptyFile = try temporaryFileURL()
+    try Data().write(to: emptyFile)
+    let transport = StorageTestTransport { request in
+      Self.command(of: request) == "start"
+        ? try self.sessionReply(to: request)
+        : try self.finalReply(to: request)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+
+    let dataMetadata = try await storage().reference(withPath: "object").putDataAsync(Data())
+    let fileMetadata = try await storage().reference(withPath: "object").putFileAsync(
+      from: emptyFile
+    )
+
+    XCTAssertEqual(dataMetadata.name, "object")
+    XCTAssertEqual(fileMetadata.name, "object")
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "finalize", "start", "finalize"])
+    XCTAssertEqual(transport.requests[0].value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
+                   "0")
+    XCTAssertEqual(transport.requests[1].value(forHTTPHeaderField: "Content-Length"), "0")
+    XCTAssertNil(transport.requests[1].value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"))
+    XCTAssertEqual(transport.requests[2].value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
+                   "0")
+    XCTAssertEqual(transport.requests[3].value(forHTTPHeaderField: "Content-Length"), "0")
+    XCTAssertEqual(transport.requests[3].value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
+                   "0")
+  }
+
+  func testEmptyFinalizeAndZeroByteFileUploadsCreateNoTemporaryFiles() async throws {
+    let tempDir = try temporaryDirectory()
+    let emptyFile = try temporaryFileURL()
+    try Data().write(to: emptyFile)
+    let fullFile = try temporaryFileURL()
+    let fullContent = Data("already received".utf8)
+    try fullContent.write(to: fullFile)
+    let transport = UploadRecordingTransport { request, _ in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.activeReply(to: request, receivedBytes: fullContent.count)
+      default:
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+
+    let emptyUpload = makeUpload(source: .file(emptyFile), length: 0, usesBackgroundSession: true,
+                                 temporaryDirectory: tempDir)
+    _ = try await emptyUpload.run(resuming: nil, didOpenSession: { _ in }, progress: { _ in })
+
+    let resumedSession = try StorageResumableUpload.Session(
+      url: XCTUnwrap(URL(string: Self.uploadSessionURL)),
+      granularity: granularity
+    )
+    let finalizeUpload = makeUpload(source: .file(fullFile), length: Int64(fullContent.count),
+                                    usesBackgroundSession: true, temporaryDirectory: tempDir)
+    _ = try await finalizeUpload.run(resuming: resumedSession, didOpenSession: { _ in },
+                                     progress: { _ in })
+
+    let uploads = transport.uploads
+    XCTAssertEqual(uploads.count, 2)
+    XCTAssertEqual(uploads.map { Self.command(of: $0.request) }, ["finalize", "finalize"])
+    XCTAssertEqual(uploads.map(\.fileURL), [nil, nil])
+    XCTAssertEqual(uploads.map(\.bytes), [Data(), Data()])
+    XCTAssertEqual(uploads[0].request.value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
+                   "0")
+    XCTAssertEqual(uploads[1].request.value(forHTTPHeaderField: "X-Goog-Upload-Content-Length"),
+                   "\(fullContent.count)")
+    XCTAssertEqual(uploads[1].request.value(forHTTPHeaderField: "X-Goog-Upload-Offset"),
+                   "\(fullContent.count)")
+    let remainingFiles = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+    XCTAssertEqual(remainingFiles, [])
+  }
+
+  func testFinalProgressReachesTotalWhenQueryReturnsFinal() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let content = Data("Hello, finalized!".utf8)
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.finalReply(to: request)
+      default:
+        return try self.reply(to: request, statusCode: 503)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let progress = UnfairLock<[(completed: Int64, total: Int64)]>([])
+
+    _ = try await storage().reference(withPath: "object").putDataAsync(content) { snapshot in
+      if let snapshot {
+        progress.withLock { $0.append((snapshot.completedUnitCount, snapshot.totalUnitCount)) }
+      }
+    }
+
+    let metadataLength = try Int64(XCTUnwrap(transport.requests.first?.httpBody).count)
+    let expectedTotal = metadataLength + Int64(content.count)
+    let reported = progress.value()
+    XCTAssertEqual(reported.last?.completed, expectedTotal)
+    XCTAssertEqual(reported.last?.total, expectedTotal)
+  }
+
+  func testFinalProgressReachesTotalWhenChunkFinishesWithoutByteCallbacks() async throws {
+    let content = Data("Hello, background!".utf8)
+    let transport = UploadRecordingTransport(reportsUploadProgress: false) { request, _ in
+      Self.command(of: request) == "start"
+        ? try self.sessionReply(to: request)
+        : try self.finalReply(to: request)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let upload = makeUpload(source: .data(content), length: Int64(content.count))
+    let reported = UnfairLock<[HTTPTransferProgress]>([])
+
+    _ = try await upload.run(resuming: nil, didOpenSession: { _ in }) { progress in
+      reported.withLock { $0.append(progress) }
+    }
+
+    XCTAssertEqual(reported.value().last?.completedBytes, Int64(content.count))
+    XCTAssertEqual(reported.value().last?.expectedBytes, Int64(content.count))
+  }
+
+  func testCancellationRightAfterStartStopsBeforeMakingFirstChunk() async throws {
+    let missingFile = try temporaryDirectory().appendingPathComponent("never-read.bin")
+    let taskStored = Gate()
+    let transport = UploadRecordingTransport { request, _ in
+      XCTAssertEqual(Self.command(of: request), "start")
+      await taskStored.wait()
+      return try self.sessionReply(to: request)
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let upload = makeUpload(source: .file(missingFile), length: 1024, chunkSize: 512)
+    let taskHolder = UnfairLock<Task<Data, Error>?>(nil)
+
+    let task = Task {
+      try await upload.run(
+        resuming: nil,
+        didOpenSession: { _ in
+          taskHolder.value()?.cancel()
+        },
+        progress: { _ in }
+      )
+    }
+    taskHolder.withLock { $0 = task }
+    taskStored.open()
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected CancellationError")
+    } catch is CancellationError {
+      // Expected.
+    }
+    XCTAssertEqual(transport.uploads.count, 0)
   }
 
   func testProgressIncludesTheMetadataThatTheStartRequestSends() async throws {
@@ -231,6 +464,265 @@ class StorageResumableUploadTests: StorageTestHelpers {
     }
 
     await fulfillment(of: [cancelSent], timeout: 10)
+  }
+
+  func testPauseWaitsForTransferToStopBeforeFiringPause() async throws {
+    let chunkStarted = Gate()
+    let releaseChunk = Gate()
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "cancel":
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        chunkStarted.open()
+        await releaseChunk.wait()
+        throw CancellationError()
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let paused = expectation(description: "paused")
+    let pausedTooSoon = UnfairLock(false)
+    let task = storage().reference(withPath: "object").putData(Data("Hi".utf8))
+    task.observe(.pause) { _ in
+      if !releaseChunk.isOpen {
+        pausedTooSoon.withLock { $0 = true }
+      }
+      paused.fulfill()
+    }
+    await chunkStarted.wait()
+
+    task.pause()
+    XCTAssertTrue(task.hasTransferForTesting)
+    XCTAssertFalse(pausedTooSoon.value())
+    releaseChunk.open()
+    await fulfillment(of: [paused], timeout: 10)
+    XCTAssertFalse(pausedTooSoon.value())
+    XCTAssertFalse(task.hasTransferForTesting)
+  }
+
+  func testFailureWhilePausingCompletesThePauseAndKeepsSession() async throws {
+    let chunkStarted = Gate()
+    let uploadCount = UnfairLock(0)
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.activeReply(to: request, receivedBytes: 0)
+      default:
+        let count = uploadCount.withLock { count -> Int in
+          count += 1
+          return count
+        }
+        if count == 1 {
+          chunkStarted.open()
+          try? await RetryBackoff.sleep(for: .infinity)
+          throw URLError(.badURL)
+        }
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let paused = expectation(description: "paused")
+    let succeeded = expectation(description: "succeeded")
+    let task = storage().reference(withPath: "object").putData(Data("Hi".utf8))
+    task.observe(.pause) { _ in paused.fulfill() }
+    task.observe(.failure) { snapshot in
+      XCTFail("Unexpected failure while pausing: \(String(describing: snapshot.error))")
+    }
+    task.observe(.success) { _ in succeeded.fulfill() }
+    await chunkStarted.wait()
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    XCTAssertFalse(task.hasTransferForTesting)
+
+    task.resume()
+    await fulfillment(of: [succeeded], timeout: 10)
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "query", "upload, finalize"])
+  }
+
+  func testFinalChunkRacingWithPauseCompletesWithoutFiringPause() async throws {
+    let chunkStarted = Gate()
+    let releaseFinal = Gate()
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      default:
+        chunkStarted.open()
+        // Ignore cancellation so the final chunk response wins the race against pause().
+        await releaseFinal.wait()
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let succeeded = expectation(description: "succeeded")
+    let task = storage().reference(withPath: "object").putData(Data("Hi".utf8))
+    task.observe(.pause) { _ in
+      XCTFail("A task that finished before pausing must not fire .pause")
+    }
+    task.observe(.success) { _ in succeeded.fulfill() }
+    await chunkStarted.wait()
+
+    task.pause()
+    releaseFinal.open()
+    await fulfillment(of: [succeeded], timeout: 10)
+    XCTAssertFalse(task.hasTransferForTesting)
+  }
+
+  func testStaleSuccessWhilePausingCompletesThePause() async throws {
+    let firstStarted = Gate()
+    let releaseFirst = Gate()
+    let setupEntered = Gate()
+    let releaseSetup = Gate()
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "cancel":
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        firstStarted.open()
+        // Ignore cancellation so transfer 1 returns success after being superseded.
+        await releaseFirst.wait()
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    addTeardownBlock {
+      await StorageHTTPService.shared.updateSetupWaiterForTesting(nil)
+    }
+    let paused = expectation(description: "paused")
+    let task = storage().reference(withPath: "object").putData(Data("Hi".utf8)) { _, _ in
+      XCTFail("Stale transfer must not complete a paused task")
+    }
+    task.observe(.pause) { _ in paused.fulfill() }
+    await firstStarted.wait()
+
+    // Hold generation 2's setup so a second pause() still waits on transfer 1.
+    await StorageHTTPService.shared.updateSetupWaiterForTesting {
+      setupEntered.open()
+      await releaseSetup.wait()
+    }
+    task.pause()
+    task.resume()
+    await setupEntered.wait()
+    task.pause()
+    releaseSetup.open()
+    releaseFirst.open()
+    await fulfillment(of: [paused], timeout: 10)
+    XCTAssertFalse(task.hasTransferForTesting)
+  }
+
+  func testResumingUploadWhoseFileChangedSizeFailsCleanly() async throws {
+    let fileURL = try temporaryFileURL()
+    try Data("original file content".utf8).write(to: fileURL)
+    let chunkStarted = expectation(description: "chunkStarted")
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = holdingTransport(chunkStarted: chunkStarted, cancelSent: cancelSent)
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let paused = expectation(description: "paused")
+    let failed = expectation(description: "failed")
+    let capturedError = UnfairLock<NSError?>(nil)
+
+    let task = storage().reference(withPath: "object").putFile(from: fileURL) { _, error in
+      capturedError.withLock { $0 = error as NSError? }
+      failed.fulfill()
+    }
+    task.observe(.pause) { _ in paused.fulfill() }
+    await fulfillment(of: [chunkStarted], timeout: 10)
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    try Data("short".utf8).write(to: fileURL)
+    task.resume()
+    await fulfillment(of: [failed, cancelSent], timeout: 10)
+
+    let error = try XCTUnwrap(capturedError.value())
+    XCTAssertEqual(error.domain, StorageErrorDomain)
+    XCTAssertEqual(error.code, StorageErrorCode.unknown.rawValue)
+    let underlying = try XCTUnwrap(error.userInfo[NSUnderlyingErrorKey] as? NSError)
+    XCTAssertEqual(underlying.domain, NSCocoaErrorDomain)
+    XCTAssertEqual(underlying.code, CocoaError.fileReadCorruptFile.rawValue)
+    XCTAssertEqual(error.localizedDescription, underlying.localizedDescription)
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "cancel"])
+  }
+
+  func testResumingUploadWhoseFileWasDeletedFailsCleanly() async throws {
+    let fileURL = try temporaryFileURL()
+    try Data("original file content".utf8).write(to: fileURL)
+    let chunkStarted = expectation(description: "chunkStarted")
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = holdingTransport(chunkStarted: chunkStarted, cancelSent: cancelSent)
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let paused = expectation(description: "paused")
+    let failed = expectation(description: "failed")
+    let capturedError = UnfairLock<NSError?>(nil)
+
+    let task = storage().reference(withPath: "object").putFile(from: fileURL) { _, error in
+      capturedError.withLock { $0 = error as NSError? }
+      failed.fulfill()
+    }
+    task.observe(.pause) { _ in paused.fulfill() }
+    await fulfillment(of: [chunkStarted], timeout: 10)
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    try FileManager.default.removeItem(at: fileURL)
+    task.resume()
+    await fulfillment(of: [failed, cancelSent], timeout: 10)
+
+    let error = try XCTUnwrap(capturedError.value())
+    XCTAssertEqual(error.domain, StorageErrorDomain)
+    XCTAssertEqual(error.code, StorageErrorCode.unknown.rawValue)
+    XCTAssertTrue(error.localizedDescription.contains("is not reachable"))
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "cancel"])
+  }
+
+  func testResumedSessionReturning404FailsWithoutRetrying() async throws {
+    let chunkStarted = expectation(description: "chunkStarted")
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.reply(to: request, statusCode: 404)
+      case "cancel":
+        cancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        chunkStarted.fulfill()
+        try await RetryBackoff.sleep(for: .infinity)
+        throw CancellationError()
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let paused = expectation(description: "paused")
+    let failed = expectation(description: "failed")
+    let capturedError = UnfairLock<NSError?>(nil)
+
+    let task = storage().reference(withPath: "object").putData(Data("Hi".utf8)) { _, error in
+      capturedError.withLock { $0 = error as NSError? }
+      failed.fulfill()
+    }
+    task.observe(.pause) { _ in paused.fulfill() }
+    await fulfillment(of: [chunkStarted], timeout: 10)
+
+    task.pause()
+    await fulfillment(of: [paused], timeout: 10)
+    task.resume()
+    await fulfillment(of: [failed, cancelSent], timeout: 10)
+
+    XCTAssertEqual(capturedError.value()?.code, StorageErrorCode.objectNotFound.rawValue)
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "query", "cancel"])
   }
 
   // MARK: - Retries
@@ -408,10 +900,285 @@ class StorageResumableUploadTests: StorageTestHelpers {
                    ["start", "upload, finalize", "cancel"])
   }
 
+  func testQueryOmittingGranularityPreservesStartGranularity() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let content = Data(count: Int(3 * granularity + 1000))
+    let uploadCount = UnfairLock(0)
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        // Deliberately omit `X-Goog-Upload-Chunk-Granularity` and report a misaligned offset.
+        return try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": "active",
+          "X-Goog-Upload-Size-Received": "\(self.granularity + 100)",
+        ])
+      case "upload":
+        let count = uploadCount.withLock { count -> Int in
+          count += 1
+          return count
+        }
+        if count == 1 {
+          return try self.reply(to: request, statusCode: 503)
+        }
+        let offset = Int(request.value(forHTTPHeaderField: "X-Goog-Upload-Offset") ?? "") ?? 0
+        return try self.activeReply(to: request,
+                                    receivedBytes: offset + (request.httpBody?.count ?? 0))
+      default:
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let storage = self.storage()
+    storage.uploadChunkSizeBytes = 1
+
+    let metadata = try await storage.reference(withPath: "object").putDataAsync(content)
+
+    XCTAssertEqual(metadata.name, "object")
+    XCTAssertEqual(transport.requests.map { Self.command(of: $0) },
+                   ["start", "upload", "query", "upload", "upload, finalize"])
+    let resumedChunk = transport.requests[3]
+    XCTAssertEqual(resumedChunk.value(forHTTPHeaderField: "X-Goog-Upload-Offset"),
+                   "\(granularity)")
+    XCTAssertEqual(resumedChunk.value(forHTTPHeaderField: "Content-Length"), "\(granularity)")
+    let finalChunk = transport.requests[4]
+    XCTAssertEqual(finalChunk.value(forHTTPHeaderField: "X-Goog-Upload-Offset"),
+                   "\(2 * granularity)")
+    XCTAssertEqual(finalChunk.value(forHTTPHeaderField: "Content-Length"),
+                   "\(granularity + 1000)")
+  }
+
+  func testTruncatingFileMidUploadFailsWithCorruptFileError() async throws {
+    let content = Data((0 ..< (2 * granularity + 1000)).map { UInt8($0 % 251) })
+    let fileURL = try temporaryFileURL()
+    try content.write(to: fileURL)
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "upload":
+        try Data("short".utf8).write(to: fileURL)
+        return try self.activeReply(to: request, receivedBytes: Int(self.granularity))
+      case "cancel":
+        cancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        XCTFail("Unexpected command \(Self.command(of: request))")
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let storage = self.storage()
+    storage.uploadChunkSizeBytes = 1
+
+    do {
+      _ = try await storage.reference(withPath: "object").putFileAsync(from: fileURL)
+      XCTFail("Expected an error")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.domain, StorageErrorDomain)
+      XCTAssertEqual(error.code, StorageErrorCode.unknown.rawValue)
+      let underlying = try XCTUnwrap(error.userInfo[NSUnderlyingErrorKey] as? NSError)
+      XCTAssertEqual(underlying.domain, NSCocoaErrorDomain)
+      XCTAssertEqual(underlying.code, CocoaError.fileReadCorruptFile.rawValue)
+      XCTAssertEqual(error.localizedDescription, underlying.localizedDescription)
+      XCTAssertFalse(error.localizedDescription.contains("Unexpected 259 code from backend"))
+    }
+    await fulfillment(of: [cancelSent], timeout: 10)
+  }
+
+  func testStartReturningFinalOrCancelledFailsWith501() async throws {
+    for status in ["final", "cancelled"] {
+      let transport = StorageTestTransport { request in
+        try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": status,
+          "X-Goog-Upload-URL": Self.uploadSessionURL,
+        ])
+      }
+      await StorageHTTPService.shared.updateTestTransport(transport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+        XCTFail("Expected 501 for start status \(status)")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus")
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
+      }
+    }
+  }
+
+  func testCancelledStatusOnChunkOrQueryFailsWith501() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    for failOnQuery in [false, true] {
+      let cancelSent = expectation(description: "cancelSent-\(failOnQuery)")
+      let transport = StorageTestTransport { request in
+        switch Self.command(of: request) {
+        case "start":
+          return try self.sessionReply(to: request)
+        case "cancel":
+          cancelSent.fulfill()
+          return try self.reply(to: request, statusCode: 200)
+        case "query":
+          return try self.reply(to: request, statusCode: 200,
+                                headers: ["X-Goog-Upload-Status": "cancelled"])
+        default:
+          return failOnQuery
+            ? try self.reply(to: request, statusCode: 503)
+            : try self.reply(to: request, statusCode: 200,
+                             headers: ["X-Goog-Upload-Status": "cancelled"])
+        }
+      }
+      await StorageHTTPService.shared.updateTestTransport(transport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+        XCTFail("Expected 501 when status is cancelled (failOnQuery=\(failOnQuery))")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus")
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
+      }
+      await fulfillment(of: [cancelSent], timeout: 10)
+    }
+  }
+
+  func testReceivedBytesExceedingLengthOnChunkOrQueryFailsWith501() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let content = Data("Hi".utf8)
+    for failOnQuery in [false, true] {
+      let cancelSent = expectation(description: "cancelSent-\(failOnQuery)")
+      let transport = StorageTestTransport { request in
+        switch Self.command(of: request) {
+        case "start":
+          return try self.sessionReply(to: request)
+        case "cancel":
+          cancelSent.fulfill()
+          return try self.reply(to: request, statusCode: 200)
+        case "query":
+          return try self.activeReply(to: request, receivedBytes: content.count + 1)
+        default:
+          return failOnQuery
+            ? try self.reply(to: request, statusCode: 503)
+            : try self.activeReply(to: request, receivedBytes: content.count + 1)
+        }
+      }
+      await StorageHTTPService.shared.updateTestTransport(transport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(content)
+        XCTFail("Expected 501 for oversized receivedBytes (failOnQuery=\(failOnQuery))")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus")
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
+      }
+      await fulfillment(of: [cancelSent], timeout: 10)
+    }
+  }
+
+  func testRetryAfterOn503IsHonoredForChunkAndQueryRetries() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    // A 503 chunk response with Retry-After exceeding maxUploadRetryTime stops immediately.
+    let chunkCancelSent = expectation(description: "chunkCancelSent")
+    let chunkTransport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "cancel":
+        chunkCancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        return try self.reply(to: request, statusCode: 503, headers: ["Retry-After": "10"])
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(chunkTransport)
+    let chunkStorage = storage()
+    chunkStorage.maxUploadRetryTime = 0.05
+
+    do {
+      _ = try await chunkStorage.reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected 503")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 503)
+      XCTAssertNil(error.userInfo[StorageHTTPService.numberOfRetriesKey])
+    }
+    await fulfillment(of: [chunkCancelSent], timeout: 10)
+    XCTAssertEqual(chunkTransport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "cancel"])
+
+    // A 503 query response with Retry-After exceeding maxUploadRetryTime stops after 1 retry.
+    let queryCancelSent = expectation(description: "queryCancelSent")
+    let queryTransport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.reply(to: request, statusCode: 503, headers: ["Retry-After": "10"])
+      case "cancel":
+        queryCancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        return try self.reply(to: request, statusCode: 503)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(queryTransport)
+    let queryStorage = storage()
+    queryStorage.maxUploadRetryTime = 0.05
+
+    do {
+      _ = try await queryStorage.reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected 503")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 503)
+      XCTAssertEqual(error.userInfo[StorageHTTPService.numberOfRetriesKey] as? Int, 1)
+    }
+    await fulfillment(of: [queryCancelSent], timeout: 10)
+    XCTAssertEqual(queryTransport.requests.map { Self.command(of: $0) },
+                   ["start", "upload, finalize", "query", "cancel"])
+  }
+
+  func testNonRetryableErrorAfterRetriesIncludesRetryMetadata() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "query":
+        return try self.reply(to: request, statusCode: 403)
+      case "cancel":
+        cancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        return try self.reply(to: request, statusCode: 503)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+
+    do {
+      _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected 403")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.code, StorageErrorCode.unauthorized.rawValue)
+      XCTAssertEqual(error.userInfo[StorageHTTPService.numberOfRetriesKey] as? Int, 1)
+      XCTAssertNotNil(error.userInfo[StorageHTTPService.elapsedTimeKey] as? TimeInterval)
+    }
+    await fulfillment(of: [cancelSent], timeout: 10)
+  }
+
   // MARK: - Helpers
 
   private func makeUpload(source: StorageResumableUpload.Source = .data(Data()),
-                          length: Int64, chunkSize: Int64 = .max) -> StorageResumableUpload {
+                          length: Int64, chunkSize: Int64 = .max,
+                          usesBackgroundSession: Bool = false,
+                          temporaryDirectory: URL = FileManager.default.temporaryDirectory)
+    -> StorageResumableUpload {
     StorageResumableUpload(
       startRequest: URLRequest(url: objectURL()),
       source: source,
@@ -419,7 +1186,8 @@ class StorageResumableUploadTests: StorageTestHelpers {
       contentType: "application/octet-stream",
       chunkSize: chunkSize,
       storage: storage(),
-      usesBackgroundSession: false
+      usesBackgroundSession: usesBackgroundSession,
+      temporaryDirectory: temporaryDirectory
     )
   }
 
@@ -495,6 +1263,17 @@ class StorageResumableUploadTests: StorageTestHelpers {
                                                headers: headers))
   }
 
+  private func temporaryDirectory(function: String = #function) throws -> URL {
+    let name = function.replacingOccurrences(of: "()", with: "")
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("\(name)-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock {
+      try? FileManager.default.removeItem(at: directory)
+    }
+    return directory
+  }
+
   private func temporaryFileURL(function: String = #function) throws -> URL {
     let directory = FileManager.default.temporaryDirectory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -504,5 +1283,103 @@ class StorageResumableUploadTests: StorageTestHelpers {
       try? FileManager.default.removeItem(at: fileURL)
     }
     return fileURL
+  }
+}
+
+/// Records `HTTPTransport.upload` calls, including whether each body was `.file` or `.data`,
+/// the policy passed, and the uploaded bytes read before the temporary file is removed.
+private final class UploadRecordingTransport: HTTPTransport, @unchecked Sendable {
+  struct RecordedUpload {
+    let request: URLRequest
+    let fileURL: URL?
+    let bytes: Data
+    let policy: HTTPRequestPolicy
+  }
+
+  typealias Handler = (URLRequest, HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse)
+
+  private let reportsUploadProgress: Bool
+  private let handler: Handler
+  private let recordedUploads = UnfairLock<[RecordedUpload]>([])
+
+  var uploads: [RecordedUpload] {
+    recordedUploads.value()
+  }
+
+  init(reportsUploadProgress: Bool = true, _ handler: @escaping Handler) {
+    self.reportsUploadProgress = reportsUploadProgress
+    self.handler = handler
+  }
+
+  func data(for request: URLRequest,
+            policy: HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse) {
+    try await handler(request, policy)
+  }
+
+  func upload(_ request: URLRequest,
+              from body: HTTPUploadBody,
+              policy: HTTPRequestPolicy,
+              progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
+    -> (Data, HTTPURLResponse) {
+    let fileURL: URL?
+    let bytes: Data
+    switch body {
+    case let .data(data):
+      fileURL = nil
+      bytes = data
+    case let .file(url):
+      fileURL = url
+      bytes = try Data(contentsOf: url)
+    }
+    recordedUploads.withLock {
+      $0.append(RecordedUpload(request: request, fileURL: fileURL, bytes: bytes, policy: policy))
+    }
+    let result = try await handler(request, policy)
+    if reportsUploadProgress {
+      let length = Int64(bytes.count)
+      progress(HTTPTransferProgress(completedBytes: length, expectedBytes: length))
+    }
+    return result
+  }
+}
+
+/// A one-shot async barrier that tests can open from another task.
+private final class Gate: Sendable {
+  private struct State {
+    var isOpen = false
+    var waiters: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private let state = UnfairLock(State())
+
+  var isOpen: Bool {
+    state.withLock(\.isOpen)
+  }
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      let shouldResume = state.withLock { state -> Bool in
+        if state.isOpen {
+          return true
+        }
+        state.waiters.append(continuation)
+        return false
+      }
+      if shouldResume {
+        continuation.resume()
+      }
+    }
+  }
+
+  func open() {
+    let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+      state.isOpen = true
+      let waiters = state.waiters
+      state.waiters.removeAll()
+      return waiters
+    }
+    for waiter in waiters {
+      waiter.resume()
+    }
   }
 }
