@@ -193,7 +193,7 @@ public final class FirebaseHTTPClient: Sendable {
     if policy.allowsInsecureHTTP, scheme == "http" {
       return true
     }
-    return policy.allowsLoopbackHTTP && isLoopback(host: url.host)
+    return policy.allowsLoopbackHTTP && scheme == "http" && isLoopback(host: url.host)
   }
 
   private static func isLoopback(host: String?) -> Bool {

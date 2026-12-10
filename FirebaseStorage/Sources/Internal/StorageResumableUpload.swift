@@ -46,8 +46,8 @@ struct StorageResumableUpload {
   /// change.
   static let userAgent = "\(HTTPUserAgent.standard) (GTMSUF/1)"
 
-  /// The largest chunk that is read into memory, unless the server's granularity is larger. An
-  /// upload of a whole file at once is sent from the file instead.
+  /// The largest chunk that is read into memory, and the largest server chunk granularity that is
+  /// accepted. An upload of a whole file at once is sent from the file instead.
   #if os(macOS)
     static let maxChunkBufferSize: Int64 = 100 * 1024 * 1024
   #else
@@ -100,9 +100,16 @@ struct StorageResumableUpload {
            progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws -> Data {
     let startBodyLength = Int64(startRequest.httpBody?.count ?? 0)
     let totalLength = startBodyLength + length
+    let lastReportedBytes = UnfairLock<Int64?>(nil)
     let report: @Sendable (Int64) -> Void = { sentBytes in
+      lastReportedBytes.withLock { $0 = sentBytes }
       progress(HTTPTransferProgress(completedBytes: startBodyLength + sentBytes,
                                     expectedBytes: totalLength))
+    }
+    func reportIfNeeded(_ sentBytes: Int64) {
+      if lastReportedBytes.value() != sentBytes {
+        report(sentBytes)
+      }
     }
 
     var session: Session
@@ -131,13 +138,13 @@ struct StorageResumableUpload {
         case .query:
           switch try await query(session, client: client) {
           case let .finished(body):
-            report(length)
+            reportIfNeeded(length)
             return body
           case let .active(receivedBytes, granularity):
             if granularity > 0 {
               session.granularity = granularity
             }
-            report(receivedBytes)
+            reportIfNeeded(receivedBytes)
             if receivedBytes > confirmedBytes {
               confirmedBytes = receivedBytes
               backoff = nil
@@ -149,7 +156,7 @@ struct StorageResumableUpload {
           defer { chunk.removeTemporaryFile() }
           switch try await send(chunk, to: session, client: client, report: report) {
           case let .finished(body):
-            report(length)
+            reportIfNeeded(length)
             return body
           case let .active(receivedBytes, _):
             if receivedBytes > confirmedBytes {
@@ -237,10 +244,12 @@ struct StorageResumableUpload {
     let status = Self.uploadStatus(of: response)
     guard status != "final", status != "cancelled",
           let urlString = response.value(forHTTPHeaderField: "X-Goog-Upload-URL"),
-          !urlString.isEmpty, let url = URL(string: urlString) else {
+          !urlString.isEmpty, let url = URL(string: urlString),
+          Self.isValidUploadURL(url, for: startRequest.url, usesEmulator: storage.usesEmulator),
+          let granularity = Self.granularity(of: response) else {
       throw Self.prematureFailure(body: body)
     }
-    return Session(url: url, granularity: Self.granularity(of: response))
+    return Session(url: url, granularity: granularity)
   }
 
   /// Asks the server how many bytes of the upload it has received.
@@ -259,11 +268,12 @@ struct StorageResumableUpload {
     }
     guard status != "cancelled",
           let receivedBytes = Self.receivedBytes(of: response),
-          (0 ... length).contains(receivedBytes) else {
+          (0 ... length).contains(receivedBytes),
+          let granularity = Self.granularity(of: response) else {
       throw Self.prematureFailure(body: body)
     }
     // When the server has received every byte, the next chunk is an empty `finalize` request.
-    return .active(receivedBytes: receivedBytes, granularity: Self.granularity(of: response))
+    return .active(receivedBytes: receivedBytes, granularity: granularity)
   }
 
   /// Sends `chunk` to `session`.
@@ -333,8 +343,8 @@ struct StorageResumableUpload {
     return request
   }
 
-  /// Runs `send`, and turns the transport failures that Storage retries into
-  /// `RetryableFailure`s.
+  /// Runs `send`, redacting query parameters (such as `upload_id`) from failing-URL error keys,
+  /// and turns the transport failures that Storage retries into `RetryableFailure`s.
   private static func classifyingFailures<Value>(_ send: () async throws -> Value) async throws
     -> Value {
     do {
@@ -342,7 +352,7 @@ struct StorageResumableUpload {
     } catch let error as CancellationError {
       throw error
     } catch {
-      let error = error as NSError
+      let error = redactingQuery(in: error as NSError)
       guard StorageHTTPService.isRetryable(error) else {
         throw error
       }
@@ -465,20 +475,109 @@ struct StorageResumableUpload {
 
   /// Reads `count` bytes at `offset` of the file at `fileURL`.
   ///
-  /// - Throws: The file error, or `CocoaError.fileReadCorruptFile` if the file has become
-  ///   shorter since the upload started.
+  /// - Throws: The file error, `CocoaError.fileReadTooLarge` if the chunk size exceeds `Int.max`,
+  ///   or `CocoaError.fileReadCorruptFile` if the file has become shorter since the upload started.
   private static func read(_ count: Int64, bytesAt offset: Int64, of fileURL: URL) throws -> Data {
+    guard let byteCount = Int(exactly: count), byteCount >= 0,
+          let fileOffset = UInt64(exactly: offset) else {
+      throw CocoaError(.fileReadTooLarge, userInfo: [NSURLErrorKey: fileURL])
+    }
     let handle = try FileHandle(forReadingFrom: fileURL)
     defer { try? handle.close() }
-    try handle.seek(toOffset: UInt64(offset))
-    let data = try handle.read(upToCount: Int(count)) ?? Data()
-    guard data.count == count else {
+    try handle.seek(toOffset: fileOffset)
+    let data = try handle.read(upToCount: byteCount) ?? Data()
+    guard data.count == byteCount else {
       throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: fileURL])
     }
     return data
   }
 
   // MARK: - Responses
+
+  /// Whether `url` returned by `X-Goog-Upload-URL` is an allowed upload session URL for
+  /// `startURL`.
+  static func isValidUploadURL(_ url: URL, for startURL: URL?, usesEmulator: Bool) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+          let host = url.host?.lowercased(), !host.isEmpty else {
+      return false
+    }
+    let startScheme = startURL?.scheme?.lowercased()
+    if startScheme != "http", scheme != "https" {
+      return false
+    }
+    if let startHost = startURL?.host?.lowercased(), host == startHost {
+      return true
+    }
+    if scheme == "https", isTrustedUploadHost(host) {
+      return true
+    }
+    if usesEmulator, isLoopbackHost(host) {
+      return true
+    }
+    return false
+  }
+
+  private static func isTrustedUploadHost(_ host: String) -> Bool {
+    HTTPRequestPolicy.defaultTrustedRedirectHosts.contains { trustedHost in
+      let domain = trustedHost.lowercased().drop { $0 == "." }
+      return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
+    }
+  }
+
+  private static func isLoopbackHost(_ host: String) -> Bool {
+    host == "localhost" || host == "127.0.0.1" || host == "::1"
+  }
+
+  /// Strips query parameters from failing-URL entries in `error` and any nested underlying errors,
+  /// so upload session parameters such as `upload_id` aren't exposed in error payloads.
+  static func redactingQuery(in error: NSError) -> NSError {
+    var userInfo = error.userInfo
+    var changed = false
+
+    if let failingURL = userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+      let redacted = redactingQuery(in: failingURL)
+      if redacted != failingURL {
+        userInfo[NSURLErrorFailingURLErrorKey] = redacted
+        changed = true
+      }
+    }
+    if let failingURLString = userInfo[NSURLErrorFailingURLStringErrorKey] as? String,
+       let parsed = URL(string: failingURLString) {
+      let redacted = redactingQuery(in: parsed).absoluteString
+      if redacted != failingURLString {
+        userInfo[NSURLErrorFailingURLStringErrorKey] = redacted
+        changed = true
+      }
+    }
+    if let underlying = userInfo[NSUnderlyingErrorKey] as? NSError {
+      let redacted = redactingQuery(in: underlying)
+      if redacted !== underlying {
+        userInfo[NSUnderlyingErrorKey] = redacted
+        changed = true
+      }
+    }
+    if let underlyingErrors = userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
+      let redacted = underlyingErrors.map { redactingQuery(in: $0) }
+      if zip(underlyingErrors, redacted).contains(where: { $0 !== $1 }) {
+        userInfo[NSMultipleUnderlyingErrorsKey] = redacted
+        changed = true
+      }
+    }
+
+    guard changed else {
+      return error
+    }
+    return NSError(domain: error.domain, code: error.code, userInfo: userInfo)
+  }
+
+  private static func redactingQuery(in url: URL) -> URL {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          components.query != nil else {
+      return url
+    }
+    components.query = nil
+    return components.url ?? url
+  }
 
   /// Returns the value of the response's `X-Goog-Upload-Status` header.
   private static func uploadStatus(of response: HTTPURLResponse) -> String? {
@@ -492,13 +591,16 @@ struct StorageResumableUpload {
       .flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
   }
 
-  /// Returns the server's chunk granularity, or 0 if the response has none or it isn't a
-  /// positive number.
-  static func granularity(of response: HTTPURLResponse) -> Int64 {
+  /// Returns the server's chunk granularity, `0` if the response has none or it isn't a positive
+  /// number, or `nil` if it exceeds `maxChunkBufferSize`.
+  static func granularity(of response: HTTPURLResponse) -> Int64? {
     guard let value = response.value(forHTTPHeaderField: "X-Goog-Upload-Chunk-Granularity"),
           let granularity = Int64(value.trimmingCharacters(in: .whitespaces)),
           granularity > 0 else {
       return 0
+    }
+    guard granularity <= Self.maxChunkBufferSize else {
+      return nil
     }
     return granularity
   }

@@ -67,6 +67,7 @@ public final class URLSessionTransport: HTTPTransport {
   let session: URLSession
 
   private let tasks: SessionTasks
+  private let appAllowsArbitraryLoads: Bool
 
   /// The background session and its delegate, created on first use. Each session needs its own
   /// delegate, because task identifiers are only unique within a session. Uses `NSLock` rather
@@ -86,7 +87,14 @@ public final class URLSessionTransport: HTTPTransport {
   ///
   /// - Parameter configure: Adjusts the ephemeral session configuration before the session is
   ///   created. Tests use it to install a `URLProtocol`.
-  public init(configure: (URLSessionConfiguration) -> Void = { _ in }) {
+  public convenience init(configure: (URLSessionConfiguration) -> Void = { _ in }) {
+    self.init(appAllowsArbitraryLoads: AppTransportSecurity.allowsArbitraryLoads,
+              configure: configure)
+  }
+
+  init(appAllowsArbitraryLoads: Bool,
+       configure: (URLSessionConfiguration) -> Void = { _ in }) {
+    self.appAllowsArbitraryLoads = appAllowsArbitraryLoads
     let configuration = URLSessionConfiguration.ephemeral
     configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
     configure(configuration)
@@ -114,14 +122,15 @@ public final class URLSessionTransport: HTTPTransport {
   /// Returns the configuration of a background session. Internal for tests.
   ///
   /// It requires TLS 1.2 or later, disables app relaunch events (since each transport uses a
-  /// fresh session identifier), and like the ephemeral session stores no cookies or cached
-  /// responses on disk.
+  /// fresh session identifier), and stores no cookies, cached responses, or shared credentials.
   static func backgroundConfiguration(identifier: String) -> URLSessionConfiguration {
     let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
     configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false
+    configuration.httpCookieAcceptPolicy = .never
     configuration.urlCache = nil
+    configuration.urlCredentialStorage = nil
     configuration.sessionSendsLaunchEvents = false
     return configuration
   }
@@ -130,14 +139,22 @@ public final class URLSessionTransport: HTTPTransport {
   /// tests.
   ///
   /// Only uploads from files whose policy asks for it do, never in app extensions (where a
-  /// background session without `sharedContainerIdentifier` fails), and never with credential
-  /// headers, because background sessions follow redirects without asking the delegate.
-  static func usesBackgroundSession(for request: URLRequest, body: HTTPUploadBody,
+  /// background session without `sharedContainerIdentifier` fails), never when the app sets
+  /// `NSAllowsArbitraryLoads` without `policy.allowsInsecureHTTP` (so `RedirectPolicy` can block
+  /// `https` to `http` downgrades), and never with credential headers, because background
+  /// sessions follow redirects without asking the delegate.
+  static func usesBackgroundSession(for request: URLRequest,
+                                    body: HTTPUploadBody,
                                     policy: HTTPRequestPolicy,
                                     isAppExtension: Bool = Bundle.main.bundlePath.hasSuffix(
                                       ".appex"
-                                    )) -> Bool {
+                                    ),
+                                    appAllowsArbitraryLoads: Bool = AppTransportSecurity
+                                      .allowsArbitraryLoads) -> Bool {
     guard policy.usesBackgroundSession, !isAppExtension, case .file = body else {
+      return false
+    }
+    if appAllowsArbitraryLoads, !policy.allowsInsecureHTTP {
       return false
     }
     let headerNames = (request.allHTTPHeaderFields ?? [:]).keys
@@ -146,7 +163,8 @@ public final class URLSessionTransport: HTTPTransport {
 
   public func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
                                       policy: HTTPRequestPolicy) -> Bool {
-    Self.usesBackgroundSession(for: request, body: body, policy: policy)
+    Self.usesBackgroundSession(for: request, body: body, policy: policy,
+                               appAllowsArbitraryLoads: appAllowsArbitraryLoads)
   }
 
   /// Returns the background session and its delegate, creating them on first use. Each
@@ -289,7 +307,8 @@ public final class URLSessionTransport: HTTPTransport {
       try Self.validateUploadFile(at: fileURL)
     }
     let transfer = TaskTransfer(kind: .upload, progress: progress)
-    let route = Self.usesBackgroundSession(for: request, body: body, policy: policy)
+    let route = Self.usesBackgroundSession(for: request, body: body, policy: policy,
+                                           appAllowsArbitraryLoads: appAllowsArbitraryLoads)
       ? backgroundSession() : (session: session, tasks: tasks)
     let (responseBody, response) = try await run(transfer, on: route.session, tasks: route.tasks,
                                                  request: request, policy: policy,

@@ -23,7 +23,7 @@ public struct HTTPRequestPolicy: Sendable {
   /// Whether `http` requests to any host are allowed, for example to reach an emulator.
   public var allowsInsecureHTTP: Bool
 
-  /// Whether non-`https` requests to `localhost`, `127.0.0.1`, and `::1` are allowed.
+  /// Whether `http` requests to `localhost`, `127.0.0.1`, and `::1` are allowed.
   public var allowsLoopbackHTTP: Bool
 
   /// Whether the request asks the system for time to finish if the app moves to the background.
@@ -39,8 +39,10 @@ public struct HTTPRequestPolicy: Sendable {
   /// Whether an upload from a file runs on a background `URLSession`, which the system continues
   /// while the app is suspended.
   ///
-  /// Background sessions follow redirects without asking, so uploads with credential headers
-  /// never use one. Transports without a background session ignore this.
+  /// Background sessions follow redirects without asking, so uploads with credential headers — or
+  /// uploads requiring `https` when the app sets `NSAllowsArbitraryLoads` — fall back to the
+  /// ephemeral session instead. App extensions and transports without a background session also
+  /// ignore this.
   public var usesBackgroundSession: Bool
 
   /// Creates a policy. By default, only `https` requests are allowed, each request holds a

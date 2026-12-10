@@ -326,6 +326,35 @@ class StorageResumableUploadTests: StorageTestHelpers {
     XCTAssertEqual(reported.value().last?.expectedBytes, Int64(content.count))
   }
 
+  func testMultiChunkUploadDoesNotDuplicateFinalProgressCallback() async throws {
+    let content = Data(count: Int(4 * granularity))
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "upload":
+        let offset = Int(request.value(forHTTPHeaderField: "X-Goog-Upload-Offset") ?? "") ?? 0
+        return try self.activeReply(to: request,
+                                    receivedBytes: offset + (request.httpBody?.count ?? 0))
+      default:
+        return try self.finalReply(to: request)
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    let storage = self.storage()
+    storage.uploadChunkSizeBytes = 1
+    let progressCount = UnfairLock(0)
+
+    _ = try await storage.reference(withPath: "object").putDataAsync(content) { snapshot in
+      if snapshot != nil {
+        progressCount.withLock { $0 += 1 }
+      }
+    }
+
+    // 1 after start + 4 chunks + 1 final snapshot in `fetchDidSucceed`.
+    XCTAssertEqual(progressCount.value(), 6)
+  }
+
   func testCancellationRightAfterStartStopsBeforeMakingFirstChunk() async throws {
     let missingFile = try temporaryDirectory().appendingPathComponent("never-read.bin")
     let taskStored = Gate()
@@ -1008,6 +1037,240 @@ class StorageResumableUploadTests: StorageTestHelpers {
         XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
       }
     }
+  }
+
+  func testStartRejectsUntrustedDowngradedAndInvalidUploadURLs() async throws {
+    let invalidURLs = [
+      "https://evil.example/upload?upload_id=1",
+      "https://notgoogleapis.com/upload?upload_id=1",
+      "https://googleapis.com.evil.example/upload?upload_id=1",
+      "https://localhost:9199/upload?upload_id=1",
+      "http://127.0.0.1:9199/upload?upload_id=1",
+      "http://firebasestorage.googleapis.com/upload?upload_id=1",
+      "/relative/upload?upload_id=1",
+      "file://localhost/tmp/upload",
+      "ftp://firebasestorage.googleapis.com/upload",
+    ]
+    for badURL in invalidURLs {
+      let transport = StorageTestTransport { request in
+        try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": "active",
+          "X-Goog-Upload-URL": badURL,
+        ])
+      }
+      await StorageHTTPService.shared.updateTestTransport(transport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+        XCTFail("Expected 501 for invalid upload URL \(badURL)")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus",
+                       badURL)
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501, badURL)
+      }
+      XCTAssertEqual(transport.requests.count, 1, "Must not send chunks to \(badURL)")
+    }
+
+    // Trusted Google host over https is allowed.
+    let trustedTransport = StorageTestTransport { request in
+      if Self.command(of: request) == "start" {
+        return try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": "active",
+          "X-Goog-Upload-URL": "https://upload.googleapis.com/session?upload_id=trusted",
+        ])
+      }
+      return try self.finalReply(to: request)
+    }
+    await StorageHTTPService.shared.updateTestTransport(trustedTransport)
+    let trustedMetadata = try await storage().reference(withPath: "object")
+      .putDataAsync(Data("Hi".utf8))
+    XCTAssertEqual(trustedMetadata.name, "object")
+    XCTAssertEqual(trustedTransport.requests.last?.url?.host, "upload.googleapis.com")
+
+    // Emulator sessions allow loopback upload URLs, and still reject untrusted hosts.
+    let emulatorStorage = storage()
+    emulatorStorage.useEmulator(withHost: "localhost", port: 9199)
+    let loopbackTransport = StorageTestTransport { request in
+      if Self.command(of: request) == "start" {
+        return try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": "active",
+          "X-Goog-Upload-URL": "http://127.0.0.1:9199/session?upload_id=emu",
+        ])
+      }
+      return try self.finalReply(to: request)
+    }
+    await StorageHTTPService.shared.updateTestTransport(loopbackTransport)
+    let emulatorMetadata = try await emulatorStorage.reference(withPath: "object")
+      .putDataAsync(Data("Hi".utf8))
+    XCTAssertEqual(emulatorMetadata.name, "object")
+    XCTAssertEqual(loopbackTransport.requests.last?.url?.host, "127.0.0.1")
+
+    let untrustedEmulatorTransport = StorageTestTransport { request in
+      try self.reply(to: request, statusCode: 200, headers: [
+        "X-Goog-Upload-Status": "active",
+        "X-Goog-Upload-URL": "http://evil.example/session?upload_id=emu",
+      ])
+    }
+    await StorageHTTPService.shared.updateTestTransport(untrustedEmulatorTransport)
+    do {
+      _ = try await emulatorStorage.reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected 501 for untrusted emulator upload URL")
+    } catch {
+      XCTAssertEqual((error as NSError).userInfo["ResponseErrorCode"] as? Int, 501)
+    }
+  }
+
+  func testOversizedChunkGranularityFailsWith501WithoutAllocating() async throws {
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let oversizedValues = [
+      "\(StorageResumableUpload.maxChunkBufferSize + 1)",
+      "\(Int64.max)",
+    ]
+    for value in oversizedValues {
+      // Oversized granularity on `start`.
+      let startTransport = StorageTestTransport { request in
+        try self.reply(to: request, statusCode: 200, headers: [
+          "X-Goog-Upload-Status": "active",
+          "X-Goog-Upload-URL": Self.uploadSessionURL,
+          "X-Goog-Upload-Chunk-Granularity": value,
+        ])
+      }
+      await StorageHTTPService.shared.updateTestTransport(startTransport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+        XCTFail("Expected 501 for start granularity \(value)")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus")
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
+      }
+      XCTAssertEqual(startTransport.requests.count, 1)
+
+      // Oversized granularity on `query`.
+      let cancelSent = expectation(description: "cancelSent-\(value)")
+      let queryTransport = StorageTestTransport { request in
+        switch Self.command(of: request) {
+        case "start":
+          return try self.sessionReply(to: request)
+        case "query":
+          return try self.reply(to: request, statusCode: 200, headers: [
+            "X-Goog-Upload-Status": "active",
+            "X-Goog-Upload-Size-Received": "0",
+            "X-Goog-Upload-Chunk-Granularity": value,
+          ])
+        case "cancel":
+          cancelSent.fulfill()
+          return try self.reply(to: request, statusCode: 200)
+        default:
+          return try self.reply(to: request, statusCode: 503)
+        }
+      }
+      await StorageHTTPService.shared.updateTestTransport(queryTransport)
+
+      do {
+        _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+        XCTFail("Expected 501 for query granularity \(value)")
+      } catch {
+        let error = error as NSError
+        XCTAssertEqual(error.userInfo["ResponseErrorDomain"] as? String, "com.google.HTTPStatus")
+        XCTAssertEqual(error.userInfo["ResponseErrorCode"] as? Int, 501)
+      }
+      await fulfillment(of: [cancelSent], timeout: 10)
+    }
+  }
+
+  func testSessionTransportErrorsRedactUploadIDFromFailingURLKeys() async throws {
+    let sessionURL = try XCTUnwrap(URL(string: Self.uploadSessionURL))
+    let expectedRedactedString =
+      "https://firebasestorage.googleapis.com/upload/storage-session"
+    let expectedRedactedURL = try XCTUnwrap(URL(string: expectedRedactedString))
+    let nestedError = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost, userInfo: [
+      NSURLErrorFailingURLErrorKey: sessionURL,
+      NSURLErrorFailingURLStringErrorKey: sessionURL.absoluteString,
+    ])
+    let transportError = NSError(
+      domain: NSURLErrorDomain,
+      code: NSURLErrorCannotFindHost,
+      userInfo: [
+        NSURLErrorFailingURLErrorKey: sessionURL,
+        NSURLErrorFailingURLStringErrorKey: sessionURL.absoluteString,
+        NSUnderlyingErrorKey: nestedError,
+      ]
+    )
+    let cancelSent = expectation(description: "cancelSent")
+    let transport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "cancel":
+        cancelSent.fulfill()
+        return try self.reply(to: request, statusCode: 200)
+      default:
+        throw transportError
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+
+    do {
+      _ = try await storage().reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected transport error")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, expectedRedactedURL)
+      XCTAssertEqual(error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String,
+                     expectedRedactedString)
+      let underlying = try XCTUnwrap(error.userInfo[NSUnderlyingErrorKey] as? NSError)
+      XCTAssertEqual(underlying.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+                     expectedRedactedURL)
+      XCTAssertEqual(underlying.userInfo[NSURLErrorFailingURLStringErrorKey] as? String,
+                     expectedRedactedString)
+      let nested = try XCTUnwrap(underlying.userInfo[NSUnderlyingErrorKey] as? NSError)
+      XCTAssertEqual(nested.userInfo[NSURLErrorFailingURLErrorKey] as? URL, expectedRedactedURL)
+      XCTAssertEqual(nested.userInfo[NSURLErrorFailingURLStringErrorKey] as? String,
+                     expectedRedactedString)
+      XCTAssertFalse("\(error)".contains("upload_id"))
+    }
+    await fulfillment(of: [cancelSent], timeout: 10)
+
+    // Also verify retry-exhausted offline errors on `query` redact `upload_id`.
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let offlineError = NSError(
+      domain: NSURLErrorDomain,
+      code: NSURLErrorNotConnectedToInternet,
+      userInfo: [
+        NSURLErrorFailingURLErrorKey: sessionURL,
+        NSURLErrorFailingURLStringErrorKey: sessionURL.absoluteString,
+      ]
+    )
+    let offlineCancelSent = expectation(description: "offlineCancelSent")
+    let offlineTransport = StorageTestTransport { request in
+      switch Self.command(of: request) {
+      case "start":
+        return try self.sessionReply(to: request)
+      case "cancel":
+        offlineCancelSent.fulfill()
+        throw offlineError
+      default:
+        throw offlineError
+      }
+    }
+    await StorageHTTPService.shared.updateTestTransport(offlineTransport)
+    let storage = self.storage()
+    storage.maxUploadRetryTime = 0.02
+
+    do {
+      _ = try await storage.reference(withPath: "object").putDataAsync(Data("Hi".utf8))
+      XCTFail("Expected offline error")
+    } catch {
+      let error = error as NSError
+      XCTAssertEqual(error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, expectedRedactedURL)
+      XCTAssertEqual(error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String,
+                     expectedRedactedString)
+      XCTAssertFalse("\(error)".contains("upload_id"))
+    }
+    await fulfillment(of: [offlineCancelSent], timeout: 10)
   }
 
   func testCancelledStatusOnChunkOrQueryFailsWith501() async throws {

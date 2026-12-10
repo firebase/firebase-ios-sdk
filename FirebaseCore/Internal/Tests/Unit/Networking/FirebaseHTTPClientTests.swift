@@ -103,6 +103,9 @@ class FirebaseHTTPClientTests: XCTestCase {
       ("http://LOCALHOST", loopback, true, true),
       ("http://127.0.0.1:9199", loopback, true, true),
       ("http://[::1]:9199", loopback, true, true),
+      ("file://localhost/tmp/secret", loopback, true, false),
+      ("ftp://127.0.0.1/file", loopback, true, false),
+      ("ftp://[::1]/file", loopback, true, false),
       ("http://10.0.2.2:9199", loopback, true, false),
       // App Transport Security enforces https when the app doesn't allow arbitrary loads.
       ("http://example.com", strict, false, true),
@@ -236,7 +239,7 @@ class FirebaseHTTPClientTests: XCTestCase {
   }
 
   func testURLSessionTransportReportsItsBackgroundSessionRoute() throws {
-    let transport = URLSessionTransport()
+    let transport = URLSessionTransport(appAllowsArbitraryLoads: false)
     let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("upload")
     let background = HTTPRequestPolicy(usesBackgroundSession: true)
     var credentialed = URLRequest(url: url)
@@ -250,6 +253,16 @@ class FirebaseHTTPClientTests: XCTestCase {
                                                      body: .data(Data()), policy: background))
     XCTAssertFalse(transport.runsOnBackgroundSession(credentialed, body: .file(fileURL),
                                                      policy: background))
+
+    let arbitraryLoadsTransport = URLSessionTransport(appAllowsArbitraryLoads: true)
+    XCTAssertFalse(arbitraryLoadsTransport.runsOnBackgroundSession(URLRequest(url: url),
+                                                                   body: .file(fileURL),
+                                                                   policy: background))
+    XCTAssertTrue(arbitraryLoadsTransport.runsOnBackgroundSession(
+      URLRequest(url: url),
+      body: .file(fileURL),
+      policy: HTTPRequestPolicy(allowsInsecureHTTP: true, usesBackgroundSession: true)
+    ))
   }
 
   // MARK: - Helpers

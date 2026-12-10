@@ -550,12 +550,23 @@ import XCTest
       let request = URLRequest(url: url)
       func usesBackgroundSession(_ request: URLRequest, _ body: HTTPUploadBody,
                                  _ policy: HTTPRequestPolicy) -> Bool {
-        URLSessionTransport.usesBackgroundSession(for: request, body: body, policy: policy)
+        URLSessionTransport.usesBackgroundSession(for: request, body: body, policy: policy,
+                                                  isAppExtension: false,
+                                                  appAllowsArbitraryLoads: false)
       }
 
       XCTAssertTrue(usesBackgroundSession(request, .file(fileURL), background))
       XCTAssertFalse(URLSessionTransport.usesBackgroundSession(
         for: request, body: .file(fileURL), policy: background, isAppExtension: true
+      ))
+      XCTAssertFalse(URLSessionTransport.usesBackgroundSession(
+        for: request, body: .file(fileURL), policy: background, appAllowsArbitraryLoads: true
+      ))
+      XCTAssertTrue(URLSessionTransport.usesBackgroundSession(
+        for: request,
+        body: .file(fileURL),
+        policy: HTTPRequestPolicy(allowsInsecureHTTP: true, usesBackgroundSession: true),
+        appAllowsArbitraryLoads: true
       ))
       XCTAssertFalse(usesBackgroundSession(request, .file(fileURL), HTTPRequestPolicy()))
       XCTAssertFalse(usesBackgroundSession(request, .data(body), background))
@@ -574,7 +585,9 @@ import XCTest
       XCTAssertEqual(configuration.tlsMinimumSupportedProtocolVersion, .TLSv12)
       XCTAssertNil(configuration.httpCookieStorage)
       XCTAssertFalse(configuration.httpShouldSetCookies)
+      XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
       XCTAssertNil(configuration.urlCache)
+      XCTAssertNil(configuration.urlCredentialStorage)
       XCTAssertFalse(configuration.sessionSendsLaunchEvents)
     }
 
@@ -629,10 +642,12 @@ import XCTest
         try body.write(to: fileURL)
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
-        let transport = URLSessionTransport()
+        let transport = URLSessionTransport(appAllowsArbitraryLoads: false)
         let policy = HTTPRequestPolicy(allowsLoopbackHTTP: true, usesBackgroundSession: true)
         var request = URLRequest(url: server.url(path: "/upload"))
         request.httpMethod = "PUT"
+        XCTAssertTrue(transport.runsOnBackgroundSession(request, body: .file(fileURL),
+                                                        policy: policy))
         let progress = ProgressRecorder()
 
         let (responseData, response) = try await transport.upload(
