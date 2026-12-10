@@ -122,4 +122,5 @@ GeminiLanguageModel/FoundationModelsFake/Tests/  # separate-package: GeminiLangu
 CoreOnly/Tests/FirebasePodTest/  # cocoapods: builds every pod through the Firebase podspec (sdk.firebasepod.yml)
 IntegrationTesting/ClientApp/  # xcodeproj: ClientApp.xcodeproj (infra.samples.client_app.yml)
 IntegrationTesting/CocoapodsIntegrationTest/  # cocoapods: CocoaPods integration app (infra.cocoapods.integration.yml)
+IntegrationTesting/HostedTests/  # xcodeproj: HostedTests.xcodeproj (infra.hosted_tests.yml)
 SymbolCollisionTest/  # gap: SymbolCollisionTest Podfile app (infra.samples.symbolcollision.yml)
