@@ -47,10 +47,6 @@ FirebaseAuth/Tests/Unit/ObjCGlobalTests.m  # gap: excluded from AuthUnit; needs 
 FirebaseTestingSupport/Auth/Tests/  # gap: FirebaseAuthTestingSupport test spec
 
 # Combine
-FirebaseCombineSwift/Tests/Unit/Auth/  # dead: Combine Auth tests compiled by no build; pending deletion
-FirebaseCombineSwift/Tests/Unit/AuthBackend+Combine.swift  # dead: Combine Auth test helper; pending deletion
-FirebaseCombineSwift/Tests/Unit/Bundle+Tests.swift  # dead: Combine Auth test helper; pending deletion
-FirebaseCombineSwift/Tests/Unit/GKLocalPlayer+Tests.swift  # dead: Combine Auth test helper; pending deletion
 FirebaseCombineSwift/Tests/Unit/Credentials.swift  # not-ported: Combine support is ending
 FirebaseCombineSwift/Tests/Unit/FirebaseApp+Tests.swift  # not-ported: Combine support is ending
 FirebaseCombineSwift/Tests/Unit/Storage/  # not-ported: Combine support is ending
