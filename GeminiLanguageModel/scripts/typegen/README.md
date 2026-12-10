@@ -160,8 +160,8 @@ it are fully qualified (for example, `Shared.Content`). A leading directory name
 is dropped from type names when the rest starts with an uppercase letter, so
 `GenerateContentRequest` becomes `GenerateContent.Request` (in
 `GenerateContent/GenerateContent+Request.swift`). Two schemas that would get the
-same name are an error. `excludedProperties`, `propertyTypeOverrides`, and
-`typeOverrides` stay keyed by the unqualified schema names.
+same name are an error. `excludedProperties`, `oneOfs`, `propertyTypeOverrides`,
+and `typeOverrides` stay keyed by the unqualified schema names.
 `manualOverrideSchemas` are not automatically qualified; qualify them explicitly
 in `renameMappings` or `typeOverrides` if they are nested in a namespace (for
 example, `Shared.ResponseFormatConfig`). `--namespace` can't be combined with

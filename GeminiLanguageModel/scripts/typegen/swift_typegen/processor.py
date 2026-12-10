@@ -121,6 +121,7 @@ class SchemaProcessor:
     self.top_wrap_width = max(20, doc_wrap_width - 4)
     self.member_wrap_width = max(20, doc_wrap_width - 6)
     self.swift_types: list[models.SwiftType] = []
+    self._oneof_structs: list[tuple[str, models.SwiftType]] = []
 
   def process(
       self, resolved_schemas: dict[str, Any], namespace: str = ""
@@ -135,6 +136,7 @@ class SchemaProcessor:
         List of generated SwiftType instances.
     """
     self.swift_types = []
+    self._oneof_structs = []
     for name in sorted(resolved_schemas.keys()):
       self._process_schema(
           name,
@@ -143,6 +145,7 @@ class SchemaProcessor:
           resolved_schemas,
           swift_name=self.qualified_names.get(name, name),
       )
+    self._validate_oneof_collisions()
     return self.swift_types
 
   def _process_schema(
@@ -262,12 +265,21 @@ class SchemaProcessor:
         if "required" in option and isinstance(option["required"], list):
           oneof_keys.update(option["required"])
 
-    if oneof_keys:
-      st.has_oneof = True
-      st.oneof_name = f"{actual_name}Data"
-
     properties = data.get("properties", {})
     required_props = data.get("required", [])
+
+    oneof_config = self.config.oneofs.get(name)
+    if oneof_config is not None:
+      unknown_oneof_keys = sorted(
+          set(oneof_config.properties) - set(properties)
+      )
+      if unknown_oneof_keys:
+        noun = "property" if len(unknown_oneof_keys) == 1 else "properties"
+        print(
+            f"Warning: generatorConfig.oneOfs.{name} references unknown"
+            f" {noun}: {unknown_oneof_keys}"
+        )
+      oneof_keys.update(oneof_config.properties)
 
     for prop_name, prop_data in properties.items():
       if (
@@ -401,9 +413,94 @@ class SchemaProcessor:
       else:
         st.properties.append(prop)
 
+    if st.oneof_properties:
+      st.has_oneof = True
+      if oneof_config is not None:
+        st.oneof_property_name = oneof_config.property
+        if oneof_config.enum_name:
+          st.oneof_name = oneof_config.enum_name
+        elif oneof_config.property == "data":
+          st.oneof_name = f"{actual_name}Data"
+        else:
+          derived_name = naming.to_camel_case(
+              oneof_config.property, lower=False
+          )
+          if (
+              not derived_name.isidentifier()
+              or derived_name == "_"
+              or derived_name in naming.SWIFT_KEYWORDS
+              or derived_name in config_lib.RESERVED_NESTED_TYPE_NAMES
+          ):
+            raise ValueError(
+                f"Derived oneOf enum name {derived_name!r} for schema"
+                f" '{name}' is invalid or reserved in Swift; set"
+                f" generatorConfig.oneOfs.{name}.enumName explicitly."
+            )
+          st.oneof_name = derived_name
+      else:
+        st.oneof_property_name = "data"
+        st.oneof_name = f"{actual_name}Data"
+
+      self._oneof_structs.append((name, st))
+
     st.properties.sort(key=lambda p: p.swift_name)
     st.oneof_properties.sort(key=lambda p: p.swift_name)
     self.swift_types.append(st)
+
+  def _validate_oneof_collisions(self) -> None:
+    """Validates oneOf enum and property names against all generated members.
+
+    Runs after all schemas are processed so dotted and `qualified_names`-nested
+    types declared in extensions are included alongside inline nested types.
+    """
+    nested_types_by_namespace: dict[str, set[str]] = {}
+    for swift_type in self.swift_types:
+      parts = [p.strip("`") for p in swift_type.namespace.split(".") if p]
+      parts.append(swift_type.name.strip("`"))
+      for i, part in enumerate(parts):
+        parent_ns = ".".join(parts[:i])
+        nested_types_by_namespace.setdefault(parent_ns, set()).add(part)
+
+    for schema_name, st in self._oneof_structs:
+      if st.oneof_name == st.oneof_property_name:
+        raise ValueError(
+            f"oneOf property '{st.oneof_property_name}' on schema"
+            f" '{schema_name}' cannot have the same name as its nested enum."
+        )
+
+      ns_parts = [p.strip("`") for p in st.namespace.split(".") if p]
+      ns_parts.append(st.name.strip("`"))
+      nested_namespace = ".".join(ns_parts)
+      existing_nested_types = nested_types_by_namespace.get(
+          nested_namespace, set()
+      )
+      reserved_member_names = (
+          {"CodingKeys", "DynamicCodingKey"} | existing_nested_types
+      )
+      existing_prop_names = {p.swift_name.strip("`") for p in st.properties}
+
+      if (
+          st.oneof_name == st.name.strip("`")
+          or st.oneof_name in reserved_member_names
+          or st.oneof_name in existing_prop_names
+      ):
+        raise ValueError(
+            f"oneOf enum '{st.oneof_name}' on schema '{schema_name}' collides"
+            " with an existing or synthesized Swift declaration."
+        )
+
+      if st.oneof_property_name in reserved_member_names:
+        raise ValueError(
+            f"oneOf property '{st.oneof_property_name}' on schema"
+            f" '{schema_name}' collides with a nested or synthesized Swift"
+            " type."
+        )
+
+      if st.oneof_property_name in existing_prop_names:
+        raise ValueError(
+            f"oneOf property '{st.oneof_property_name}' on schema"
+            f" '{schema_name}' collides with an existing property."
+        )
 
   def _append_nested_enum(
       self,

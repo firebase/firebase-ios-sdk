@@ -19,9 +19,8 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-import yaml
-
 from swift_typegen import naming
+import yaml
 
 # Extension tags used for 'x-<tag>-*' provenance fields on merged schemas.
 # The set is closed: merge.py and docc.py read the provenance fields of these
@@ -41,7 +40,7 @@ def provenance_key(tag: str, field_name: str) -> str:
   Args:
       tag: A backend tag from BACKEND_TAGS.
       field_name: The provenance field: 'description', 'enum', or
-          'original-name'.
+        'original-name'.
 
   Returns:
       The 'x-<tag>-<field_name>' extension key.
@@ -55,9 +54,9 @@ class Backend:
 
   Attributes:
       prefix: Schema name prefix to strip (e.g.
-          'GoogleAiGenerativelanguageV1beta').
-      tag: Provenance extension tag: 'gl-developer' (Gemini Developer API)
-          or 'ai-enterprise' (Gemini Enterprise Agent Platform).
+        'GoogleAiGenerativelanguageV1beta').
+      tag: Provenance extension tag: 'gl-developer' (Gemini Developer API) or
+        'ai-enterprise' (Gemini Enterprise Agent Platform).
   """
 
   prefix: str
@@ -77,9 +76,61 @@ def _is_swift_identifier(name: Any) -> bool:
   """Returns whether name is a non-keyword Swift identifier."""
   return (
       isinstance(name, str)
+      and name != "_"
       and name.isidentifier()
       and name not in naming.SWIFT_KEYWORDS
   )
+
+
+# Type names that cannot be declared as nested Swift types even when escaped.
+RESERVED_NESTED_TYPE_NAMES = frozenset({"Type", "Protocol", "Self"})
+
+
+@dataclasses.dataclass(frozen=True)
+class OneOfConfig:
+  """Configuration for a polymorphic oneOf union on a schema.
+
+  Attributes:
+      properties: Wire (JSON) property names belonging to the union.
+      property: Swift property name holding the union value (defaults to
+        'data').
+      enum_name: Optional Swift nested enum name. When empty, defaults to
+        ``<StructName>Data`` when ``property`` is ``'data'``, or UpperCamelCase
+        of ``property`` otherwise.
+  """
+
+  properties: tuple[str, ...]
+  property: str = "data"
+  enum_name: str = ""
+
+  def __post_init__(self) -> None:
+    if (
+        not isinstance(self.properties, tuple)
+        or not self.properties
+        or not all(isinstance(p, str) and p for p in self.properties)
+    ):
+      raise ValueError(
+          "OneOfConfig.properties must be a non-empty tuple of non-empty"
+          f" strings, got {self.properties!r}."
+      )
+    if not _is_swift_identifier(self.property):
+      raise ValueError(
+          "OneOfConfig.property must be a Swift identifier, got"
+          f" {self.property!r}."
+      )
+    if self.enum_name and (
+        not _is_swift_identifier(self.enum_name)
+        or self.enum_name in RESERVED_NESTED_TYPE_NAMES
+    ):
+      raise ValueError(
+          "OneOfConfig.enum_name must be a valid nested Swift type name, got"
+          f" {self.enum_name!r}."
+      )
+    if self.enum_name == self.property:
+      raise ValueError(
+          "OneOfConfig.enum_name and OneOfConfig.property cannot be the same,"
+          f" got {self.enum_name!r}."
+      )
 
 
 def _validate_directory_name(name: Any, field_name: str) -> None:
@@ -217,16 +268,17 @@ class GeneratorConfig:
       manual_override_schemas: Schema names manually implemented elsewhere.
       type_divergences_resolutions: Resolutions for diverging property types.
       rename_mappings: Schema and reference renaming mappings.
-      excluded_properties: Mapping of schema name to set of property names
-          to exclude.
-      backends: Backends to strip and merge. Prefixes and tags must be
-          unique. List order is not significant: backends are always
-          merged in BACKEND_TAGS order (Developer API first).
-      preserved_files: Hand-written file names in the output directory that
-          must never be pruned as stale.
+      excluded_properties: Mapping of schema name to set of property names to
+        exclude.
+      oneofs: Mapping of schema name to polymorphic oneOf union configuration.
+      backends: Backends to strip and merge. Prefixes and tags must be unique.
+        List order is not significant: backends are always merged in
+        BACKEND_TAGS order (Developer API first).
+      preserved_files: Hand-written file names in the output directory that must
+        never be pruned as stale.
       output_layout: Optional multi-directory output layout. When None, all
-          types are written to a single output directory without file name
-          prefixes.
+        types are written to a single output directory without file name
+        prefixes.
       spi_group: Optional `@_spi` group name. When set, generated declarations
         are `public` and top-level declarations (namespace enums, or types
         without a namespace) are marked `@_spi(<spi_group>)`, overriding the
@@ -250,6 +302,7 @@ class GeneratorConfig:
   excluded_properties: dict[str, set[str]] = dataclasses.field(
       default_factory=dict
   )
+  oneofs: dict[str, OneOfConfig] = dataclasses.field(default_factory=dict)
   backends: list[Backend] = dataclasses.field(default_factory=list)
   preserved_files: set[str] = dataclasses.field(default_factory=set)
   output_layout: OutputLayout | None = None
@@ -342,6 +395,11 @@ class GeneratorConfig:
           "generatorConfig.jsonObjectType must be a non-empty string, got"
           f" {json_object_type!r}."
       )
+    oneofs_raw = gen_config.get("oneOfs")
+    if oneofs_raw is not None and not isinstance(oneofs_raw, dict):
+      raise ValueError(
+          f"generatorConfig.oneOfs must be a mapping, got {oneofs_raw!r}."
+      )
     return cls(
         type_overrides=gen_config.get("typeOverrides") or {},
         property_type_overrides=(gen_config.get("propertyTypeOverrides") or {}),
@@ -356,6 +414,10 @@ class GeneratorConfig:
         excluded_properties={
             k: set(v or [])
             for k, v in (gen_config.get("excludedProperties") or {}).items()
+        },
+        oneofs={
+            schema_name: _parse_oneof(schema_name, entry)
+            for schema_name, entry in (oneofs_raw or {}).items()
         },
         backends=[
             _parse_backend(entry) for entry in gen_config.get("backends") or []
@@ -456,3 +518,57 @@ def _parse_backend(entry: Any) -> Backend:
         f" 'prefix' and 'tag' keys, got {entry!r}."
     )
   return Backend(prefix=entry["prefix"], tag=entry["tag"])
+
+
+def _parse_oneof(schema_name: str, entry: Any) -> OneOfConfig:
+  """Parses one generatorConfig.oneOfs entry.
+
+  Args:
+      schema_name: Schema name the oneOf applies to.
+      entry: Mapping with a required 'properties' list and optional 'property'
+        and 'enumName' strings.
+
+  Returns:
+      The parsed OneOfConfig.
+
+  Raises:
+      ValueError: If the entry is malformed or contains unknown keys.
+  """
+  if not isinstance(entry, dict) or "properties" not in entry:
+    raise ValueError(
+        f"generatorConfig.oneOfs.{schema_name} must be a mapping with a"
+        f" 'properties' list, got {entry!r}."
+    )
+  allowed_keys = {"properties", "property", "enumName"}
+  unknown = sorted(str(k) for k in entry if k not in allowed_keys)
+  if unknown:
+    raise ValueError(
+        f"generatorConfig.oneOfs.{schema_name} has unknown key(s): {unknown}."
+    )
+  props = entry["properties"]
+  if (
+      not isinstance(props, list)
+      or not props
+      or not all(isinstance(p, str) and p for p in props)
+  ):
+    raise ValueError(
+        f"generatorConfig.oneOfs.{schema_name}.properties must be a non-empty"
+        f" list of non-empty strings, got {props!r}."
+    )
+  prop_name = entry.get("property", "data")
+  if not isinstance(prop_name, str):
+    raise ValueError(
+        f"generatorConfig.oneOfs.{schema_name}.property must be a string, got"
+        f" {prop_name!r}."
+    )
+  enum_name = entry.get("enumName", "")
+  if not isinstance(enum_name, str):
+    raise ValueError(
+        f"generatorConfig.oneOfs.{schema_name}.enumName must be a string, got"
+        f" {enum_name!r}."
+    )
+  return OneOfConfig(
+      properties=tuple(dict.fromkeys(props)),
+      property=prop_name,
+      enum_name=enum_name,
+  )
