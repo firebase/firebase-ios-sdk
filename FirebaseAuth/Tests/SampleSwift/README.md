@@ -166,35 +166,30 @@ See the [Getting Started with Password-based Sign In guide](https://firebase.goo
 
 ### Email Link/Passwordless
 
-Email Link authentication, which is also referred to as Passwordless authentication, works by sending a verification email to a user requesting to sign in. This verification email contains a special **Dynamic Link** that links the user back to your app, completing authentication in the process. In order to configure this method of authentication, we will use [Firebase Dynamic Links](https://firebase.google.com/docs/dynamic-links), which we will need to set up.
+Email Link authentication, which is also referred to as Passwordless authentication, works by sending a verification email to a user requesting to sign in. This verification email contains a link that opens your app as a [universal link](https://developer.apple.com/documentation/xcode/allowing-apps-and-websites-to-link-to-your-content), completing authentication in the process. Firebase Auth creates this link on a [Firebase Hosting](https://firebase.google.com/docs/hosting) domain, which your app needs to be associated with.
+
+Earlier versions of this flow used Firebase Dynamic Links, which has been shut down. If your app still uses a Dynamic Links domain for email links, see the [migration guide](https://firebase.google.com/docs/auth/ios/email-link-migration).
 
 #### Start by going to the [Firebase Console](https://console.firebase.google.com) and navigate to your project:
   - Select the **Auth** panel and then click the **Sign In Method** tab.
   - Click **Email/Password** and ensure it is enabled.
   - Turn on **Email link (passwordless sign-in)**, then click **Save**.
 
-#### Configuring Dynamic Links
-As we mentioned above, we will need to configure dynamic links for this auth flow.
+#### Configuring the link domain
+The link in the email is on a Firebase Hosting domain. iOS opens the link in your app only if the app is associated with that domain.
 
-- Go to the project's settings on the Firebase console. When enabling dynamic links, you will need to add an **App Store ID** and a **Team ID**. Feel free to make up the **App Store ID** (ex: 123456789). For the **Team ID**, enter an id affiliated with an Apple Developer account.
-- Navigate to the **Dynamic Links** in the Firebase Console and click **Get Started**
-- Enter a domain. Something like **authenticationexample.page.link** works. Note, this domain will likely be taken so adjust **authenticationexample** accordingly (ex: authenticationexample123). Either way, be sure to add the **.page.link** to complete the domain link!
-- Now, copy the domain you created above and navigate in Xcode to the **Signing & Capabilities** tab of the app's main target. You will need to add the [Associated Domains](https://developer.apple.com/documentation/safariservices/supporting_associated_domains_in_your_app) capability. If your project has automatically manage signing checked (also on this tab), you can add the Associated Domains capability by tapping the "+" button (also on that tab). If not, you will need to add this capability on the Apple Developer console and download the resulting provisioning profile before moving to the next steps. Please refer to the Firebase docs for more info.
-- Once you have the Associated Domains capability enabled and have copied the domain you created on the Firebase Console, paste `applinks:[insert the domain you copied]` into the Associated Domains section on either Xcode or Apple developer console (depending on how you set up Associated Domains in the previous step)
-  - Example: `applinks: authenticationexample.page.link`
-- Now let's create the dynamic link that will be used in the Passwordless login flow. Return to the Dynamic Links tab on the Firebase Console. Click **New Dynamic Link**, then:
-    - Setup your short URL. Feel free to put whatever here, like "demo", "login, or "passwordless" for example. Click **Next**.
-    - For the Deep Link URL, configure the URL to look like:
-    >        https://[insert an authorized domain]/login?email=email
-    >For the authorized domain ⬆, go to the the Authentication tab, then click the "Settings" tab, and select the "Authorized domains" section. Copy the domain that looks like `[the app's name].firebaseapp.com`. Paste this entire domain into the Deep Link we are creating above. You can also instead allowlist the dynamic links URL prefix and use that here as well.
-    - On step 3, **Define link behavior for iOS**, select **Open the deep link in your iOS App** and make sure your app is selected in the drop down.
-    - Configure the following steps as you please and then hit **Create**!
-
-  - Dynamic links use your app's bundle identifier as a url scheme by default. In Xcode, [add a custom URL scheme for your **bundle identifier**](https://developers.google.com/identity/sign-in/ios/start-integrating#add_a_url_scheme_to_your_project).
-  - Last todo! Navigate to `sendSignInLink()` in `PasswordlessViewController.swift. Within the method, there is a `stringURL` constant. Paste in the long deeplink you created from the steps above for the `authorizedDomain` property above the method. It should look something like:
-```swift
-    let stringURL = "https://\(authorizedDomain)/login"
-```
+- Find your Hosting domain. In the Firebase console, go to **Hosting & Serverless** > **Hosting**. A default domain has already been set up for your project. It looks like `[PROJECT_ID].firebaseapp.com`. You can also [connect a custom domain](https://firebase.google.com/docs/hosting/custom-domain) and use that instead.
+- Navigate in Xcode to the **Signing & Capabilities** tab of the app's main target. You will need to add the [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains) capability. If your project has automatically manage signing checked (also on this tab), you can add the Associated Domains capability by tapping the "+" button (also on that tab). If not, you will need to add this capability on the Apple Developer console and download the resulting provisioning profile before moving to the next steps. Please refer to the Firebase docs for more info.
+- Once you have the Associated Domains capability enabled, add `applinks:[insert your Hosting domain]` to the Associated Domains section on either Xcode or Apple developer console (depending on how you set up Associated Domains in the previous step)
+  - Example: `applinks:authenticationexample.firebaseapp.com`
+- Firebase Hosting serves an association file for your project at `https://[insert your Hosting domain]/.well-known/apple-app-site-association`. Open it and check that it lists your app's **Team ID** and bundle identifier. If your app is missing, make sure the app's **Team ID** is set in the project's settings on the Firebase console.
+- Go to the Authentication tab, then click the "Settings" tab, and select the "Authorized domains" section. Copy the domain that looks like `[PROJECT_ID].firebaseapp.com`. The sample puts a continue URL in the link, and the continue URL has to be on an authorized domain.
+- Last todo! Navigate to `PasswordlessViewController.swift`. Above the `sendSignInLink(to:)` method there are two properties:
+  - Set `authorizedDomain` to the authorized domain you copied. It is used for the continue URL in `sendSignInLink(to:)`:
+    ```swift
+    let stringURL = "https://\(authorizedDomain)/demo"
+    ```
+  - `customDomain` is passed to Firebase Auth as `actionCodeSettings.linkDomain`, which chooses a custom Hosting domain for the link. If you connected a custom domain, set `customDomain` to it. If you use the default Hosting domain, remove the line that sets `linkDomain`, and Firebase Auth will use the default domain.
 
 - Run the app on your device or simulator.
     - Select **Email Link/Passwordless**. This will present a login screen where you can enter an email for the verification email to be sent to.
@@ -207,9 +202,9 @@ See the [Getting Started with Email Link/Passwordless Sign In guide](https://fir
 
 We will start by taking a look at `PasswordlessViewController.swift`. If you are currently running the app, select the "Email Link/Passwordless" authentication option.
 
-The user is prompted for an email to be used in the verification process. When the **Send Sign In Link** button is tapped, we configure our verification link by adding the user's email to the dynamic link we created earlier. Then we send a send the link to the user's email. You can edit the format of these verification emails on the [Firebase Console](https://console.firebase.google.com/).
+The user is prompted for an email to be used in the verification process. When the **Send Sign In Link** button is tapped, we create an `ActionCodeSettings` with the continue URL, the app's bundle identifier, and `handleCodeInApp` set to `true`. Then we ask Firebase Auth to send the link to the user's email. You can edit the format of these verification emails on the [Firebase Console](https://console.firebase.google.com/).
 
-When the user receives the verification email, they can open the link contained in the email to be redirected back to the app (using the power of [Dynamic Links](https://firebase.google.com/docs/dynamic-links) 😎. On apps using the [`SceneDelegate`](https://developer.apple.com/documentation/uikit/uiscenedelegate) API,  opening the incoming dynamic link will be handled in `UIWindowSceneDelegate`'s  `func scene(_ scene: UIScene, continue userActivity: NSUserActivity)` method. This method can be implemented in  `SceneDelegate.swift`. Since the sample uses the `SceneDelegate` API, you can check out the implementation in SceneDelegate.swift. We basically pass the incoming link to a helper method that will do a few things:
+When the user receives the verification email, they can open the link contained in the email to be redirected back to the app. The link is a universal link on the Hosting domain, which is why the app needs the Associated Domains entry from the steps above. On apps using the [`SceneDelegate`](https://developer.apple.com/documentation/uikit/uiscenedelegate) API,  opening the incoming link will be handled in `UIWindowSceneDelegate`'s  `func scene(_ scene: UIScene, continue userActivity: NSUserActivity)` method. This method can be implemented in  `SceneDelegate.swift`. Since the sample uses the `SceneDelegate` API, you can check out the implementation in SceneDelegate.swift. We basically pass the incoming link to a helper method that will do a few things:
 
 ```swift
 // SceneDelegate.swift
@@ -218,7 +213,7 @@ private func handleIncomingDynamicLink(_ incomingURL: URL) {
 
     let link = incomingURL.absoluteString
 
-    // Here, we check if our dynamic link is a sign-link (the one we emailed our user!)
+    // Here, we check if the incoming link is a sign-in link (the one we emailed our user!)
     if Auth.auth().isSignIn(withEmailLink: link) {
 
         // Save the link as it will be used in the next step to complete login
@@ -230,7 +225,7 @@ private func handleIncomingDynamicLink(_ incomingURL: URL) {
 }
 ```
 
-If the incoming dynamic link is a sign-in link, then we post a notification that pretty much says: "Hey! A user just opened a verification dynamic link that we emailed them and we need to complete the authentication!"
+If the incoming link is a sign-in link, then we post a notification that pretty much says: "Hey! A user just opened a verification link that we emailed them and we need to complete the authentication!"
 
 This takes us back to our  `PasswordlessViewController.swift`, where we registered for this exact notification. When the notification is posted, we will receive it here and call the `passwordlessSignIn()` method to complete the authentication. In this method, we used Firebase Auth's `Auth.auth().signIn(withEmail: String, link: String)` which, behind the scenes, checks that this link was the link we originally sent to the associated email and if so, signs in the user! 🥳
 
