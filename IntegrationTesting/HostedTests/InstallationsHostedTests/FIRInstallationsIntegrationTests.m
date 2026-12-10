@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-// Uncomment or set the flag in GCC_PREPROCESSOR_DEFINITIONS to enable integration tests.
-// #define FIR_INSTALLATIONS_INTEGRATION_TESTS_REQUIRED 1
+// Set FIS_INTEGRATION_TESTS_REQUIRED=1 in the environment, as CI does, to make the tests that need
+// a Firebase project fail instead of skipping when GoogleService-Info.plist is missing. The
+// `InstallationsHostedTests` target maps it to FIR_INSTALLATIONS_INTEGRATION_TESTS_REQUIRED.
 
 // macOS requests a user password when accessing the Keychain for the first time,
 // so the tests may fail. Disable integration tests on macOS so far.
