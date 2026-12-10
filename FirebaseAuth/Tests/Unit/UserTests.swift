@@ -1773,6 +1773,61 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testLinkWithEmailLinkCredentialErrorAutoSignOut
+      @brief Tests that an unsuccessful link with an email link credential signs the user out when
+          the session has ended.
+   */
+  func testLinkWithEmailLinkCredentialErrorAutoSignOut() throws {
+    let credential = EmailAuthProvider.credential(withEmail: kEmail, link: kFakeEmailSignInLink)
+    assertLinkErrorSignsOutWhenSessionHasEnded(with: credential)
+  }
+
+  #if !os(watchOS)
+    /** @fn testLinkWithGameCenterCredentialErrorAutoSignOut
+        @brief Tests that an unsuccessful link with a Game Center credential signs the user out
+            when the session has ended.
+     */
+    func testLinkWithGameCenterCredentialErrorAutoSignOut() throws {
+      let credential = GameCenterAuthCredential(
+        withPlayerID: "playerID",
+        teamPlayerID: "teamPlayerID",
+        gamePlayerID: "gamePlayerID",
+        publicKeyURL: URL(string: "https://example.com/publicKey"),
+        signature: Data([1]),
+        salt: Data([2]),
+        timestamp: 1,
+        displayName: "Player"
+      )
+      assertLinkErrorSignsOutWhenSessionHasEnded(with: credential)
+    }
+  #endif
+
+  /// Checks that `link(with:)` signs the user out when the backend rejects the user's ID token
+  /// and the token refresh that checks the session fails too.
+  private func assertLinkErrorSignsOutWhenSessionHasEnded(with credential: AuthCredential,
+                                                          function: String = #function) {
+    let expectation = self.expectation(description: function)
+    signInWithFacebookCredential { user in
+      self.rpcIssuer.respondBlock = {
+        // The rejected request is the link request, and it carries the user's ID token.
+        XCTAssertEqual(self.rpcIssuer.decodedRequest?["idToken"] as? String,
+                       RPCBaseTests.kFakeAccessToken)
+        // The refresh that checks the session fails too.
+        self.rpcIssuer.secureTokenErrorString = "TOKEN_EXPIRED"
+        return try self.rpcIssuer.respond(serverErrorMessage: "TOKEN_EXPIRED")
+      }
+      user.link(with: credential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.userTokenExpired.rawValue)
+        // User is signed out.
+        XCTAssertNil(self.auth?.currentUser)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn tesLlinkEmailProviderAlreadyLinkedError
       @brief Tests the flow of an unsuccessful @c linkWithCredential:completion:
           invocation for email credential and FIRAuthErrorCodeProviderAlreadyLinked which is a client

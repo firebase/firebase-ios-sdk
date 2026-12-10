@@ -1609,6 +1609,8 @@ extension User: NSSecureCoding {}
               error: nil
             )
           } catch {
+            await self.signOutIfSessionIsInvalid(afterIDTokenRequestError: error,
+                                                 rejectedToken: accessToken)
             User.callInMainThreadWithAuthDataResultAndError(callback: completion,
                                                             result: nil,
                                                             error: error)
@@ -1666,6 +1668,8 @@ extension User: NSSecureCoding {}
               error: nil
             )
           } catch {
+            await self.signOutIfSessionIsInvalid(afterIDTokenRequestError: error,
+                                                 rejectedToken: accessToken)
             User.callInMainThreadWithAuthDataResultAndError(callback: completion,
                                                             result: nil,
                                                             error: error)
