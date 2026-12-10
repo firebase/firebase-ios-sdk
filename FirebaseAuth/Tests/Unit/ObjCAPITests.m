@@ -16,6 +16,12 @@
 
 @import FirebaseCore;
 @import FirebaseAuth;
+#if SWIFT_PACKAGE
+// With SPM, the declarations that exist only in the Objective-C public headers (for example,
+// `FIRAuthErrorDomain`) are in the `FirebaseAuthInternal` module, which `@import FirebaseAuth`
+// doesn't import. CocoaPods' `FirebaseAuth` module includes them.
+@import FirebaseAuthInternal;
+#endif
 
 #if !TARGET_OS_OSX && !TARGET_OS_WATCH
 @interface AuthUIImpl : NSObject <FIRAuthUIDelegate>
