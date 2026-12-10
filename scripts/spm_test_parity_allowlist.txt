@@ -79,7 +79,6 @@ FirebaseInstallations/Source/Tests/Integration/  # gap: integration test spec; n
 
 # Messaging
 FirebaseMessaging/Tests/IntegrationTests/  # gap: FirebaseMessaging integration test spec
-FirebaseMessaging/Tests/UnitTestsSwift/  # gap: FirebaseMessaging unit test spec (Swift); needs a Swift test target
 
 # Performance
 FirebasePerformance/Tests/FIRPerfE2E/  # gap: FIRPerfE2E Podfile app (sdk.performance.integration.yml)
