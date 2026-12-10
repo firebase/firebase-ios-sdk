@@ -89,11 +89,6 @@ FirebasePerformance/Tests/TestApp/Tests/PerfControllerTests.m  # dead: not in th
 # Remote Config
 FirebaseRemoteConfig/Tests/FeatureRolloutsTestApp/  # dead: manual Podfile app with no CI
 FirebaseRemoteConfig/Tests/Sample/  # gap: RemoteConfigSampleApp Podfile app (scripts/build.sh)
-FirebaseRemoteConfig/Tests/Unit/RCNConfigAnalyticsTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNConfigSettingsTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNConfigTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNRemoteConfig+FIRAppTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNThrottlingTests.m  # dead: legacy test that no longer compiles; pending deletion and rewrite
 
 # Sessions
 FirebaseSessions/Tests/TestApp/  # gap: AppQualityDevApp Podfile app (sdk.sessions.integration.yml)
