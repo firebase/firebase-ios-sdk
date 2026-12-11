@@ -22,9 +22,10 @@ import XCTest
 class PipelineSubqueryTests: FSTIntegrationTestCase {
   override func setUpWithError() throws {
     try super.setUpWithError()
-    if FSTIntegrationTestCase.targetBackend() != .nightly || FSTIntegrationTestCase
+    let backend = FSTIntegrationTestCase.targetBackend()
+    if (backend != .nightly && backend != .emulator) || FSTIntegrationTestCase
       .backendEdition() == .standard {
-      throw XCTSkip("Skip PipelineSubqueryTests on non-nightly or standard environment")
+      throw XCTSkip("Skip PipelineSubqueryTests on non-nightly/emulator or standard environment")
     }
   }
 
@@ -267,6 +268,10 @@ class PipelineSubqueryTests: FSTIntegrationTestCase {
   }
 
   func testScalarSubqueryMultipleResultsRuntimeError() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Firestore Emulator v1.23.0 returns 'Subpipeline returned multiple results' without trailing period vs Nightly backend."
+    )
     let collRef = collectionRef(withDocuments: TestHelper.bookDocs)
     let db = collRef.firestore
 
@@ -449,6 +454,10 @@ class PipelineSubqueryTests: FSTIntegrationTestCase {
   }
 
   func testUnboundVariableCornerCase() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Firestore Emulator v1.23.0 returns 'The variable ... was either never defined' instead of Nightly backend's 'unknown variable'."
+    )
     let outerCollRef = collectionRef()
     let db = outerCollRef.firestore
 

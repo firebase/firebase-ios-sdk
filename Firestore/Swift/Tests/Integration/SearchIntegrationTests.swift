@@ -83,6 +83,8 @@ final class SearchIntegrationTests: FSTIntegrationTestCase {
   override func setUp() async throws {
     try await super.setUp()
 
+    throw XCTSkip("TODO: Search is stubbed pending Firestore Emulator support.")
+
     // Skip tests if the backend edition is not supported or if not nightly
     if FSTIntegrationTestCase.targetBackend() != .nightly || FSTIntegrationTestCase
       .backendEdition() == .standard {

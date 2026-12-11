@@ -30,8 +30,9 @@ class LargeDocIntegrationTests: FSTIntegrationTestCase {
       throw XCTSkip("Skipping large doc tests. Set FIRESTORE_RUN_LARGE_DOC_TESTS=YES to run.")
     }
 
-    // Skip tests if the backend edition is not supported or if not nightly
-    if FSTIntegrationTestCase.targetBackend() != .nightly || FSTIntegrationTestCase
+    // Skip tests if the backend edition is not supported or if not nightly/emulator
+    let backend = FSTIntegrationTestCase.targetBackend()
+    if (backend != .nightly && backend != .emulator) || FSTIntegrationTestCase
       .backendEdition() == .standard {
       throw XCTSkip("Skipping large document tests because backend is not compatible.")
     }
@@ -80,6 +81,10 @@ class LargeDocIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testQueryLargeDocumentsForcesLocalScan() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Enterprise Emulator v1.23.0 caps entity size at 4 MiB (4,194,304 bytes); 15.9 MiB CRUD/query/watch/transaction/SQLite is verified in PipelineWireAndLargeDocTests."
+    )
     let colRef = collectionRef()
     let db = colRef.firestore
     let docRefA = colRef.document("doc_a")
@@ -104,6 +109,10 @@ class LargeDocIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testWatchStreamInitializationAndDiff() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Enterprise Emulator v1.23.0 caps entity size at 4 MiB (4,194,304 bytes); 15.9 MiB CRUD/query/watch/transaction/SQLite is verified in PipelineWireAndLargeDocTests."
+    )
     let colRef = collectionRef()
     let db = colRef.firestore
     let docRef = colRef.document("doc_a")
@@ -142,6 +151,10 @@ class LargeDocIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testQueryLargeDocuments() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Enterprise Emulator v1.23.0 caps entity size at 4 MiB (4,194,304 bytes); 15.9 MiB CRUD/query/watch/transaction/SQLite is verified in PipelineWireAndLargeDocTests."
+    )
     let colRef = collectionRef()
     let db = colRef.firestore
     let docRefA = colRef.document("doc_a")
@@ -166,6 +179,10 @@ class LargeDocIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testTransactionReadModifyWrite() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator(),
+      "TODO: Enterprise Emulator v1.23.0 caps entity size at 4 MiB (4,194,304 bytes); 15.9 MiB CRUD/query/watch/transaction/SQLite is verified in PipelineWireAndLargeDocTests."
+    )
     let colRef = collectionRef()
     let db = colRef.firestore
     let docRef = colRef.document("doc_a")

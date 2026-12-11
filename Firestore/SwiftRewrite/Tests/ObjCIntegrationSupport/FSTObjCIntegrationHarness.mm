@@ -255,6 +255,8 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 
 #pragma mark - FSTIntegrationTestCase
 
+static NSString *_enterpriseDatabaseIDOverride = nil;
+
 @implementation FSTIntegrationTestCase {
   NSString *_tempRootPath;
   NSMutableSet<NSString *> *_trackedAppNames;
@@ -268,15 +270,25 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 + (NSString *)databaseID {
+  if (_enterpriseDatabaseIDOverride.length > 0) return _enterpriseDatabaseIDOverride;
   NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
   NSString *dbID = env[@"TARGET_DATABASE_ID"];
   if (dbID.length > 0) return dbID;
   dbID = env[@"DATABASE_ID"];
   if (dbID.length > 0) return dbID;
+  if ([self backendEdition] == FSTBackendEditionEnterprise &&
+      [self targetBackend] != FSTTargetBackendEmulator) {
+    NSString *entDB = env[@"ENTERPRISE_DATABASE_ID"];
+    return entDB.length > 0 ? entDB : @"enterprise";
+  }
   return @"(default)";
 }
 
 + (FSTBackendEdition)backendEdition {
+  NSString *raw = NSProcessInfo.processInfo.environment[@"BACKEND_EDITION"].lowercaseString;
+  if ([raw isEqualToString:@"enterprise"]) {
+    return FSTBackendEditionEnterprise;
+  }
   return FSTBackendEditionStandard;
 }
 
@@ -289,6 +301,13 @@ FIRGeoPoint *FSTTestGeoPoint(double latitude, double longitude) {
 }
 
 + (void)switchToEnterpriseMode {
+  NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+  NSString *entDB = env[@"ENTERPRISE_DATABASE_ID"];
+  if (entDB.length > 0) {
+    _enterpriseDatabaseIDOverride = entDB;
+  } else if ([self targetBackend] != FSTTargetBackendEmulator) {
+    _enterpriseDatabaseIDOverride = @"enterprise";
+  }
 }
 
 + (bool)isRunningAgainstEmulator {

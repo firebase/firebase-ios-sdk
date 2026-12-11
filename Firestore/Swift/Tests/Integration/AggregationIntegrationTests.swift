@@ -192,6 +192,11 @@ class AggregationIntegrationTests: FSTIntegrationTestCase {
   func testSumOverflow() async throws {
     try XCTSkipIf(!FSTIntegrationTestCase.isRunningAgainstEmulator(),
                   "Skip this test if running against production because it requires a composite index.")
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator() &&
+        FSTIntegrationTestCase.backendEdition() == .enterprise,
+      "TODO: Enterprise Emulator v1.23.0 throws 'Long overflow' on RunAggregationQuery integer overflow instead of widening."
+    )
 
     let collection = collectionRef()
     try await collection.addDocument(data: [
@@ -242,6 +247,11 @@ class AggregationIntegrationTests: FSTIntegrationTestCase {
   func testAverageOverflow() async throws {
     try XCTSkipIf(!FSTIntegrationTestCase.isRunningAgainstEmulator(),
                   "Skip this test if running against production because it requires a composite index.")
+    try XCTSkipIf(
+      FSTIntegrationTestCase.isRunningAgainstEmulator() &&
+        FSTIntegrationTestCase.backendEdition() == .enterprise,
+      "TODO: Enterprise Emulator v1.23.0 throws 'Long overflow' on RunAggregationQuery integer overflow instead of widening."
+    )
 
     let collection = collectionRef()
     try await collection.addDocument(data: [

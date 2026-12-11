@@ -728,6 +728,12 @@
 }
 
 - (void)testPerformsSumThatCanOverflowLongValuesDuringAccumulation {
+  XCTSkipIf(
+      [FSTIntegrationTestCase isRunningAgainstEmulator] &&
+          [FSTIntegrationTestCase backendEdition] == FSTBackendEditionEnterprise,
+      @"TODO: Enterprise Emulator v1.23.0 throws 'Long overflow' on RunAggregationQuery "
+      @"integer overflow instead of widening.");
+
   FIRCollectionReference* testCollection = [self collectionRefWithDocuments:@{
     @"a" : @{
       @"author" : @"authorA",

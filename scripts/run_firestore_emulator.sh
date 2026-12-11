@@ -20,18 +20,70 @@
 
 set -euo pipefail
 
-# Use Java 11 if it is available on the runner image
-if [[ ! -z "${JAVA_HOME_11_X64:-}" ]]; then
-  export JAVA_HOME=$JAVA_HOME_11_X64
-fi
+# Firestore emulator v1.23.0 requires Java 25+ (class file version 69.0).
+java_major_version() {
+  local java_bin="$1"
+  local ver
+  ver=$("$java_bin" -version 2>&1 | awk -F'"' '/version/ {print $2; exit}')
+  echo "${ver%%[^0-9]*}"
+}
 
-if [[ -n "${JAVA_HOME:-}" ]]; then
-  JAVA="${JAVA_HOME}/bin/java"
-else
-  JAVA="java"
-fi
+is_java_25_plus() {
+  local java_bin="$1"
+  local major
+  [[ -x "$java_bin" ]] || return 1
+  major=$(java_major_version "$java_bin" || echo 0)
+  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 25 ))
+}
 
-VERSION='1.20.2'
+find_java_25_plus() {
+  local candidate jh
+  if [[ -n "${JAVA_HOME:-}" ]] && is_java_25_plus "${JAVA_HOME}/bin/java"; then
+    echo "${JAVA_HOME}/bin/java"
+    return 0
+  fi
+  for candidate in \
+    "${JAVA_HOME_25_ARM64:+${JAVA_HOME_25_ARM64}/bin/java}" \
+    "${JAVA_HOME_25_X64:+${JAVA_HOME_25_X64}/bin/java}"; do
+    if [[ -n "$candidate" ]] && is_java_25_plus "$candidate"; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  if command -v java >/dev/null 2>&1; then
+    candidate="$(command -v java)"
+    if is_java_25_plus "$candidate"; then
+      echo "$candidate"
+      return 0
+    fi
+  fi
+  for candidate in \
+    /opt/homebrew/opt/openjdk@25/bin/java \
+    /opt/homebrew/opt/openjdk/bin/java \
+    /usr/local/opt/openjdk@25/bin/java \
+    /usr/local/opt/openjdk/bin/java; do
+    if is_java_25_plus "$candidate"; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  if [[ -x /usr/libexec/java_home ]]; then
+    jh=$(/usr/libexec/java_home -v 25+ 2>/dev/null || true)
+    if [[ -n "$jh" ]] && is_java_25_plus "${jh}/bin/java"; then
+      echo "${jh}/bin/java"
+      return 0
+    fi
+  fi
+  if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+    echo "${JAVA_HOME}/bin/java"
+  else
+    echo "java"
+  fi
+}
+
+JAVA="$(find_java_25_plus)"
+
+VERSION='1.23.0'
 FILENAME="cloud-firestore-emulator-v${VERSION}.jar"
 URL="https://storage.googleapis.com/firebase-preview-drop/emulator/${FILENAME}"
 
@@ -59,7 +111,7 @@ function ensure_exists() {
 
 # Runs the emulator synchronously
 function run() {
-  EXPERIMENTAL_MODE=true exec "$JAVA" -jar "$jar" "$@"
+  EXPERIMENTAL_MODE="${EXPERIMENTAL_MODE:-true}" exec "$JAVA" -jar "$jar" "$@"
 }
 
 # Verifies the emulator isn't already running at the PID in the pid_file
@@ -109,7 +161,7 @@ case "${command}" in
 
   start)
     ensure_exists
-    start
+    start "$@"
     ;;
 
   stop)

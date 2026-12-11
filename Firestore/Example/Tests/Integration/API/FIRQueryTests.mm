@@ -523,6 +523,12 @@
 }
 
 - (void)testQueriesCanUseNotEqualFiltersWithDocIds {
+  XCTSkipIf(
+      [FSTIntegrationTestCase isRunningAgainstEmulator] &&
+          [FSTIntegrationTestCase backendEdition] == FSTBackendEditionEnterprise,
+      @"TODO: Enterprise Emulator v1.23.0 rejects != on __name__ with '__key__ filter value "
+      @"must be a Key'.");
+
   NSDictionary *testDocs = @{
     @"aa" : @{@"key" : @"aa"},
     @"ab" : @{@"key" : @"ab"},
@@ -757,6 +763,12 @@
 }
 
 - (void)testQueriesCanUseNotInFiltersWithDocIds {
+  XCTSkipIf(
+      [FSTIntegrationTestCase isRunningAgainstEmulator] &&
+          [FSTIntegrationTestCase backendEdition] == FSTBackendEditionEnterprise,
+      @"TODO: Enterprise Emulator v1.23.0 rejects not-in on __name__ with '__key__ filter value "
+      @"must be a Key'.");
+
   NSDictionary *testDocs = @{
     @"aa" : @{@"key" : @"aa"},
     @"ab" : @{@"key" : @"ab"},

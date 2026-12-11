@@ -541,6 +541,10 @@ class BsonTypesIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testCanFilterAndOrderBinaryValues() async throws {
+    try XCTSkipIf(
+      FSTIntegrationTestCase.backendEdition() == .standard,
+      "BSON binary subtypes are not supported on standard backend."
+    )
     let testDocs: [String: [String: Any]] = [
       "a": ["key": Blob(bsonBinary: Data([1, 2, 3]), subtype: 1)],
       "b": ["key": Blob(bsonBinary: Data([1, 2, 4]), subtype: 1)],

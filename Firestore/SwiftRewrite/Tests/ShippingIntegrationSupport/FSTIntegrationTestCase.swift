@@ -207,10 +207,17 @@ extension XCTestCase {
 }
 
 open class FSTIntegrationTestCase: XCTestCase {
-  var db: Firestore!
+  private var _db: Firestore?
+
+  var db: Firestore {
+    get { _db! }
+    set { _db = newValue }
+  }
+
   var eventAccumulator: FSTEventAccumulator<AnyObject>!
   var firestores: [Firestore] = []
 
+  private var createdApps: [FirebaseApp] = []
   private var tempRootURL: URL!
 
   override open func setUp() {
@@ -220,6 +227,7 @@ open class FSTIntegrationTestCase: XCTestCase {
       .appendingPathComponent("fst-swift-int-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: tempRootURL, withIntermediateDirectories: true)
     firestores = []
+    createdApps = []
     db = firestore()
     eventAccumulator = FSTEventAccumulator.accumulator(forTest: self)
   }
@@ -229,7 +237,11 @@ open class FSTIntegrationTestCase: XCTestCase {
       terminateFirestore(fs)
     }
     firestores = []
-    db = nil
+    for app in createdApps {
+      deleteApp(app)
+    }
+    createdApps = []
+    _db = nil
     eventAccumulator = nil
     if let dir = tempRootURL {
       try? FileManager.default.removeItem(at: dir)
@@ -247,7 +259,12 @@ open class FSTIntegrationTestCase: XCTestCase {
     return "test-db"
   }
 
+  private static var enterpriseDatabaseIDOverride: String?
+
   class func databaseID() -> String {
+    if let override = enterpriseDatabaseIDOverride, !override.isEmpty {
+      return override
+    }
     let env = ProcessInfo.processInfo.environment
     if let dbID = env["TARGET_DATABASE_ID"], !dbID.isEmpty {
       return dbID
@@ -255,10 +272,30 @@ open class FSTIntegrationTestCase: XCTestCase {
     if let dbID = env["DATABASE_ID"], !dbID.isEmpty {
       return dbID
     }
+    if backendEdition() == .enterprise && targetBackend() != .emulator {
+      if let entDB = env["ENTERPRISE_DATABASE_ID"], !entDB.isEmpty {
+        return entDB
+      }
+      return "enterprise"
+    }
     return "(default)"
   }
 
-  class func backendEdition() -> FSTBackendEdition { .standard }
+  class func backendEdition() -> FSTBackendEdition {
+    if ProcessInfo.processInfo.environment["BACKEND_EDITION"]?.lowercased() == "enterprise" {
+      return .enterprise
+    }
+    return .standard
+  }
+
+  class func switchToEnterpriseMode() {
+    let env = ProcessInfo.processInfo.environment
+    if let entDB = env["ENTERPRISE_DATABASE_ID"], !entDB.isEmpty {
+      enterpriseDatabaseIDOverride = entDB
+    } else if targetBackend() != .emulator {
+      enterpriseDatabaseIDOverride = "enterprise"
+    }
+  }
 
   class func targetBackend() -> FSTTargetBackend {
     let raw = ProcessInfo.processInfo.environment["TARGET_BACKEND"]?.lowercased()
@@ -304,12 +341,17 @@ open class FSTIntegrationTestCase: XCTestCase {
   }
 
   func firestore(withProjectID projectID: String) -> Firestore {
-    let s = Self.settings()
-    let instanceDir = tempRootURL.appendingPathComponent("db\(firestores.count)", isDirectory: true)
-    s.persistenceDirectoryURL = instanceDir
-    let fs = Firestore(projectID: projectID, databaseID: Self.databaseID(), settings: s)
-    firestores.append(fs)
-    return fs
+    let appName = "fst-swift-int-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+    let options = FirebaseOptions(
+      googleAppID: "1:123456789012:ios:1234567890abcdef",
+      gcmSenderID: "123456789012"
+    )
+    options.projectID = projectID
+    options.apiKey = "fake-api-key"
+    FirebaseApp.configure(name: appName, options: options)
+    let app = FirebaseApp.app(name: appName)!
+    createdApps.append(app)
+    return firestore(withApp: app)
   }
 
   func firestore(withApp app: FirebaseApp) -> Firestore {
@@ -394,7 +436,7 @@ open class FSTIntegrationTestCase: XCTestCase {
 
   func readerAndWriterOnDocumentRef(_ action: (DocumentReference, DocumentReference) -> Void) {
     let path = documentPath()
-    let reader = db!
+    let reader = db
     let writer = firestore()
     action(reader.document(path), writer.document(path))
   }
