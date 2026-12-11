@@ -37,4 +37,24 @@ FOUNDATION_EXPORT BOOL _FSTInvokeCatchingObjCException(
  */
 FOUNDATION_EXPORT void _FSTInstallSettingsNilGuards(Class settingsClass);
 
+/**
+ * Internal `NS_SWIFT_SENDABLE` marker protocol backed by immutable Foundation collections for
+ * `PipelineResult` bridging under Swift 6 strict concurrency (including Release WMO).
+ */
+NS_SWIFT_SENDABLE
+@protocol _FSTSendableCollection <NSObject>
+@end
+
+/**
+ * Wraps an array of immutable `Sendable` values in an immutable `NSArray` conforming to
+ * `_FSTSendableCollection`, preserving Foundation `AnyHashable` and dynamic cast bridging.
+ */
+FOUNDATION_EXPORT id<_FSTSendableCollection> _FSTMakeSendableArray(NSArray *array);
+
+/**
+ * Wraps a dictionary of immutable `Sendable` values in an immutable `NSDictionary` conforming to
+ * `_FSTSendableCollection`, preserving Foundation `AnyHashable` and dynamic cast bridging.
+ */
+FOUNDATION_EXPORT id<_FSTSendableCollection> _FSTMakeSendableDictionary(NSDictionary *dictionary);
+
 NS_ASSUME_NONNULL_END

@@ -98,3 +98,105 @@ void _FSTInstallSettingsNilGuards(Class settingsClass) {
 }
 
 @end
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface _FSTSendableArray : NSArray <_FSTSendableCollection>
+- (instancetype)initWithImmutableArray:(NSArray *)array NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
+@end
+
+@interface _FSTSendableDictionary : NSDictionary <_FSTSendableCollection>
+- (instancetype)initWithImmutableDictionary:(NSDictionary *)dictionary NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
+@end
+
+NS_ASSUME_NONNULL_END
+
+@implementation _FSTSendableArray {
+  NSArray *_storage;
+}
+
+- (instancetype)init {
+  return [self initWithImmutableArray:@[]];
+}
+
+- (instancetype)initWithObjects:(const id _Nonnull[_Nullable])objects count:(NSUInteger)cnt {
+  NSArray *array = (objects && cnt > 0) ? [[NSArray alloc] initWithObjects:objects count:cnt] : @[];
+  return [self initWithImmutableArray:array];
+}
+
+- (instancetype)initWithImmutableArray:(NSArray *)array {
+  self = [super init];
+  if (self) {
+    _storage = [[NSArray alloc] initWithArray:array copyItems:NO];
+  }
+  return self;
+}
+
+- (NSUInteger)count {
+  return _storage.count;
+}
+
+- (id)objectAtIndex:(NSUInteger)index {
+  return [_storage objectAtIndex:index];
+}
+
+- (id)copyWithZone:(nullable NSZone *)zone {
+  return self;
+}
+
+@end
+
+@implementation _FSTSendableDictionary {
+  NSDictionary *_storage;
+}
+
+- (instancetype)init {
+  return [self initWithImmutableDictionary:@{}];
+}
+
+- (instancetype)initWithObjects:(const id _Nonnull[_Nullable])objects
+                        forKeys:(const id<NSCopying> _Nonnull[_Nullable])keys
+                          count:(NSUInteger)cnt {
+  NSDictionary *dictionary = (objects && keys && cnt > 0)
+                                 ? [[NSDictionary alloc] initWithObjects:objects
+                                                                 forKeys:keys
+                                                                   count:cnt]
+                                 : @{};
+  return [self initWithImmutableDictionary:dictionary];
+}
+
+- (instancetype)initWithImmutableDictionary:(NSDictionary *)dictionary {
+  self = [super init];
+  if (self) {
+    _storage = [[NSDictionary alloc] initWithDictionary:dictionary copyItems:NO];
+  }
+  return self;
+}
+
+- (NSUInteger)count {
+  return _storage.count;
+}
+
+- (nullable id)objectForKey:(id)aKey {
+  return [_storage objectForKey:aKey];
+}
+
+- (NSEnumerator *)keyEnumerator {
+  return [_storage keyEnumerator];
+}
+
+- (id)copyWithZone:(nullable NSZone *)zone {
+  return self;
+}
+
+@end
+
+id<_FSTSendableCollection> _FSTMakeSendableArray(NSArray *array) {
+  return [[_FSTSendableArray alloc] initWithImmutableArray:array];
+}
+
+id<_FSTSendableCollection> _FSTMakeSendableDictionary(NSDictionary *dictionary) {
+  return [[_FSTSendableDictionary alloc] initWithImmutableDictionary:dictionary];
+}
