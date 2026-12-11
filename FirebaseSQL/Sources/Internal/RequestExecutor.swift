@@ -46,10 +46,11 @@ struct ExecutedResponse: Sendable {
 ///   request is sent once more, even a write: the server rejects a token before it runs the
 /// request.
 /// - A GET or HEAD request is sent again, up to 3 times, after a transient network error, a
-///   timeout included, or a `503` or `520` response, as supabase-swift does, and after a `502`,
-///   which the Google front end answers during rollouts. It waits about 1, 2, and 4 seconds, as
-///   the other Firebase SQL SDKs do, and sends the number of the retry in `X-Retry-Count`. It
-///   ignores the `Retry-After` header, which the service doesn't pass on to clients.
+///   timeout included, or a `503` response, as supabase-swift does, and after a `502`, which the
+///   Google front end answers during rollouts. It waits about 1, 2, and 4 seconds, as the other
+///   Firebase SQL SDKs do, and sends the number of the retry in `X-Retry-Count`. It ignores the
+///   `Retry-After` header: the backend doesn't respect it, and the service doesn't pass it on to
+///   clients.
 /// - ``terminate()`` cancels the requests in flight.
 final class RequestExecutor: Sendable {
   /// Returns the wait before the retry that follows the attempt number `attempt`, from 0.
@@ -567,11 +568,12 @@ final class RequestExecutor: Sendable {
   /// example an expired one.
   private static let postgrestTokenErrors: Set<String> = ["PGRST301", "PGRST303"]
 
-  /// The statuses after which a read is sent again: those of supabase-swift, 503, which PostgREST
-  /// answers while it loads its schema cache or can't reach the database, and 520, the status of
-  /// Cloudflare for an unknown error of the server behind it; and 502, which the Google front end
-  /// answers when it gets no valid response from the service, for example during a rollout.
-  private static let retryableStatuses: Set<Int> = [502, 503, 520]
+  /// The statuses after which a read is sent again: 503, which PostgREST answers while it loads its
+  /// schema cache or can't reach the database, as supabase-swift retries it; and 502, which the
+  /// Google front end answers when it gets no valid response from the service, for example during
+  /// a rollout. Not 520, which supabase-swift also retries: it's the status of Cloudflare for an
+  /// unknown error of the server behind it, which the Google front end doesn't return.
+  private static let retryableStatuses: Set<Int> = [502, 503]
 
   /// The network errors after which a read is sent again, the same as supabase-swift's, a timeout
   /// included. Other errors, such as a URL that isn't valid or a certificate that isn't trusted,

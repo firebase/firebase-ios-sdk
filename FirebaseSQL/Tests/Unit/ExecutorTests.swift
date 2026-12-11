@@ -529,9 +529,9 @@ final class ExecutorTests: XCTestCase {
 
   // MARK: - Retries
 
-  func testReadsAreSentAgainAfterA502A503OrA520() async throws {
+  func testReadsAreSentAgainAfterA502OrA503() async throws {
     let attempts = Recorder<Int>()
-    let transport = TransportFake(responses: [.status(502), .status(503), .status(520)])
+    let transport = TransportFake(responses: [.status(502), .status(503)])
     let fixture = SQLFixture(transport: transport, retryDelay: { attempt in
       attempts.append(attempt)
       return 0
@@ -540,8 +540,8 @@ final class ExecutorTests: XCTestCase {
     let result = try await fixture.sql.from("todos").select().execute()
 
     XCTAssertEqual(result.status, 200)
-    XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
-    XCTAssertEqual(attempts.values, [0, 1, 2])
+    XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2"])
+    XCTAssertEqual(attempts.values, [0, 1])
   }
 
   func testReadsAreSentAgainAfterATransientNetworkError() async throws {
@@ -609,7 +609,9 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testOtherStatusesAndErrorsAreNotSentAgain() async throws {
-    for status in [400, 404, 429, 500, 504] {
+    // 520 is the status of Cloudflare for an unknown error, which the Google front end doesn't
+    // return.
+    for status in [400, 404, 429, 500, 504, 520] {
       let transport = TransportFake(responses: [.status(status)])
       let fixture = SQLFixture(transport: transport)
 
