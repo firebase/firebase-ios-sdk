@@ -710,7 +710,7 @@ case "$product-$platform-$method" in
       -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
       -scheme "${product#HostedTests-}" \
       "${xcb_flags[@]}" \
-      "${spm_test_flags[@]}" \
+      "${test_flags[@]}" \
       test-without-building
     ;;
 
@@ -719,7 +719,7 @@ case "$product-$platform-$method" in
       -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
       -scheme "${product#HostedTests-}" \
       "${xcb_flags[@]}" \
-      "${spm_test_flags[@]}" \
+      "${test_flags[@]}" \
       test
     ;;
 
