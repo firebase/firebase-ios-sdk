@@ -23,11 +23,12 @@ public struct HTTPRequestPolicy: Sendable {
   /// Whether `http` requests to any host are allowed, for example to reach an emulator.
   public var allowsInsecureHTTP: Bool
 
-  /// Whether non-`https` requests to `localhost`, `127.0.0.1`, and `::1` are allowed.
+  /// Whether `http` requests to `localhost`, `127.0.0.1`, and `::1` are allowed.
   public var allowsLoopbackHTTP: Bool
 
   /// Whether the request asks the system for time to finish if the app moves to the background.
-  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions.
+  /// It applies on iOS, tvOS, and Mac Catalyst, and never in app extensions. Uploads that run on a
+  /// background session never hold a background task.
   public var holdsBackgroundTask: Bool
 
   /// The hosts, including their subdomains, that keep receiving credential headers after a
@@ -35,16 +36,27 @@ public struct HTTPRequestPolicy: Sendable {
   /// other origin.
   public var trustedRedirectHosts: Set<String>
 
+  /// Whether an upload from a file runs on a background `URLSession`, which the system continues
+  /// while the app is suspended.
+  ///
+  /// Background sessions follow redirects without asking, so uploads with credential headers — or
+  /// uploads requiring `https` when the app sets `NSAllowsArbitraryLoads` — fall back to the
+  /// ephemeral session instead. App extensions and transports without a background session also
+  /// ignore this.
+  public var usesBackgroundSession: Bool
+
   /// Creates a policy. By default, only `https` requests are allowed, each request holds a
-  /// background task, and credentials follow redirects to other origins only for
-  /// `defaultTrustedRedirectHosts`.
+  /// background task, credentials follow redirects to other origins only for
+  /// `defaultTrustedRedirectHosts`, and uploads don't use a background session.
   public init(allowsInsecureHTTP: Bool = false,
               allowsLoopbackHTTP: Bool = false,
               holdsBackgroundTask: Bool = true,
-              trustedRedirectHosts: Set<String> = HTTPRequestPolicy.defaultTrustedRedirectHosts) {
+              trustedRedirectHosts: Set<String> = HTTPRequestPolicy.defaultTrustedRedirectHosts,
+              usesBackgroundSession: Bool = false) {
     self.allowsInsecureHTTP = allowsInsecureHTTP
     self.allowsLoopbackHTTP = allowsLoopbackHTTP
     self.holdsBackgroundTask = holdsBackgroundTask
     self.trustedRedirectHosts = trustedRedirectHosts
+    self.usesBackgroundSession = usesBackgroundSession
   }
 }

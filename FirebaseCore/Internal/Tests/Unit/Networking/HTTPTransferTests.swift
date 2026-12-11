@@ -16,6 +16,9 @@
 #if SWIFT_PACKAGE
   import FirebaseWireCompatibilityTestingSupport
 #endif
+#if os(macOS)
+  import Network
+#endif
 import XCTest
 
 // Custom `URLProtocol` classes can't intercept `URLSession` traffic on watchOS. `HTTPWireRecorder`
@@ -316,7 +319,375 @@ import XCTest
       XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    // MARK: - Uploads
+
+    func testUploadSendsTheBodyAndReturnsTheResponse() async throws {
+      let responseBody = Data("Uploaded".utf8)
+      HTTPWireRecorder.reset(replies: [.http(status: 200, body: responseBody)])
+      let transport = makeTransport()
+      var request = URLRequest(url: url)
+      request.httpMethod = "PUT"
+
+      let (data, response) = try await transport.upload(
+        request, from: .data(body), policy: HTTPRequestPolicy(), progress: { _ in }
+      )
+
+      XCTAssertEqual(data, responseBody)
+      XCTAssertEqual(response.statusCode, 200)
+      let recorded = try HTTPWireRecorder.singleRequest()
+      XCTAssertEqual(recorded.method, "PUT")
+      XCTAssertEqual(recorded.body, body)
+      await assertNoTrackedTasks(transport)
+    }
+
+    func testUploadFromAFileSendsTheFile() async throws {
+      HTTPWireRecorder.reset(replies: [.http(status: 200)])
+      let fileURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("HTTPTransferTests-\(UUID().uuidString)")
+      try body.write(to: fileURL)
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+      var request = URLRequest(url: url)
+      request.httpMethod = "PUT"
+
+      _ = try await makeTransport().upload(request, from: .file(fileURL),
+                                           policy: HTTPRequestPolicy(), progress: { _ in })
+
+      XCTAssertEqual(try HTTPWireRecorder.singleRequest().body, body)
+    }
+
+    func testTaskTransferDidSendReportsUploadProgressOnlyForUploads() {
+      let uploadProgress = ProgressRecorder()
+      let uploadTransfer = TaskTransfer(kind: .upload, progress: { uploadProgress.record($0) })
+      uploadTransfer.didSend(totalBytesSent: 4, totalBytesExpectedToSend: 16)
+      uploadTransfer.didSend(totalBytesSent: 16, totalBytesExpectedToSend: 16)
+      XCTAssertEqual(uploadProgress.values, [
+        HTTPTransferProgress(completedBytes: 4, expectedBytes: 16),
+        HTTPTransferProgress(completedBytes: 16, expectedBytes: 16),
+      ])
+
+      let dataProgress = ProgressRecorder()
+      let dataTransfer = TaskTransfer(kind: .data, progress: { dataProgress.record($0) })
+      dataTransfer.didSend(totalBytesSent: 16, totalBytesExpectedToSend: 16)
+      XCTAssertTrue(dataProgress.values.isEmpty)
+    }
+
+    func testPreCancelledUploadThrowsCancellationErrorAndDoesNotSend() async {
+      let transport = makeTransport()
+      let url = self.url
+      let body = self.body
+      let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await transport.upload(URLRequest(url: url), from: .data(body),
+                                          policy: HTTPRequestPolicy(), progress: { _ in })
+      }
+
+      do {
+        _ = try await task.value
+        XCTFail("Expected cancellation")
+      } catch {
+        XCTAssertTrue(error is CancellationError, "\(error)")
+      }
+      XCTAssertTrue(HTTPWireRecorder.requests.isEmpty)
+    }
+
+    func testUploadTransportErrorThrowsURLError() async {
+      HTTPWireRecorder.reset(replies: [.failure(.networkConnectionLost)])
+
+      do {
+        _ = try await makeTransport().upload(URLRequest(url: url), from: .data(body),
+                                             policy: HTTPRequestPolicy(), progress: { _ in })
+        XCTFail("Expected an error")
+      } catch {
+        XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+      }
+    }
+
+    func testUploadNonFileURLThrowsUnsupportedURL() async {
+      let nonFileURL = URL(string: "https://example.com/not-a-file")!
+
+      for usesBackgroundSession in [false, true] {
+        do {
+          _ = try await makeTransport().upload(
+            URLRequest(url: url), from: .file(nonFileURL),
+            policy: HTTPRequestPolicy(usesBackgroundSession: usesBackgroundSession),
+            progress: { _ in }
+          )
+          XCTFail("Expected unsupportedURL")
+        } catch {
+          XCTAssertEqual((error as? URLError)?.code, .unsupportedURL)
+        }
+      }
+    }
+
+    func testUploadMissingFileThrowsBeforeCreatingTask() async {
+      let missingURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("HTTPTransferTests-missing-\(UUID().uuidString)")
+
+      for usesBackgroundSession in [false, true] {
+        do {
+          _ = try await makeTransport().upload(
+            URLRequest(url: url), from: .file(missingURL),
+            policy: HTTPRequestPolicy(usesBackgroundSession: usesBackgroundSession),
+            progress: { _ in }
+          )
+          XCTFail("Expected file error")
+        } catch {
+          XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+        }
+      }
+    }
+
+    func testUploadReturnsTheBodyOfAnHTTPError() async throws {
+      HTTPWireRecorder.reset(replies: [.http(status: 403, body: body)])
+
+      let (data, response) = try await makeTransport().upload(
+        URLRequest(url: url), from: .data(Data("x".utf8)), policy: HTTPRequestPolicy(),
+        progress: { _ in }
+      )
+
+      XCTAssertEqual(data, body)
+      XCTAssertEqual(response.statusCode, 403)
+    }
+
+    func testUploadCancellationThrowsCancellationError() async {
+      let transport = URLSessionTransport { $0.protocolClasses = [UnansweredURLProtocol.self] }
+      let url = self.url
+      let body = self.body
+      let task = Task {
+        try await transport.upload(URLRequest(url: url), from: .data(body),
+                                   policy: HTTPRequestPolicy(), progress: { _ in })
+      }
+      await UnansweredURLProtocol.waitForRequest()
+
+      task.cancel()
+
+      do {
+        _ = try await task.value
+        XCTFail("Expected cancellation")
+      } catch {
+        XCTAssertTrue(error is CancellationError, "\(error)")
+      }
+      await assertNoTrackedTasks(transport)
+    }
+
+    func testUploadRedirectsDropCredentialsForOtherOrigins() async throws {
+      let url = self.url
+      HTTPWireRecorder.reset { request in
+        if request.url == url {
+          return .redirect(status: 307, location: URL(string: "https://other.example/object")!)
+        }
+        return .http(status: 200)
+      }
+      var request = URLRequest(url: url)
+      request.httpMethod = "PUT"
+      request.setValue("Firebase token", forHTTPHeaderField: "Authorization")
+
+      _ = try await makeTransport().upload(request, from: .data(body),
+                                           policy: HTTPRequestPolicy(), progress: { _ in })
+
+      let requests = HTTPWireRecorder.requests
+      XCTAssertEqual(requests.map(\.url.absoluteString),
+                     [url.absoluteString, "https://other.example/object"])
+      XCTAssertEqual(requests.first?.header("Authorization"), "Firebase token")
+      XCTAssertNil(requests.last?.header("Authorization"))
+      XCTAssertEqual(requests.last?.body, body)
+    }
+
+    func testFileUploadRedirectsPreserveTheFileBody() async throws {
+      let url = self.url
+      let fileURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("HTTPTransferTests-redir-\(UUID().uuidString)")
+      try body.write(to: fileURL)
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+      HTTPWireRecorder.reset { request in
+        if request.url == url {
+          return .redirect(status: 307, location: URL(string: "https://other.example/object")!)
+        }
+        return .http(status: 200)
+      }
+      var request = URLRequest(url: url)
+      request.httpMethod = "PUT"
+
+      _ = try await makeTransport().upload(request, from: .file(fileURL),
+                                           policy: HTTPRequestPolicy(), progress: { _ in })
+
+      let requests = HTTPWireRecorder.requests
+      XCTAssertEqual(requests.map(\.url.absoluteString),
+                     [url.absoluteString, "https://other.example/object"])
+      XCTAssertEqual(requests.last?.body, body)
+    }
+
+    func testDefaultUploadSendsTheBodyAndReportsProgressOnce() async throws {
+      let transport = WholeResponseTransport(body: Data())
+      let progress = ProgressRecorder()
+
+      _ = try await transport.upload(URLRequest(url: url), from: .data(body),
+                                     policy: HTTPRequestPolicy(),
+                                     progress: { progress.record($0) })
+
+      XCTAssertEqual(transport.requests.map(\.httpBody), [body])
+      XCTAssertEqual(progress.values, [completeProgress])
+    }
+
+    func testDefaultUploadFromAFileSendsItsContents() async throws {
+      let transport = WholeResponseTransport(body: Data())
+      let fileURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("HTTPTransferTests-\(UUID().uuidString)")
+      try body.write(to: fileURL)
+      defer { try? FileManager.default.removeItem(at: fileURL) }
+
+      _ = try await transport.upload(URLRequest(url: url), from: .file(fileURL),
+                                     policy: HTTPRequestPolicy(), progress: { _ in })
+
+      XCTAssertEqual(transport.requests.map(\.httpBody), [body])
+    }
+
+    // MARK: - Background session
+
+    func testOnlyUploadsFromFilesWithoutCredentialsUseTheBackgroundSession() {
+      let fileURL = URL(fileURLWithPath: "/tmp/upload")
+      let background = HTTPRequestPolicy(usesBackgroundSession: true)
+      let request = URLRequest(url: url)
+      func usesBackgroundSession(_ request: URLRequest, _ body: HTTPUploadBody,
+                                 _ policy: HTTPRequestPolicy) -> Bool {
+        URLSessionTransport.usesBackgroundSession(for: request, body: body, policy: policy,
+                                                  isAppExtension: false,
+                                                  appAllowsArbitraryLoads: false)
+      }
+
+      XCTAssertTrue(usesBackgroundSession(request, .file(fileURL), background))
+      XCTAssertFalse(URLSessionTransport.usesBackgroundSession(
+        for: request, body: .file(fileURL), policy: background, isAppExtension: true
+      ))
+      XCTAssertFalse(URLSessionTransport.usesBackgroundSession(
+        for: request, body: .file(fileURL), policy: background, appAllowsArbitraryLoads: true
+      ))
+      XCTAssertTrue(URLSessionTransport.usesBackgroundSession(
+        for: request,
+        body: .file(fileURL),
+        policy: HTTPRequestPolicy(allowsInsecureHTTP: true, usesBackgroundSession: true),
+        appAllowsArbitraryLoads: true
+      ))
+      XCTAssertFalse(usesBackgroundSession(request, .file(fileURL), HTTPRequestPolicy()))
+      XCTAssertFalse(usesBackgroundSession(request, .data(body), background))
+      for credentialHeader in ["Authorization", "x-firebase-appcheck", "X-Goog-Api-Key"] {
+        var credentialed = request
+        credentialed.setValue("secret", forHTTPHeaderField: credentialHeader)
+        XCTAssertFalse(usesBackgroundSession(credentialed, .file(fileURL), background),
+                       credentialHeader)
+      }
+    }
+
+    func testBackgroundConfigurationRequiresTLS12AndStoresNothing() {
+      let configuration = URLSessionTransport.backgroundConfiguration(identifier: "test")
+
+      XCTAssertEqual(configuration.identifier, "test")
+      XCTAssertEqual(configuration.tlsMinimumSupportedProtocolVersion, .TLSv12)
+      XCTAssertNil(configuration.httpCookieStorage)
+      XCTAssertFalse(configuration.httpShouldSetCookies)
+      XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
+      XCTAssertNil(configuration.urlCache)
+      XCTAssertNil(configuration.urlCredentialStorage)
+      XCTAssertFalse(configuration.sessionSendsLaunchEvents)
+    }
+
+    func testSessionInvalidationFailsPendingTransfers() async throws {
+      let invalidated = UnfairLock(false)
+      let sessionTasks = SessionTasks { _, _ in
+        invalidated.withLock { $0 = true }
+      }
+      let dummySession = URLSession(configuration: .ephemeral)
+      defer { dummySession.invalidateAndCancel() }
+      let dummyTask = dummySession.dataTask(with: url)
+      let transfer = TaskTransfer(kind: .upload, progress: { _ in })
+      sessionTasks.register(dummyTask, request: URLRequest(url: url), policy: HTTPRequestPolicy())
+      sessionTasks.register(dummyTask, transfer: transfer)
+
+      do {
+        _ = try await withCheckedThrowingContinuation { continuation in
+          transfer.setContinuation(continuation)
+          sessionTasks.urlSession(dummySession, didBecomeInvalidWithError: nil)
+        }
+        XCTFail("Expected backgroundSessionWasDisconnected")
+      } catch {
+        XCTAssertEqual((error as? URLError)?.code, .backgroundSessionWasDisconnected)
+      }
+      XCTAssertTrue(invalidated.value())
+      XCTAssertEqual(sessionTasks.count, 0)
+    }
+
+    func testBackgroundSessionIsRecreatedAfterInvalidation() async {
+      let transport = URLSessionTransport()
+      let firstSession = transport.backgroundSessionForTesting()
+      firstSession.invalidateAndCancel()
+
+      // Wait for `urlSession(_:didBecomeInvalidWithError:)` to clear the cached session.
+      var secondSession = firstSession
+      for _ in 0 ..< 100 {
+        secondSession = transport.backgroundSessionForTesting()
+        if secondSession !== firstSession {
+          break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      XCTAssertTrue(secondSession !== firstSession)
+    }
+
+    #if os(macOS)
+      func testBackgroundSessionUploadFromFileSucceedsAndCanBeCancelled() async throws {
+        let server = try LocalUploadServer()
+        defer { server.stop() }
+        let fileURL = FileManager.default.temporaryDirectory
+          .appendingPathComponent("HTTPTransferTests-bg-\(UUID().uuidString)")
+        try body.write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let transport = URLSessionTransport(appAllowsArbitraryLoads: false)
+        let policy = HTTPRequestPolicy(allowsLoopbackHTTP: true, usesBackgroundSession: true)
+        var request = URLRequest(url: server.url(path: "/upload"))
+        request.httpMethod = "PUT"
+        XCTAssertTrue(transport.runsOnBackgroundSession(request, body: .file(fileURL),
+                                                        policy: policy))
+        let progress = ProgressRecorder()
+
+        let (responseData, response) = try await transport.upload(
+          request, from: .file(fileURL), policy: policy, progress: { progress.record($0) }
+        )
+
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertEqual(responseData, Data("ok".utf8))
+        XCTAssertEqual(server.lastReceivedBody, body)
+        XCTAssertEqual(progress.values.last?.completedBytes, Int64(body.count))
+
+        // Verify cancelling a background-session upload throws CancellationError.
+        var stalledRequest = URLRequest(url: server.url(path: "/stall"))
+        stalledRequest.httpMethod = "PUT"
+        let uploadTask = Task {
+          try await transport.upload(stalledRequest, from: .file(fileURL), policy: policy,
+                                     progress: { _ in })
+        }
+        await server.waitForStallConnection()
+        uploadTask.cancel()
+        do {
+          _ = try await uploadTask.value
+          XCTFail("Expected CancellationError")
+        } catch {
+          XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+      }
+    #endif
+
     // MARK: - FirebaseHTTPClient
+
+    func testClientUploadAddsTheUserAgent() async throws {
+      HTTPWireRecorder.reset(replies: [.http(status: 200)])
+      let client = FirebaseHTTPClient(transport: makeTransport())
+
+      _ = try await client.upload(URLRequest(url: url), from: .data(body), progress: { _ in })
+
+      XCTAssertEqual(try HTTPWireRecorder.singleRequest().header("User-Agent"),
+                     HTTPUserAgent.standard)
+    }
 
     func testClientDownloadAddsTheUserAgentAndHoldsABackgroundTask() async throws {
       HTTPWireRecorder.reset(replies: [.http(status: 200, body: body)])
@@ -466,6 +837,12 @@ import XCTest
   private final class WholeResponseTransport: HTTPTransport, @unchecked Sendable {
     private let body: Data
     private let error: (any Error)?
+    private let recordedRequests = UnfairLock<[URLRequest]>([])
+
+    /// The requests that the transport got, in order.
+    var requests: [URLRequest] {
+      recordedRequests.value()
+    }
 
     init(body: Data, error: (any Error)? = nil) {
       self.body = body
@@ -474,6 +851,7 @@ import XCTest
 
     func data(for request: URLRequest,
               policy: HTTPRequestPolicy) async throws -> (Data, HTTPURLResponse) {
+      recordedRequests.withLock { $0.append(request) }
       if let error {
         throw error
       }
@@ -540,5 +918,145 @@ import XCTest
 
     override func stopLoading() {}
   }
+
+  #if os(macOS)
+    /// Minimal loopback HTTP server for testing real background-session file uploads on macOS,
+    /// where `URLProtocol` cannot intercept `nsurlsessiond` traffic.
+    private final class LocalUploadServer: @unchecked Sendable {
+      private let listener: NWListener
+      private let queue = DispatchQueue(label: "com.google.firebase.HTTPTransferTests.LocalServer")
+      private var port: UInt16 = 0
+      private let receivedBody = UnfairLock<Data?>(nil)
+      private let stallState = UnfairLock<(connected: Bool,
+                                           waiters: [CheckedContinuation<Void, Never>])>((false,
+                                                                                          []))
+      private let openConnections = UnfairLock<[NWConnection]>([])
+
+      var lastReceivedBody: Data? {
+        receivedBody.value()
+      }
+
+      init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: parameters)
+        self.listener = listener
+        let ready = DispatchSemaphore(value: 0)
+        let startError = UnfairLock<(any Error)?>(nil)
+        listener.stateUpdateHandler = { state in
+          switch state {
+          case .ready:
+            ready.signal()
+          case let .failed(error):
+            startError.withLock { $0 = error }
+            ready.signal()
+          default:
+            break
+          }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+          self?.handle(connection)
+        }
+        listener.start(queue: queue)
+        ready.wait()
+        if let error = startError.value() {
+          throw error
+        }
+        guard let boundPort = listener.port?.rawValue else {
+          throw URLError(.cannotOpenFile)
+        }
+        port = boundPort
+      }
+
+      func url(path: String) -> URL {
+        URL(string: "http://127.0.0.1:\(port)\(path)")!
+      }
+
+      func waitForStallConnection() async {
+        await withCheckedContinuation { continuation in
+          let alreadyConnected = stallState.withLock { state -> Bool in
+            if state.connected { return true }
+            state.waiters.append(continuation)
+            return false
+          }
+          if alreadyConnected {
+            continuation.resume()
+          }
+        }
+      }
+
+      func stop() {
+        listener.cancel()
+        let connections = openConnections.withLock { connections -> [NWConnection] in
+          let copy = connections
+          connections.removeAll()
+          return copy
+        }
+        for connection in connections {
+          connection.cancel()
+        }
+      }
+
+      private func handle(_ connection: NWConnection) {
+        openConnections.withLock { $0.append(connection) }
+        connection.start(queue: queue)
+        receive(on: connection, buffer: Data())
+      }
+
+      private func receive(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
+          [weak self] chunk, _, isComplete, _ in
+          guard let self else { return }
+          var accumulated = buffer
+          if let chunk {
+            accumulated.append(chunk)
+          }
+          let separator = Data("\r\n\r\n".utf8)
+          if let headerEnd = accumulated.range(of: separator) {
+            let headerData = accumulated[..<headerEnd.lowerBound]
+            let headerText = String(decoding: headerData, as: UTF8.self)
+            let lines = headerText.components(separatedBy: "\r\n")
+            let requestLine = lines.first ?? ""
+            if requestLine.contains(" /stall ") {
+              let waiters = stallState.withLock { state -> [CheckedContinuation<Void, Never>] in
+                state.connected = true
+                let waiters = state.waiters
+                state.waiters.removeAll()
+                return waiters
+              }
+              for waiter in waiters {
+                waiter.resume()
+              }
+              return
+            }
+            let contentLength = lines.compactMap { line -> Int? in
+              let parts = line.split(separator: ":", maxSplits: 1)
+              guard parts.count == 2,
+                    parts[0].trimmingCharacters(in: .whitespaces)
+                    .caseInsensitiveCompare("Content-Length") == .orderedSame else {
+                return nil
+              }
+              return Int(parts[1].trimmingCharacters(in: .whitespaces))
+            }.first ?? 0
+            let bodyStart = headerEnd.upperBound
+            let bodyBytes = accumulated[bodyStart...]
+            if bodyBytes.count >= contentLength {
+              receivedBody.withLock { $0 = Data(bodyBytes.prefix(contentLength)) }
+              let response = Data(
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".utf8
+              )
+              connection.send(content: response, completion: .contentProcessed { _ in
+                connection.cancel()
+              })
+              return
+            }
+          }
+          if !isComplete {
+            receive(on: connection, buffer: accumulated)
+          }
+        }
+      }
+    }
+  #endif
 
 #endif // (COCOAPODS || SWIFT_PACKAGE) && !os(watchOS)
