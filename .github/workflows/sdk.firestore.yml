@@ -685,18 +685,16 @@ jobs:
 
   xcodetest_nightly:
     needs: [check, build_xcodetest]
-    # TODO(b/577081204): Re-enable nightly tests once backend connectivity issues are resolved.
-    # To re-enable: uncomment the original `if:` block below, remove `if: false`,
-    # and re-add `xcodetest_nightly` to `check-required-tests.needs` below.
     # Either a scheduled run from public repo, or a pull request with firestore changes.
-    # if: |
-    #   (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
-    #   (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
-    if: false
+    # Re-add `xcodetest_nightly` to `check-required-tests.needs` below once verified green.
+    if: |
+      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
     runs-on: macos-26
     timeout-minutes: 60
 
     strategy:
+      fail-fast: false
       matrix:
         target: [iOS, macOS, tvOS]
         scheme: [Firestore, FirestoreEnterprise]
@@ -785,8 +783,144 @@ jobs:
           timeout_minutes: 60
           command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
+      - name: Mint Firestore Nightly OAuth2 Token
+        id: nightly-auth
+        env:
+          FIRESTORE_NIGHTLY_CI_SA_KEY: ${{ secrets.FIRESTORE_NIGHTLY_CI_SA_KEY }}
+        run: |
+          python3 - << 'PYEOF'
+          import base64, json, os, subprocess, sys, time, urllib.parse
+
+          raw_key = os.environ.get("FIRESTORE_NIGHTLY_CI_SA_KEY", "").strip()
+          if not raw_key:
+              sys.stderr.write("ERROR: FIRESTORE_NIGHTLY_CI_SA_KEY secret is not configured.\n")
+              sys.exit(1)
+
+          key = json.loads(raw_key)
+          client_email = key["client_email"]
+          private_key = key["private_key"].encode("utf-8")
+          token_uri = key.get("token_uri", "https://oauth2.googleapis.com/token")
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          now = int(time.time())
+          header_obj = {"alg": "RS256", "typ": "JWT"}
+          if key.get("private_key_id"):
+              header_obj["kid"] = key["private_key_id"]
+          header = b64url(json.dumps(header_obj, separators=(",", ":")).encode())
+          claims = b64url(json.dumps({
+              "iss": client_email,
+              "sub": client_email,
+              "scope": "https://www.googleapis.com/auth/datastore",
+              "aud": token_uri,
+              "iat": now,
+              "exp": now + 3600,
+          }, separators=(",", ":")).encode())
+          signing_input = f"{header}.{claims}".encode("ascii")
+
+          r_fd, w_fd = os.pipe()
+          os.write(w_fd, private_key)
+          os.close(w_fd)
+          try:
+              sig = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{r_fd}"],
+                  input=signing_input,
+                  pass_fds=(r_fd,),
+              )
+          finally:
+              os.close(r_fd)
+
+          assertion = f"{header}.{claims}.{b64url(sig)}"
+          form_body = urllib.parse.urlencode({
+              "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+              "assertion": assertion,
+          }).encode("ascii")
+          resp_raw = subprocess.check_output(
+              ["curl", "-fsS", "-X", "POST", token_uri,
+               "-H", "Content-Type: application/x-www-form-urlencoded",
+               "--data-binary", "@-"],
+              input=form_body,
+          )
+          token = json.loads(resp_raw)["access_token"]
+          if "\n" in token or "\r" in token:
+              sys.stderr.write("ERROR: Unexpected newline in OAuth2 access token.\n")
+              sys.exit(1)
+          print(f"::add-mask::{token}", flush=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"access_token={token}\n")
+          PYEOF
+
+      - name: Inject Nightly Auth Token into xctestrun
+        if: steps.nightly-auth.outputs.access_token != ''
+        env:
+          FIRESTORE_ACCESS_TOKEN: ${{ steps.nightly-auth.outputs.access_token }}
+        run: |
+          python3 - << 'PYEOF'
+          import glob, os, plistlib, sys
+
+          token = os.environ["FIRESTORE_ACCESS_TOKEN"]
+
+          def iter_env_dicts(obj):
+              if isinstance(obj, dict):
+                  if isinstance(obj.get("EnvironmentVariables"), dict):
+                      yield obj["EnvironmentVariables"]
+                  for v in obj.values():
+                      yield from iter_env_dicts(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_env_dicts(item)
+
+          updated = 0
+          for p in glob.glob("Firestore/Example/DerivedData/Build/Products/*.xctestrun"):
+              with open(p, "rb") as file:
+                  data = plistlib.load(file)
+              for env_dict in iter_env_dicts(data):
+                  env_dict["FIRESTORE_ACCESS_TOKEN"] = token
+                  updated += 1
+              with open(p, "wb") as file:
+                  plistlib.dump(data, file)
+
+          if updated == 0:
+              sys.stderr.write("ERROR: No .xctestrun EnvironmentVariables entries found to inject FIRESTORE_ACCESS_TOKEN\n")
+              sys.exit(1)
+          PYEOF
+
+      # Fail a hung test after 5 minutes (XCTest attaches a spindump to the
+      # xcresult) instead of hanging until the job timeout.
       - name: Test
-        run: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
+        run: |
+          scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300
+
+      - name: Scrub and Revoke Firestore Nightly OAuth2 Token
+        if: always() && steps.nightly-auth.outputs.access_token != ''
+        env:
+          FIRESTORE_ACCESS_TOKEN: ${{ steps.nightly-auth.outputs.access_token }}
+        run: |
+          python3 - << 'PYEOF'
+          import glob, plistlib
+
+          def iter_env_dicts(obj):
+              if isinstance(obj, dict):
+                  if isinstance(obj.get("EnvironmentVariables"), dict):
+                      yield obj["EnvironmentVariables"]
+                  for v in obj.values():
+                      yield from iter_env_dicts(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      yield from iter_env_dicts(item)
+
+          for p in glob.glob("Firestore/Example/DerivedData/Build/Products/*.xctestrun"):
+              with open(p, "rb") as file:
+                  data = plistlib.load(file)
+              for env_dict in iter_env_dicts(data):
+                  env_dict.pop("FIRESTORE_ACCESS_TOKEN", None)
+              with open(p, "wb") as file:
+                  plistlib.dump(data, file)
+          PYEOF
+          curl -s -X POST "https://oauth2.googleapis.com/revoke" -d "token=${FIRESTORE_ACCESS_TOKEN}" >/dev/null || true
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ failure() }}
         with:

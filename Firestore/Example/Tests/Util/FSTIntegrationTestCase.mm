@@ -29,10 +29,13 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
+#import "FirebaseAuth/Interop/Public/FirebaseAuthInterop/FIRAuthInterop.h"
 #import "FirebaseCore/Extension/FIRAppInternal.h"
+#import "FirebaseCore/Extension/FIRComponentContainer.h"
 #import "FirebaseCore/Extension/FIRLogger.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIRLoggerLevel.h"
 #import "FirebaseCore/Sources/Public/FirebaseCore/FIROptions.h"
@@ -41,6 +44,7 @@
 #import "Firestore/Source/API/FIRAggregateQuery+Internal.h"
 #import "Firestore/Source/API/FIRFirestore+Internal.h"
 
+#include "Firestore/core/src/credentials/auth_token.h"
 #include "Firestore/core/src/credentials/credentials_provider.h"
 #include "Firestore/core/src/credentials/empty_credentials_provider.h"
 #include "Firestore/core/src/credentials/user.h"
@@ -59,9 +63,12 @@
 #include "absl/memory/memory.h"
 
 using firebase::firestore::core::DatabaseInfo;
+using firebase::firestore::credentials::AuthCredentialsProvider;
+using firebase::firestore::credentials::AuthToken;
 using firebase::firestore::credentials::CredentialChangeListener;
 using firebase::firestore::credentials::EmptyAppCheckCredentialsProvider;
 using firebase::firestore::credentials::EmptyAuthCredentialsProvider;
+using firebase::firestore::credentials::TokenListener;
 using firebase::firestore::credentials::User;
 using firebase::firestore::local::LevelDbOpener;
 using firebase::firestore::model::DatabaseId;
@@ -91,26 +98,113 @@ static FIRFirestoreSettings *defaultSettings;
 
 static bool runningAgainstEmulator = false;
 
-// Behaves the same as `EmptyCredentialsProvider` except it can also trigger a user
-// change.
+@interface FIRComponentContainer (FSTIntegrationTestAuth)
+- (NSMutableDictionary<NSString *, id> *)cachedInstances;
+@end
+
+/**
+ * Test-only FIRAuthInterop implementation that supplies a static OAuth2 access token from
+ * FIRESTORE_ACCESS_TOKEN for FIRFirestore instances constructed through [FIRFirestore
+ * firestoreForApp:].
+ */
+@interface FSTTestAuthInterop : NSObject <FIRAuthInterop>
+- (instancetype)initWithAccessToken:(NSString *)accessToken;
+@end
+
+@implementation FSTTestAuthInterop {
+  NSString *_accessToken;
+}
+
+- (instancetype)initWithAccessToken:(NSString *)accessToken {
+  self = [super init];
+  if (self) {
+    _accessToken = [accessToken copy];
+  }
+  return self;
+}
+
+- (void)getTokenForcingRefresh:(__unused BOOL)forceRefresh
+                  withCallback:(void (^)(NSString *_Nullable_result token,
+                                         NSError *_Nullable error))callback {
+  if (callback) {
+    callback(_accessToken, nil);
+  }
+}
+
+- (nullable NSString *)getUserID {
+  return @"nightly-ci";
+}
+
+@end
+
+// Behaves the same as `EmptyAuthCredentialsProvider` when no access token is configured,
+// except it can also trigger a user change and optionally supply a static OAuth2 access token
+// (e.g., from FIRESTORE_ACCESS_TOKEN in nightly CI).
 class FakeAuthCredentialsProvider : public EmptyAuthCredentialsProvider {
  public:
-  void SetCredentialChangeListener(CredentialChangeListener<User> changeListener) override {
-    if (changeListener) {
-      listener_ = std::move(changeListener);
-      listener_(User::Unauthenticated());
+  explicit FakeAuthCredentialsProvider(std::string access_token = {})
+      : access_token_(std::move(access_token)),
+        current_user_(access_token_.empty() ? User::Unauthenticated() : User("nightly-ci")) {
+  }
+
+  void GetToken(TokenListener<AuthToken> completion) override {
+    if (!completion) {
+      return;
+    }
+    User user;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      user = current_user_;
+    }
+    if (!access_token_.empty()) {
+      if (!user.is_authenticated()) {
+        user = User("nightly-ci");
+      }
+      completion(AuthToken{access_token_, std::move(user)});
+    } else {
+      completion(AuthToken::Unauthenticated());
+    }
+  }
+
+  void SetCredentialChangeListener(CredentialChangeListener<User> change_listener) override {
+    CredentialChangeListener<User> listener;
+    User user;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      listener_ = std::move(change_listener);
+      listener = listener_;
+      user = current_user_;
+    }
+    if (listener) {
+      listener(user);
     }
   }
 
   void ChangeUser(NSString *new_id) {
-    if (listener_) {
-      listener_(firebase::firestore::credentials::User::FromUid(new_id));
+    CredentialChangeListener<User> listener;
+    User user = User::FromUid(new_id);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      current_user_ = user;
+      listener = listener_;
+    }
+    if (listener) {
+      listener(user);
     }
   }
 
  private:
+  std::mutex mutex_;
+  std::string access_token_;
+  User current_user_;
   CredentialChangeListener<User> listener_;
 };
+
+std::shared_ptr<AuthCredentialsProvider> FSTTestAuthCredentialsProvider() {
+  NSString *accessToken = [FSTIntegrationTestCase firestoreAccessToken];
+  std::string token = accessToken ? MakeString(accessToken) : std::string();
+  return std::make_shared<FakeAuthCredentialsProvider>(std::move(token));
+}
 
 @implementation FSTIntegrationTestCase {
   NSMutableArray<FIRFirestore *> *_firestores;
@@ -124,7 +218,9 @@ class FakeAuthCredentialsProvider : public EmptyAuthCredentialsProvider {
   LoadXCTestCaseAwait();
 
   _fakeAppCheckCredentialsProvider = std::make_shared<EmptyAppCheckCredentialsProvider>();
-  _fakeAuthCredentialsProvider = std::make_shared<FakeAuthCredentialsProvider>();
+  NSString *accessToken = [FSTIntegrationTestCase firestoreAccessToken];
+  std::string token = accessToken ? MakeString(accessToken) : std::string();
+  _fakeAuthCredentialsProvider = std::make_shared<FakeAuthCredentialsProvider>(std::move(token));
 
   [self clearPersistenceOnce];
   [self primeBackend];
@@ -235,10 +331,9 @@ class FakeAuthCredentialsProvider : public EmptyAuthCredentialsProvider {
     } else if ([targetBackend isEqualToString:@"qa"]) {
       host = @"staging-firestore.sandbox.googleapis.com";
     } else if ([targetBackend isEqualToString:@"nightly"]) {
-      // Workaround for UberProxy auth blocking external IPs (e.g. GitHub Actions runners) on
-      // test-firestore.sandbox.googleapis.com (b/552991017). Regional nightly endpoints are
-      // exempted; select the region matching where the test database is located in
+      // Regional nightly endpoints match where the test databases are located in
       // firestore-sdk-nightly (enterprise is in us-central1, default is in nam5).
+      // Sandbox endpoints require OAuth2 auth via FIRESTORE_ACCESS_TOKEN (b/577081204).
       if ([FSTIntegrationTestCase backendEdition] == FSTBackendEditionEnterprise) {
         host = @"us-central1-test-firestore.sandbox.googleapis.com";
       } else {
@@ -327,6 +422,23 @@ class FakeAuthCredentialsProvider : public EmptyAuthCredentialsProvider {
 + (FIRFirestoreSettings *)settings {
   [self setUpDefaults];
   return defaultSettings;
+}
+
++ (nullable NSString *)firestoreAccessToken {
+  NSString *token = [[NSProcessInfo processInfo] environment][@"FIRESTORE_ACCESS_TOKEN"];
+  return token.length > 0 ? token : nil;
+}
+
++ (void)configureTestAuthOnApp:(FIRApp *)app {
+  NSString *token = [self firestoreAccessToken];
+  if (token.length == 0) {
+    return;
+  }
+  FIRComponentContainer *container = app.container;
+  @synchronized(container) {
+    [container cachedInstances][NSStringFromProtocol(@protocol(FIRAuthInterop))] =
+        [[FSTTestAuthInterop alloc] initWithAccessToken:token];
+  }
 }
 
 - (FIRFirestore *)firestoreWithProjectID:(NSString *)projectID {
