@@ -14,44 +14,6 @@ schemas:
       - name
   GoogleAiGenerativelanguageV1betaContent:
     required: []
-  GoogleAiGenerativelanguageV1betaPart:
-    oneOf:
-      - required: [text]
-        properties:
-          text:
-            type: string
-      - required: [inlineData]
-        properties:
-          inlineData:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaBlob"
-      - required: [functionCall]
-        properties:
-          functionCall:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFunctionCall"
-      - required: [functionResponse]
-        properties:
-          functionResponse:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFunctionResponse"
-      - required: [fileData]
-        properties:
-          fileData:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFileData"
-      - required: [executableCode]
-        properties:
-          executableCode:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaExecutableCode"
-      - required: [codeExecutionResult]
-        properties:
-          codeExecutionResult:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaCodeExecutionResult"
-      - required: [toolCall]
-        properties:
-          toolCall:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaToolCall"
-      - required: [toolResponse]
-        properties:
-          toolResponse:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaToolResponse"
   GoogleAiGenerativelanguageV1betaGenerationConfig:
     properties:
       topK:
@@ -111,44 +73,6 @@ schemas:
           must identically replicate the prompt and conversation history from the initial request.
   GoogleCloudAiplatformV1beta1Content:
     required: []
-  GoogleCloudAiplatformV1beta1Part:
-    oneOf:
-      - required: [text]
-        properties:
-          text:
-            type: string
-      - required: [inlineData]
-        properties:
-          inlineData:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1Blob"
-      - required: [functionCall]
-        properties:
-          functionCall:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionCall"
-      - required: [functionResponse]
-        properties:
-          functionResponse:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionResponse"
-      - required: [fileData]
-        properties:
-          fileData:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FileData"
-      - required: [executableCode]
-        properties:
-          executableCode:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1ExecutableCode"
-      - required: [codeExecutionResult]
-        properties:
-          codeExecutionResult:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1CodeExecutionResult"
-      - required: [toolCall]
-        properties:
-          toolCall:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolCall"
-      - required: [toolResponse]
-        properties:
-          toolResponse:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolResponse"
   GoogleCloudAiplatformV1beta1GenerationConfig:
     properties:
       topK:
@@ -251,6 +175,27 @@ generatorConfig:
       - googleSearchRetrieval
       - mcpServers
       - parallelAiSearch
+  # Properties that represent the same concept under different wire (JSON) names
+  # across backends, keyed by post-prefix-strip/post-rename schema name, then by
+  # unified Swift property name.
+  backendFieldAliases:
+    CitationMetadata:
+      citations:
+        gl-developer: citationSources
+        ai-enterprise: citations
+  # Polymorphic oneOf unions, keyed by post-prefix-strip/post-rename schema name.
+  oneOfs:
+    Part:
+      properties:
+        - text
+        - inlineData
+        - functionCall
+        - functionResponse
+        - fileData
+        - executableCode
+        - codeExecutionResult
+        - toolCall
+        - toolResponse
   manualOverrideSchemas:
     - Shared.ResponseFormatConfig
     # `Schema` is self-recursive (`items`, `properties`, `anyOf`, `defs`), which

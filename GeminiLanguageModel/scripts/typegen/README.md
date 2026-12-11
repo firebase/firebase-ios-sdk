@@ -9,8 +9,8 @@ pipeline used to generate the data models in
 | `Shared/` | Generated types used by more than one RPC surface (e.g. `Shared.Content`, `Shared.Part`, `Shared.GenerationConfig`). |
 | `GenerateContent/` | Generated types used only by `GenerateContent`, `StreamGenerateContent`, and `CountTokens` (e.g. `GenerateContent.Request`). |
 | `TemplateGenerateContent/` | Generated types used only by the `TemplateGenerateContent` RPCs (e.g. `TemplateGenerateContent.Request`). |
-| `Core/` | Hand-written cross-API support primitives: `Buildable`, `TimeSpan` (for `format: google-duration` properties), and `GoogleCloudAPIError` at the top level, plus `Core.JSONValue` and `Core.JSONObject` in the `Core` namespace (because `FirebaseAILogic` declares public types with the same names). |
-| `Manual/` | Hand-written GenerateContent-specific overrides implementing `manualOverrideSchemas` (`Shared.ResponseFormatConfig` and `Shared.Schema`). |
+| `Core/` | Hand-written cross-API support primitives: `Buildable`, `Core.WireBackend` (plus `CodingUserInfoKey.geminiWireBackend`), `TimeSpan` (for `format: google-duration` properties), and `GoogleCloudAPIError` at the top level, plus `Core.JSONValue` and `Core.JSONObject` in the `Core` namespace (because `FirebaseAILogic` declares public types with the same names). |
+| `Manual/` | Hand-written GenerateContent-specific overrides implementing `manualOverrideSchemas` (`Shared.ResponseFormatConfig` and `Shared.Schema`) and backend-specific helpers (`GenerateContent.CountTokensRequest.init(request:for:)`). |
 
 (`BidiGenerateContent` is configured with `generate: false` so shared types
 already land in `Shared/` and enabling Bidi later is purely additive.)
@@ -160,8 +160,9 @@ it are fully qualified (for example, `Shared.Content`). A leading directory name
 is dropped from type names when the rest starts with an uppercase letter, so
 `GenerateContentRequest` becomes `GenerateContent.Request` (in
 `GenerateContent/GenerateContent+Request.swift`). Two schemas that would get the
-same name are an error. `excludedProperties`, `propertyTypeOverrides`, and
-`typeOverrides` stay keyed by the unqualified schema names.
+same name are an error. `backendFieldAliases`, `excludedProperties`, `oneOfs`,
+`propertyTypeOverrides`, and `typeOverrides` stay keyed by the unqualified
+schema names.
 `manualOverrideSchemas` are not automatically qualified; qualify them explicitly
 in `renameMappings` or `typeOverrides` if they are nested in a namespace (for
 example, `Shared.ResponseFormatConfig`). `--namespace` can't be combined with

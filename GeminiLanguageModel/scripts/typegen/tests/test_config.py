@@ -371,3 +371,213 @@ class TestGeneratorConfig(unittest.TestCase):
     self.assertNotIn("Core", config.output_layout.directories)
     self.assertNotIn("Manual", config.output_layout.directories)
     self.assertNotIn("BidiGenerateContent", config.output_layout.directories)
+    self.assertIn("Part", config.oneofs)
+    self.assertIn("CitationMetadata", config.backend_field_aliases)
+
+  def test_from_file_parses_backend_field_aliases(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  backendFieldAliases:\n"
+            "    CitationMetadata:\n"
+            "      citations:\n"
+            "        gl-developer: citationSources\n"
+            "        ai-enterprise: citations\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(
+        config.backend_field_aliases,
+        {
+            "CitationMetadata": {
+                "citations": config_lib.BackendFieldAlias(
+                    developer_json_name="citationSources",
+                    enterprise_json_name="citations",
+                )
+            }
+        },
+    )
+
+  def test_from_file_rejects_malformed_backend_field_aliases(self):
+    for yaml_body, pattern in (
+        (
+            "  backendFieldAliases: [CitationMetadata]\n",
+            "generatorConfig.backendFieldAliases must be a mapping",
+        ),
+        (
+            "  backendFieldAliases:\n    CitationMetadata: {}\n",
+            "backendFieldAliases.CitationMetadata must be a non-empty mapping",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      class:\n"
+                "        gl-developer: a\n"
+                "        ai-enterprise: b\n"
+            ),
+            "must be a Swift identifier",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: citationSources\n"
+            ),
+            "exact backend tags",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: citationSources\n"
+                "        ai-enterprise: citations\n"
+                "        extra: other\n"
+            ),
+            "exact backend tags",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      citations:\n"
+                "        gl-developer: same\n"
+                "        ai-enterprise: same\n"
+            ),
+            "must differ across backends",
+        ),
+        (
+            (
+                "  backendFieldAliases:\n"
+                "    CitationMetadata:\n"
+                "      first:\n"
+                "        gl-developer: sharedWire\n"
+                "        ai-enterprise: entA\n"
+                "      second:\n"
+                "        gl-developer: devB\n"
+                "        ai-enterprise: sharedWire\n"
+            ),
+            "claims wire property 'sharedWire' more than once",
+        ),
+    ):
+      with self.subTest(yaml_body=yaml_body):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n{yaml_body}")
+          with self.assertRaisesRegex(ValueError, pattern):
+            config_lib.GeneratorConfig.from_file(path)
+
+  def test_from_file_parses_oneofs(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  oneOfs:\n"
+            "    Part:\n"
+            "      properties: [text, inlineData, text]\n"
+            "    BidiGenerateContentClientMessage:\n"
+            "      property: messageType\n"
+            "      properties: [setup, realtimeInput]\n"
+            "    CustomMessage:\n"
+            "      property: payload\n"
+            "      enumName: PayloadKind\n"
+            "      properties: [a]\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(
+        config.oneofs,
+        {
+            "Part": config_lib.OneOfConfig(properties=("text", "inlineData")),
+            "BidiGenerateContentClientMessage": config_lib.OneOfConfig(
+                properties=("setup", "realtimeInput"),
+                property="messageType",
+            ),
+            "CustomMessage": config_lib.OneOfConfig(
+                properties=("a",),
+                property="payload",
+                enum_name="PayloadKind",
+            ),
+        },
+    )
+
+  def test_from_file_rejects_malformed_oneofs(self):
+    for yaml_body, pattern in (
+        ("  oneOfs: [Part]\n", "generatorConfig.oneOfs must be a mapping"),
+        ("  oneOfs:\n    Part: [text]\n", "oneOfs.Part must be a mapping"),
+        ("  oneOfs:\n    Part: {}\n", "oneOfs.Part must be a mapping"),
+        (
+            "  oneOfs:\n    Part:\n      properties: []\n",
+            "oneOfs.Part.properties",
+        ),
+        (
+            "  oneOfs:\n    Part:\n      properties: [text]\n      extra: 1\n",
+            "unknown key",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      123: 1\n      extra: 2\n"
+            ),
+            "unknown key",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      property: class\n"
+            ),
+            "OneOfConfig.property",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      property: _\n"
+            ),
+            "OneOfConfig.property",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      enumName: _\n"
+            ),
+            "OneOfConfig.enum_name",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      enumName: Protocol\n"
+            ),
+            "OneOfConfig.enum_name",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      enumName: Type\n"
+            ),
+            "OneOfConfig.enum_name",
+        ),
+        (
+            (
+                "  oneOfs:\n    Part:\n      properties: [text]\n"
+                "      property: Payload\n      enumName: Payload\n"
+            ),
+            "cannot be the same",
+        ),
+    ):
+      with self.subTest(yaml_body=yaml_body):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n{yaml_body}")
+          with self.assertRaisesRegex(ValueError, pattern):
+            config_lib.GeneratorConfig.from_file(path)
+
+  def test_oneof_config_rejects_non_tuple_properties(self):
+    for props in ("text", ["text"], (), ("",)):
+      with self.subTest(props=props):
+        with self.assertRaisesRegex(ValueError, "OneOfConfig.properties"):
+          config_lib.OneOfConfig(properties=props)  # type: ignore[arg-type]

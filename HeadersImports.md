@@ -60,9 +60,9 @@ In Swift Package Manager, it's a library target.
   umbrella header import otherwise, like:
 ```
 #if SWIFT_PACKAGE
-@import GTMSessionFetcherCore;
+@import GoogleDataTransport;
 #else
-#import <GTMSessionFetcher/GTMSessionFetcher.h>
+#import <GoogleDataTransport/GoogleDataTransport.h>
 #endif
 ```
 

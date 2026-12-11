@@ -39,16 +39,43 @@ public protocol HTTPTransport: Sendable {
                 policy: HTTPRequestPolicy,
                 progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
     -> (URL, HTTPURLResponse)
+
+  /// Sends `request` with `body`, calls `progress` as the body is sent, and returns the response
+  /// body and the response, whatever the status code.
+  ///
+  /// - Throws: The transport error, usually a `URLError`, or `CancellationError` if the calling
+  ///   task is cancelled.
+  func upload(_ request: URLRequest,
+              from body: HTTPUploadBody,
+              policy: HTTPRequestPolicy,
+              progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
+    -> (Data, HTTPURLResponse)
+
+  /// Whether `upload(_:from:policy:progress:)` sends `request` with `body` on a background
+  /// session, which the system continues outside the app's process. `FirebaseHTTPClient` doesn't
+  /// hold a background task for those uploads, as GTMSessionFetcher didn't.
+  func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                               policy: HTTPRequestPolicy) -> Bool
 }
 
 /// Sends requests on one ephemeral `URLSession` that requires TLS 1.2 or later.
 ///
-/// Redirects follow `RedirectPolicy`, using the `HTTPRequestPolicy` of each request.
+/// Redirects follow `RedirectPolicy`, using the `HTTPRequestPolicy` of each request. Uploads from
+/// files whose policy asks for it run on a second, background session instead.
 public final class URLSessionTransport: HTTPTransport {
   /// The session. Internal for tests.
   let session: URLSession
 
   private let tasks: SessionTasks
+  private let appAllowsArbitraryLoads: Bool
+
+  /// The background session and its delegate, created on first use. Each session needs its own
+  /// delegate, because task identifiers are only unique within a session. Uses `NSLock` rather
+  /// than `UnfairLock` because initializing a background `URLSession` performs blocking IPC to
+  /// `nsurlsessiond`.
+  private let backgroundSessionTasks = BlockingLock<(session: URLSession, tasks: SessionTasks)?>(
+    nil
+  )
 
   /// The number of registrations that the session delegate holds for tasks in flight. Internal
   /// for tests.
@@ -60,7 +87,14 @@ public final class URLSessionTransport: HTTPTransport {
   ///
   /// - Parameter configure: Adjusts the ephemeral session configuration before the session is
   ///   created. Tests use it to install a `URLProtocol`.
-  public init(configure: (URLSessionConfiguration) -> Void = { _ in }) {
+  public convenience init(configure: (URLSessionConfiguration) -> Void = { _ in }) {
+    self.init(appAllowsArbitraryLoads: AppTransportSecurity.allowsArbitraryLoads,
+              configure: configure)
+  }
+
+  init(appAllowsArbitraryLoads: Bool,
+       configure: (URLSessionConfiguration) -> Void = { _ in }) {
+    self.appAllowsArbitraryLoads = appAllowsArbitraryLoads
     let configuration = URLSessionConfiguration.ephemeral
     configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
     configure(configuration)
@@ -78,6 +112,96 @@ public final class URLSessionTransport: HTTPTransport {
     // tasks in flight finish, including streams that are still being read after
     // `bytes(for:policy:)` returned, so don't replace it with `invalidateAndCancel()`.
     session.finishTasksAndInvalidate()
+    let backgroundSession = backgroundSessionTasks.withLock { current -> URLSession? in
+      defer { current = nil }
+      return current?.session
+    }
+    backgroundSession?.finishTasksAndInvalidate()
+  }
+
+  /// Returns the configuration of a background session. Internal for tests.
+  ///
+  /// It requires TLS 1.2 or later, disables app relaunch events (since each transport uses a
+  /// fresh session identifier), and stores no cookies, cached responses, or shared credentials.
+  static func backgroundConfiguration(identifier: String) -> URLSessionConfiguration {
+    let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+    configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+    configuration.httpCookieStorage = nil
+    configuration.httpShouldSetCookies = false
+    configuration.httpCookieAcceptPolicy = .never
+    configuration.urlCache = nil
+    configuration.urlCredentialStorage = nil
+    configuration.sessionSendsLaunchEvents = false
+    return configuration
+  }
+
+  /// Whether an upload of `body` with `request` runs on the background session. Internal for
+  /// tests.
+  ///
+  /// Only uploads from files whose policy asks for it do, never in app extensions (where a
+  /// background session without `sharedContainerIdentifier` fails), never when the app sets
+  /// `NSAllowsArbitraryLoads` without `policy.allowsInsecureHTTP` (so `RedirectPolicy` can block
+  /// `https` to `http` downgrades), and never with credential headers, because background
+  /// sessions follow redirects without asking the delegate.
+  static func usesBackgroundSession(for request: URLRequest,
+                                    body: HTTPUploadBody,
+                                    policy: HTTPRequestPolicy,
+                                    isAppExtension: Bool = Bundle.main.bundlePath.hasSuffix(
+                                      ".appex"
+                                    ),
+                                    appAllowsArbitraryLoads: Bool = AppTransportSecurity
+                                      .allowsArbitraryLoads) -> Bool {
+    guard policy.usesBackgroundSession, !isAppExtension, case .file = body else {
+      return false
+    }
+    if appAllowsArbitraryLoads, !policy.allowsInsecureHTTP {
+      return false
+    }
+    let headerNames = (request.allHTTPHeaderFields ?? [:]).keys
+    return !headerNames.contains { RedirectPolicy.isCredentialHeader($0) }
+  }
+
+  public func runsOnBackgroundSession(_ request: URLRequest, body: HTTPUploadBody,
+                                      policy: HTTPRequestPolicy) -> Bool {
+    Self.usesBackgroundSession(for: request, body: body, policy: policy,
+                               appAllowsArbitraryLoads: appAllowsArbitraryLoads)
+  }
+
+  /// Returns the background session and its delegate, creating them on first use. Each
+  /// transport has its own background session, with a new identifier, so tasks that a previous
+  /// launch of the app started are never delivered to it.
+  private func backgroundSession() -> (session: URLSession, tasks: SessionTasks) {
+    backgroundSessionTasks.withLock { backgroundSessionTasks in
+      if let backgroundSessionTasks {
+        return backgroundSessionTasks
+      }
+      let configuration = Self.backgroundConfiguration(
+        identifier: "com.google.firebase.URLSessionTransport.\(UUID().uuidString)"
+      )
+      let tasks = SessionTasks { [weak self] invalidatedSession, _ in
+        self?.clearBackgroundSession(ifMatching: invalidatedSession)
+      }
+      let delegateQueue = OperationQueue()
+      delegateQueue.name = "com.google.firebase.URLSessionTransport.background"
+      delegateQueue.maxConcurrentOperationCount = 1
+      let session = URLSession(configuration: configuration, delegate: tasks,
+                               delegateQueue: delegateQueue)
+      backgroundSessionTasks = (session, tasks)
+      return (session, tasks)
+    }
+  }
+
+  /// Returns the cached background session, creating it if needed. Internal for tests.
+  func backgroundSessionForTesting() -> URLSession {
+    backgroundSession().session
+  }
+
+  private func clearBackgroundSession(ifMatching invalidatedSession: URLSession) {
+    backgroundSessionTasks.withLock { current in
+      if current?.session === invalidatedSession {
+        current = nil
+      }
+    }
   }
 
   public func data(for request: URLRequest,
@@ -173,13 +297,72 @@ public final class URLSessionTransport: HTTPTransport {
     return (fileURL, response)
   }
 
-  /// Runs the task that `makeTask` creates, routing its delegate callbacks to `transfer`.
+  public func upload(_ request: URLRequest,
+                     from body: HTTPUploadBody,
+                     policy: HTTPRequestPolicy,
+                     progress: @escaping @Sendable (HTTPTransferProgress) -> Void) async throws
+    -> (Data, HTTPURLResponse) {
+    try Task.checkCancellation()
+    if case let .file(fileURL) = body {
+      try Self.validateUploadFile(at: fileURL)
+    }
+    let transfer = TaskTransfer(kind: .upload, progress: progress)
+    let route = Self.usesBackgroundSession(for: request, body: body, policy: policy,
+                                           appAllowsArbitraryLoads: appAllowsArbitraryLoads)
+      ? backgroundSession() : (session: session, tasks: tasks)
+    let (responseBody, response) = try await run(transfer, on: route.session, tasks: route.tasks,
+                                                 request: request, policy: policy,
+                                                 uploadBody: body) { session in
+      switch body {
+      case let .data(data):
+        return session.uploadTask(with: request, from: data)
+      case let .file(fileURL):
+        return session.uploadTask(with: request, fromFile: fileURL)
+      }
+    }
+    guard case let .data(data) = responseBody else {
+      throw URLError(.badServerResponse)
+    }
+    return (data, response)
+  }
+
+  /// Verifies that `fileURL` is a reachable, readable regular file before creating an upload
+  /// task. On a background `URLSession`, `uploadTask(with:fromFile:)` throws an Objective-C
+  /// exception if the URL isn't a valid readable file URL.
+  private static func validateUploadFile(at fileURL: URL) throws {
+    guard fileURL.isFileURL else {
+      throw URLError(.unsupportedURL)
+    }
+    _ = try fileURL.checkResourceIsReachable()
+    let values = try fileURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey])
+    guard values.isRegularFile == true,
+          FileManager.default.isReadableFile(atPath: fileURL.path) else {
+      throw CocoaError(.fileReadNoPermission, userInfo: [NSURLErrorKey: fileURL])
+    }
+  }
+
+  /// Runs the task that `makeTask` creates on the ephemeral session, routing its delegate
+  /// callbacks to `transfer`.
   ///
   /// - Parameter request: The request the task sends, or `nil` to take it from the task, as for
   ///   a resumed download.
   private func run(_ transfer: TaskTransfer,
                    request: URLRequest?,
                    policy: HTTPRequestPolicy,
+                   makeTask: (URLSession) -> URLSessionTask) async throws
+    -> (TaskTransfer.Body, HTTPURLResponse) {
+    try await run(transfer, on: session, tasks: tasks, request: request, policy: policy,
+                  makeTask: makeTask)
+  }
+
+  /// Runs the task that `makeTask` creates on `session`, routing its delegate callbacks to
+  /// `transfer` through `tasks`, the session's delegate.
+  private func run(_ transfer: TaskTransfer,
+                   on session: URLSession,
+                   tasks: SessionTasks,
+                   request: URLRequest?,
+                   policy: HTTPRequestPolicy,
+                   uploadBody: HTTPUploadBody? = nil,
                    makeTask: (URLSession) -> URLSessionTask) async throws
     -> (TaskTransfer.Body, HTTPURLResponse) {
     if Task.isCancelled {
@@ -190,7 +373,7 @@ public final class URLSessionTransport: HTTPTransport {
         transfer.setContinuation(continuation)
         let task = makeTask(session)
         if let redirectedRequest = request ?? task.currentRequest ?? task.originalRequest {
-          tasks.register(task, request: redirectedRequest, policy: policy)
+          tasks.register(task, request: redirectedRequest, policy: policy, uploadBody: uploadBody)
         }
         tasks.register(task, transfer: transfer)
         transfer.start(task)
@@ -201,16 +384,39 @@ public final class URLSessionTransport: HTTPTransport {
   }
 }
 
+/// Protects a value with an `NSLock`, for critical sections that may perform blocking IPC
+/// (such as creating a background `URLSession`) where `os_unfair_lock` isn't appropriate.
+private final class BlockingLock<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Value
+
+  init(_ value: Value) {
+    self.value = value
+  }
+
+  func withLock<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
+    lock.lock()
+    defer { lock.unlock() }
+    return try body(&value)
+  }
+}
+
 /// The session delegate. It applies the redirect policy of each task, and passes the progress
-/// and results of transfers to their `TaskTransfer`.
-private final class SessionTasks: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
+/// and results of transfers to their `TaskTransfer`. Internal for tests.
+final class SessionTasks: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
   URLSessionDownloadDelegate, Sendable {
   private let redirects = UnfairLock<[Int: TaskRedirects]>([:])
   private let transfers = UnfairLock<[Int: TaskTransfer]>([:])
+  private let onInvalidation: (@Sendable (URLSession, (any Error)?) -> Void)?
 
-  func register(_ task: URLSessionTask, request: URLRequest, policy: HTTPRequestPolicy) {
+  init(onInvalidation: (@Sendable (URLSession, (any Error)?) -> Void)? = nil) {
+    self.onInvalidation = onInvalidation
+  }
+
+  func register(_ task: URLSessionTask, request: URLRequest, policy: HTTPRequestPolicy,
+                uploadBody: HTTPUploadBody? = nil) {
     let taskIdentifier = task.taskIdentifier
-    let taskRedirects = TaskRedirects(request: request, policy: policy)
+    let taskRedirects = TaskRedirects(request: request, policy: policy, uploadBody: uploadBody)
     redirects.withLock { $0[taskIdentifier] = taskRedirects }
   }
 
@@ -251,6 +457,12 @@ private final class SessionTasks: NSObject, URLSessionTaskDelegate, URLSessionDa
 
   // Only transfers get the callbacks below. Tasks with completion handlers don't.
 
+  func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                  totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+    transfer(for: task)?.didSend(totalBytesSent: totalBytesSent,
+                                 totalBytesExpectedToSend: totalBytesExpectedToSend)
+  }
+
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     transfer(for: dataTask)?.didReceive(data, task: dataTask)
   }
@@ -276,6 +488,20 @@ private final class SessionTasks: NSObject, URLSessionTaskDelegate, URLSessionDa
     redirects.withLock { $0[taskIdentifier] = nil }
     transfer.didComplete(response: task.response, error: error)
   }
+
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+    let remainingTransfers = transfers.withLock { transfers -> [TaskTransfer] in
+      let values = Array(transfers.values)
+      transfers.removeAll()
+      return values
+    }
+    redirects.withLock { $0.removeAll() }
+    onInvalidation?(session, error)
+    let failure = error ?? URLError(.backgroundSessionWasDisconnected)
+    for transfer in remainingTransfers {
+      transfer.didComplete(response: nil, error: failure)
+    }
+  }
 }
 
 /// Applies `RedirectPolicy` to the redirects of one task.
@@ -284,22 +510,36 @@ private final class SessionTasks: NSObject, URLSessionTaskDelegate, URLSessionDa
 /// itself, use one as their task delegate.
 private final class TaskRedirects: NSObject, URLSessionTaskDelegate, Sendable {
   private let policy: HTTPRequestPolicy
+  private let uploadBody: HTTPUploadBody?
 
   /// The request that the task is currently sending.
   private let currentRequest: UnfairLock<URLRequest>
 
-  init(request: URLRequest, policy: HTTPRequestPolicy) {
+  init(request: URLRequest, policy: HTTPRequestPolicy, uploadBody: HTTPUploadBody? = nil) {
     self.policy = policy
+    self.uploadBody = uploadBody
     currentRequest = UnfairLock(request)
   }
 
   /// Returns the request to send to the redirect target, or `nil` to not follow the redirect.
   func redirect(to proposed: URLRequest) -> URLRequest? {
     let policy = self.policy
+    let uploadBody = self.uploadBody
     return currentRequest.withLock { current -> URLRequest? in
-      let redirect = RedirectPolicy.request(redirecting: current, to: proposed, policy: policy)
-      if let redirect {
-        current = redirect
+      guard var redirect = RedirectPolicy.request(redirecting: current, to: proposed,
+                                                  policy: policy) else {
+        return nil
+      }
+      current = redirect
+      if let uploadBody {
+        // `URLSession.uploadTask(with:from:)` sends the body outside `URLRequest.httpBody`, so
+        // reattach it on redirect (creating a fresh stream per hop for files).
+        switch uploadBody {
+        case let .data(data):
+          redirect.httpBody = data
+        case let .file(fileURL):
+          redirect.httpBodyStream = InputStream(url: fileURL)
+        }
       }
       return redirect
     }
@@ -358,16 +598,19 @@ private final class TaskCancellation: Sendable {
   }
 }
 
-/// Collects the body of one data or download task, reports its progress, and completes the
-/// caller's continuation.
+/// Collects the body of one data, download, or upload task, reports its progress, and completes
+/// the caller's continuation.
 ///
 /// Internal so tests can replay orders of `URLSession` callbacks that a `URLProtocol` can't
 /// produce.
 final class TaskTransfer: Sendable {
   enum Kind {
+    /// A data task. Progress is the response body received.
     case data
     /// A download, and the resume data it continues from, if any.
     case download(resumeData: Data?)
+    /// An upload task. Progress is the request body sent.
+    case upload
   }
 
   enum Body {
@@ -400,7 +643,7 @@ final class TaskTransfer: Sendable {
   /// download hands back the resume data it was given, which is still valid.
   var cancellationError: any Error {
     switch kind {
-    case .data: return CancellationError()
+    case .data, .upload: return CancellationError()
     case let .download(resumeData): return HTTPDownloadCancellation(resumeData: resumeData)
     }
   }
@@ -448,8 +691,19 @@ final class TaskTransfer: Sendable {
       state.data.append(data)
       return Int64(state.data.count)
     }
+    guard case .data = kind else {
+      return
+    }
     progress(HTTPTransferProgress(completedBytes: receivedBytes,
                                   expectedBytes: task.countOfBytesExpectedToReceive))
+  }
+
+  func didSend(totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+    guard case .upload = kind else {
+      return
+    }
+    progress(HTTPTransferProgress(completedBytes: totalBytesSent,
+                                  expectedBytes: totalBytesExpectedToSend))
   }
 
   func didWrite(totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -490,7 +744,7 @@ final class TaskTransfer: Sendable {
       // Otherwise the cancelled download completes when its resume data arrives.
     } else if let response = response as? HTTPURLResponse {
       switch kind {
-      case .data:
+      case .data, .upload:
         result = .success((.data(data), response))
       case .download:
         result = fileURL.map { .success((.file($0), response)) }
@@ -517,7 +771,7 @@ final class TaskTransfer: Sendable {
   /// before a download was asked for resume data.
   private func cancellation(endingWith error: any Error) -> any Error {
     switch kind {
-    case .data:
+    case .data, .upload:
       return CancellationError()
     case .download:
       return HTTPDownloadCancellation(resumeData: (error as? URLError)?.downloadTaskResumeData)

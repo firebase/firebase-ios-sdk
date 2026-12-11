@@ -33,6 +33,14 @@ class SwiftProperty:
       is_required: Whether the property is non-optional.
       is_const: Whether the property has a constant fixed value.
       const_value: String representation of the constant value.
+      developer_json_name: Wire JSON key in the Gemini Developer API when
+        aliased across backends.
+      enterprise_json_name: Wire JSON key in the Gemini Enterprise Agent
+        Platform when aliased across backends.
+      developer_coding_key: Swift CodingKey identifier for
+        `developer_json_name`.
+      enterprise_coding_key: Swift CodingKey identifier for
+        `enterprise_json_name`.
   """
 
   swift_name: str
@@ -44,11 +52,41 @@ class SwiftProperty:
   is_required: bool = False
   is_const: bool = False
   const_value: str | None = None
+  developer_json_name: str | None = None
+  enterprise_json_name: str | None = None
+  developer_coding_key: str | None = None
+  enterprise_coding_key: str | None = None
+
+  @property
+  def is_backend_aliased(self) -> bool:
+    """Returns True if this property maps to different JSON keys by backend."""
+    return (
+        self.developer_json_name is not None
+        and self.enterprise_json_name is not None
+    )
 
   @property
   def needs_explicit_coding_key(self) -> bool:
     """Returns True if the Swift name diverges from the JSON wire key."""
     return self.swift_name.strip("`") != self.json_name
+
+  @property
+  def needs_explicit_developer_coding_key(self) -> bool:
+    """Returns True if the Developer CodingKey diverges from its wire key."""
+    return (
+        self.developer_coding_key is not None
+        and self.developer_json_name is not None
+        and self.developer_coding_key.strip("`") != self.developer_json_name
+    )
+
+  @property
+  def needs_explicit_enterprise_coding_key(self) -> bool:
+    """Returns True if the Enterprise CodingKey diverges from its wire key."""
+    return (
+        self.enterprise_coding_key is not None
+        and self.enterprise_json_name is not None
+        and self.enterprise_coding_key.strip("`") != self.enterprise_json_name
+    )
 
 
 @dataclasses.dataclass
@@ -82,6 +120,7 @@ class SwiftType:
       cases: List of Swift enum cases for an enum.
       has_oneof: Whether this type contains a oneOf polymorphic union.
       oneof_name: Nested enum name for oneOf handling.
+      oneof_property_name: Swift property name holding the oneOf union value.
       oneof_properties: Properties belonging to the oneOf union.
   """
 
@@ -94,6 +133,7 @@ class SwiftType:
   cases: list[SwiftEnumCase] = dataclasses.field(default_factory=list)
   has_oneof: bool = False
   oneof_name: str | None = None
+  oneof_property_name: str = "data"
   oneof_properties: list[SwiftProperty] = dataclasses.field(
       default_factory=list
   )

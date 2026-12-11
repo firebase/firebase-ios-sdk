@@ -28,7 +28,7 @@ the tool's code. Each item says what to change, why, the impact, and what must c
 | 12 | SwiftPM bundle names | `layout.privacyBundle`, `resourceBundles` | **Yes** (with 11) | Config + tool |
 | 13 | Separate companion frameworks | `frameworks.merge` | **Yes** | Config |
 | 14 | Separate GoogleUtilities frameworks | `frameworks.aggregate` | **Yes** (rarely felt) | Config |
-| 15 | SwiftPM module name for GTMSessionFetcher | `frameworks.rename` | **Yes** | Config |
+| 15 | ~~SwiftPM module name for GTMSessionFetcher~~ (done: dependency removed) | `frameworks.rename` | — | Done |
 | 16 | SwiftPM public headers | `frameworks.publicHeaders` | **Yes** (Objective-C) | Config |
 | 17 | No `Firebase` umbrella module | `zip.files` | **Yes** (Objective-C) | Config + README |
 | 18 | Umbrella headers without UIKit | `GeneratedFiles.swift` | **Yes** (implicit imports) | Tool |
@@ -117,7 +117,7 @@ the tool's code. Each item says what to change, why, the impact, and what must c
 - **With it:** item 12, a tool feature for `Bundle.module`, and a full quickstart pass, especially for In-App Messaging UI, resources and privacy manifests.
 
 ### 12. SwiftPM bundle names
-- **Change:** replace `layout.privacyBundle` (`{target}_Privacy`, `GTMSessionFetcher_Core_Privacy`) and `layout.resourceBundles` (`InAppMessagingDisplayResources`) with SwiftPM's names (`<Package>_<Target>.bundle`). This probably needs a small tool option or default.
+- **Change:** replace `layout.privacyBundle` (`{target}_Privacy`) and `layout.resourceBundles` (`InAppMessagingDisplayResources`) with SwiftPM's names (`<Package>_<Target>.bundle`). This probably needs a small tool option or default.
 - **Why:** the bundle names have to match what the `SWIFT_PACKAGE` code paths look for.
 - **Impact:** **this must change at the same time as item 11.** Changing either one alone means resources go missing at runtime.
 
@@ -135,10 +135,8 @@ the tool's code. Each item says what to change, why, the impact, and what must c
 - **Why:** SwiftPM ships `GoogleUtilities-Environment`, `-Logger` and so on as separate modules.
 - **Impact:** about ten small frameworks instead of one. `@import GoogleUtilities` stops working, which apps rarely do. Install steps change, unless the folder layout hides it (see 19).
 
-### 15. SwiftPM module name for GTMSessionFetcher
-- **Change:** remove `"GTMSessionFetcherCore": "GTMSessionFetcher"` from `frameworks.rename`, and its `GTMSessionFetcher_Core_Privacy` privacy bundle name (item 12).
-- **Why:** CocoaPods shipped the `GTMSessionFetcher/Core` subspec as `GTMSessionFetcher`; SwiftPM's module is `GTMSessionFetcherCore`.
-- **Impact:** apps that `import GTMSessionFetcher` directly must change the import. Check other Google SDKs that zip users combine with Firebase, such as Google Sign-In.
+### 15. ~~SwiftPM module name for GTMSessionFetcher~~ (done)
+- **Done:** `GTMSessionFetcher` is no longer a dependency of the SDK, so `"GTMSessionFetcherCore": "GTMSessionFetcher"` and its `GTMSessionFetcher_Core_Privacy` bundle entry have been removed from `zip_builder.jsonc`.
 - **Keep:** the source-Firestore renames (`FirebaseFirestoreInternal`, `absl`, `grpc`, `grpcpp`). Those are the names the prebuilt binaries ship with in every zip, so dropping them would only make the dynamic zip differ from the static one.
 
 ### 16. SwiftPM public headers
