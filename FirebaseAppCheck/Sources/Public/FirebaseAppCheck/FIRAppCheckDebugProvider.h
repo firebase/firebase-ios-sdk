@@ -75,17 +75,20 @@ NS_SWIFT_NAME(AppCheckDebugProvider)
 /** Return the locally generated token. */
 - (NSString *)localDebugToken;
 
-/** Returns the currently used App Check debug token. The priority:
- *  - `AppCheckDebugToken` env variable value
- *  - `FIRAAppCheckDebugToken` env variable value (deprecated)
- *  - Simulator only: the token for the app's Google App ID in
- *    `~/.config/configstore/firebase-appcheck.json` on the host machine, as
- *    provisioned by `firebase appcheck:debugtokens:create`
- *  - A previously generated token, stored locally on the device
- *  - A newly generated random token. The generated token will be stored
- *    locally for future use
- * @return The currently used App Check debug token.
- */
+/// Returns the currently used App Check debug token.
+///
+/// The priority:
+///
+/// - `AppCheckDebugToken` env variable value
+/// - `FIRAAppCheckDebugToken` env variable value (deprecated)
+/// - Simulator only: the token for the app's Firebase App ID in
+///   `~/.config/configstore/firebase-appcheck.json` on the host machine, as
+///   provisioned by `firebase appcheck:debugtokens:create`
+/// - A previously generated token, stored locally on the device
+/// - A newly generated random token. The generated token will be stored
+///   locally for future use
+///
+/// @return The currently used App Check debug token.
 - (NSString *)currentDebugToken;
 
 /* Jazzy doesn't generate documentation for protocol-inherited

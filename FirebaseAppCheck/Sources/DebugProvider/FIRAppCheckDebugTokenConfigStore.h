@@ -38,7 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Simulator, when `SIMULATOR_HOST_HOME` is unset, or when the config store file is missing,
 /// unreadable, or contains no token for the app.
 ///
-/// @param googleAppID The Google App ID of the `FirebaseApp` to look up.
+/// @param googleAppID The Firebase App ID of the `FirebaseApp` to look up.
 + (nullable NSString *)debugTokenForGoogleAppID:(NSString *)googleAppID;
 
 /// Variant of `+debugTokenForGoogleAppID:` that reads `SIMULATOR_HOST_HOME` from the given
