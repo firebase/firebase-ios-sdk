@@ -22,6 +22,8 @@
 
 import PackageDescription
 
+// Temporary CI verification for PR #17225 (do not merge).
+
 let firebaseVersion = "13.3.0"
 
 /// The name of the "Firestore" package trait.
