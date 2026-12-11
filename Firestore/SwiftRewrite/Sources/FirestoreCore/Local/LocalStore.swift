@@ -643,17 +643,8 @@ public final class LocalStore {
       var baseMask: Set<FieldPath> = []
       for ft in transforms {
         guard case .increment = ft.operation else { continue }
-        if let cur = existingDocs[key]?.data.value(for: ft.fieldPath) {
-          switch cur {
-          case .integer, .double:
-            baseObj.set(cur, at: ft.fieldPath)
-          default:
-            if cur.decimal128String != nil {
-              baseObj.set(cur, at: ft.fieldPath)
-            } else {
-              baseObj.set(.integer(0), at: ft.fieldPath)
-            }
-          }
+        if let cur = existingDocs[key]?.data.value(for: ft.fieldPath), cur.isNumericValue {
+          baseObj.set(cur, at: ft.fieldPath)
         } else {
           baseObj.set(.integer(0), at: ft.fieldPath)
         }

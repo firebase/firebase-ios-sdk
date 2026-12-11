@@ -354,52 +354,52 @@ public extension FieldTransform {
   }
 }
 
-public extension FirestoreValue {
-  /// Returns the decimal string if this value is a Firestore Decimal128 map (`{"__decimal128__":
-  /// "<str>"}`).
-  var decimal128String: String? {
-    guard case let .map(m) = self, m.count == 1,
-          case let .string(s) = m[RawUTF8Key("__decimal128__")]
-    else {
-      return nil
-    }
-    return s
-  }
-
-  /// Constructs a Firestore Decimal128 wire-compatible map value.
-  static func decimal128(_ value: String) -> FirestoreValue {
-    .map([RawUTF8Key("__decimal128__"): .string(value)])
-  }
-
-  /// Numeric double approximation for local Decimal128 / int / double arithmetic.
-  fileprivate var numericDoubleValue: Double? {
+private extension FirestoreValue {
+  /// Numeric double approximation for local Decimal128 / int32 / int64 / double arithmetic,
+  /// matching Firestore C++ `ValueAsDouble`.
+  var numericDoubleValue: Double? {
     switch self {
     case let .integer(i): return Double(i)
     case let .double(d): return d
-    default:
-      if let s = decimal128String, let parsed = Decimal128Number.parse(s) {
-        return parsed.approxDouble
+    case .map:
+      switch mapType {
+      case .int32:
+        return int32RawInt64Value.map(Double.init)
+      case .decimal128:
+        return decimal128Quadruple?.doubleValue
+      default:
+        return nil
       }
+    default:
       return nil
     }
   }
 }
 
 extension FieldTransform {
-  /// Applies a numeric increment transform to the local document view.
+  private static func safeIncrementInt64(_ a: Int64, _ b: Int64) -> Int64 {
+    let (sum, overflow) = a.addingReportingOverflow(b)
+    return overflow ? (b >= 0 ? Int64.max : Int64.min) : sum
+  }
+
+  private static func safeIncrementInt32(_ a: Int32, _ b: Int32) -> Int32 {
+    let (sum, overflow) = a.addingReportingOverflow(b)
+    return overflow ? (b >= 0 ? Int32.max : Int32.min) : sum
+  }
+
+  /// Applies a BSON-aware numeric increment transform to the local document view, matching
+  /// Firestore C++ `NumericIncrementTransform::Rep::ApplyToLocalView`.
   private static func applyIncrement(previous: FirestoreValue?,
                                      operand: FirestoreValue) -> FirestoreValue {
-    let base: FirestoreValue
-    if let previous, previous.numericDoubleValue != nil {
-      base = previous
+    let base: FirestoreValue = if let previous, previous.isNumericValue {
+      previous
     } else {
-      base = .integer(0)
+      .integer(0)
     }
 
-    // If either base or operand is Decimal128,
-    // compute an IEEE 754 64-bit double approximation locally until server ack restores full
-    // precision.
-    if base.decimal128String != nil || operand.decimal128String != nil {
+    // If either base or operand is Decimal128, compute an IEEE 754 64-bit double
+    // approximation locally until server ack restores full 128-bit precision.
+    if base.mapType == .decimal128 || operand.mapType == .decimal128 {
       let sum = (base.numericDoubleValue ?? 0.0) + (operand.numericDoubleValue ?? 0.0)
       let sumStr: String
       if sum.isNaN {
@@ -414,58 +414,55 @@ extension FieldTransform {
       return .decimal128(sumStr)
     }
 
-    switch (base, operand) {
-    case let (.integer(a), .integer(b)):
-      let (sum, overflow) = a.addingReportingOverflow(b)
-      if overflow {
-        return .integer(b >= 0 ? Int64.max : Int64.min)
-      }
-      return .integer(sum)
-    case let (.integer(a), .double(b)):
-      return .double(Double(a) + b)
-    case let (.double(a), .integer(b)):
-      return .double(a + Double(b))
-    case let (.double(a), .double(b)):
-      return .double(a + b)
-    default:
-      return operand
+    // If either is Double, promote both to Double.
+    if case .double = base {
+      return .double((base.numericDoubleValue ?? 0.0) + (operand.numericDoubleValue ?? 0.0))
     }
+    if case .double = operand {
+      return .double((base.numericDoubleValue ?? 0.0) + (operand.numericDoubleValue ?? 0.0))
+    }
+
+    // Both are Int32 -> saturating 32-bit signed integer addition.
+    if let baseI32 = base.int32Value, let opI32 = operand.int32Value {
+      return .int32(safeIncrementInt32(baseI32, opI32))
+    }
+
+    // Int64 + Int64, Int32 + Int64, or Int64 + Int32 -> saturating 64-bit signed integer addition.
+    let baseI64: Int64 = if case let .integer(v) = base {
+      v
+    } else {
+      base.int32RawInt64Value ?? 0
+    }
+    let opI64: Int64 = if case let .integer(v) = operand {
+      v
+    } else {
+      operand.int32RawInt64Value ?? 0
+    }
+    return .integer(safeIncrementInt64(baseI64, opI64))
   }
 
-  private static func isNaNValue(_ value: FirestoreValue) -> Bool {
-    switch value {
-    case let .double(d):
-      return d.isNaN
-    default:
-      if let s = value.decimal128String, let parsed = Decimal128Number.parse(s) {
-        return parsed.isNaN
-      }
-      return false
-    }
-  }
-
-  /// Applies a numeric minimum transform to the local document view.
+  /// Applies a BSON-aware numeric minimum transform to the local document view.
   private static func applyMinimum(previous: FirestoreValue?,
                                    operand: FirestoreValue) -> FirestoreValue {
-    guard let previous, previous.numericDoubleValue != nil else {
+    guard let previous, previous.isNumericValue else {
       return operand
     }
-    if isNaNValue(previous) { return previous }
-    if isNaNValue(operand) { return operand }
+    if previous.isNaNValue { return previous }
+    if operand.isNaNValue { return operand }
     if FirestoreValue.compare(operand, previous) == .ascending {
       return operand
     }
     return previous
   }
 
-  /// Applies a numeric maximum transform to the local document view.
+  /// Applies a BSON-aware numeric maximum transform to the local document view.
   private static func applyMaximum(previous: FirestoreValue?,
                                    operand: FirestoreValue) -> FirestoreValue {
-    guard let previous, previous.numericDoubleValue != nil else {
+    guard let previous, previous.isNumericValue else {
       return operand
     }
-    if isNaNValue(previous) { return previous }
-    if isNaNValue(operand) { return operand }
+    if previous.isNaNValue { return previous }
+    if operand.isNaNValue { return operand }
     if FirestoreValue.compare(operand, previous) == .descending {
       return operand
     }

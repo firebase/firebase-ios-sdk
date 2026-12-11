@@ -414,12 +414,13 @@ final class RemoteAndStreamParityTests: XCTestCase {
 
   func testDecimal128StrictParserParity() {
     XCTAssertEqual(
-      Decimal128Number.parseStrict("1e200"),
-      Decimal128Number.parseStrict("10e199")
+      Quadruple.parse("1e200"),
+      Quadruple.parse("10e199")
     )
-    XCTAssertNil(Decimal128Number.parseStrict(" 1.23 "))
-    XCTAssertNil(Decimal128Number.parseStrict("1.23abc"))
-    XCTAssertNotNil(Decimal128Number.parse(" 1.23 "))
+    XCTAssertNil(Quadruple.parse(" 1.23 "))
+    XCTAssertNil(Quadruple.parse("1.23abc"))
+    XCTAssertNil(Quadruple.parse("inf"))
+    XCTAssertNil(Quadruple.parse("-nan"))
     XCTAssertEqual(Decimal128Value("1e200"), Decimal128Value("10e199"))
     XCTAssertEqual(Decimal128Value("1e200").hash, Decimal128Value("10e199").hash)
     XCTAssertNotEqual(Decimal128Value("1.23abc"), Decimal128Value("1.23"))

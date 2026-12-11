@@ -2300,6 +2300,50 @@ final class FacadeAndCodableAuditTests: XCTestCase {
     let zeroPlain = Decimal128Value("0")
     XCTAssertTrue(zeroExp.isEqual(zeroPlain))
     XCTAssertEqual(zeroExp.hash, zeroPlain.hash)
+
+    // (d) Public MinKey()/MaxKey() initializers and full BSON Codable round-trips.
+    XCTAssertEqual(MinKey(), MinKey.shared)
+    XCTAssertEqual(MaxKey(), MaxKey.shared)
+
+    struct AllBSONModel: Codable, Equatable {
+      var minKey: MinKey
+      var maxKey: MaxKey
+      var i32: Int32Value
+      var dec: Decimal128Value
+      var oid: BSONObjectId
+      var ts: BSONTimestamp
+      var rx: RegexValue
+      var blobSub0: Blob
+      var blobSub128: Blob
+    }
+    let sample = AllBSONModel(
+      minKey: MinKey(),
+      maxKey: MaxKey(),
+      i32: Int32Value(-42),
+      dec: Decimal128Value("1.23e45"),
+      oid: BSONObjectId("507f191e810c19729de860ec"),
+      ts: BSONTimestamp(seconds: 123, increment: 456),
+      rx: RegexValue(pattern: "^foo$", options: "im"),
+      blobSub0: Blob(bytes: Data([1, 2, 3])),
+      blobSub128: Blob(bsonBinary: Data([4, 5, 6]), subtype: 128)
+    )
+    let encodedBSON = try encoder.encodeToParsedData(
+      sample,
+      databaseID: dbID,
+      allowDelete: false,
+      collectMask: true
+    )
+    let decodedFromObj = try decoder.decode(
+      AllBSONModel.self,
+      fromValue: .map(encodedBSON.data.fields),
+      firestore: makeMemoryFirestore().0,
+      documentReference: nil
+    )
+    XCTAssertEqual(decodedFromObj, sample)
+
+    let encodedDict = try encoder.encode(sample)
+    let decodedFromDict = try decoder.decode(AllBSONModel.self, from: encodedDict)
+    XCTAssertEqual(decodedFromDict, sample)
   }
 
   // MARK: - P2-35: PersistentCacheSettings & PersistentCacheIndexManager exception names

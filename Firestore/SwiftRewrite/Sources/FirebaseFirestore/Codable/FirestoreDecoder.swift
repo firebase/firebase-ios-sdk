@@ -205,12 +205,24 @@ extension Dictionary: _FirestoreStringDictionaryDecodableMarker
       throw decoder.valueNotFoundError(Self.self)
     }
     switch decoder.node {
-    case let .value(.map(dict)):
+    case let .value(v) where v.mapType == .normal:
+      guard case let .map(dict) = v else {
+        throw DecodingError.typeMismatch(
+          Self.self,
+          DecodingError.Context(
+            codingPath: decoder.codingPath,
+            debugDescription: "Expected map for Dictionary, found \(decoder.node)."
+          )
+        )
+      }
       var out: [String: Value] = [:]
       out.reserveCapacity(dict.count)
-      for (k, v) in dict {
+      for (k, val) in dict {
         let childKey = _StringCodingKey(stringValue: k.rawValue)
-        let child = decoder.makeChild(node: .value(v), codingPath: decoder.codingPath + [childKey])
+        let child = decoder.makeChild(
+          node: .value(val),
+          codingPath: decoder.codingPath + [childKey]
+        )
         out[k.rawValue] = try child.decodeValue(Value.self)
       }
       return out
@@ -378,8 +390,8 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     try throwIfDeferredError()
     if case .value(.null) = node { throw valueNotFoundError(Blob.self) }
     if case let .value(.bytes(d)) = node { return Blob(bytes: d) }
-    if case let .value(.map(m)) = node, let bsonBlob = UserDataConverter.decodeBsonBinaryMap(m) {
-      return bsonBlob
+    if case let .value(v) = node, let bin = v.bsonBinaryValue {
+      return Blob(bsonBinary: bin.payload, subtype: bin.subtype)
     }
     if case let .map(m) = node, let bsonBlob = UserDataConverter.decodeBsonBinaryNodeMap(m) {
       return bsonBlob
@@ -389,6 +401,161 @@ final class _FirestoreValueDecoder: Swift.Decoder {
       DecodingError.Context(
         codingPath: codingPath,
         debugDescription: "Expected bytes Blob, found \(node)."
+      )
+    )
+  }
+
+  func unboxMinKey() throws -> MinKey {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(MinKey.self) }
+    if case let .value(v) = node {
+      if v.mapType == .minKey { return MinKey.shared }
+      if case let .map(m) = v, case .boolean(true) = m[RawUTF8Key("isFirestoreMinKey")] {
+        return MinKey.shared
+      }
+    }
+    if case let .map(m) = node {
+      if m.count == 1, case .value(.null) = m[RawUTF8Key("__min__")] {
+        return MinKey.shared
+      }
+      if case .value(.boolean(true)) = m[RawUTF8Key("isFirestoreMinKey")] {
+        return MinKey.shared
+      }
+    }
+    throw DecodingError.typeMismatch(
+      MinKey.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected MinKey, found \(node)."
+      )
+    )
+  }
+
+  func unboxMaxKey() throws -> MaxKey {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(MaxKey.self) }
+    if case let .value(v) = node {
+      if v.mapType == .maxKey { return MaxKey.shared }
+      if case let .map(m) = v, case .boolean(true) = m[RawUTF8Key("isFirestoreMaxKey")] {
+        return MaxKey.shared
+      }
+    }
+    if case let .map(m) = node {
+      if m.count == 1, case .value(.null) = m[RawUTF8Key("__max__")] {
+        return MaxKey.shared
+      }
+      if case .value(.boolean(true)) = m[RawUTF8Key("isFirestoreMaxKey")] {
+        return MaxKey.shared
+      }
+    }
+    throw DecodingError.typeMismatch(
+      MaxKey.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected MaxKey, found \(node)."
+      )
+    )
+  }
+
+  func unboxInt32Value() throws -> Int32Value {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(Int32Value.self) }
+    if case let .value(v) = node, let i32 = v.int32Value {
+      return Int32Value(i32)
+    }
+    if case let .map(m) = node, m.count == 1,
+       case let .value(.integer(i)) = m[RawUTF8Key("__int__")] {
+      return Int32Value(Int32(truncatingIfNeeded: i))
+    }
+    throw DecodingError.typeMismatch(
+      Int32Value.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected Int32Value, found \(node)."
+      )
+    )
+  }
+
+  func unboxDecimal128Value() throws -> Decimal128Value {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(Decimal128Value.self) }
+    if case let .value(v) = node, let decStr = v.decimal128String {
+      return Decimal128Value(decStr)
+    }
+    if case let .map(m) = node, m.count == 1,
+       case let .value(.string(s)) = m[RawUTF8Key("__decimal128__")],
+       Quadruple.parse(s) != nil {
+      return Decimal128Value(s)
+    }
+    throw DecodingError.typeMismatch(
+      Decimal128Value.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected Decimal128Value, found \(node)."
+      )
+    )
+  }
+
+  func unboxBSONObjectId() throws -> BSONObjectId {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(BSONObjectId.self) }
+    if case let .value(v) = node, let oid = v.bsonObjectIdValue {
+      return BSONObjectId(oid)
+    }
+    if case let .map(m) = node, m.count == 1,
+       case let .value(.string(s)) = m[RawUTF8Key("__oid__")] {
+      return BSONObjectId(s)
+    }
+    throw DecodingError.typeMismatch(
+      BSONObjectId.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected BSONObjectId, found \(node)."
+      )
+    )
+  }
+
+  func unboxBSONTimestamp() throws -> BSONTimestamp {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(BSONTimestamp.self) }
+    if case let .value(v) = node, let ts = v.bsonTimestampValue {
+      return BSONTimestamp(seconds: ts.seconds, increment: ts.increment)
+    }
+    if case let .map(m) = node, m.count == 1,
+       case let .map(inner) = m[RawUTF8Key("__request_timestamp__")], inner.count == 2,
+       case let .value(.integer(s)) = inner[RawUTF8Key("seconds")],
+       case let .value(.integer(inc)) = inner[RawUTF8Key("increment")] {
+      return BSONTimestamp(
+        seconds: UInt32(truncatingIfNeeded: s),
+        increment: UInt32(truncatingIfNeeded: inc)
+      )
+    }
+    throw DecodingError.typeMismatch(
+      BSONTimestamp.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected BSONTimestamp, found \(node)."
+      )
+    )
+  }
+
+  func unboxRegexValue() throws -> RegexValue {
+    try throwIfDeferredError()
+    if case .value(.null) = node { throw valueNotFoundError(RegexValue.self) }
+    if case let .value(v) = node, let rx = v.regexValue {
+      return RegexValue(pattern: rx.pattern, options: rx.options)
+    }
+    if case let .map(m) = node, m.count == 1,
+       case let .map(inner) = m[RawUTF8Key("__regex__")], inner.count == 2,
+       case let .value(.string(pattern)) = inner[RawUTF8Key("pattern")],
+       case let .value(.string(options)) = inner[RawUTF8Key("options")] {
+      return RegexValue(pattern: pattern, options: options)
+    }
+    throw DecodingError.typeMismatch(
+      RegexValue.self,
+      DecodingError.Context(
+        codingPath: codingPath,
+        debugDescription: "Expected RegexValue, found \(node)."
       )
     )
   }
@@ -452,6 +619,27 @@ final class _FirestoreValueDecoder: Swift.Decoder {
     }
     if type == Blob.self {
       return try castDecoded(unboxBlob(), to: type)
+    }
+    if type == MinKey.self {
+      return try castDecoded(unboxMinKey(), to: type)
+    }
+    if type == MaxKey.self {
+      return try castDecoded(unboxMaxKey(), to: type)
+    }
+    if type == Int32Value.self {
+      return try castDecoded(unboxInt32Value(), to: type)
+    }
+    if type == Decimal128Value.self {
+      return try castDecoded(unboxDecimal128Value(), to: type)
+    }
+    if type == BSONObjectId.self {
+      return try castDecoded(unboxBSONObjectId(), to: type)
+    }
+    if type == BSONTimestamp.self {
+      return try castDecoded(unboxBSONTimestamp(), to: type)
+    }
+    if type == RegexValue.self {
+      return try castDecoded(unboxRegexValue(), to: type)
     }
     if type == DocumentReference.self {
       return try castDecoded(unboxDocumentReference(), to: type)
@@ -599,7 +787,16 @@ final class _FirestoreValueDecoder: Swift.Decoder {
       )
     }
     switch node {
-    case let .value(.map(dict)):
+    case let .value(v) where v.mapType == .normal:
+      guard case let .map(dict) = v else {
+        throw DecodingError.typeMismatch(
+          [String: Any].self,
+          DecodingError.Context(
+            codingPath: codingPath,
+            debugDescription: "Expected map, found \(node)."
+          )
+        )
+      }
       return KeyedDecodingContainer(
         _FirestoreKeyedDecodingContainer<Key>(decoder: self, storage: .values(dict))
       )

@@ -480,6 +480,62 @@ final class _FirestoreValueEncoder: Swift.Encoder {
     box(UserDataConverter.encodeBlob(blob))
   }
 
+  func boxMinKey(_ minKey: MinKey) {
+    if state.passthroughMode {
+      storage = .passthrough(minKey)
+      return
+    }
+    box(.minKey())
+  }
+
+  func boxMaxKey(_ maxKey: MaxKey) {
+    if state.passthroughMode {
+      storage = .passthrough(maxKey)
+      return
+    }
+    box(.maxKey())
+  }
+
+  func boxInt32Value(_ int32Value: Int32Value) {
+    if state.passthroughMode {
+      storage = .passthrough(int32Value)
+      return
+    }
+    box(.int32(int32Value.value))
+  }
+
+  func boxDecimal128Value(_ decimal128Value: Decimal128Value) {
+    if state.passthroughMode {
+      storage = .passthrough(decimal128Value)
+      return
+    }
+    box(.decimal128(decimal128Value.value))
+  }
+
+  func boxBSONObjectId(_ objectId: BSONObjectId) {
+    if state.passthroughMode {
+      storage = .passthrough(objectId)
+      return
+    }
+    box(.bsonObjectId(objectId.value))
+  }
+
+  func boxBSONTimestamp(_ timestamp: BSONTimestamp) {
+    if state.passthroughMode {
+      storage = .passthrough(timestamp)
+      return
+    }
+    box(.bsonTimestamp(seconds: timestamp.seconds, increment: timestamp.increment))
+  }
+
+  func boxRegexValue(_ regexValue: RegexValue) {
+    if state.passthroughMode {
+      storage = .passthrough(regexValue)
+      return
+    }
+    box(.regex(pattern: regexValue.pattern, options: regexValue.options))
+  }
+
   func boxOmitted() {
     storage = .omitted
   }
@@ -590,19 +646,33 @@ final class _FirestoreValueEncoder: Swift.Encoder {
       boxBlob(blob)
       return
     }
-    if value is MinKey || value is MaxKey || value is RegexValue || value is Int32Value
-      || value is Decimal128Value || value is BSONObjectId || value is BSONTimestamp {
-      if state.passthroughMode {
-        storage = .passthrough(value)
-        return
-      }
-      throw EncodingError.invalidValue(
-        value,
-        EncodingError.Context(
-          codingPath: codingPath,
-          debugDescription: "\(type(of: value)) is not supported in standard Firestore edition."
-        )
-      )
+    if let minKey = value as? MinKey {
+      boxMinKey(minKey)
+      return
+    }
+    if let maxKey = value as? MaxKey {
+      boxMaxKey(maxKey)
+      return
+    }
+    if let rx = value as? RegexValue {
+      boxRegexValue(rx)
+      return
+    }
+    if let i32 = value as? Int32Value {
+      boxInt32Value(i32)
+      return
+    }
+    if let dec = value as? Decimal128Value {
+      boxDecimal128Value(dec)
+      return
+    }
+    if let oid = value as? BSONObjectId {
+      boxBSONObjectId(oid)
+      return
+    }
+    if let bts = value as? BSONTimestamp {
+      boxBSONTimestamp(bts)
+      return
     }
     if let stringDict = value as? any _FirestoreStringDictionaryEncodableMarker {
       try stringDict.encodePreservingKeys(to: self)

@@ -90,20 +90,64 @@ extension UserDataConverter {
     case let .vector(vec):
       return VectorValue(core: vec)
     case let .map(map):
-      if let bsonBlob = decodeBsonBinaryMap(map) {
-        return bsonBlob
+      switch value.mapType {
+      case .minKey:
+        return MinKey.shared
+      case .maxKey:
+        return MaxKey.shared
+      case .int32:
+        return Int32Value(value.int32Value ?? 0)
+      case .decimal128:
+        return Decimal128Value(value.decimal128String ?? "")
+      case .bsonObjectId:
+        return BSONObjectId(value.bsonObjectIdValue ?? "")
+      case .bsonTimestamp:
+        let ts = value.bsonTimestampValue ?? (0, 0)
+        return BSONTimestamp(seconds: ts.seconds, increment: ts.increment)
+      case .regex:
+        let rx = value.regexValue ?? ("", "")
+        return RegexValue(pattern: rx.pattern, options: rx.options)
+      case .bsonBinary:
+        let bin = value.bsonBinaryValue ?? (0, Data())
+        return Blob(bsonBinary: bin.payload, subtype: bin.subtype)
+      case .vector:
+        if case let .array(elems) = map[RawUTF8Key("value")] {
+          let doubles = elems.compactMap { elem -> Double? in
+            switch elem {
+            case let .double(d): return d
+            case let .integer(i): return Double(i)
+            default: return nil
+            }
+          }
+          return VectorValue(doubles)
+        }
+        return VectorValue([])
+      case .serverTimestamp:
+        if case let .timestamp(localTime) = map[RawUTF8Key("__local_write_time__")] {
+          return toSwiftValue(
+            .serverTimestamp(
+              localWriteTime: localTime,
+              previousValue: map[RawUTF8Key("__previous_value__")]
+            ),
+            firestore: firestore,
+            serverTimestampBehavior: serverTimestampBehavior,
+            depth: depth + 1
+          )
+        }
+        return NSNull()
+      case .normal, .internalMax:
+        var out: [String: Any] = [:]
+        out.reserveCapacity(map.count)
+        for (k, v) in map {
+          out[k.rawValue] = toSwiftValue(
+            v,
+            firestore: firestore,
+            serverTimestampBehavior: serverTimestampBehavior,
+            depth: depth + 1
+          )
+        }
+        return out
       }
-      var out: [String: Any] = [:]
-      out.reserveCapacity(map.count)
-      for (k, v) in map {
-        out[k.rawValue] = toSwiftValue(
-          v,
-          firestore: firestore,
-          serverTimestampBehavior: serverTimestampBehavior,
-          depth: depth + 1
-        )
-      }
-      return out
     }
   }
 }

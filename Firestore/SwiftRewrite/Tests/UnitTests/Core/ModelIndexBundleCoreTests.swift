@@ -1021,20 +1021,34 @@ final class ModelIndexBundleCoreAuditTests: XCTestCase {
       .integer(10)
     )
 
-    // -NaN, +NaN, and lowercase nan must all be recognized as NaN in minimum/maximum transforms.
+    // Strict shipping Quadruple::Parse accepts exact "NaN" as Decimal128 NaN (preserved by
+    // minimum/maximum transforms) and rejects non-canonical spellings ("-NaN", "+NaN", "nan")
+    // as normal non-numeric maps (which minimum/maximum overwrite with the numeric operand).
     let minInt10 = FieldTransform(fieldPath: field, operation: .minimum(.integer(10)))
     let maxInt10 = FieldTransform(fieldPath: field, operation: .maximum(.integer(10)))
-    for nanSpelling in ["-NaN", "+NaN", "nan"] {
-      let nanVal = FirestoreValue.decimal128(nanSpelling)
+    let validNaN = FirestoreValue.decimal128("NaN")
+    XCTAssertEqual(
+      minInt10.applyToLocalView(previousValue: validNaN, localWriteTime: writeTime),
+      validNaN,
+      "minimum should preserve Decimal128(\"NaN\") as NaN"
+    )
+    XCTAssertEqual(
+      maxInt10.applyToLocalView(previousValue: validNaN, localWriteTime: writeTime),
+      validNaN,
+      "maximum should preserve Decimal128(\"NaN\") as NaN"
+    )
+    for invalidNaNSpelling in ["-NaN", "+NaN", "nan"] {
+      let malformedVal = FirestoreValue.decimal128(invalidNaNSpelling)
+      XCTAssertEqual(malformedVal.mapType, .normal)
       XCTAssertEqual(
-        minInt10.applyToLocalView(previousValue: nanVal, localWriteTime: writeTime),
-        nanVal,
-        "minimum should preserve Decimal128(\(nanSpelling)) as NaN"
+        minInt10.applyToLocalView(previousValue: malformedVal, localWriteTime: writeTime),
+        .integer(10),
+        "malformed Decimal128(\(invalidNaNSpelling)) must be treated as non-numeric"
       )
       XCTAssertEqual(
-        maxInt10.applyToLocalView(previousValue: nanVal, localWriteTime: writeTime),
-        nanVal,
-        "maximum should preserve Decimal128(\(nanSpelling)) as NaN"
+        maxInt10.applyToLocalView(previousValue: malformedVal, localWriteTime: writeTime),
+        .integer(10),
+        "malformed Decimal128(\(invalidNaNSpelling)) must be treated as non-numeric"
       )
     }
   }

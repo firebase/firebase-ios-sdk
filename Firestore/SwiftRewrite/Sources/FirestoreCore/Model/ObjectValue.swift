@@ -44,7 +44,10 @@ public struct ObjectValue: Sendable, Equatable {
     }
     var i = 1
     while i < count {
-      guard case let .map(dict) = current, let next = dict[RawUTF8Key(segs[i])] else {
+      guard current.mapType == .normal,
+            case let .map(dict) = current,
+            let next = dict[RawUTF8Key(segs[i])]
+      else {
         return nil
       }
       current = next
@@ -76,7 +79,7 @@ extension ObjectValue {
                                        into mask: inout Set<FieldPath>) {
     for (k, v) in map {
       let next = prefix + [k.rawValue]
-      if case let .map(child) = v, !child.isEmpty, v.decimal128String == nil {
+      if v.mapType == .normal, case let .map(child) = v, !child.isEmpty {
         collectFieldMask(map: child, prefix: next, into: &mask)
       } else {
         mask.insert(FieldPath(next))
@@ -95,7 +98,7 @@ extension ObjectValue {
       return copy
     }
     var child: [RawUTF8Key: FirestoreValue] = [:]
-    if let existingVal = copy[head], existingVal.decimal128String == nil,
+    if let existingVal = copy[head], existingVal.mapType == .normal,
        case let .map(existing) = existingVal {
       child = existing
     }
@@ -112,7 +115,8 @@ extension ObjectValue {
       copy.removeValue(forKey: head)
       return copy
     }
-    if case let .map(existing) = copy[head] {
+    if let existingVal = copy[head], existingVal.mapType == .normal,
+       case let .map(existing) = existingVal {
       copy[head] = .map(deleting(at: segments.dropFirst(), in: existing))
     }
     return copy

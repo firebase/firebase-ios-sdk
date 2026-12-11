@@ -104,95 +104,126 @@ enum IndexBoundValue: Equatable {
   case maxKey
   case internalMax
 
-  /// Compares two bound values in canonical Firestore ascending order.
-  static func compare(_ lhs: IndexBoundValue, _ rhs: IndexBoundValue) -> FirestoreCompare.Result {
-    if lhs == rhs { return .same }
-    switch (lhs, rhs) {
-    case (.internalMin, _): return .ascending
-    case (_, .internalMin): return .descending
-    case (.internalMax, _): return .descending
-    case (_, .internalMax): return .ascending
-    case (.maxKey, _): return .descending
-    case (_, .maxKey): return .ascending
-    case let (.minKey, .value(v)):
-      if case .null = v { return .descending }
-      return .ascending
-    case let (.value(v), .minKey):
-      if case .null = v { return .ascending }
-      return .descending
-    case let (.value(a), .value(b)):
-      return FirestoreValue.compare(a, b)
-    default:
-      return .same
+  private static let minTimestampValue = FirestoreValue.timestamp(
+    Timestamp(seconds: Int64.min, nanoseconds: 0)
+  )
+  private static let minServerTimestampValue = FirestoreValue.serverTimestamp(
+    localWriteTime: Timestamp(seconds: Int64.min, nanoseconds: 0),
+    previousValue: nil
+  )
+  private static let minReferenceValue = FirestoreValue.reference(
+    DocumentReferenceValue(
+      databaseID: DatabaseID(projectID: "", databaseID: ""),
+      key: DocumentKey(path: ResourcePath([]))
+    )
+  )
+  private static let minGeoPointValue = FirestoreValue.geoPoint(
+    GeoPoint(latitude: -90.0, longitude: -180.0)
+  )
+  private static let minBsonTimestampValue = FirestoreValue.bsonTimestamp(seconds: 0, increment: 0)
+  private static let minBsonObjectIdValue = FirestoreValue.bsonObjectId("")
+  private static let minRegexValue = FirestoreValue.regex(pattern: "", options: "")
+  private static let minVectorValue = FirestoreValue.vector(VectorValue([]))
+
+  private var asFirestoreValue: FirestoreValue? {
+    switch self {
+    case .internalMin: return nil
+    case .minKey: return .minKey()
+    case let .value(v): return v
+    case .maxKey: return .maxKey()
+    case .internalMax: return .internalMax
     }
   }
 
-  /// Smallest value in the same Firestore type category as `value`.
+  /// Compares two bound values in canonical 18-rank Firestore ascending order.
+  static func compare(_ lhs: IndexBoundValue, _ rhs: IndexBoundValue) -> FirestoreCompare.Result {
+    switch (lhs.asFirestoreValue, rhs.asFirestoreValue) {
+    case (nil, nil): return .same
+    case (nil, _?): return .ascending
+    case (_?, nil): return .descending
+    case let (a?, b?): return FirestoreValue.compare(a, b)
+    }
+  }
+
+  /// Smallest value in the same 18-rank Firestore type category as `value` (inclusive),
+  /// matching Firestore C++ `value_util.cc:GetLowerBound`.
   static func typeLowerBound(for value: FirestoreValue) -> IndexBoundValue {
-    switch value {
+    switch value.typeOrderRank {
     case .null:
       return .value(.null)
+    case .minKey:
+      return .minKey
     case .boolean:
       return .value(.boolean(false))
-    case .integer, .double:
+    case .number:
       return .value(.double(.nan))
-    case .timestamp, .serverTimestamp:
-      return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
+    case .timestamp:
+      return .value(minTimestampValue)
+    case .bsonTimestamp:
+      return .value(minBsonTimestampValue)
+    case .serverTimestamp:
+      return .value(minServerTimestampValue)
     case .string:
       return .value(.string(""))
-    case .bytes:
+    case .blob:
       return .value(.bytes(Data()))
     case .reference:
-      return .value(.reference(DocumentReferenceValue(
-        databaseID: DatabaseID(projectID: "", databaseID: ""),
-        key: DocumentKey(path: ResourcePath([]))
-      )))
+      return .value(minReferenceValue)
+    case .bsonObjectId:
+      return .value(minBsonObjectIdValue)
     case .geoPoint:
-      return .value(.geoPoint(GeoPoint(latitude: -90.0, longitude: -180.0)))
+      return .value(minGeoPointValue)
+    case .regex:
+      return .value(minRegexValue)
     case .array:
       return .value(.array([]))
     case .vector:
-      return .value(.vector(VectorValue([])))
+      return .value(minVectorValue)
     case .map:
-      if value.decimal128String != nil {
-        return .value(.double(.nan))
-      }
       return .value(.map([:]))
+    case .maxKey:
+      return .maxKey
+    case .internalMax:
+      return .internalMax
     }
   }
 
-  /// Exclusive upper bound for the Firestore type category of `value` (smallest value of the next
-  /// type category, mirroring Android `Values.getUpperBound`).
+  /// Exclusive upper bound for the 18-rank Firestore type category of `value` (smallest value of
+  /// the next type category), matching Firestore C++ `value_util.cc:GetUpperBound`.
   static func typeUpperBound(for value: FirestoreValue) -> IndexBoundValue {
-    switch value {
+    switch value.typeOrderRank {
     case .null:
+      return .minKey
+    case .minKey:
       return .value(.boolean(false))
     case .boolean:
       return .value(.double(.nan))
-    case .integer, .double:
-      return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
-    case .timestamp, .serverTimestamp:
+    case .number:
+      return .value(minTimestampValue)
+    case .timestamp:
+      return .value(minBsonTimestampValue)
+    case .bsonTimestamp, .serverTimestamp:
       return .value(.string(""))
     case .string:
       return .value(.bytes(Data()))
-    case .bytes:
-      return .value(.reference(DocumentReferenceValue(
-        databaseID: DatabaseID(projectID: "", databaseID: ""),
-        key: DocumentKey(path: ResourcePath([]))
-      )))
+    case .blob:
+      return .value(minReferenceValue)
     case .reference:
-      return .value(.geoPoint(GeoPoint(latitude: -90.0, longitude: -180.0)))
+      return .value(minBsonObjectIdValue)
+    case .bsonObjectId:
+      return .value(minGeoPointValue)
     case .geoPoint:
+      return .value(minRegexValue)
+    case .regex:
       return .value(.array([]))
     case .array:
-      return .value(.vector(VectorValue([])))
+      return .value(minVectorValue)
     case .vector:
       return .value(.map([:]))
     case .map:
-      if value.decimal128String != nil {
-        return .value(.timestamp(Timestamp(seconds: Int64.min, nanoseconds: 0)))
-      }
       return .maxKey
+    case .maxKey, .internalMax:
+      return .internalMax
     }
   }
 }
@@ -426,14 +457,14 @@ extension Target {
       switch op {
       case .greaterThan, .greaterThanOrEqual:
         filterVal = IndexBoundValue.typeUpperBound(for: rhs)
-        filterInc = false
+        filterInc = (rhs.typeOrderRank == .internalMax)
       case .equal, .in, .lessThanOrEqual:
         filterVal = .value(rhs)
       case .lessThan:
         filterVal = .value(rhs)
         filterInc = false
       case .notEqual, .notIn:
-        filterVal = .maxKey
+        filterVal = .internalMax
       case .arrayContains, .arrayContainsAny:
         continue
       }
@@ -544,6 +575,9 @@ extension FirestoreValue {
       let vals = v.values.map { Self.canonicalDouble($0) }.joined(separator: ",")
       return "{__type__:__vector__,value:[\(vals)]}"
     case let .map(m):
+      if let quad = decimal128Quadruple {
+        return "decimal128(\(quad.canonicalString))"
+      }
       let inner = m.sorted { $0.key < $1.key }
         .map { "\($0.key.rawValue):\($0.value.canonicalDescription)" }
         .joined(separator: ",")

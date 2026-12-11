@@ -153,7 +153,8 @@ public final class MinKey: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The shared singleton `MinKey` instance.
   @objc public static let shared = MinKey()
 
-  override private init() {
+  /// Creates a `MinKey` instance.
+  override public init() {
     super.init()
   }
 
@@ -161,8 +162,13 @@ public final class MinKey: NSObject, Codable, NSCopying, @unchecked Sendable {
     case isFirestoreMinKey
   }
 
-  /// Decodes a `MinKey` from a keyed container requiring `{"isFirestoreMinKey": true}`.
+  /// Decodes a `MinKey` natively from `Firestore.Decoder` or from `{"isFirestoreMinKey": true}`.
   public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      _ = try fsDec.unboxMinKey()
+      self.init()
+      return
+    }
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let isMinKey = try container.decode(Bool.self, forKey: .isFirestoreMinKey)
     guard isMinKey else {
@@ -175,8 +181,12 @@ public final class MinKey: NSObject, Codable, NSCopying, @unchecked Sendable {
     self.init()
   }
 
-  /// Encodes `MinKey` as `{"isFirestoreMinKey": true}`.
+  /// Encodes `MinKey` natively into `Firestore.Encoder` or as `{"isFirestoreMinKey": true}`.
   public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxMinKey(self)
+      return
+    }
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(true, forKey: .isFirestoreMinKey)
   }
@@ -204,7 +214,8 @@ public final class MaxKey: NSObject, Codable, NSCopying, @unchecked Sendable {
   /// The shared singleton `MaxKey` instance.
   @objc public static let shared = MaxKey()
 
-  override private init() {
+  /// Creates a `MaxKey` instance.
+  override public init() {
     super.init()
   }
 
@@ -212,8 +223,13 @@ public final class MaxKey: NSObject, Codable, NSCopying, @unchecked Sendable {
     case isFirestoreMaxKey
   }
 
-  /// Decodes a `MaxKey` from a keyed container requiring `{"isFirestoreMaxKey": true}`.
+  /// Decodes a `MaxKey` natively from `Firestore.Decoder` or from `{"isFirestoreMaxKey": true}`.
   public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      _ = try fsDec.unboxMaxKey()
+      self.init()
+      return
+    }
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let isMaxKey = try container.decode(Bool.self, forKey: .isFirestoreMaxKey)
     guard isMaxKey else {
@@ -226,8 +242,12 @@ public final class MaxKey: NSObject, Codable, NSCopying, @unchecked Sendable {
     self.init()
   }
 
-  /// Encodes `MaxKey` as `{"isFirestoreMaxKey": true}`.
+  /// Encodes `MaxKey` natively into `Firestore.Encoder` or as `{"isFirestoreMaxKey": true}`.
   public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxMaxKey(self)
+      return
+    }
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(true, forKey: .isFirestoreMaxKey)
   }
@@ -265,6 +285,33 @@ public final class RegexValue: NSObject, Codable, NSCopying, @unchecked Sendable
     super.init()
   }
 
+  private enum CodingKeys: String, CodingKey {
+    case pattern
+    case options
+  }
+
+  public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let decoded = try fsDec.unboxRegexValue()
+      self.init(pattern: decoded.pattern, options: decoded.options)
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let pattern = try container.decode(String.self, forKey: .pattern)
+    let options = try container.decode(String.self, forKey: .options)
+    self.init(pattern: pattern, options: options)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxRegexValue(self)
+      return
+    }
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(pattern, forKey: .pattern)
+    try container.encode(options, forKey: .options)
+  }
+
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -299,6 +346,30 @@ public final class Int32Value: NSObject, Codable, NSCopying, @unchecked Sendable
     super.init()
   }
 
+  private enum CodingKeys: String, CodingKey {
+    case value
+  }
+
+  public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let decoded = try fsDec.unboxInt32Value()
+      self.init(decoded.value)
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let value = try container.decode(Int32.self, forKey: .value)
+    self.init(value)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxInt32Value(self)
+      return
+    }
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(value, forKey: .value)
+  }
+
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
@@ -322,9 +393,6 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
   /// The lexical decimal string representation of this value.
   @objc public let value: String
 
-  /// Alias for `value` returning the lexical decimal string representation.
-  public var stringValue: String { value }
-
   /// Creates a `Decimal128Value` from its lexical string representation.
   @objc(initWithValue:)
   public init(_ value: String) {
@@ -332,26 +400,50 @@ public final class Decimal128Value: NSObject, Codable, NSCopying, @unchecked Sen
     super.init()
   }
 
+  private enum CodingKeys: String, CodingKey {
+    case value
+  }
+
+  public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let decoded = try fsDec.unboxDecimal128Value()
+      self.init(decoded.value)
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let value = try container.decode(String.self, forKey: .value)
+    self.init(value)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxDecimal128Value(self)
+      return
+    }
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(value, forKey: .value)
+  }
+
   public func copy(with zone: NSZone? = nil) -> Any {
     self
   }
 
-  /// Returns whether `object` is a `Decimal128Value` numerically equal under IEEE 754-2008
-  /// Decimal128 rules.
+  /// Returns whether `object` is a `Decimal128Value` numerically equal under Firestore's
+  /// 128-bit `Quadruple` comparison rules (`-0 == +0`, `NaN == NaN`).
   override public func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? Decimal128Value else { return false }
     if value == other.value { return true }
-    guard let lhs = Decimal128Number.parseStrict(value),
-          let rhs = Decimal128Number.parseStrict(other.value)
+    guard let lhs = Quadruple.parse(value),
+          let rhs = Quadruple.parse(other.value)
     else {
       return false
     }
-    return lhs == rhs
+    return Quadruple.compare(lhs, rhs) == .same
   }
 
-  /// Hash value consistent with IEEE 754-2008 Decimal128 numerical equality.
+  /// Hash value consistent with `isEqual(_:)`.
   override public var hash: Int {
-    if let parsed = Decimal128Number.parseStrict(value) {
+    if let parsed = Quadruple.parse(value) {
       return parsed.hashValue
     }
     return value.hashValue
@@ -368,14 +460,35 @@ public final class BSONObjectId: NSObject, Codable, NSCopying, @unchecked Sendab
   /// The 24-character hexadecimal ObjectId string.
   @objc public let value: String
 
-  /// Alias for `value` returning the hexadecimal ObjectId string.
-  public var hexString: String { value }
-
   /// Creates a `BSONObjectId` from its hexadecimal string representation.
   @objc(initWithValue:)
   public init(_ value: String) {
     self.value = value
     super.init()
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case value
+  }
+
+  public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let decoded = try fsDec.unboxBSONObjectId()
+      self.init(decoded.value)
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let value = try container.decode(String.self, forKey: .value)
+    self.init(value)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxBSONObjectId(self)
+      return
+    }
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(value, forKey: .value)
   }
 
   public func copy(with zone: NSZone? = nil) -> Any {
@@ -408,6 +521,33 @@ public final class BSONTimestamp: NSObject, Codable, NSCopying, @unchecked Senda
     self.seconds = seconds
     self.increment = increment
     super.init()
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case seconds
+    case increment
+  }
+
+  public convenience init(from decoder: any Decoder) throws {
+    if let fsDec = decoder as? _FirestoreValueDecoder {
+      let decoded = try fsDec.unboxBSONTimestamp()
+      self.init(seconds: decoded.seconds, increment: decoded.increment)
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let seconds = try container.decode(UInt32.self, forKey: .seconds)
+    let increment = try container.decode(UInt32.self, forKey: .increment)
+    self.init(seconds: seconds, increment: increment)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    if let fsEnc = encoder as? _FirestoreValueEncoder {
+      fsEnc.boxBSONTimestamp(self)
+      return
+    }
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(seconds, forKey: .seconds)
+    try container.encode(increment, forKey: .increment)
   }
 
   public func copy(with zone: NSZone? = nil) -> Any {

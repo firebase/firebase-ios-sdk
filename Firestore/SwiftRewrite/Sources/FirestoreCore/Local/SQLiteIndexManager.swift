@@ -946,13 +946,10 @@ extension SQLiteIndexManager {
   private func hasUnsatisfiableFilters(_ target: Target) -> Bool {
     for (_, op, rhs) in target.conjunctiveFieldFilters() {
       switch op {
-      case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
-        if case let .double(d) = rhs, d.isNaN { return true }
-        if let decStr = rhs.decimal128String,
-           let decNum = Decimal128Number.parse(decStr),
-           decNum.isNaN {
-          return true
-        }
+      case .lessThan:
+        // In Firestore's canonical total order, NaN is the smallest number; no number satisfies
+        // `field < NaN`, whereas `<= NaN`, `> NaN`, and `>= NaN` are satisfiable via index tags.
+        if rhs.isNaNValue { return true }
       case .notIn:
         guard case let .array(elems) = rhs else { return true }
         if elems.contains(where: { if case .null = $0 { return true }; return false }) {

@@ -817,13 +817,7 @@ extension UserDataConverter {
   /// while non-zero BSON binary subtypes prepend the 1-byte subtype inside a `{"__binary__": ...}`
   /// map value.
   static func encodeBlob(_ blob: Blob) -> FirestoreValue {
-    if blob.subtype == 0 {
-      return .bytes(blob.bytes)
-    }
-    var concat = Data(capacity: 1 + blob.bytes.count)
-    concat.append(blob.subtype)
-    concat.append(blob.bytes)
-    return .map([bsonBinaryMapKey: .bytes(concat)])
+    FirestoreValue.bsonBinary(subtype: blob.subtype, payload: blob.bytes)
   }
 
   /// Decodes a `{"__binary__": <subtype + bytes>}` map matching
@@ -930,6 +924,17 @@ extension UserDataConverter {
     if let data = raw as? Data { return .bytes(data) }
     if let blob = raw as? Blob {
       return encodeBlob(blob)
+    }
+    if raw is MinKey { return .minKey() }
+    if raw is MaxKey { return .maxKey() }
+    if let i32 = raw as? Int32Value { return .int32(i32.value) }
+    if let dec = raw as? Decimal128Value { return .decimal128(dec.value) }
+    if let oid = raw as? BSONObjectId { return .bsonObjectId(oid.value) }
+    if let bts = raw as? BSONTimestamp {
+      return .bsonTimestamp(seconds: bts.seconds, increment: bts.increment)
+    }
+    if let rx = raw as? RegexValue {
+      return .regex(pattern: rx.pattern, options: rx.options)
     }
     if let ts = raw as? Timestamp {
       let coreTS = toCoreTimestamp(ts)
