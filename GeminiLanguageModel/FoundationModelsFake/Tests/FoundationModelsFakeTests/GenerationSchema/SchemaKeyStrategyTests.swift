@@ -68,9 +68,8 @@
   /// Tests for encoding and decoding schemas with key-encoding and key-decoding strategies.
   @Suite("GenerationSchema key strategies")
   struct SchemaKeyStrategyTests {
-    /// Apple's output for `KeyStrategyModels.RootModel.generationSchema` with
-    /// `.convertToSnakeCase` and `.sortedKeys`: keywords are converted, but
-    /// property names and `$defs` names aren't.
+    /// Apple's output for `KeyStrategyModels.RootModel.generationSchema` with `.convertToSnakeCase`
+    /// and `.sortedKeys`: keywords are converted, but property names and `$defs` names aren't.
     static let appleSnakeCaseSchema =
       ##"{"$defs":{"ChildModel":{"additional_properties":false,"description":"Child","##
       + ##""properties":{"pattern":{"type":"string"},"zipCode":{"description":"zip","##

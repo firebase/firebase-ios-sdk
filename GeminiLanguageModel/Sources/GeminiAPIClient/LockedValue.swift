@@ -19,12 +19,12 @@ import Foundation
 /// A synchronization primitive that protects a value with an `NSLock`, mirroring the API of
 /// `Synchronization.Mutex`.
 ///
-/// Swift classes are listed in the binary's Objective-C class list regardless of their
-/// `@available` annotations, so the Objective-C runtime can realize them on OS versions that
-/// predate `Mutex` (for example, when an app or library calls `objc_copyClassList` or looks up a
-/// class by name). If a stored `Mutex` property requires runtime layout, realizing the class calls
-/// the weakly linked `Mutex` metadata accessor, which is `NULL` on those OS versions and crashes
-/// the app. This is a known Swift runtime issue; see
+/// Swift classes are listed in the binary's Objective-C class list regardless of their `@available`
+/// annotations, so the Objective-C runtime can realize them on OS versions that predate `Mutex`
+/// (for example, when an app or library calls `objc_copyClassList` or looks up a class by name). If
+/// a stored `Mutex` property requires runtime layout, realizing the class calls the weakly linked
+/// `Mutex` metadata accessor, which is `NULL` on those OS versions and crashes the app. This is a
+/// known Swift runtime issue; see
 /// [swiftlang/swift#61215](https://github.com/swiftlang/swift/issues/61215) and
 /// [swiftlang/swift#72657](https://github.com/swiftlang/swift/issues/72657).
 ///

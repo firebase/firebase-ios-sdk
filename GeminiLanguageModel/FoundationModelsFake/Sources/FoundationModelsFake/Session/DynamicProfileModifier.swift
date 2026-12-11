@@ -24,7 +24,8 @@
   extension LanguageModelSession {
     /// A modifier that transforms a dynamic profile.
     ///
-    /// - SeeAlso: [`LanguageModelSession.DynamicProfileModifier`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilemodifier)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.DynamicProfileModifier`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilemodifier)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public protocol DynamicProfileModifier {
@@ -56,7 +57,8 @@
   extension LanguageModelSession {
     /// A proxy representing dynamic profile content supplied to a profile modifier.
     ///
-    /// - SeeAlso: [`LanguageModelSession.DynamicProfileModifierContent`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilemodifiercontent)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.DynamicProfileModifierContent`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilemodifiercontent)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct DynamicProfileModifierContent<
@@ -83,7 +85,8 @@
 
     /// A dynamic profile that applies a modifier to an underlying profile.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ModifiedDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/modifieddynamicprofile)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ModifiedDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/modifieddynamicprofile)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct ModifiedDynamicProfile<

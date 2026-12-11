@@ -8,8 +8,10 @@ on:
   pull_request:
     paths:
     - 'FirebaseInstallations**'
+    - 'scripts/spm_test_schemes/InstallationsUnit.xcscheme'
     - '.github/workflows/sdk.installations.yml'
     - '.github/workflows/_spm.yml'
+    - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_quickstart.yml'
@@ -28,14 +30,20 @@ jobs:
   spm:
     uses: ./.github/workflows/_spm.yml
     with:
-      target: FirebaseInstallations
-      buildonly_platforms: all
+      target: InstallationsUnit
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
     with:
       product: FirebaseInstallations
       target: FirebaseInstallations-Unit-unit
+
+  # Replaces the `--analyze` step of `pod lib lint`.
+  spm-analyze:
+    uses: ./.github/workflows/_spm_analyze.yml
+    with:
+      scheme: FirebaseInstallations
+      source_paths: FirebaseInstallations/Source/Library
 
   pod_lib_lint:
     if: github.event.pull_request.head.repo.fork == false

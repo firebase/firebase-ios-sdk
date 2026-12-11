@@ -16,37 +16,38 @@
 
 #import "FirebaseDatabase/Tests/Integration/FTransactionTest.h"
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
+#import "FirebaseDatabase/Sources/Core/FRepoManager.h"
 #import "FirebaseDatabase/Sources/FIRDatabaseConfig_Private.h"
 #import "FirebaseDatabase/Tests/Helpers/FEventTester.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 #import "FirebaseDatabase/Tests/Helpers/FTupleEventTypeString.h"
 
-// HACK used by testUnsentTransactionsAreNotCancelledOnDisconnect to return one bad token and then a
-// nil token.
-@interface FIROneBadTokenProvider : NSObject <FIRDatabaseConnectionContextProvider> {
-  BOOL firstFetch;
-}
+// HACK used by testUnsentTransactionsAreNotCancelledOnDisconnect to return a bad token until the
+// server rejects it, and then a nil token. Returning the bad token only for the first fetch isn't
+// enough: that fetch can belong to a connection attempt that goOffline supersedes, in which case
+// the bad token is never sent.
+@interface FIROneBadTokenProvider : NSObject <FIRDatabaseConnectionContextProvider>
+// Whether the connection asked for a new token after the server rejected the bad one. Access it on
+// the work queue.
+@property(nonatomic) BOOL badTokenRejected;
 @end
 
 @implementation FIROneBadTokenProvider
-- (instancetype)init {
-  self = [super init];
-  if (self) {
-    firstFetch = YES;
-  }
-  return self;
-}
 
 - (void)fetchContextForcingRefresh:(BOOL)forceRefresh
                       withCallback:(void (^)(FIRDatabaseConnectionContext *_Nullable context,
                                              NSError *_Nullable error))callback {
+  // The connection forces a refresh only after the server rejects or revokes its token.
+  if (forceRefresh) {
+    self.badTokenRejected = YES;
+  }
+  NSString *token = self.badTokenRejected ? nil : @"bad-token";
   // Simulate delay
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_MSEC)),
                  [FIRDatabaseQuery sharedQueue], ^{
-                   if (self->firstFetch) {
-                     self->firstFetch = NO;
+                   if (token) {
                      __auto_type context =
-                         [[FIRDatabaseConnectionContext alloc] initWithAuthToken:@"bad-token"
+                         [[FIRDatabaseConnectionContext alloc] initWithAuthToken:token
                                                                    appCheckToken:nil];
                      callback(context, nil);
                    } else {
@@ -63,6 +64,25 @@
 
 @end
 @implementation FTransactionTest
+
+// Sets whether ref's repo sends a wrong hash with transactions. The repo reads the setting on the
+// work queue, so set it there. Don't call this from the work queue, such as from a transaction
+// block, where dispatch_sync would deadlock.
+static void FSetHijackHash(FIRDatabaseReference *ref, BOOL hijackHash) {
+  FRepo *repo = ref.repo;
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    [repo setHijackHash:hijackHash];
+  });
+}
+
+// Starts hijacking the hash for ref's repo, and stops at the end of the test, even if the test
+// fails partway, since the repos are shared between tests.
+- (void)startHijackingHashForRef:(FIRDatabaseReference *)ref {
+  FSetHijackHash(ref, YES);
+  [self addTeardownBlock:^{
+    FSetHijackHash(ref, NO);
+  }];
+}
 
 - (void)testNewValueIsImmediatelyVisible {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
@@ -415,6 +435,12 @@
   }];
 
   [[node child:@"foo"] setValue:@0];
+
+  // Wait for both transactions to finish, so their completion blocks check their results during
+  // this test.
+  [self waitUntil:^BOOL {
+    return firstDone && secondDone;
+  }];
 }
 
 // It's difficult to force a transaction re-run on ios, since everything is async. There is also an
@@ -624,7 +650,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 - (void)testTransactionAbortsAfter25Retries {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
 
-  [ref.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref];
 
   __block int tries = 0;
   __block BOOL done = NO;
@@ -644,7 +670,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
     return done;
   }];
 
-  [ref.repo setHijackHash:NO];
+  FSetHijackHash(ref, NO);
 }
 
 - (void)testSetShouldCancelSentTransactionsThatComeBackAsDatastale {
@@ -691,7 +717,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 
   [self waitForCompletionOf:[ref child:@"foo"] setValue:@"oldValue"];
 
-  [ref.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref];
 
   // This transaction should get cancelled as we update "foo" later on.
   [[ref child:@"foo"]
@@ -730,7 +756,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   [self waitForCompletionOf:ref updateChildValues:updateData];
   XCTAssertTrue(fooTransactionDone, "Should have gotten cancelled before the update");
   XCTAssertFalse(barTransactionDone, "Should run after the update");
-  [ref.repo setHijackHash:NO];
+  FSetHijackHash(ref, NO);
 
   WAIT_FOR(barTransactionDone);
 }
@@ -981,10 +1007,12 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   FIRDatabaseReference *ref2 = refs.two;
   int SETS = 4;
 
-  [ref1.repo setHijackHash:YES];
+  [self startHijackingHashForRef:ref1];
 
   NSMutableArray *events = [[NSMutableArray alloc] init];
-  [ref1 setValue:@0];
+  // Wait for the server to acknowledge the first write, since writes from two clients may reach
+  // the server in any order.
+  [self waitForCompletionOf:ref1 setValue:@0];
   [ref1 observeEventType:FIRDataEventTypeValue
                withBlock:^(FIRDataSnapshot *snapshot) {
                  [events addObject:[snapshot value]];
@@ -1009,6 +1037,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
         }
         int eventCount = [num intValue];
         if (eventCount == SETS - 1) {
+          // Transaction blocks run on the work queue, so set it directly.
           [ref1.repo setHijackHash:NO];
         }
 
@@ -1206,7 +1235,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *writer = refs.one;
   FIRDatabaseReference *reader = refs.two;
-  __block int done = 0;
 
   NSMutableArray *readSnaps = [[NSMutableArray alloc] init];
   NSMutableArray *writeSnaps = [[NSMutableArray alloc] init];
@@ -1215,9 +1243,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [readSnaps addObject:snapshot];
-                     if (readSnaps.count == 1) {
-                       done += 1;
-                     }
                    }
                  }];
 
@@ -1225,9 +1250,6 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [writeSnaps addObject:snapshot];
-                     if (writeSnaps.count == 2) {
-                       done += 1;
-                     }
                    }
                  }];
 
@@ -1240,37 +1262,7 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
        andCompletionBlock:^(NSError *error, BOOL committed, FIRDataSnapshot *snapshot){
        }];
 
-  [self waitUntil:^BOOL {
-    return done == 2;
-  }];
-
-  XCTAssertEqual((unsigned long)[readSnaps count], (unsigned long)1,
-                 @"Should have received one snapshot on reader");
-  XCTAssertEqual((unsigned long)[writeSnaps count], (unsigned long)2,
-                 @"Should have received two snapshots on writer");
-
-  FIRDataSnapshot *firstReadSnap = [readSnaps objectAtIndex:0];
-  FIRDataSnapshot *firstWriteSnap = [writeSnaps objectAtIndex:0];
-  FIRDataSnapshot *secondWriteSnap = [writeSnaps objectAtIndex:1];
-
-  NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.value doubleValue] < 2000,
-                @"Should have received a local event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.priority doubleValue] < 2000,
-                @"Should have received a local event with a priority close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.value doubleValue] < 2000,
-                @"Should have received a server event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.priority doubleValue] < 2000,
-                @"Should have received a server event with a priority close to timestamp");
-
-  XCTAssertFalse([firstWriteSnap value] == [secondWriteSnap value],
-                 @"Initial and future writer values should be different");
-  XCTAssertFalse([firstWriteSnap priority] == [secondWriteSnap priority],
-                 @"Initial and future writer priorities should be different");
-  XCTAssertEqualObjects(firstReadSnap.value, secondWriteSnap.value,
-                        @"Eventual reader and writer values should be equal");
-  XCTAssertEqualObjects(firstReadSnap.priority, secondWriteSnap.priority,
-                        @"Eventual reader and writer priorities should be equal");
+  [self waitForServerTimestampEventsWithWriterSnapshots:writeSnaps readerSnapshots:readSnaps];
 }
 
 - (void)testTransactionWithQueryListen {
@@ -1463,6 +1455,9 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   WAIT_FOR(txnDone);
 
   XCTAssertTrue(snapshots.count == 2, @"");
+  if (snapshots.count != 2) {
+    return;
+  }
   FIRDataSnapshot *addedSnapshot = snapshots[0];
   XCTAssertEqualObjects(addedSnapshot.key, @"foo", @"");
   XCTAssertEqualObjects(addedSnapshot.value, @{@"value" : @1}, @"");
@@ -1521,7 +1516,12 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
   // server, but that's harder to manufacture from a test.
   NSString *configName = @"testUnsentTransactionsAreNotCancelledOnDisconnect";
   FIRDatabaseConfig *config = [FTestHelpers configForName:configName];
-  config.contextProvider = [[FIROneBadTokenProvider alloc] init];
+  FIROneBadTokenProvider *provider = [[FIROneBadTokenProvider alloc] init];
+  config.contextProvider = provider;
+  // Dispose of the repo, so that the test can create it again when it runs repeatedly.
+  [self addTeardownBlock:^{
+    [FRepoManager disposeRepos:config];
+  }];
 
   // Queue a transaction offline.
   FIRDatabaseReference *root = [[FTestHelpers databaseForConfig:config] reference];
@@ -1540,6 +1540,13 @@ withBlock:^(FIRDataSnapshot *snapshot) { ready = [[snapshot value] boolValue];
 
   [root.database goOnline];
   WAIT_FOR(done);
+
+  // Make sure the test did what it intends: the server rejected the bad token.
+  __block BOOL rejected = NO;
+  dispatch_sync([FIRDatabaseQuery sharedQueue], ^{
+    rejected = provider.badTokenRejected;
+  });
+  XCTAssertTrue(rejected);
 }
 
 @end

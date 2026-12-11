@@ -29,8 +29,8 @@
       convertPartial: @escaping @Sendable (GeneratedContent) throws -> Content.PartiallyGenerated,
       convertFinal: @escaping @Sendable (GeneratedContent) throws -> Content
     ) -> sending LanguageModelSession.ResponseStream<Content> {
-      // 1. Check concurrent requests synchronously. Both outcomes write `isResponding`, so observers
-      // are notified either way, like Apple's session.
+      // 1. Check concurrent requests synchronously. Both outcomes write `isResponding`, so
+      // observers are notified either way, like Apple's session.
       let preflightResult: Result<(Transcript, UInt64, UInt64), any Swift.Error> = mutateState(
         notifying: \.isResponding
       ) { state in
@@ -522,8 +522,8 @@
           if !transcriptCommitted {
             // Apple's session notifies `transcript` observers when a consumer cancels a stream (or
             // releases it), even though the applied events are unchanged, before any revert below.
-            // A tool that honors the cancellation surfaces it as `ToolCallError`, so the check is on
-            // the consumer's cancellation rather than on the error's type.
+            // A tool that honors the cancellation surfaces it as `ToolCallError`, so the check is
+            // on the consumer's cancellation rather than on the error's type.
             if Task.isCancelled || controller.wasCancelledByConsumer {
               self.notifyObservers(of: \.transcript)
             }

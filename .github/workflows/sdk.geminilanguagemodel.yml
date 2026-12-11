@@ -24,6 +24,9 @@ jobs:
     name: check-data-models
     if: (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    env:
+      SWIFT_FORMAT_SHA: 48dd21a196e5001c573445fef09a8e6debad124a
+      SWIFT_SYNTAX_SHA: 97aab4a5105eab392191fc664abd202ed1d7a313
     defaults:
       run:
         working-directory: GeminiLanguageModel/scripts/typegen
@@ -41,34 +44,90 @@ jobs:
     - name: Run typegen unit tests
       run: .venv/bin/python -m unittest discover -s tests -t . -v
 
-    - name: Check for Discovery Document and data model updates
-      # Drift is reported as a warning and doesn't fail the step. Unexpected
-      # failures (e.g. fetching the Discovery Document) fail the job so that
-      # they're noticed and re-run.
+    # TODO: Remove the `SWIFT_FORMAT_SHA` / `SWIFT_SYNTAX_SHA` env vars above and these
+    # `swift-format` setup/cache/build steps once `reflowComments` is available in a tagged
+    # Swift release on the runner (`swift format`).
+    - name: Set up swift-format cache key and path
+      id: swift-format-setup
       run: |
-        .venv/bin/python upgrade_spec.py --fetch
+        SWIFT_VERSION_HASH="$(swift --version | sha256sum | cut -d' ' -f1)"
+        {
+          echo "swift-version-hash=$SWIFT_VERSION_HASH"
+          echo "bin-dir=$RUNNER_TEMP/swift-format-bin"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Cache swift-format binary
+      id: cache-swift-format
+      uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+      with:
+        path: ${{ steps.swift-format-setup.outputs.bin-dir }}
+        key: ${{ runner.os }}-swift-format-${{ env.SWIFT_FORMAT_SHA }}-swift-syntax-${{ env.SWIFT_SYNTAX_SHA }}-${{ steps.swift-format-setup.outputs.swift-version-hash }}
+
+    - name: Build swift-format
+      if: steps.cache-swift-format.outputs.cache-hit != 'true'
+      run: |
+        set -euo pipefail
+        SRC_DIR="$RUNNER_TEMP/swift-format-src"
+        BIN_DIR="$RUNNER_TEMP/swift-format-bin"
+        trap 'rm -rf "$SRC_DIR"' EXIT
+        rm -rf "$SRC_DIR"
+        git clone https://github.com/swiftlang/swift-format.git "$SRC_DIR"
+        git -C "$SRC_DIR" checkout "$SWIFT_FORMAT_SHA"
+        python3 - "$SRC_DIR/Package.swift" "$SWIFT_SYNTAX_SHA" <<'EOF'
+        import pathlib
+        import sys
+
+        pkg_path = pathlib.Path(sys.argv[1])
+        rev = sys.argv[2]
+        text = pkg_path.read_text(encoding="utf-8")
+        target = 'branch: "main"'
+        count = text.count(target)
+        if count != 1:
+          raise SystemExit(
+              f"Expected 1 occurrence of {target!r} in {pkg_path}, found {count}"
+          )
+        pkg_path.write_text(
+            text.replace(target, f'revision: "{rev}"', 1), encoding="utf-8"
+        )
+        EOF
+        swift build --package-path "$SRC_DIR" -c release --product swift-format
+        BUILD_BIN_DIR="$(swift build --package-path "$SRC_DIR" -c release --show-bin-path)"
+        mkdir -p "$BIN_DIR"
+        cp "$BUILD_BIN_DIR/swift-format" "$BIN_DIR/swift-format"
+        chmod +x "$BIN_DIR/swift-format"
+
+    - name: Add swift-format to PATH
+      run: echo "$RUNNER_TEMP/swift-format-bin" >> "$GITHUB_PATH"
+
+    - name: Verify swift-format
+      run: |
+        command -v swift-format
+        swift-format --version
+
+    - name: Check generated data models are up to date
+      # Regeneration from the checked-in OpenAPI 3.0 spec is deterministic, so
+      # fail on any drift between committed sources and generated output.
+      run: |
+        .venv/bin/python upgrade_spec.py
         .venv/bin/python generate_types.py
 
-        REVISION=$(.venv/bin/python -c 'import json; print(json.load(open("discovery_documents/firebasevertexai_discovery_v1beta.json")).get("revision", "unknown"))')
-        echo "Discovery Document revision: $REVISION"
-
-        TARGET_DIR="../../Sources/GeminiAPIDataModels/GenerateContent"
+        TARGET_DIR="../../Sources/_GeminiGenerateContentWire"
         if [[ -z "$(git status --porcelain "$TARGET_DIR")" ]]; then
-          echo "GeminiAPIDataModels is up to date with Discovery Document revision $REVISION."
+          echo "_GeminiGenerateContentWire is up to date with the checked-in OpenAPI 3.0 spec."
           exit 0
         fi
 
-        echo "::warning title=GeminiAPIDataModels update available::Generated data models differ from committed sources (Discovery Document revision: $REVISION). Run upgrade_spec.py --fetch and generate_types.py to update."
+        echo "::error title=_GeminiGenerateContentWire out of date::Generated data models differ from committed sources. Run upgrade_spec.py and generate_types.py to update."
 
         {
-          echo "### ⚠️ \`GeminiAPIDataModels\` Update Available"
+          echo "### ❌ \`_GeminiGenerateContentWire\` Out of Date"
           echo ""
-          echo "Regenerating data models from the latest Discovery Document (**revision \`$REVISION\`**) produced changes in \`GeminiLanguageModel/Sources/GeminiAPIDataModels/GenerateContent\`."
+          echo "Regenerating data models from the checked-in OpenAPI 3.0 spec produced changes in \`GeminiLanguageModel/Sources/_GeminiGenerateContentWire\`."
           echo ""
           echo "To update the models locally:"
           echo "\`\`\`bash"
           echo "cd GeminiLanguageModel/scripts/typegen"
-          echo "python upgrade_spec.py --fetch"
+          echo "python upgrade_spec.py"
           echo "python generate_types.py"
           echo "\`\`\`"
           echo ""
@@ -91,6 +150,8 @@ jobs:
           echo ""
           echo "</details>"
         } >> "$GITHUB_STEP_SUMMARY"
+
+        exit 1
 
   unit-tests:
     name: unit-tests

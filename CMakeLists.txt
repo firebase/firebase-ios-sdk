@@ -14,7 +14,7 @@
 
 # Superbuild for Firebase
 
-cmake_minimum_required(VERSION 3.5.1)
+cmake_minimum_required(VERSION 3.16)
 
 # Disallow mixing keyword and non-keyword forms of target_link_libraries
 if(POLICY CMP0023)
@@ -183,7 +183,7 @@ endif()
 if(OPENSSL_FOUND)
   set(gRPC_SSL_PROVIDER package CACHE STRING "Use external OpenSSL")
 else()
-  set(BORINGSSL_ROOT_DIR ${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl/src)
+  set(BORINGSSL_ROOT_DIR ${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl)
 endif()
 
 find_package(ZLIB QUIET)
@@ -235,13 +235,13 @@ if(NOT OPENSSL_FOUND)
   firebase_ios_add_alias(OpenSSL::Crypto crypto)
   target_include_directories(
     crypto INTERFACE
-    $<BUILD_INTERFACE:${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl/src/include>
+    $<BUILD_INTERFACE:${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl/include>
   )
 
   firebase_ios_add_alias(OpenSSL::SSL ssl)
   target_include_directories(
     ssl INTERFACE
-    $<BUILD_INTERFACE:${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl/src/include>
+    $<BUILD_INTERFACE:${FIREBASE_EXTERNAL_SOURCE_DIR}/boringssl/include>
   )
 endif()
 

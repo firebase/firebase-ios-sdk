@@ -1,3 +1,44 @@
+# Unreleased
+- [changed] `maxOperationRetryTime` is now a limit on the total time that
+  getting and updating metadata, listing, deleting, and getting download URLs
+  spend retrying: no retry starts once that time has passed since the operation
+  began. Because each attempt's timeout equals `maxOperationRetryTime`, a
+  request that takes the full timeout to fail is no longer retried. It was
+  previously turned into a limit on the wait between retries, so failures that
+  took a long time, such as timeouts, could be retried well past it. Changes to
+  `maxOperationRetryTime` now also apply to `Storage` instances that have
+  already sent requests. (#17066)
+- [changed] Getting and updating metadata, listing, deleting, and getting
+  download URLs now get fresh Auth and App Check tokens for every retry, so a
+  token that expires while an operation is retried is replaced. (#17066)
+- [changed] `maxDownloadRetryTime` is now a limit on the time that downloads
+  spend retrying: no retry starts once that time has passed since the first
+  failure. The time a download spends receiving data before it fails doesn't
+  count, so a large download can still be retried. Downloads also get fresh
+  tokens for every retry. (#17067)
+- [changed] Resuming a paused download to a file now gets fresh Auth and App
+  Check tokens and starts over if the server rejects the credentials that were
+  saved when the download paused, for example because they expired. Resumed
+  downloads are now also retried, from the start. (#17067)
+- [changed] Pausing a download to memory now completes: the task becomes
+  paused and its `.pause` observers are called. Resuming it starts the download
+  over, as before. (#17067)
+- [changed] A download to a file that fails with an HTTP error no longer
+  deletes a file that was already at the destination. (#17067)
+- [changed] Storage no longer depends on `GTMSessionFetcher`. Apps that use
+  `GTMSessionFetcher` directly must declare their own dependency on it.
+  (#17068)
+- [changed] `maxUploadRetryTime` now limits how long an upload keeps retrying
+  after a failure: no retry starts once that much time has passed since the
+  first of a series of failures. The series ends when the server confirms that
+  it received more of the upload, so uploads over unreliable connections keep
+  going while they make progress. After a failure, uploads now wait before
+  asking the server how much it received, and retry that request if it fails.
+  (#17068)
+- [changed] When an upload stops retrying, its error now describes the last
+  failure, such as its HTTP status code, and includes the number of retries in
+  that failure series. (#17068)
+
 # 13.2.0
 - [changed] The `async` APIs `data(maxSize:)`, `putDataAsync`, `putFileAsync`, and `writeAsync`
   now cancel the underlying download or upload and throw `StorageError.cancelled` when the

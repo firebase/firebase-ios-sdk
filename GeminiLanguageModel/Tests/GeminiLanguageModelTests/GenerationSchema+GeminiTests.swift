@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import GeminiAPIDataModels
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
 
@@ -159,13 +159,13 @@
       let schema = try GenerationSchema(root: rootSchema, dependencies: [])
 
       let schemaObject = try schema.toGeminiJSONSchema()
-      let textFormat = TextResponseFormat {
+      let textFormat = Shared.TextResponseFormat {
         $0.mimeType = .applicationJSON
         $0.schema = schemaObject
       }
-      let config = ResponseFormatConfig(text: textFormat)
+      let config = Shared.ResponseFormatConfig(text: textFormat)
       let data = try JSONEncoder().encode(config)
-      let decoded = try JSONDecoder().decode(ResponseFormatConfig.self, from: data)
+      let decoded = try JSONDecoder().decode(Shared.ResponseFormatConfig.self, from: data)
 
       #expect(decoded.text?.mimeType == .applicationJSON)
       let decodedSchema = try #require(decoded.text?.schema)

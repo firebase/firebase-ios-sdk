@@ -19,9 +19,8 @@ import Testing
 /// Expansion tests for less common `@Generable` declarations.
 @Suite
 struct GenerableMacroEdgeCaseTests {
-  /// An internal `Hashable` struct with a non-`GenerationID` `id` property: members get no
-  /// access modifier, `PartiallyGenerated` repeats `Hashable`, and it doesn't synthesize
-  /// `Identifiable`.
+  /// An internal `Hashable` struct with a non-`GenerationID` `id` property: members get no access
+  /// modifier, `PartiallyGenerated` repeats `Hashable`, and it doesn't synthesize `Identifiable`.
   @Test
   func internalHashableStructWithIDProperty() throws {
     let source = """
@@ -65,8 +64,8 @@ struct GenerableMacroEdgeCaseTests {
     try assertExpansion(source, matchesSnapshot: "EdgeCases/OptionalGenerationID")
   }
 
-  /// A `package` enum with several unlabeled associated values, which are named `value`,
-  /// `value1`, and so on.
+  /// A `package` enum with several unlabeled associated values, which are named `value`, `value1`,
+  /// and so on.
   @Test
   func packageEnumWithUnlabeledAssociatedValues() throws {
     let source = """

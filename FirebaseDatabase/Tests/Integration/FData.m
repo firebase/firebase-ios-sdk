@@ -18,9 +18,12 @@
 #import <limits.h>
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
+#import "FirebaseDatabase/Sources/Api/Private/FIRDatabase_Private.h"
 #import "FirebaseDatabase/Sources/Core/FRepo_Private.h"
 #import "FirebaseDatabase/Sources/FIRDatabaseConfig_Private.h"
 #import "FirebaseDatabase/Sources/Public/FirebaseDatabase/FIRServerValue.h"
+#import "FirebaseDatabase/Sources/Utilities/FParsedUrl.h"
+#import "FirebaseDatabase/Sources/Utilities/FUtilities.h"
 #import "FirebaseDatabase/Tests/Helpers/FEventTester.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 #import "FirebaseDatabase/Tests/Helpers/FTupleEventTypeString.h"
@@ -211,16 +214,8 @@
 - (void)testWriteLeafNodeOverwriteAtParentVerifyExpectedEvents {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
 
-  FIRDatabaseReference *connected =
-      [[[FTestHelpers defaultDatabase] reference] child:@".info/connected"];
-  __block BOOL ready = NO;
-  [connected observeEventType:FIRDataEventTypeValue
-                    withBlock:^(FIRDataSnapshot *snapshot) {
-                      NSNumber *val = [snapshot value];
-                      ready = [val boolValue];
-                    }];
-
-  WAIT_FOR(ready);
+  // Wait until the node's own database is connected, since the test takes it offline below.
+  [self waitUntilConnected:node];
 
   NSArray *lookingFor = @[
     [[FTupleEventTypeString alloc] initWithFirebase:[node child:@"a/aa"]
@@ -240,15 +235,15 @@
                                          withString:nil],  // 4
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
   [[node child:@"a/aa"] setValue:@1];
   [[node child:@"a"] setValue:@{@"aa" : @2}];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
 
@@ -285,8 +280,8 @@
                                          withString:nil],
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
@@ -295,44 +290,9 @@
   [[node child:@"a"] setValue:@{@"aa" : @3}];
   [[node child:@"a"] setValue:@{@"aa" : @3}];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
-
-#ifdef FLAKY_TEST
-This test flakes frequently on the emulator on travis and almost always on GHA with
-
-    testWriteLeafNodeRemoveLeafVerifyExpectedEvents,
-    failed
-    : caught "NSInternalInconsistencyException",
-      "Unable to report test assertion failure '(([target isEqualTo:recvd]) is true) failed: throwing
-      "Unable to report test assertion failure '(([target isEqualTo:recvd]) is true) failed - Expected
-              http :          // localhost:9000/-M8IJYWb68MuqQKKz2IY/a aa (0) to match
-                      http :  // localhost:9000/-M8IJYWb68MuqQKKz2IY/a (null) (4)' from
-                              /
-                              Users / runner / runners / 2.262.1 / work / firebase -
-          ios - sdk / firebase - ios -
-          sdk / Example / Database / Tests / Helpers /
-              FEventTester
-                  .m
-              : 123 because it was raised inside test case -[FEventTester(
-                  null)] which has no associated XCTestRun object.This may happen when test cases
-                  are constructed and invoked independently of standard XCTest infrastructure,
-      or when the test has already finished
-                      ." - Expected http://localhost:9000/-M8IJYWb68MuqQKKz2IY/a aa (0) to match "
-                       "http://localhost:9000/-M8IJYWb68MuqQKKz2IY/a (null) (4)' from "
-                       "/Users/runner/runners/2.262.1/work/firebase-ios-sdk/firebase-ios-sdk/"
-                       "Example/Database/Tests/Helpers/FEventTester.m:123 because it was raised "
-                       "inside test case -[FEventTester (null)] which has no associated XCTestRun "
-                       "object. This may happen when test cases are constructed and invoked "
-                       "independently of standard XCTest infrastructure, or when the test has "
-                       "already finished." /
-                  Users / runner / runners / 2.262.1 / work / firebase -
-              ios - sdk / firebase - ios -
-              sdk / Example / Database / Tests / Helpers / FEventTester.m:
-123
-``` FTupleEventTypeString *recvd = [self.actualPathsAndEvents objectAtIndex:i];
-XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recvd);
 
 - (void)testWriteParentNodeOverwriteAtLeafVerifyExpectedEvents {
   FIRDatabaseReference *node = [FTestHelpers getRandomNode];
@@ -358,15 +318,15 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
                                          withString:nil],
   ];
 
-  [[node repo]
-      interrupt];  // Going offline ensures that local events get queued up before server events
+  // Going offline ensures that local events get queued up before server events
+  [self goOffline:node];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
   [[node child:@"a"] setValue:@{@"aa" : @2}];
   [[node child:@"a/aa"] setValue:@1];
 
-  [[node repo] resume];
+  [self goOnline:node];
   [et wait];
 }
 
@@ -395,9 +355,18 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
 
-  [[writer child:@"a/aa"] setValue:@42];
+  __block BOOL writeAcked = NO;
+  [[writer child:@"a/aa"] setValue:@42
+               withCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
+                 writeAcked = YES;
+               }];
+
   // the local events
   [et wait];
+
+  // Wait for the server to acknowledge the write before the reader listens. Otherwise the reader
+  // can get an initial null snapshot followed by the write, instead of the write in one snapshot.
+  WAIT_FOR(writeAcked);
 
   // the reader should get all of the events intermingled
   FEventTester *readerEvents = [[FEventTester alloc] initFrom:self];
@@ -523,10 +492,18 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   ];
   FEventTester *et = [[FEventTester alloc] initFrom:self];
   [et addLookingFor:lookingFor];
-  [[writer child:@"a/aa"] setValue:@42];
+  __block BOOL writeAcked = NO;
+  [[writer child:@"a/aa"] setValue:@42
+               withCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
+                 writeAcked = YES;
+               }];
 
   // the local events
   [et wait];
+
+  // Wait for the server to acknowledge the write before the reader listens. Otherwise the reader
+  // can get an initial null snapshot followed by the write, instead of the write in one snapshot.
+  WAIT_FOR(writeAcked);
 
   // the reader should get all of the events intermingled
   FEventTester *readerEvents = [[FEventTester alloc] initFrom:self];
@@ -629,7 +606,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
            fabs([writeVal doubleValue] - 3.1415) < 0.001;
   }];
 }
-#endif
 
 - (void)testWriteMultipleLeafNodesRemoveOnlyOneVerifyExpectedEvents {
   // XXX impl
@@ -720,8 +696,12 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   [self snapWaiter:node
          withBlock:^(FIRDataSnapshot *snapshot) {
-           XCTAssertTrue([[[[snapshot value] objectForKey:@"c"] objectAtIndex:3] boolValue],
-                         @"Got proper boolean");
+           NSArray *c = [[snapshot value] objectForKey:@"c"];
+           // Check the count first, so that a wrong value fails the test instead of crashing it.
+           XCTAssertEqual(c.count, (NSUInteger)6);
+           if (c.count > 3) {
+             XCTAssertTrue([[c objectAtIndex:3] boolValue], @"Got proper boolean");
+           }
          }];
 }
 
@@ -954,7 +934,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-#ifdef FLAKY_TEST
 - (void)testSettingANodeWithChildrenToAPrimitiveAndBack {
   // Can't tolerate stale data; so disable persistence.
   FTupleFirebase *tuple = [FTestHelpers getRandomNodePairWithoutPersistence];
@@ -966,7 +945,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   NSDictionary *compound = @{@"a" : @5, @"b" : @6};
   NSNumber *number = @76;
 
-  [writeNode setValue:compound];
+  [self waitForCompletionOf:writeNode setValue:compound];
 
   [self snapWaiter:writeNode
          withBlock:^(FIRDataSnapshot *snapshot) {
@@ -1045,7 +1024,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   XCTAssertTrue(done, @"Properly finished");
 }
-#endif
 
 - (void)testWriteLeafRemoveLeafAddChildToRemovedNode {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
@@ -1528,7 +1506,19 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 }
 
 - (void)testNameAndRefOnSnapshotsForRootAndNonRootLocations {
-  FIRDatabaseReference *ref = [[FTestHelpers defaultDatabase] reference];
+  // This test writes at the root, so use a database with a namespace of its own instead of the
+  // shared one, which other tests use at the same time.
+  NSString *namespace =
+      [NSString stringWithFormat:@"data-tests-%@", [[NSUUID UUID].UUIDString lowercaseString]];
+  FIRDatabaseConfig *config = [FTestHelpers configForName:namespace];
+  NSString *url = [NSString stringWithFormat:@"%@?ns=%@", [FTestHelpers databaseURL], namespace];
+  FParsedUrl *parsedUrl = [FUtilities parseUrl:url];
+  FIRDatabaseReference *ref = [[FIRDatabase createDatabaseForTests:parsedUrl.repoInfo
+                                                            config:config] reference];
+  // Dispose of the repo when the test ends, even if it fails.
+  [self addTeardownBlock:^{
+    [FRepoManager disposeRepos:config];
+  }];
 
   __block BOOL ready = NO;
   [ref removeValueWithCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
@@ -1540,26 +1530,26 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 
   ready = NO;
-  [ref
-      observeEventType:FIRDataEventTypeValue
-             withBlock:^(FIRDataSnapshot *snapshot) {
-               XCTAssertTrue(snapshot.key == nil, @"Root snap should not have a key");
-               NSString *snapString = [snapshot.ref description];
-               XCTAssertTrue([snapString isEqualToString:snapString], @"Refs should be equivalent");
-               FIRDataSnapshot *childSnap = [snapshot childSnapshotForPath:@"a"];
-               XCTAssertTrue([childSnap.key isEqualToString:@"a"], @"Properly keys children");
-               FIRDatabaseReference *childRef = [ref child:@"a"];
-               NSString *refString = [childRef description];
-               snapString = [childSnap.ref description];
-               XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
-               childSnap = [childSnap childSnapshotForPath:@"b/c"];
-               childRef = [childRef child:@"b/c"];
-               XCTAssertTrue([childSnap.key isEqualToString:@"c"], @"properly keys children");
-               refString = [childRef description];
-               snapString = [childSnap.ref description];
-               XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
-               ready = YES;
-             }];
+  [ref observeEventType:FIRDataEventTypeValue
+              withBlock:^(FIRDataSnapshot *snapshot) {
+                XCTAssertTrue(snapshot.key == nil, @"Root snap should not have a key");
+                NSString *snapString = [snapshot.ref description];
+                XCTAssertTrue([snapString isEqualToString:[ref description]],
+                              @"Refs should be equivalent");
+                FIRDataSnapshot *childSnap = [snapshot childSnapshotForPath:@"a"];
+                XCTAssertTrue([childSnap.key isEqualToString:@"a"], @"Properly keys children");
+                FIRDatabaseReference *childRef = [ref child:@"a"];
+                NSString *refString = [childRef description];
+                snapString = [childSnap.ref description];
+                XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
+                childSnap = [childSnap childSnapshotForPath:@"b/c"];
+                childRef = [childRef child:@"b/c"];
+                XCTAssertTrue([childSnap.key isEqualToString:@"c"], @"properly keys children");
+                refString = [childRef description];
+                snapString = [childSnap.ref description];
+                XCTAssertTrue([refString isEqualToString:snapString], @"Refs should be equivalent");
+                ready = YES;
+              }];
 
   [self waitUntil:^BOOL {
     return ready;
@@ -2197,9 +2187,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-// TODO: On arm hardware Macs, the following test hangs with the emulator, but passes with a real
-// project.
-- (void)SKIPtestUpdateReplacesChildrenAndIsNotRecursive {
+- (void)testUpdateReplacesChildrenAndIsNotRecursive {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = refs.one;
   FIRDatabaseReference *writer = refs.two;
@@ -2240,8 +2228,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 }
 
-// TODO: https://github.com/firebase/firebase-ios-sdk/issues/15103
-- (void)SKIP_testDeepUpdatesWork {
+- (void)testDeepUpdatesWork {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *reader = refs.one;
   FIRDatabaseReference *writer = refs.two;
@@ -2545,7 +2532,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertTrue([result isEqualToNumber:toSet], @"Should get back same number");
 }
 
-#ifdef FLAKY_TEST
 - (void)testParentDeleteShadowsChildListeners {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *writer = refs.one;
@@ -2564,16 +2550,23 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   WAIT_FOR(called);
 
+  // Take the deleter offline so that the server applies the writer's set before the deleter's
+  // remove, and the deleter learns about the set only while its remove is still pending.
+  // Otherwise the remove can reach the server first, and the set then legitimately raises an
+  // event for "foo".
+  [self goOffline:deleter];
+  [self waitForCompletionOf:[writer child:childName] setValue:@"foo"];
+
   __block BOOL done = NO;
-  [[writer child:childName] setValue:@"foo"];
   [deleter removeValueWithCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
     done = YES;
   }];
+  [self goOnline:deleter];
 
   WAIT_FOR(done);
-  [deleter removeAllObservers];
+  [self waitForEvents:deleter];
+  [[deleter child:childName] removeAllObservers];
 }
-#endif
 
 - (void)testParentDeleteShadowsChildListenersWithNonDefaultQuery {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
@@ -2584,13 +2577,14 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   __block BOOL queryCalled = NO;
   __block BOOL deepChildCalled = NO;
-  [[[[deleter child:childName] queryOrderedByPriority] queryStartingAtValue:nil childKey:@"b"]
-      observeEventType:FIRDataEventTypeValue
-             withBlock:^(FIRDataSnapshot *snapshot) {
-               XCTAssertFalse(queryCalled, @"Should only be hit once");
-               queryCalled = YES;
-               XCTAssertTrue(snapshot.value == [NSNull null], @"Value should be null");
-             }];
+  FIRDatabaseQuery *query =
+      [[[deleter child:childName] queryOrderedByPriority] queryStartingAtValue:nil childKey:@"b"];
+  [query observeEventType:FIRDataEventTypeValue
+                withBlock:^(FIRDataSnapshot *snapshot) {
+                  XCTAssertFalse(queryCalled, @"Should only be hit once");
+                  queryCalled = YES;
+                  XCTAssertTrue(snapshot.value == [NSNull null], @"Value should be null");
+                }];
 
   [[[deleter child:childName] child:@"a"]
       observeEventType:FIRDataEventTypeValue
@@ -2609,13 +2603,17 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
 
   WAIT_FOR(done);
+  // Raise any pending events, then remove the observers so that no assertion can fire after the
+  // test ends.
+  [self waitForEvents:deleter];
+  [query removeAllObservers];
+  [[[deleter child:childName] child:@"a"] removeAllObservers];
 }
 
 - (void)testLocalServerTimestampEventuallyButNotImmediatelyMatchServer {
   FTupleFirebase *refs = [FTestHelpers getRandomNodePair];
   FIRDatabaseReference *writer = refs.one;
   FIRDatabaseReference *reader = refs.two;
-  __block int done = 0;
 
   NSMutableArray *readSnaps = [[NSMutableArray alloc] init];
   NSMutableArray *writeSnaps = [[NSMutableArray alloc] init];
@@ -2624,9 +2622,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [readSnaps addObject:snapshot];
-                     if (readSnaps.count == 1) {
-                       done += 1;
-                     }
                    }
                  }];
 
@@ -2634,45 +2629,12 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
                  withBlock:^(FIRDataSnapshot *snapshot) {
                    if ([snapshot value] != [NSNull null]) {
                      [writeSnaps addObject:snapshot];
-                     if (writeSnaps.count == 2) {
-                       done += 1;
-                     }
                    }
                  }];
 
   [writer setValue:[FIRServerValue timestamp] andPriority:[FIRServerValue timestamp]];
 
-  [self waitUntil:^BOOL {
-    return done == 2;
-  }];
-
-  XCTAssertEqual((unsigned long)[readSnaps count], (unsigned long)1,
-                 @"Should have received one snapshot on reader");
-  XCTAssertEqual((unsigned long)[writeSnaps count], (unsigned long)2,
-                 @"Should have received two snapshots on writer");
-
-  FIRDataSnapshot *firstReadSnap = [readSnaps objectAtIndex:0];
-  FIRDataSnapshot *firstWriteSnap = [writeSnaps objectAtIndex:0];
-  FIRDataSnapshot *secondWriteSnap = [writeSnaps objectAtIndex:1];
-
-  NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.value doubleValue] < 3000,
-                @"Should have received a local event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [firstWriteSnap.priority doubleValue] < 3000,
-                @"Should have received a local event with a priority close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.value doubleValue] < 3000,
-                @"Should have received a server event with a value close to timestamp");
-  XCTAssertTrue([now doubleValue] - [secondWriteSnap.priority doubleValue] < 3000,
-                @"Should have received a server event with a priority close to timestamp");
-
-  XCTAssertFalse([firstWriteSnap value] == [secondWriteSnap value],
-                 @"Initial and future writer values should be different");
-  XCTAssertFalse([firstWriteSnap priority] == [secondWriteSnap priority],
-                 @"Initial and future writer priorities should be different");
-  XCTAssertEqualObjects(firstReadSnap.value, secondWriteSnap.value,
-                        @"Eventual reader and writer values should be equal");
-  XCTAssertEqualObjects(firstReadSnap.priority, secondWriteSnap.priority,
-                        @"Eventual reader and writer priorities should be equal");
+  [self waitForServerTimestampEventsWithWriterSnapshots:writeSnaps readerSnapshots:readSnaps];
 }
 
 - (void)testServerTimestampSetWithPriorityRemoteEvents {
@@ -2729,7 +2691,9 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   [self waitForCompletionOf:[writer child:@"a"] setValue:@1 andPriority:nil];
   [self waitForCompletionOf:[writer child:@"b"] setValue:@1 andPriority:@1];
-  [self waitForValueOf:[reader child:@"a"] toBe:@1];
+  // Wait until the reader has both children, so that changing the priority of "a" moves it after
+  // "b".
+  [self waitForValueOf:reader toBe:@{@"a" : @1, @"b" : @1}];
 
   __block BOOL done = NO;
   [[writer child:@"a"] setPriority:[FIRServerValue timestamp]
@@ -2872,8 +2836,10 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
     return [FIRTransactionResult successWithValue:currentData];
   }];
 
+  // Wait for the transaction's value. A snapshot's value is never nil (missing data is NSNull), so
+  // check that the data exists.
   [self waitUntil:^BOOL {
-    return snap1 != nil && snap2 != nil && [snap1 value] != nil && [snap2 value] != nil;
+    return [snap1 exists] && [snap2 exists];
   }];
 
   NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
@@ -2901,8 +2867,10 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   [[node child:@"a/b/c"] setValue:@1];
   [[node child:@"a"] updateChildValues:@{@"b" : @{@"c" : [FIRServerValue timestamp], @"d" : @1}}];
 
+  // Wait for the update rather than the first event, which can come from the set. A snapshot's
+  // value is never nil (missing data is NSNull), so check that the data exists.
   [self waitUntil:^BOOL {
-    return snap != nil && [[snap childSnapshotForPath:@"a/b/d"] value] != nil;
+    return [[snap childSnapshotForPath:@"a/b/d"] exists];
   }];
 
   NSNumber *now = [NSNumber numberWithDouble:round([[NSDate date] timeIntervalSince1970] * 1000)];
@@ -2932,7 +2900,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   // Going offline ensures that local events get queued up before server events
   if (!online) {
-    [ref.repo interrupt];
+    [self goOffline:ref];
   }
 
   // null + incr
@@ -2963,7 +2931,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertEqualObjects(expected, found);
 
   if (!online) {
-    [ref.repo resume];
+    [self goOnline:ref];
   }
 }
 
@@ -2977,8 +2945,10 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
 - (void)checkServerIncrementPriorityWhileOnline:(BOOL)online {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
+  // Going offline ensures that local events get queued up before server events
+  // Also necessary because increment may not be live yet in the server.
   if (!online) {
-    [ref.repo interrupt];
+    [self goOffline:ref];
   }
   __block NSMutableArray *found = [NSMutableArray new];
   NSMutableArray *expected = [NSMutableArray new];
@@ -2986,12 +2956,6 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
               withBlock:^(FIRDataSnapshot *snap) {
                 [found addObject:snap.priority];
               }];
-
-  // Going offline ensures that local events get queued up before server events
-  // Also necessary because increment may not be live yet in the server.
-  if (!online) {
-    [ref.repo interrupt];
-  }
 
   // null + incr
   [ref setValue:@0 andPriority:[FIRServerValue increment:@1]];
@@ -3005,12 +2969,11 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   XCTAssertEqualObjects(expected, found);
 
   if (!online) {
-    [ref.repo resume];
+    [self goOnline:ref];
   }
 }
 
-// TODO: https://github.com/firebase/firebase-ios-sdk/issues/15103
-- (void)SKIP_testServerIncrementOverflowAndTypeCoercion {
+- (void)testServerIncrementOverflowAndTypeCoercion {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNode];
   __block NSMutableArray *found = [NSMutableArray new];
   __block NSMutableArray *foundTypes = [NSMutableArray new];
@@ -3024,7 +2987,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
 
   // Going offline ensures that local events get queued up before server events
   // Also necessary because increment may not be live yet in the server.
-  [ref.repo interrupt];
+  [self goOffline:ref];
 
   // long + double = double
   [ref setValue:@1];
@@ -3071,7 +3034,7 @@ XCTAssertTrue([target isEqualTo:recvd], @"Expected %@ to match %@", target, recv
   }];
   XCTAssertEqualObjects(expectedTypes, foundTypes);
   XCTAssertEqualObjects(expected, found);
-  [ref.repo resume];
+  [self goOnline:ref];
 }
 
 - (void)testUpdateAfterChildSet {

@@ -105,7 +105,8 @@
     /// Builds the schema.
     let build: @Sendable () throws -> GenerationSchema
 
-    /// The expected compact, key-sorted JSON (without escaped slashes), or `nil` if building throws.
+    /// The expected compact, key-sorted JSON (without escaped slashes), or `nil` if building
+    /// throws.
     let json: String?
 
     /// The expected `errorDescription` when building throws.

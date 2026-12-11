@@ -40,13 +40,17 @@
   ///
   /// This model conforms to Apple's
   /// [`LanguageModel`](https://developer.apple.com/documentation/foundationmodels/languagemodel)
-  /// protocol and can be used with the Foundation Models framework when [initializing](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/init%28model:tools:instructions:%29)
-  /// a [`LanguageModelSession`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession),
-  /// or by [setting the model](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/model%28_:%29)
-  /// on a [`DynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile).
+  /// protocol and can be used with the Foundation Models framework when
+  /// [initializing](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/init%28model:tools:instructions:%29)
+  /// a
+  /// [`LanguageModelSession`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession),
+  /// or by [setting the
+  /// model](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/model%28_:%29)
+  /// on a
+  /// [`DynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile).
   ///
-  /// For more details on using Gemini to generate content with the Foundation Models framework,
-  /// see the getting started
+  /// For more details on using Gemini to generate content with the Foundation Models framework, see
+  /// the getting started
   /// [guide](https://firebase.google.com/docs/ai-logic/apple-foundation-models-framework/get-started).
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
   @available(tvOS, unavailable)
@@ -96,13 +100,15 @@
     ///   files that contain several images, the first image is used, matching
     ///   `Transcript.ImageAttachment`.
     ///
+    /// An attachment's label, set with `Attachment(image).label("barcode-image")`, is sent to the
+    /// model as text right before the image (for example, `[barcode-image]`). This lets tools that
+    /// take an `ImageReference`, such as Vision's `BarcodeReaderTool` and `OCRTool`, refer to the
+    /// image. As with the on-device model, these tools can only refer to labeled attachments.
+    ///
     /// Current limitations:
     ///
     /// - Image attachments are only supported in prompts, not in instructions or tool output.
     /// - Images from remote URLs (any URL that isn't a file URL) aren't supported.
-    /// - Attachment labels aren't sent to the model, so tools that take an `ImageReference`, such
-    ///   as Vision's `BarcodeReaderTool` and `OCRTool`, only work if the prompt text mentions the
-    ///   label.
     /// - Inline data counts toward the backend's request size limit (about 20 MB), and earlier
     ///   images in the session are re-sent with every request.
     /// - Image files are read again for every request in the session, so a file must remain
@@ -115,16 +121,18 @@
     /// tool-calling turns in response to each prompt. A tool-calling turn is one response that
     /// calls one or more tools.
     ///
-    /// - After 10 tool-calling turns, the next request tells Gemini not to call tools, so that
-    ///   the model gives a final response.
+    /// - After 10 tool-calling turns, the next request tells Gemini not to call tools, so that the
+    ///   model gives a final response.
     /// - If Gemini calls a tool anyway, the session throws
     ///   ``GeminiLanguageModel/Error/invalidResponse(_:)``.
     ///
     /// The limit also applies when the tool calling mode is `required`. With `required`, the model
     /// otherwise keeps calling tools until a tool throws an error or the mode changes. To stop
-    /// sooner, change the mode with the [`toolCallingMode(_:)`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/toolcallingmode%28_:%29)
+    /// sooner, change the mode with the
+    /// [`toolCallingMode(_:)`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/toolcallingmode%28_:%29)
     /// modifier of a `LanguageModelSession.DynamicProfile`, for example from `required` to
-    /// `allowed` after the first tool call, as shown in [`GenerationOptions.ToolCallingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode-swift.struct).
+    /// `allowed` after the first tool call, as shown in
+    /// [`GenerationOptions.ToolCallingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode-swift.struct).
     ///
     /// The limit is counted from the transcript that the session sends to the model, after any
     /// [`historyTransform(_:)`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/historytransform%28_:%29)
@@ -145,8 +153,10 @@
     ///
     /// By default, when the session throws an error, it reverts its transcript to how it was before
     /// the prompt, even if tools have already run. To keep the tool calls and their outputs, set
-    /// the session's [`transcriptErrorHandlingPolicy`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/transcripterrorhandlingpolicy)
-    /// to `preserveTranscript`, or use the [`transcriptErrorHandlingPolicy(_:)`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/transcripterrorhandlingpolicy%28_:%29)
+    /// the session's
+    /// [`transcriptErrorHandlingPolicy`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/transcripterrorhandlingpolicy)
+    /// to `preserveTranscript`, or use the
+    /// [`transcriptErrorHandlingPolicy(_:)`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile/transcripterrorhandlingpolicy%28_:%29)
     /// modifier of a `LanguageModelSession.DynamicProfile`.
     public var capabilities: LanguageModelCapabilities {
       LanguageModelCapabilities([

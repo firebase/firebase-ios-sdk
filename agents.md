@@ -315,9 +315,9 @@ The document `HeadersImports.md` provides detailed guidelines. Key points includ
     *   **External Dependencies**:
         ```objectivec
         #if SWIFT_PACKAGE
-        @import GTMSessionFetcherCore;
+        @import GoogleDataTransport;
         #else
-        #import <GTMSessionFetcher/GTMSessionFetcher.h>
+        #import <GoogleDataTransport/GoogleDataTransport.h>
         #endif
         ```
 
@@ -467,7 +467,6 @@ Examples of such dependencies include (but are not limited to):
 *   LevelDB (for Firestore local persistence)
 *   nanopb (for Protocol Buffer serialization in C/Objective-C contexts)
 *   abseil-cpp (common C++ libraries)
-*   GTMSessionFetcher (for networking)
 
 When working on tasks for this repository, **do not introduce new external dependencies** unless
 explicitly instructed to do so by the user. Adding and managing dependencies in a large SDK like

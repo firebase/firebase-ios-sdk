@@ -25,7 +25,7 @@
     public import FoundationModels
   #endif
   package import GeminiAPIClient
-  import GeminiAPIDataModels
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
   @available(tvOS, unavailable)
@@ -135,7 +135,7 @@
           //
           // While streaming, the `appendText` token counts track Gemini's running output totals
           // instead (see `StreamedTokenCounter`); the final usage replaces them.
-          var latestUsage: UsageMetadata?
+          var latestUsage: GenerateContent.UsageMetadata?
           var responseTokenCounter = StreamedTokenCounter()
           var reasoningTokenCounter = StreamedTokenCounter()
 
@@ -201,7 +201,7 @@
                   let callID = call.id ?? UUID().uuidString
                   let argsString: String
                   if let args = call.args, !args.isEmpty {
-                    let data = try jsonEncoder.encode(JSONValue.object(args))
+                    let data = try jsonEncoder.encode(Core.JSONValue.object(args))
                     argsString = String(decoding: data, as: UTF8.self)
                   } else {
                     argsString = "{}"
@@ -267,7 +267,7 @@
       /// - Parameter chunk: A response chunk from Gemini.
       /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if the chunk's finish reason is
       ///   `UNEXPECTED_TOOL_CALL` or `MALFORMED_FUNCTION_CALL`.
-      static func validateFinishReason(of chunk: GenerateContentResponse) throws {
+      static func validateFinishReason(of chunk: GenerateContent.Response) throws {
         guard let finishReason = chunk.candidates?.first?.finishReason,
           finishReason == .unexpectedToolCall || finishReason == .malformedFunctionCall
         else {
@@ -290,10 +290,10 @@
       ///   - request: The generation request from the Foundation Models session.
       ///   - isAtToolCallingTurnLimit: Whether the session has reached the maximum number of
       ///     tool-calling turns for the current prompt.
-      /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if a function call has no name or
-      ///   if the request doesn't allow it (see `functionCallRejectionReason`).
+      /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if a function call has no name or if
+      ///   the request doesn't allow it (see `functionCallRejectionReason`).
       static func validateFunctionCalls(
-        in parts: [Part],
+        in parts: [Shared.Part],
         for request: LanguageModelExecutorGenerationRequest,
         isAtToolCallingTurnLimit: Bool
       ) throws {
@@ -318,7 +318,7 @@
       /// - Returns: The non-empty name of the function.
       /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if the function call has no name or
       ///   an empty name.
-      static func functionName(of call: FunctionCall) throws -> String {
+      static func functionName(of call: Shared.FunctionCall) throws -> String {
         guard let name = call.name, !name.isEmpty else {
           throw GeminiLanguageModel.Error.invalidResponse(
             GeminiLanguageModel.Error.InvalidResponse(
@@ -332,11 +332,11 @@
       /// Returns the reason to reject a function call from Gemini, or `nil` if the session can run
       /// it.
       ///
-      /// `LanguageModelSession` runs any tool call that names one of the session's tools, even
-      /// when the tool calling mode is `disallowed` or the tool isn't enabled for the request.
-      /// Gemini sometimes returns a function call when it's told not to call functions, or for a
-      /// function that the request doesn't declare, so the executor only passes on function calls
-      /// to the request's enabled tools while function calling is enabled.
+      /// `LanguageModelSession` runs any tool call that names one of the session's tools, even when
+      /// the tool calling mode is `disallowed` or the tool isn't enabled for the request. Gemini
+      /// sometimes returns a function call when it's told not to call functions, or for a function
+      /// that the request doesn't declare, so the executor only passes on function calls to the
+      /// request's enabled tools while function calling is enabled.
       ///
       /// - Parameters:
       ///   - name: The name of the function that Gemini called.

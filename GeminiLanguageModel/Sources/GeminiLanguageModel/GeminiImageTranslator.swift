@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import GeminiAPIDataModels
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   #if canImport(ImageIO)
     import CoreGraphics
@@ -117,7 +117,7 @@
       ///   image can't be read, decoded, or encoded.
       static func partData(
         for attachment: Transcript.ImageAttachment
-      ) throws(TranslationError) -> Part.PartData {
+      ) throws(TranslationError) -> Shared.Part.PartData {
         // Reading `orientation` is safe for every attachment source. Reading `cgImage` isn't: it
         // traps for URL-backed attachments whose image couldn't be loaded (e.g., `gs://` URLs), so
         // URL-backed attachments are loaded from their file bytes instead.
@@ -152,7 +152,7 @@
       private static func blob(
         forFileAt url: URL,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         let data: Data
         do {
           data = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -166,8 +166,8 @@
       ///
       /// The data is sent unchanged when it's in a pass-through format, its primary image is its
       /// first image, `orientation` is `.up`, and the first image has no embedded non-default
-      /// orientation. Otherwise, the first image is decoded, rotated to its display orientation, and
-      /// re-encoded as JPEG.
+      /// orientation. Otherwise, the first image is decoded, rotated to its display orientation,
+      /// and re-encoded as JPEG.
       ///
       /// `orientation` must be resolved the way `Transcript.ImageAttachment` resolves it: an
       /// explicit orientation if one was given, or else the first image's embedded orientation. An
@@ -182,7 +182,7 @@
       private static func blob(
         forImageData data: Data,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
           CGImageSourceGetCount(source) > 0
         else {
@@ -199,7 +199,7 @@
           let type = UTType(typeIdentifier as String),
           let mimeType = passThroughMIMETypes[type]
         {
-          return Blob {
+          return Shared.Blob {
             $0.mimeType = mimeType
             $0.data = data
           }
@@ -222,7 +222,7 @@
       private static func jpegBlob(
         for image: CGImage,
         orientation: CGImagePropertyOrientation
-      ) throws(TranslationError) -> Blob {
+      ) throws(TranslationError) -> Shared.Blob {
         let orientedImage = try orientedOpaqueImage(from: image, orientation: orientation)
         let data = NSMutableData()
         guard
@@ -242,7 +242,7 @@
         guard CGImageDestinationFinalize(destination) else {
           throw .encodingFailed
         }
-        return Blob {
+        return Shared.Blob {
           $0.mimeType = jpegMIMEType
           $0.data = data as Data
         }
@@ -308,9 +308,9 @@
 
       /// Creates an 8-bit opaque RGB bitmap context.
       ///
-      /// The preferred color space is used when it's a standard-range, non-HDR RGB color space (such
-      /// as sRGB or Display P3). Otherwise, including for extended-range and HDR color spaces, which
-      /// can't be represented in an 8-bit JPEG, sRGB is used.
+      /// The preferred color space is used when it's a standard-range, non-HDR RGB color space
+      /// (such as sRGB or Display P3). Otherwise, including for extended-range and HDR color
+      /// spaces, which can't be represented in an 8-bit JPEG, sRGB is used.
       ///
       /// - Parameters:
       ///   - width: The width of the context, in pixels.
@@ -456,7 +456,7 @@
       ///   re-encoding.
       static func partData(
         for attachment: Transcript.ImageAttachment
-      ) throws(TranslationError) -> Part.PartData {
+      ) throws(TranslationError) -> Shared.Part.PartData {
         guard let url = attachment.url else {
           throw .undecodableImage
         }
@@ -490,7 +490,7 @@
           throw .undecodableImage
         }
         return .inlineData(
-          Blob {
+          Shared.Blob {
             $0.mimeType = mimeType
             $0.data = data
           }

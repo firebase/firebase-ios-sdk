@@ -76,7 +76,7 @@ let package = Package(
       name: "GeminiLanguageModel",
       dependencies: [
         "GeminiAPIClient",
-        "GeminiAPIDataModels",
+        "_GeminiGenerateContentWire",
         foundationModelsFakeDependency,
       ],
       swiftSettings: defaultSwiftSettings
@@ -108,7 +108,7 @@ let package = Package(
     .target(
       name: "GeminiAPIClient",
       dependencies: [
-        "GeminiAPIDataModels"
+        "_GeminiGenerateContentWire"
       ],
       swiftSettings: defaultSwiftSettings
     ),
@@ -121,7 +121,7 @@ let package = Package(
       swiftSettings: defaultSwiftSettings
     ),
     .target(
-      name: "GeminiAPIDataModels",
+      name: "_GeminiGenerateContentWire",
       swiftSettings: [
         .enableUpcomingFeature("ExistentialAny"),
         .enableUpcomingFeature("MemberImportVisibility"),

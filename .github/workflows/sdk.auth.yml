@@ -9,8 +9,13 @@ on:
     paths:
     - 'FirebaseAuth**'
     - 'FirebaseAuth/Interop/*.h'
+    # The wire compatibility unit tests use the shared HTTPWireRecorder.
+    - 'FirebaseTestingSupport/WireCompatibility/**'
+    # Requests go through FirebaseCoreInternal's HTTP client.
+    - 'FirebaseCore/Internal/Sources/Networking/**'
     - '.github/workflows/sdk.auth.yml'
     - '.github/workflows/_spm.yml'
+    - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_quickstart.yml'
@@ -35,6 +40,8 @@ jobs:
     with:
       target: AuthUnit
       buildonly_platforms: macOS
+      # The unit tests cover deprecated APIs such as `updateEmail(to:)`.
+      ignore_deprecation_warnings: true
 
   spm_app_extension:
     uses: ./.github/workflows/_spm.yml
@@ -50,6 +57,13 @@ jobs:
       product: FirebaseAuth
       target: FirebaseAuth-Unit-unit
       buildonly: true
+
+  # Replaces the `--analyze` step of `pod lib lint`.
+  spm-analyze:
+    uses: ./.github/workflows/_spm_analyze.yml
+    with:
+      scheme: FirebaseAuth
+      source_paths: FirebaseAuth/Sources FirebaseAuth/Interop
 
   pod_lib_lint:
     strategy:

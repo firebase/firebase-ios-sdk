@@ -14,6 +14,7 @@ on:
     - 'FirebaseAuth/Interop/*.h'
     - '.github/workflows/sdk.database.yml'
     - '.github/workflows/_spm.yml'
+    - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_quickstart.yml'
@@ -37,12 +38,31 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: ${{  matrix.target }}
+      # `FIRDatabase` is deprecated on watchOS 9.0 and later (#10195), and the
+      # SDK and its tests use it internally. Xcode 27 builds for watchOS 9.0 or
+      # later, so every internal use warns there.
+      # TODO: Remove when Database stops warning about its own deprecation.
+      ignore_deprecation_warnings: true
+
+  spm-integration:
+    uses: ./.github/workflows/_spm.yml
+    with:
+      target: DatabaseIntegration
+      platforms: '["iOS"]'
+      setup_command: scripts/run_database_emulator.sh start
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
     with:
       product: FirebaseDatabase
       target: FirebaseDatabase-Unit-unit
+
+  # Replaces the `--analyze` step of `pod lib lint`.
+  spm-analyze:
+    uses: ./.github/workflows/_spm_analyze.yml
+    with:
+      scheme: FirebaseDatabase
+      source_paths: FirebaseDatabase/Sources
 
   pod_lib_lint:
     uses: ./.github/workflows/_cocoapods.yml

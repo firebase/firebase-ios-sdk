@@ -25,8 +25,8 @@
 
   /// Errors that can occur during language model interactions.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`LanguageModelError`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror).
   @nonexhaustive
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
@@ -63,7 +63,8 @@
   extension LanguageModelError {
     /// Payload describing a context size exceeded error.
     ///
-    /// - SeeAlso: [`LanguageModelError.ContextSizeExceeded`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/contextsizeexceeded)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.ContextSizeExceeded`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/contextsizeexceeded)
     public struct ContextSizeExceeded: Sendable {
       /// The maximum context size allowed by the model.
       public var contextSize: Int
@@ -101,7 +102,8 @@
   extension LanguageModelError {
     /// Payload describing a rate-limiting error.
     ///
-    /// - SeeAlso: [`LanguageModelError.RateLimited`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/ratelimited)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.RateLimited`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/ratelimited)
     public struct RateLimited: Sendable {
       /// The date and time when the rate limit resets, or `nil` if unknown.
       public var resetDate: Date?
@@ -131,7 +133,8 @@
   extension LanguageModelError {
     /// Payload describing a safety guardrail violation error.
     ///
-    /// - SeeAlso: [`LanguageModelError.GuardrailViolation`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/guardrailviolation)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.GuardrailViolation`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/guardrailviolation)
     public struct GuardrailViolation: Sendable {
       /// A developer-facing description of the error.
       public var debugDescription: String
@@ -154,7 +157,8 @@
   extension LanguageModelError {
     /// Payload describing a model refusal error.
     ///
-    /// - SeeAlso: [`LanguageModelError.Refusal`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/refusal)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.Refusal`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/refusal)
     public struct Refusal: Sendable {
       /// A developer-facing description of the error.
       public var debugDescription: String
@@ -186,7 +190,8 @@
   extension LanguageModelError {
     /// Payload describing an unsupported capability error.
     ///
-    /// - SeeAlso: [`LanguageModelError.UnsupportedCapability`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedcapability)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.UnsupportedCapability`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedcapability)
     public struct UnsupportedCapability: Sendable {
       /// The capability that is not supported.
       public var capability: LanguageModelCapabilities.Capability
@@ -218,7 +223,8 @@
   extension LanguageModelError {
     /// Payload describing an unsupported transcript content error.
     ///
-    /// - SeeAlso: [`LanguageModelError.UnsupportedTranscriptContent`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedtranscriptcontent)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.UnsupportedTranscriptContent`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedtranscriptcontent)
     public struct UnsupportedTranscriptContent: Sendable {
       /// The transcript entries that are not supported.
       public var unsupportedContent: [Transcript.Entry]
@@ -250,7 +256,8 @@
   extension LanguageModelError {
     /// Payload describing an unsupported generation guide error.
     ///
-    /// - SeeAlso: [`LanguageModelError.UnsupportedGenerationGuide`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedgenerationguide)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.UnsupportedGenerationGuide`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedgenerationguide)
     public struct UnsupportedGenerationGuide: Sendable {
       /// The name of the unsupported schema, or `nil` if unnamed.
       public var schemaName: String?
@@ -282,7 +289,8 @@
   extension LanguageModelError {
     /// Payload describing an unsupported language or locale error.
     ///
-    /// - SeeAlso: [`LanguageModelError.UnsupportedLanguageOrLocale`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedlanguageorlocale)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.UnsupportedLanguageOrLocale`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/unsupportedlanguageorlocale)
     public struct UnsupportedLanguageOrLocale: Sendable {
       /// The unsupported language code.
       public var languageCode: Locale.LanguageCode
@@ -314,7 +322,8 @@
   extension LanguageModelError {
     /// Payload describing a request timeout error.
     ///
-    /// - SeeAlso: [`LanguageModelError.Timeout`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/timeout)
+    /// - SeeAlso:
+    ///   [`LanguageModelError.Timeout`](https://developer.apple.com/documentation/foundationmodels/languagemodelerror/timeout)
     public struct Timeout: Sendable {
       /// A developer-facing description of the error.
       public var debugDescription: String

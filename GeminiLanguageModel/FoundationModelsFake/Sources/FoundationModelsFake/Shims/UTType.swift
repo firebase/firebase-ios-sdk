@@ -716,8 +716,8 @@
       /// Returns the identifiers that the type with `normalizedIdentifier` conforms to.
       ///
       /// - Parameter normalizedIdentifier: A lowercased type identifier.
-      /// - Returns: The known type's parents, or `public.data` and `public.item` for an
-      ///   unknown type.
+      /// - Returns: The known type's parents, or `public.data` and `public.item` for an unknown
+      ///   type.
       private static func knownParentIdentifiers(for normalizedIdentifier: String) -> Set<String> {
         if let known = knownTypes[normalizedIdentifier] {
           return known.parentIdentifiers

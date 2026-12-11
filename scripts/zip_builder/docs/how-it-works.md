@@ -92,7 +92,11 @@ Also:
   `release.dependencyBundleIdPrefix` (when set) for dependencies. Characters a bundle ID can't
   hold become hyphens (`openssl_grpc` → `openssl-grpc`), as in CocoaPods' bundle IDs.
 - The version is the release version for the root package, else the package's resolved version.
-  A dependency not resolved to a tag falls back to the release version, with a warning.
+  A dependency resolved to a branch or revision has none, so it gets the highest release tag
+  (`X.Y.Z` or `vX.Y.Z`) on its checked-out commit, in its checkout or the SwiftPM mirror in
+  `.build/repositories` it was cloned from (`Planning/TaggedVersions.swift`): a release is
+  tagged on `main`, so a package resolved to `main` at a release gets that release's version.
+  Without such a tag, it falls back to the release version, with a warning.
 - Modules are dynamic from the start, because linker settings are only translated while planning,
   when they're in a dynamic product or when the framework they end up in is dynamic by config:
   with `build.linkage: dynamic`, every framework not in `frameworks.static`; else those in
@@ -171,7 +175,7 @@ Xcode generates a framework's module map from a public umbrella named after the 
 |---|---|
 | A custom `module.modulemap` | The map, translated to a framework module map; no umbrella |
 | A code-free public `<Module>.h` | Nothing: that header is the umbrella |
-| A `<Module>.h` with declarations (`GTMSessionFetcher.h`) | A generated `<Module>-umbrella.h`, and a module map naming it |
+| A `<Module>.h` with declarations | A generated `<Module>-umbrella.h`, and a module map naming it |
 | No `<Module>.h` | A generated `<Module>.h`, even for pure Swift |
 
 Only a code-free `<Module>.h` is an umbrella, since real umbrellas only import. A generated one:
@@ -306,7 +310,7 @@ references to them point at the parent.
 ### Renaming
 
 `frameworks.rename` renames a framework before anything is built, so its module, umbrella and
-bundle ID use the new name (`GTMSessionFetcherCore` → `GTMSessionFetcher`). Binaries can't be
+bundle ID use the new name (`abseil` → `absl`). Binaries can't be
 renamed: their name is inside their slices. A taken name is skipped, because names identify
 frameworks in folders, dependencies and the cache. A rename whose old name is missing while its
 new name is already in the plan is already done, and is skipped without a warning (a debug log):

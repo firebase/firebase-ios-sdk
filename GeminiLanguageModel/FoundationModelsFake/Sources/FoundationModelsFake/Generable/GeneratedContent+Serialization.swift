@@ -27,16 +27,16 @@
     /// Separators are `", "` and `": "`, there are no newlines, `/` isn't escaped, and object keys
     /// follow the explicit order (or dictionary order when there is none). Hidden keys are dropped.
     ///
-    /// - Important: Like Apple's framework, this traps when an explicit order names a key that
-    ///   has no property, and when a number is NaN or infinite.
+    /// - Important: Like Apple's framework, this traps when an explicit order names a key that has
+    ///   no property, and when a number is NaN or infinite.
     var jsonString: String {
       var result = ""
       appendJSONString(to: &result, trapsOnNonFiniteNumbers: true)
       return result
     }
 
-    /// The `jsonString` form of this node for error messages, with NaN and infinite numbers
-    /// written as `nan` and `inf` instead of trapping.
+    /// The `jsonString` form of this node for error messages, with NaN and infinite numbers written
+    /// as `nan` and `inf` instead of trapping.
     var descriptionForErrors: String {
       var result = ""
       appendJSONString(to: &result, trapsOnNonFiniteNumbers: false)
@@ -146,15 +146,15 @@
   /// Apple's `GeneratedContent` isn't `Codable`, but the transcript format embeds generated content
   /// (structured segments, metadata) as JSON. Use this wrapper inside `Codable` containers:
   ///
-  /// - Encoding writes the JSON value, including hidden keys (those missing from `orderedKeys`), like
-  ///   Apple's `debugDescription`. Keys are handed to the keyed container in `orderedKeys` order
-  ///   followed by hidden keys, but the output order is up to the encoder: `JSONEncoder` on Darwin
-  ///   writes keyed containers in hash order unless you set `.sortedKeys`. Encoding throws
+  /// - Encoding writes the JSON value, including hidden keys (those missing from `orderedKeys`),
+  ///   like Apple's `debugDescription`. Keys are handed to the keyed container in `orderedKeys`
+  ///   order followed by hidden keys, but the output order is up to the encoder: `JSONEncoder` on
+  ///   Darwin writes keyed containers in hash order unless you set `.sortedKeys`. Encoding throws
   ///   `EncodingError.invalidValue` for NaN or infinite numbers.
-  /// - Decoding produces the same content as Apple's framework: every node complete, objects with `order:
-  ///   nil` (so decoded content isn't `==` to content built with explicit key order), and a `nil`
-  ///   ``GenerationID``. Unlike ``GeneratedContent/init(json:)``, a top-level number decodes as
-  ///   complete.
+  /// - Decoding produces the same content as Apple's framework: every node complete, objects with
+  ///   `order: nil` (so decoded content isn't `==` to content built with explicit key order), and a
+  ///   `nil` ``GenerationID``. Unlike ``GeneratedContent/init(json:)``, a top-level number decodes
+  ///   as complete.
   struct CodableGeneratedContent: Codable, Sendable, Equatable {
     /// The wrapped content.
     var content: GeneratedContent

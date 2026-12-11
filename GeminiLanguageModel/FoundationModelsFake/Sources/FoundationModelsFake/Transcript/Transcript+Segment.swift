@@ -22,7 +22,8 @@
   extension Transcript {
     /// A content segment within a transcript entry.
     ///
-    /// - SeeAlso: [`Transcript.Segment`](https://developer.apple.com/documentation/foundationmodels/transcript/segment)
+    /// - SeeAlso:
+    ///   [`Transcript.Segment`](https://developer.apple.com/documentation/foundationmodels/transcript/segment)
     @nonexhaustive
     public enum Segment: Sendable, Identifiable, Equatable {
       /// A plain-text segment.
@@ -77,7 +78,8 @@
   extension Transcript {
     /// A text-based transcript segment.
     ///
-    /// - SeeAlso: [`Transcript.TextSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/textsegment)
+    /// - SeeAlso:
+    ///   [`Transcript.TextSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/textsegment)
     public struct TextSegment: Sendable, Identifiable, Equatable {
       /// The unique identifier of the text segment.
       public var id: String
@@ -103,7 +105,8 @@
   extension Transcript {
     /// A structured data segment in a transcript.
     ///
-    /// - SeeAlso: [`Transcript.StructuredSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/structuredsegment)
+    /// - SeeAlso:
+    ///   [`Transcript.StructuredSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/structuredsegment)
     public struct StructuredSegment: Sendable, Identifiable, Equatable {
       /// The unique identifier of the structured segment.
       public var id: String
@@ -136,7 +139,8 @@
   extension Transcript {
     /// A transcript segment containing an attachment.
     ///
-    /// - SeeAlso: [`Transcript.AttachmentSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/attachmentsegment)
+    /// - SeeAlso:
+    ///   [`Transcript.AttachmentSegment`](https://developer.apple.com/documentation/foundationmodels/transcript/attachmentsegment)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct AttachmentSegment: Sendable, Identifiable, Equatable {

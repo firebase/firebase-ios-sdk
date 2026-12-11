@@ -15,8 +15,8 @@
 #if compiler(>=6.4)
   /// Configuration options that control response generation and sampling behavior.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`GenerationOptions`](https://developer.apple.com/documentation/foundationmodels/generationoptions).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -79,7 +79,8 @@
   extension GenerationOptions {
     /// The strategy used to sample candidate tokens during generation.
     ///
-    /// - SeeAlso: [`GenerationOptions.SamplingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/samplingmode)
+    /// - SeeAlso:
+    ///   [`GenerationOptions.SamplingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/samplingmode)
     public struct SamplingMode: Sendable, Equatable {
       /// The underlying sampling algorithm and parameters.
       @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
@@ -122,7 +123,8 @@
   extension GenerationOptions.SamplingMode {
     /// The kind of sampling algorithm applied during generation.
     ///
-    /// - SeeAlso: [`GenerationOptions.SamplingMode.Kind`](https://developer.apple.com/documentation/foundationmodels/generationoptions/samplingmode/kind)
+    /// - SeeAlso:
+    ///   [`GenerationOptions.SamplingMode.Kind`](https://developer.apple.com/documentation/foundationmodels/generationoptions/samplingmode/kind)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public enum Kind: Sendable, Equatable {
@@ -140,7 +142,8 @@
   extension GenerationOptions {
     /// The mode determining whether and how tools may be invoked during generation.
     ///
-    /// - SeeAlso: [`GenerationOptions.ToolCallingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode)
+    /// - SeeAlso:
+    ///   [`GenerationOptions.ToolCallingMode`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct ToolCallingMode: Sendable, Equatable {
@@ -161,7 +164,8 @@
   extension GenerationOptions.ToolCallingMode {
     /// The kind of tool calling behavior allowed during generation.
     ///
-    /// - SeeAlso: [`GenerationOptions.ToolCallingMode.Kind`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode/kind)
+    /// - SeeAlso:
+    ///   [`GenerationOptions.ToolCallingMode.Kind`](https://developer.apple.com/documentation/foundationmodels/generationoptions/toolcallingmode/kind)
     public enum Kind: Sendable, Equatable {
       /// The model may choose whether to invoke tools.
       case allowed

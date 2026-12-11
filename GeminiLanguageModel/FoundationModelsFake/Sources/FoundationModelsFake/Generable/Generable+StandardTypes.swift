@@ -277,8 +277,8 @@
     ///
     /// This reproduces `NSDecimalNumber.doubleValue` on every platform: the mantissa is accumulated
     /// in 16-bit words, then scaled by repeated multiplication or division by 10. It matched
-    /// `NSDecimalNumber` bit for bit on 20,000 random decimals on macOS, including results such
-    /// as `0.0000001` → `1.0000000000000002e-07`.
+    /// `NSDecimalNumber` bit for bit on 20,000 random decimals on macOS, including results such as
+    /// `0.0000001` → `1.0000000000000002e-07`.
     private var doubleValueForGeneratedContent: Double {
       if isNaN {
         return .nan

@@ -15,10 +15,10 @@
 #if compiler(>=6.4)
   /// The JSON value stored inside ``GeneratedContent``.
   ///
-  /// Every node carries its own completeness flag, objects store their properties in a
-  /// `Dictionary` plus an optional explicit key order, and nested nodes carry no ``GenerationID``.
-  /// Equality is synthesized, so it compares the storage (including `order`, where `nil` differs
-  /// from an explicit order) and `isComplete` at every level.
+  /// Every node carries its own completeness flag, objects store their properties in a `Dictionary`
+  /// plus an optional explicit key order, and nested nodes carry no ``GenerationID``. Equality is
+  /// synthesized, so it compares the storage (including `order`, where `nil` differs from an
+  /// explicit order) and `isComplete` at every level.
   struct ContentNode: Sendable, Equatable {
     /// The kinds of values a node can hold.
     enum Storage: Sendable, Equatable {

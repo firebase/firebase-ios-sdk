@@ -16,6 +16,10 @@
 
 #import <XCTest/XCTest.h>
 
+#import "FirebaseDatabase/Sources/Api/Private/FIRDatabase_Private.h"
+#import "FirebaseDatabase/Sources/FIRDatabaseConfig_Private.h"
+#import "FirebaseDatabase/Sources/Utilities/FParsedUrl.h"
+#import "FirebaseDatabase/Sources/Utilities/FUtilities.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestBase.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 
@@ -162,7 +166,7 @@ static NSUInteger fGlobalKeepSyncedTestCounter = 0;
   [ref keepSynced:NO];
 }
 
-- (void)testKeepSyncedNoDoesNotAffectExistingObserver {
+- (void)testKeepSyncedFalseDoesNotAffectExistingObserver {
   FIRDatabaseReference *ref = [FTestHelpers getRandomNodeWithoutPersistence];
 
   [ref keepSynced:YES];
@@ -217,7 +221,20 @@ static NSUInteger fGlobalKeepSyncedTestCounter = 0;
 }
 
 - (void)testRootIsKeptSynced {
-  FIRDatabaseReference *ref = [[FTestHelpers getRandomNodeWithoutPersistence] root];
+  // Use a namespace of its own, so keeping the root synced doesn't download the data of every
+  // other test.
+  NSString *namespace =
+      [NSString stringWithFormat:@"keep-synced-%@", [[NSUUID UUID].UUIDString lowercaseString]];
+  FIRDatabaseConfig *config = [FTestHelpers configForName:namespace];
+  config.persistenceEnabled = NO;
+  NSString *url = [NSString stringWithFormat:@"%@?ns=%@", [FTestHelpers databaseURL], namespace];
+  FParsedUrl *parsedUrl = [FUtilities parseUrl:url];
+  FIRDatabaseReference *ref = [[FIRDatabase createDatabaseForTests:parsedUrl.repoInfo
+                                                            config:config] reference];
+  // Dispose of the repo when the test ends, even if it fails.
+  [self addTeardownBlock:^{
+    [FRepoManager disposeRepos:config];
+  }];
 
   [ref keepSynced:YES];
   // Run on random child to make sure writes from this test doesn't interfere with any other tests.
