@@ -827,6 +827,112 @@ class TestQualifiedNames(unittest.TestCase):
         },
     )
 
+  def test_nested_type_renames_applies_to_enum_array_and_object(self):
+    config = config_lib.GeneratorConfig(
+        nested_type_renames={
+            "VoiceActivity.Type": "ActivityType",
+            "Holder.Type": "ItemKind",
+            "Parent.Child.Type": "Details",
+        }
+    )
+    resolved = {
+        "VoiceActivity": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["TYPE_UNSPECIFIED", "ACTIVITY_START"],
+                }
+            },
+        },
+        "Holder": {
+            "type": "object",
+            "properties": {
+                "types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["TYPE_UNSPECIFIED", "ONE"],
+                    },
+                }
+            },
+        },
+        "Parent.Child": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}},
+                }
+            },
+        },
+    }
+    swift_types = process(resolved, config=config)
+    by_key = {(t.namespace, t.name): t for t in swift_types}
+
+    self.assertIn(("VoiceActivity", "ActivityType"), by_key)
+    self.assertEqual(
+        by_key[("", "VoiceActivity")].properties[0].swift_type, "ActivityType"
+    )
+    self.assertIn(("Holder", "ItemKind"), by_key)
+    self.assertEqual(
+        by_key[("", "Holder")].properties[0].swift_type, "[ItemKind]"
+    )
+    self.assertIn(("Parent.Child", "Details"), by_key)
+    self.assertEqual(
+        by_key[("Parent", "Child")].properties[0].swift_type, "Details"
+    )
+
+  def test_reserved_nested_type_name_without_rename_raises(self):
+    cases = (
+        (
+            "enum",
+            {
+                "VoiceActivity": {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["TYPE_UNSPECIFIED", "ACTIVITY_START"],
+                        }
+                    },
+                }
+            },
+        ),
+        (
+            "array_enum",
+            {
+                "Holder": {
+                    "type": "object",
+                    "properties": {
+                        "protocols": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": ["A", "B"]},
+                        }
+                    },
+                }
+            },
+        ),
+        (
+            "nested_object",
+            {
+                "Holder": {
+                    "type": "object",
+                    "properties": {
+                        "self": {
+                            "type": "object",
+                            "properties": {"name": {"type": "string"}},
+                        }
+                    },
+                }
+            },
+        ),
+    )
+    for label, resolved in cases:
+      with self.subTest(label=label):
+        with self.assertRaisesRegex(ValueError, "nestedTypeRenames"):
+          process(resolved)
+
 
 class TestBackendFieldAliases(unittest.TestCase):
 

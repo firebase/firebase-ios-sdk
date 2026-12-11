@@ -25,9 +25,8 @@ import os
 from typing import Any
 import urllib.request
 
-import yaml
-
 from swift_typegen import config as config_lib
+import yaml
 
 DISCOVERY_URL = (
     "https://firebasevertexai.googleapis.com/$discovery/rest?version=v1beta"
@@ -79,6 +78,13 @@ STANDALONE_ENUM_RULES: list[dict[str, Any]] = [
         ),
         "name_fn": lambda prefix: f"{prefix}ModelStage",
         "description": "Model lifecycle stages.",
+    },
+    {
+        "pattern": lambda s_name, p_name, cases: bool(
+            cases and cases[0].startswith("ACTIVITY_HANDLING_")
+        ),
+        "name_fn": lambda prefix: f"{prefix}ActivityHandling",
+        "description": "The different ways of handling user activity.",
     },
 ]
 
@@ -200,8 +206,8 @@ def extract_standalone_enums(
   Args:
       schemas: Dictionary mapping schema names to schema definitions.
       prefixes: Backend schema name prefixes (generatorConfig.backends).
-          Extracted enums are named with the prefix of the schema they
-          were found in, so each backend gets its own standalone enum.
+        Extracted enums are named with the prefix of the schema they were found
+        in, so each backend gets its own standalone enum.
   """
   extracted: dict[str, Any] = {}
   for s_name, s_data in list(schemas.items()):

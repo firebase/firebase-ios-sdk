@@ -513,7 +513,11 @@ class SchemaProcessor:
         swift_type_str = override_type
 
       elif "enum" in prop_data:
-        enum_name = naming.to_camel_case(prop_name, lower=False)
+        enum_name = self._resolve_nested_type_name(
+            naming.to_camel_case(prop_name, lower=False),
+            name,
+            lookup_name,
+        )
         self._append_nested_enum(
             enum_name=enum_name,
             enum_data=prop_data,
@@ -529,8 +533,10 @@ class SchemaProcessor:
           and isinstance(items_data.get("enum"), list)
           and items_data["enum"]
       ):
-        enum_name = naming.to_camel_case(
-            naming.singularize(prop_name), lower=False
+        enum_name = self._resolve_nested_type_name(
+            naming.to_camel_case(naming.singularize(prop_name), lower=False),
+            name,
+            lookup_name,
         )
         self._append_nested_enum(
             enum_name=enum_name,
@@ -542,7 +548,11 @@ class SchemaProcessor:
         swift_type_str = f"[{enum_name}]"
 
       elif prop_data.get("type") == "object" and "properties" in prop_data:
-        nested_name = naming.to_camel_case(prop_name, lower=False)
+        nested_name = self._resolve_nested_type_name(
+            naming.to_camel_case(prop_name, lower=False),
+            name,
+            lookup_name,
+        )
         nested_namespace = (
             f"{actual_namespace}.{actual_name}"
             if actual_namespace
@@ -720,6 +730,29 @@ class SchemaProcessor:
             f"oneOf property '{st.oneof_property_name}' on schema"
             f" '{schema_name}' collides with an existing property."
         )
+
+  def _resolve_nested_type_name(
+      self,
+      default_name: str,
+      schema_name: str,
+      lookup_name: str,
+  ) -> str:
+    """Resolves a nested type name, applying nestedTypeRenames if configured."""
+    raw_default = default_name.strip("`")
+    for prefix in (schema_name, lookup_name):
+      key = f"{prefix}.{raw_default}"
+      if key in self.config.nested_type_renames:
+        return self.config.nested_type_renames[key]
+    if (
+        default_name.startswith("`")
+        or raw_default in config_lib.RESERVED_NESTED_TYPE_NAMES
+    ):
+      raise ValueError(
+          f"Derived nested type name {raw_default!r} on schema"
+          f" '{schema_name}' is reserved in Swift; rename it with"
+          f" generatorConfig.nestedTypeRenames['{lookup_name}.{raw_default}']."
+      )
+    return default_name
 
   def _append_nested_enum(
       self,

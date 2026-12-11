@@ -129,6 +129,154 @@ struct WireBackendTests {
     #expect(jsonObject[absentKey] == nil)
   }
 
+  // MARK: - BidiGenerateContent.UsageMetadata
+
+  @Test
+  func decodeBidiUsageMetadataDeveloperAPI() throws {
+    let json = """
+      {
+        "promptTokenCount": 12,
+        "responseTokenCount": 31,
+        "totalTokenCount": 43,
+        "responseTokensDetails": [
+          {
+            "modality": "AUDIO",
+            "tokenCount": 31
+          }
+        ]
+      }
+      """
+
+    let metadata = try JSONDecoder().decode(
+      BidiGenerateContent.UsageMetadata.self, from: Data(json.utf8)
+    )
+
+    #expect(metadata.promptTokenCount == 12)
+    #expect(metadata.responseTokenCount == 31)
+    #expect(metadata.totalTokenCount == 43)
+    #expect(metadata.responseTokensDetails?.count == 1)
+    #expect(metadata.responseTokensDetails?.first?.modality == .audio)
+    #expect(metadata.responseTokensDetails?.first?.tokenCount == 31)
+  }
+
+  @Test
+  func decodeBidiUsageMetadataEnterpriseAPI() throws {
+    let json = """
+      {
+        "promptTokenCount": 8,
+        "candidatesTokenCount": 19,
+        "totalTokenCount": 27,
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 19
+          }
+        ],
+        "trafficType": "ON_DEMAND"
+      }
+      """
+
+    let metadata = try JSONDecoder().decode(
+      BidiGenerateContent.UsageMetadata.self, from: Data(json.utf8)
+    )
+
+    #expect(metadata.promptTokenCount == 8)
+    #expect(metadata.responseTokenCount == 19)
+    #expect(metadata.totalTokenCount == 27)
+    #expect(metadata.responseTokensDetails?.count == 1)
+    #expect(metadata.responseTokensDetails?.first?.modality == .text)
+    #expect(metadata.responseTokensDetails?.first?.tokenCount == 19)
+    #expect(metadata.trafficType == .onDemand)
+  }
+
+  @Test(
+    arguments: [
+      (nil as Core.WireBackend?, 31, Shared.Modality.audio),
+      (Core.WireBackend.developerAPI, 31, Shared.Modality.audio),
+      (Core.WireBackend.enterpriseAPI, 19, Shared.Modality.text),
+    ]
+  )
+  func decodeBidiUsageMetadataRespectsBackendUserInfoWhenBothKeysPresent(
+    backend: Core.WireBackend?,
+    expectedCount: Int,
+    expectedModality: Shared.Modality
+  ) throws {
+    let json = """
+      {
+        "responseTokenCount": 31,
+        "candidatesTokenCount": 19,
+        "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 31}],
+        "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 19}]
+      }
+      """
+    let decoder = JSONDecoder()
+    if let backend {
+      decoder.userInfo[.geminiWireBackend] = backend
+    }
+
+    let metadata = try decoder.decode(
+      BidiGenerateContent.UsageMetadata.self, from: Data(json.utf8)
+    )
+
+    #expect(metadata.responseTokenCount == expectedCount)
+    #expect(metadata.responseTokensDetails?.first?.modality == expectedModality)
+    #expect(metadata.responseTokensDetails?.first?.tokenCount == expectedCount)
+  }
+
+  @Test(
+    arguments: [
+      (
+        nil as Core.WireBackend?,
+        "responseTokenCount",
+        "candidatesTokenCount",
+        "responseTokensDetails",
+        "candidatesTokensDetails"
+      ),
+      (
+        Core.WireBackend.developerAPI,
+        "responseTokenCount",
+        "candidatesTokenCount",
+        "responseTokensDetails",
+        "candidatesTokensDetails"
+      ),
+      (
+        Core.WireBackend.enterpriseAPI,
+        "candidatesTokenCount",
+        "responseTokenCount",
+        "candidatesTokensDetails",
+        "responseTokensDetails"
+      ),
+    ]
+  )
+  func encodeBidiUsageMetadataUsesBackendKeys(
+    backend: Core.WireBackend?,
+    expectedCountKey: String,
+    absentCountKey: String,
+    expectedDetailsKey: String,
+    absentDetailsKey: String
+  ) throws {
+    let detail = Shared.ModalityTokenCount {
+      $0.modality = .audio
+      $0.tokenCount = 42
+    }
+    let metadata = BidiGenerateContent.UsageMetadata {
+      $0.responseTokenCount = 42
+      $0.responseTokensDetails = [detail]
+    }
+    let encoder = JSONEncoder()
+    if let backend {
+      encoder.userInfo[.geminiWireBackend] = backend
+    }
+
+    let data = try encoder.encode(metadata)
+    let jsonObject = try JSONDecoder().decode([String: Core.JSONValue].self, from: data)
+
+    #expect(jsonObject[expectedCountKey] != nil)
+    #expect(jsonObject[absentCountKey] == nil)
+    #expect(jsonObject[expectedDetailsKey] != nil)
+    #expect(jsonObject[absentDetailsKey] == nil)
+  }
+
   // MARK: - ResponseFormatConfig
 
   @Test(

@@ -357,6 +357,7 @@ class TestGeneratorConfig(unittest.TestCase):
             "Shared",
             "GenerateContent",
             "TemplateGenerateContent",
+            "BidiGenerateContent",
         ),
     )
     self.assertEqual(
@@ -367,12 +368,36 @@ class TestGeneratorConfig(unittest.TestCase):
             "BidiGenerateContent",
         ],
     )
-    self.assertFalse(config.output_layout.surfaces[-1].generate)
+    self.assertTrue(all(s.generate for s in config.output_layout.surfaces))
     self.assertNotIn("Core", config.output_layout.directories)
     self.assertNotIn("Manual", config.output_layout.directories)
-    self.assertNotIn("BidiGenerateContent", config.output_layout.directories)
     self.assertIn("Part", config.oneofs)
+    self.assertIn("BidiGenerateContentClientMessage", config.oneofs)
+    self.assertIn("BidiGenerateContentServerMessage", config.oneofs)
+    self.assertNotIn(
+        "voiceActivity",
+        config.oneofs["BidiGenerateContentServerMessage"].properties,
+    )
     self.assertIn("CitationMetadata", config.backend_field_aliases)
+    self.assertEqual(
+        config.backend_field_aliases["BidiGenerateContentUsageMetadata"],
+        {
+            "responseTokenCount": config_lib.BackendFieldAlias(
+                developer_json_name="responseTokenCount",
+                enterprise_json_name="candidatesTokenCount",
+            ),
+            "responseTokensDetails": config_lib.BackendFieldAlias(
+                developer_json_name="responseTokensDetails",
+                enterprise_json_name="candidatesTokensDetails",
+            ),
+        },
+    )
+    self.assertIn(
+        "BidiGenerateContentSetup", config.type_divergences_resolutions
+    )
+    self.assertEqual(
+        config.nested_type_renames, {"VoiceActivity.Type": "ActivityType"}
+    )
 
   def test_from_file_parses_backend_field_aliases(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -581,3 +606,85 @@ class TestGeneratorConfig(unittest.TestCase):
       with self.subTest(props=props):
         with self.assertRaisesRegex(ValueError, "OneOfConfig.properties"):
           config_lib.OneOfConfig(properties=props)  # type: ignore[arg-type]
+
+  def test_from_file_parses_nested_type_renames(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = os.path.join(tmp, "overrides.yaml")
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "generatorConfig:\n"
+            "  nestedTypeRenames:\n"
+            "    VoiceActivity.Type: ActivityType\n"
+            "    Parent.Child.Protocol: ChildProtocol\n"
+        )
+      config = config_lib.GeneratorConfig.from_file(path)
+    self.assertEqual(
+        config.nested_type_renames,
+        {
+            "VoiceActivity.Type": "ActivityType",
+            "Parent.Child.Protocol": "ChildProtocol",
+        },
+    )
+
+  def test_from_file_rejects_malformed_nested_type_renames(self):
+    for yaml_body, pattern in (
+        (
+            "  nestedTypeRenames: [VoiceActivity.Type]\n",
+            "generatorConfig.nestedTypeRenames must be a mapping",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity: ActivityType\n",
+            "nestedTypeRenames key must be",
+        ),
+        (
+            "  nestedTypeRenames:\n    .Type: ActivityType\n",
+            "nestedTypeRenames key must be",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.: ActivityType\n",
+            "nestedTypeRenames key must be",
+        ),
+        (
+            "  nestedTypeRenames:\n    'Voice Activity.Type': ActivityType\n",
+            "nestedTypeRenames key must be",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: class\n",
+            "valid nested Swift type name",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: 1Invalid\n",
+            "valid nested Swift type name",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: Protocol\n",
+            "valid nested Swift type name",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: Type\n",
+            "valid nested Swift type name",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: 123\n",
+            "valid nested Swift type name",
+        ),
+        (
+            "  nestedTypeRenames:\n    VoiceActivity.Type: true\n",
+            "valid nested Swift type name",
+        ),
+    ):
+      with self.subTest(yaml_body=yaml_body):
+        with tempfile.TemporaryDirectory() as tmp:
+          path = os.path.join(tmp, "overrides.yaml")
+          with open(path, "w", encoding="utf-8") as f:
+            f.write(f"generatorConfig:\n{yaml_body}")
+          with self.assertRaisesRegex(ValueError, pattern):
+            config_lib.GeneratorConfig.from_file(path)
+
+  def test_generator_config_validates_nested_type_renames(self):
+    with self.assertRaisesRegex(ValueError, "nestedTypeRenames"):
+      config_lib.GeneratorConfig(nested_type_renames={"NoDot": "ValidName"})
+    with self.assertRaisesRegex(ValueError, "valid nested Swift type name"):
+      config_lib.GeneratorConfig(
+          nested_type_renames={"VoiceActivity.Type": "Self"}
+      )
