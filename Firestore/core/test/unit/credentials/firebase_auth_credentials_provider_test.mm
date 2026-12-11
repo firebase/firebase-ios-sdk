@@ -32,10 +32,16 @@
 @interface FSTAuthFake : NSObject <FIRAuthInterop>
 @property(nonatomic, nullable, strong, readonly) NSString* token;
 @property(nonatomic, nullable, strong, readonly) NSString* uid;
-@property(nonatomic, readonly) BOOL forceRefreshTriggered;
+// Atomic, because GetTokenCalledByAnotherThread calls
+// -getTokenForcingRefresh:withCallback: from two threads at once.
+@property(atomic, readonly) BOOL forceRefreshTriggered;
 - (instancetype)initWithToken:(nullable NSString*)token
                           uid:(nullable NSString*)uid NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
+@end
+
+@interface FSTAuthFake ()
+@property(atomic, readwrite) BOOL forceRefreshTriggered;
 @end
 
 @implementation FSTAuthFake
@@ -59,7 +65,7 @@
 
 - (void)getTokenForcingRefresh:(BOOL)forceRefresh
                   withCallback:(nonnull FIRTokenCallback)callback {
-  _forceRefreshTriggered = forceRefresh;
+  self.forceRefreshTriggered = forceRefresh;
   callback(self.token, nil);
 }
 

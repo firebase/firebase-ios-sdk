@@ -29,6 +29,17 @@ Note:
   * This will modify the Xcode project files; you'll need to revert these
     changes to create a PR.
 
+To run only the Objective-C and C++ unit tests, which don't need the emulator,
+use the `unit` method. Set `SANITIZERS` to `asan`, `tsan` or `ubsan` to run them
+with a sanitizer:
+
+```
+SANITIZERS=tsan scripts/build.sh Firestore macOS unit
+```
+
+CI runs the macOS unit tests this way with ASan and with TSan (the
+`sanitizers-xcode` job in `.github/workflows/sdk.firestore.yml`).
+
 The [issue](https://github.com/CocoaPods/CocoaPods/issues/8729) that requires
 this workaround is that Firestore's `Podfile` contains multiple platforms, and
 ever since Xcode 10.2, CocoaPods generates Xcode projects that are break by
