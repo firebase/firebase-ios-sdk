@@ -90,6 +90,12 @@ public struct RemoteSerializer: Sendable {
   static let minTimestampSeconds: Int64 = -62_135_596_800
   static let maxTimestampSeconds: Int64 = 253_402_300_799
 
+  /// Maximum logical container nesting depth supported for Firestore Enterprise documents,
+  /// including unpacked `__serialized_map__` / `__serialized_array__` chunks.
+  static let maxLogicalNestingDepth = 100
+  private static let serializedMapFieldKey = RawUTF8Key("__serialized_map__")
+  private static let serializedArrayFieldKey = RawUTF8Key("__serialized_array__")
+
   public let databaseID: DatabaseID
 
   public init(databaseID: DatabaseID) {
@@ -359,22 +365,46 @@ public extension RemoteSerializer {
     }
   }
 
-  func readValue(from r: inout ProtobufReader) throws -> FirestoreValue {
-    try readValueGeneric(from: &r)
+  func readValue(from r: inout ProtobufReader,
+                 logicalDepth: Int = 0,
+                 unpackSerializedContainers: Bool = true) throws -> FirestoreValue {
+    try readValueGeneric(
+      from: &r,
+      logicalDepth: logicalDepth,
+      unpackSerializedContainers: unpackSerializedContainers
+    )
   }
 
-  func readValue(from r: inout UnsafeProtobufReader) throws -> FirestoreValue {
-    try readValueGeneric(from: &r)
+  func readValue(from r: inout UnsafeProtobufReader,
+                 logicalDepth: Int = 0,
+                 unpackSerializedContainers: Bool = true) throws -> FirestoreValue {
+    try readValueGeneric(
+      from: &r,
+      logicalDepth: logicalDepth,
+      unpackSerializedContainers: unpackSerializedContainers
+    )
   }
 
-  internal func readArrayValue<R: ProtobufWireReading>(from r: inout R) throws -> [FirestoreValue] {
+  internal func readArrayValue<R: ProtobufWireReading>(from r: inout R,
+                                                       logicalDepth: Int = 0,
+                                                       unpackSerializedContainers: Bool = true)
+    throws -> [FirestoreValue] {
+    guard logicalDepth <= Self.maxLogicalNestingDepth else {
+      throw ProtobufWireError.recursionLimitExceeded
+    }
     var out: [FirestoreValue] = []
     out.reserveCapacity(4)
     while let (fn, wt) = try r.nextTag() {
       if fn == 1 {
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        try out.append(readValueGeneric(from: &sub))
+        try out.append(
+          readValueGeneric(
+            from: &sub,
+            logicalDepth: logicalDepth,
+            unpackSerializedContainers: unpackSerializedContainers
+          )
+        )
       } else {
         try r.skip(wireType: wt, fieldNumber: fn)
       }
@@ -384,7 +414,9 @@ public extension RemoteSerializer {
 
   /// Reads one protobuf `map<string, Value>` entry submessage (`key = 1`, `value = 2`),
   /// preserving exact raw-UTF-8 keys (`RawUTF8Key`) and requiring a present `value` field.
-  internal func readMapEntry<R: ProtobufWireReading>(from r: inout R) throws
+  internal func readMapEntry<R: ProtobufWireReading>(from r: inout R,
+                                                     logicalDepth: Int = 0,
+                                                     unpackSerializedContainers: Bool = true) throws
     -> (RawUTF8Key, FirestoreValue) {
     var key = RawUTF8Key("")
     var value: FirestoreValue?
@@ -396,7 +428,11 @@ public extension RemoteSerializer {
       case 2:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        value = try readValueGeneric(from: &sub)
+        value = try readValueGeneric(
+          from: &sub,
+          logicalDepth: logicalDepth,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
       default:
         try r.skip(wireType: wt, fieldNumber: fn)
       }
@@ -408,7 +444,10 @@ public extension RemoteSerializer {
     return (key, value)
   }
 
-  private func readValueGeneric<R: ProtobufWireReading>(from r: inout R) throws -> FirestoreValue {
+  private func readValueGeneric<R: ProtobufWireReading>(from r: inout R,
+                                                        logicalDepth: Int,
+                                                        unpackSerializedContainers: Bool) throws
+    -> FirestoreValue {
     var decoded: FirestoreValue? = nil
     while let (fn, wt) = try r.nextTag() {
       switch fn {
@@ -426,16 +465,35 @@ public extension RemoteSerializer {
         decoded = try readReferenceValue(r.readString())
       case 6: // map_value
         try r.expectWireType(wt, .lengthDelimited)
+        let nextDepth = logicalDepth + 1
+        guard nextDepth <= Self.maxLogicalNestingDepth else {
+          throw ProtobufWireError.recursionLimitExceeded
+        }
         var mapReader = try r.readSubmessage()
-        decoded = try readMapValue(from: &mapReader)
+        decoded = try readMapValue(
+          from: &mapReader,
+          logicalDepth: nextDepth,
+          allowSerializedWrapper: unpackSerializedContainers,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
       case 8: // geo_point_value (`google.type.LatLng`)
         try r.expectWireType(wt, .lengthDelimited)
         var gpReader = try r.readSubmessage()
         decoded = try readGeoPoint(from: &gpReader)
       case 9: // array_value
         try r.expectWireType(wt, .lengthDelimited)
+        let nextDepth = logicalDepth + 1
+        guard nextDepth <= Self.maxLogicalNestingDepth else {
+          throw ProtobufWireError.recursionLimitExceeded
+        }
         var arrReader = try r.readSubmessage()
-        decoded = try .array(readArrayValue(from: &arrReader))
+        decoded = try .array(
+          readArrayValue(
+            from: &arrReader,
+            logicalDepth: nextDepth,
+            unpackSerializedContainers: unpackSerializedContainers
+          )
+        )
       case 10: // timestamp_value
         try r.expectWireType(wt, .lengthDelimited)
         var tsReader = try r.readSubmessage()
@@ -497,8 +555,14 @@ public extension RemoteSerializer {
     return .geoPoint(GeoPoint(latitude: lat, longitude: lng))
   }
 
-  private func readMapValue<R: ProtobufWireReading>(from mapReader: inout R) throws
+  private func readMapValue<R: ProtobufWireReading>(from mapReader: inout R,
+                                                    logicalDepth: Int,
+                                                    allowSerializedWrapper: Bool,
+                                                    unpackSerializedContainers: Bool) throws
     -> FirestoreValue {
+    guard logicalDepth <= Self.maxLogicalNestingDepth else {
+      throw ProtobufWireError.recursionLimitExceeded
+    }
     var fields: [RawUTF8Key: FirestoreValue] = [:]
     fields.reserveCapacity(4)
     var sawTypeKey = false
@@ -506,7 +570,11 @@ public extension RemoteSerializer {
       if mfn == 1 {
         try mapReader.expectWireType(mwt, .lengthDelimited)
         var entryReader = try mapReader.readSubmessage()
-        let (k, v) = try readMapEntry(from: &entryReader)
+        let (k, v) = try readMapEntry(
+          from: &entryReader,
+          logicalDepth: logicalDepth,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
         if !sawTypeKey && k.rawValue.utf8.count == 8 && FirestoreCompare.utf8Equal(
           k.rawValue,
           "__type__"
@@ -516,6 +584,39 @@ public extension RemoteSerializer {
         fields[k] = v
       } else {
         try mapReader.skip(wireType: mwt, fieldNumber: mfn)
+      }
+    }
+    if allowSerializedWrapper && fields.count == 1, let (soleKey, soleValue) = fields.first {
+      if soleKey == Self.serializedMapFieldKey {
+        guard case let .bytes(serializedBytes) = soleValue else {
+          throw SerializerError.invalidProto("Invalid __serialized_map__ value: expected bytes.")
+        }
+        var innerReader = ProtobufReader(
+          serializedBytes,
+          maxDepth: ProtobufReader.defaultMaxDepth
+        )
+        return try readMapValue(
+          from: &innerReader,
+          logicalDepth: logicalDepth,
+          allowSerializedWrapper: false,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
+      }
+      if soleKey == Self.serializedArrayFieldKey {
+        guard case let .bytes(serializedBytes) = soleValue else {
+          throw SerializerError.invalidProto("Invalid __serialized_array__ value: expected bytes.")
+        }
+        var innerReader = ProtobufReader(
+          serializedBytes,
+          maxDepth: ProtobufReader.defaultMaxDepth
+        )
+        return try .array(
+          readArrayValue(
+            from: &innerReader,
+            logicalDepth: logicalDepth,
+            unpackSerializedContainers: unpackSerializedContainers
+          )
+        )
       }
     }
     if sawTypeKey, case let .string(typeStr) = fields[RawUTF8Key("__type__")] {
@@ -567,7 +668,8 @@ public extension RemoteSerializer {
   }
 
   func readDocument(from r: inout ProtobufReader,
-                    requireUpdateTime: Bool = false) throws -> MutableDocument {
+                    requireUpdateTime: Bool = false,
+                    unpackSerializedContainers: Bool = true) throws -> MutableDocument {
     var name = ""
     var fields: [RawUTF8Key: FirestoreValue] = [:]
     var updateTime: SnapshotVersion?
@@ -579,7 +681,11 @@ public extension RemoteSerializer {
       case 2: // fields map entry
         try r.expectWireType(wt, .lengthDelimited)
         var entryReader = try r.readSubmessage()
-        let (k, v) = try readMapEntry(from: &entryReader)
+        let (k, v) = try readMapEntry(
+          from: &entryReader,
+          logicalDepth: 1,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
         fields[k] = v
       case 4: // update_time
         try r.expectWireType(wt, .lengthDelimited)
@@ -624,14 +730,19 @@ public extension RemoteSerializer {
 
   /// Decodes `Document.fields` (field 2) directly into an `ObjectValue`, ignoring legacy
   /// field 1 (`name`) when present.
-  func readDocumentFields(from r: inout UnsafeProtobufReader) throws -> ObjectValue {
+  func readDocumentFields(from r: inout UnsafeProtobufReader,
+                          unpackSerializedContainers: Bool = false) throws -> ObjectValue {
     var fields: [RawUTF8Key: FirestoreValue] = [:]
     fields.reserveCapacity(12)
     while let (fn, wt) = try r.nextTag() {
       if fn == 2 {
         try r.expectWireType(wt, .lengthDelimited)
         var entryReader = try r.readSubmessage()
-        let (k, v) = try readMapEntry(from: &entryReader)
+        let (k, v) = try readMapEntry(
+          from: &entryReader,
+          logicalDepth: 1,
+          unpackSerializedContainers: unpackSerializedContainers
+        )
         fields[k] = v
       } else {
         try r.skip(wireType: wt, fieldNumber: fn)
@@ -696,7 +807,9 @@ public extension RemoteSerializer {
     }
   }
 
-  private func readFieldTransform(from r: inout ProtobufReader) throws -> FieldTransform {
+  private func readFieldTransform(from r: inout ProtobufReader,
+                                  unpackSerializedContainers: Bool = false) throws
+    -> FieldTransform {
     var fieldPathStr = ""
     var op: FieldTransformOperation? = nil
     while let (fn, wt) = try r.nextTag() {
@@ -715,23 +828,41 @@ public extension RemoteSerializer {
       case 3: // increment
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .increment(readValue(from: &sub))
+        op = try .increment(
+          readValue(from: &sub, unpackSerializedContainers: unpackSerializedContainers)
+        )
       case 4: // maximum
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .maximum(readValue(from: &sub))
+        op = try .maximum(
+          readValue(from: &sub, unpackSerializedContainers: unpackSerializedContainers)
+        )
       case 5: // minimum
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .minimum(readValue(from: &sub))
+        op = try .minimum(
+          readValue(from: &sub, unpackSerializedContainers: unpackSerializedContainers)
+        )
       case 6: // append_missing_elements
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .arrayUnion(readArrayValue(from: &sub))
+        op = try .arrayUnion(
+          readArrayValue(
+            from: &sub,
+            logicalDepth: 1,
+            unpackSerializedContainers: unpackSerializedContainers
+          )
+        )
       case 7: // remove_all_from_array
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .arrayRemove(readArrayValue(from: &sub))
+        op = try .arrayRemove(
+          readArrayValue(
+            from: &sub,
+            logicalDepth: 1,
+            unpackSerializedContainers: unpackSerializedContainers
+          )
+        )
       default:
         try r.skip(wireType: wt, fieldNumber: fn)
       }
@@ -749,9 +880,11 @@ public extension RemoteSerializer {
     return w.data
   }
 
-  func decodeMutationBytes(_ data: Data) throws -> Mutation {
-    var r = ProtobufReader(data)
-    return try readMutation(from: &r)
+  func decodeMutationBytes(_ data: Data,
+                           maxDepth: Int = LocalSerializer.trustedLocalMaxDepth,
+                           unpackSerializedContainers: Bool = false) throws -> Mutation {
+    var r = ProtobufReader(data, maxDepth: maxDepth)
+    return try readMutation(from: &r, unpackSerializedContainers: unpackSerializedContainers)
   }
 
   func writeMutation(_ mutation: Mutation, to w: inout ProtobufWriter) throws {
@@ -782,7 +915,8 @@ public extension RemoteSerializer {
     }
   }
 
-  func readMutation(from r: inout ProtobufReader) throws -> Mutation {
+  func readMutation(from r: inout ProtobufReader,
+                    unpackSerializedContainers: Bool = false) throws -> Mutation {
     enum Op {
       case update(MutableDocument)
       case delete(String)
@@ -800,7 +934,9 @@ public extension RemoteSerializer {
       case 1: // update (Document)
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        op = try .update(readDocument(from: &sub))
+        op = try .update(
+          readDocument(from: &sub, unpackSerializedContainers: unpackSerializedContainers)
+        )
       case 2: // delete
         try r.expectWireType(wt, .lengthDelimited)
         op = try .delete(r.readString())
@@ -829,7 +965,9 @@ public extension RemoteSerializer {
       case 7: // update_transforms
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        try transforms.append(readFieldTransform(from: &sub))
+        try transforms.append(
+          readFieldTransform(from: &sub, unpackSerializedContainers: unpackSerializedContainers)
+        )
       default:
         try r.skip(wireType: wt, fieldNumber: fn)
       }
@@ -1093,7 +1231,7 @@ public extension RemoteSerializer {
           }
           return
         }
-        if case let .double(d) = val, d.isNaN {
+        if val.isNaNValue {
           w.writeMessage(fieldNumber: 3) { uf in
             // IS_NAN = 2, IS_NOT_NAN = 4
             uf.writeEnum(fieldNumber: 1, rawValue: op == .equal ? 2 : 4)

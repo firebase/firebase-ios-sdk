@@ -26,7 +26,7 @@ import XCTest
 /// RunAggregationQuery
 ///    payloads without any external `SwiftProtobuf` dependency.
 /// 4. Fuzz & adversarial untrusted wire inputs (truncation, varint overflow, invalid wire types,
-///    huge lengths, invalid UTF-8, deep nesting > maxDepth = 64).
+///    huge lengths, invalid UTF-8, deep nesting > maxDepth = 128).
 final class ProtobufWireCodecTests: XCTestCase {
   private let serializer = RemoteSerializer(
     databaseID: DatabaseID(projectID: "test-project", databaseID: "(default)")
@@ -421,7 +421,7 @@ final class ProtobufWireCodecTests: XCTestCase {
       XCTAssertThrowsError(try serializer.decodeValueBytes(bad))
     }
 
-    // Deeply nested recursive MapValue exceeding maxDepth = 64 -> must throw
+    // Deeply nested recursive MapValue exceeding maxDepth = 128 -> must throw
     // recursionLimitExceeded.
     var nested = Data()
     for _ in 0 ..< 80 {

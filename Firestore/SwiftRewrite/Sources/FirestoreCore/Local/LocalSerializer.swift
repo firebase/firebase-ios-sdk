@@ -17,6 +17,13 @@ import Foundation
 /// Binary protobuf serializer for local SQLite persistence payloads (`remote_documents`,
 /// `mutations`, `targets`, `index_configuration`, and `named_queries`).
 public struct LocalSerializer: Sendable {
+  /// Protobuf frame recursion limit for trusted local SQLite payloads.
+  ///
+  /// Unpacked Enterprise documents up to logical nesting depth 100 require up to 3 protobuf
+  /// frames per map level (`Value` -> `MapValue` -> `FieldsEntry`) plus outer envelope frames
+  /// (~305 frames total), exceeding the untrusted network `ProtobufReader.defaultMaxDepth` (128).
+  public static let trustedLocalMaxDepth = 350
+
   /// Remote wire serializer used for embedded Firestore values, mutations, and timestamps.
   public let remoteSerializer: RemoteSerializer
 
@@ -138,7 +145,7 @@ public struct LocalSerializer: Sendable {
                                        key: DocumentKey,
                                        state: MutableDocument.State,
                                        readTime: SnapshotVersion) throws -> MutableDocument? {
-    var r = UnsafeProtobufReader(bytes)
+    var r = UnsafeProtobufReader(bytes, maxDepth: Self.trustedLocalMaxDepth)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
     var syncCode: Int32 = 0
@@ -202,7 +209,7 @@ public struct LocalSerializer: Sendable {
                                                        state: MutableDocument.State,
                                                        readTime: SnapshotVersion) throws
     -> MutableDocument {
-    var r = UnsafeProtobufReader(bytes)
+    var r = UnsafeProtobufReader(bytes, maxDepth: Self.trustedLocalMaxDepth)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
     var syncCode: Int32 = 0
@@ -248,7 +255,7 @@ public struct LocalSerializer: Sendable {
                                                state: MutableDocument.State,
                                                readTime: SnapshotVersion) throws
     -> MutableDocument {
-    var r = UnsafeProtobufReader(bytes)
+    var r = UnsafeProtobufReader(bytes, maxDepth: Self.trustedLocalMaxDepth)
     var versionSeconds: Int64 = 0
     var versionNanos: Int32 = 0
     var syncCode: Int32 = 0
@@ -268,7 +275,10 @@ public struct LocalSerializer: Sendable {
       case 4:
         try r.expectWireType(wt, .lengthDelimited)
         var docReader = try r.readSubmessage()
-        objectValue = try remoteSerializer.readDocumentFields(from: &docReader)
+        objectValue = try remoteSerializer.readDocumentFields(
+          from: &docReader,
+          unpackSerializedContainers: false
+        )
       default:
         try r.skip(wireType: wt)
       }
@@ -337,7 +347,7 @@ public struct LocalSerializer: Sendable {
   /// `MutationBatch`.
   public func decodeMutationBatch(_ data: Data) throws -> MutationBatch {
     let rawData = try LocalBlobCompression.decompressDataIfNeeded(data)
-    var r = ProtobufReader(rawData)
+    var r = ProtobufReader(rawData, maxDepth: Self.trustedLocalMaxDepth)
     var batchID: Int32 = 0
     var localWriteTime: Timestamp = .zero
     var baseMutations: [Mutation] = []
@@ -351,7 +361,9 @@ public struct LocalSerializer: Sendable {
       case 2:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        try mutations.append(remoteSerializer.readMutation(from: &sub))
+        try mutations.append(
+          remoteSerializer.readMutation(from: &sub, unpackSerializedContainers: false)
+        )
       case 3:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
@@ -359,7 +371,9 @@ public struct LocalSerializer: Sendable {
       case 4:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        try baseMutations.append(remoteSerializer.readMutation(from: &sub))
+        try baseMutations.append(
+          remoteSerializer.readMutation(from: &sub, unpackSerializedContainers: false)
+        )
       default:
         try r.skip(wireType: wt)
       }
@@ -405,7 +419,7 @@ public struct LocalSerializer: Sendable {
 
   /// Decodes a local `Target` protobuf payload back into `TargetData`.
   public func decodeTargetData(_ data: Data) throws -> TargetData {
-    var r = ProtobufReader(data)
+    var r = ProtobufReader(data, maxDepth: Self.trustedLocalMaxDepth)
     var targetID: Int32 = 0
     var snapshotVersion: SnapshotVersion = .zero
     var resumeToken = Data()
@@ -481,7 +495,7 @@ public struct LocalSerializer: Sendable {
 
   /// Decodes a `FieldIndex` protobuf payload.
   public func decodeFieldIndex(_ data: Data, indexID: Int32) throws -> FieldIndex {
-    var r = ProtobufReader(data)
+    var r = ProtobufReader(data, maxDepth: Self.trustedLocalMaxDepth)
     var collectionGroup = ""
     var segments: [FieldIndexSegment] = []
 
@@ -542,7 +556,7 @@ public struct LocalSerializer: Sendable {
 
   /// Decodes a `BundledQuery` protobuf payload back into `BundledQuery`.
   public func decodeBundledQuery(_ data: Data) throws -> BundledQuery {
-    var r = ProtobufReader(data)
+    var r = ProtobufReader(data, maxDepth: Self.trustedLocalMaxDepth)
     var target: Target? = nil
     var limitType: Query.LimitType = .first
 
@@ -708,7 +722,9 @@ extension LocalSerializer {
       case 1:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        try position.append(remoteSerializer.readValue(from: &sub))
+        try position.append(
+          remoteSerializer.readValue(from: &sub, unpackSerializedContainers: false)
+        )
       case 2:
         try r.expectWireType(wt, .varint)
         inclusive = try r.readBool()
@@ -803,7 +819,7 @@ extension LocalSerializer {
       case 3:
         try r.expectWireType(wt, .lengthDelimited)
         var sub = try r.readSubmessage()
-        value = try remoteSerializer.readValue(from: &sub)
+        value = try remoteSerializer.readValue(from: &sub, unpackSerializedContainers: false)
       default:
         try r.skip(wireType: wt)
       }

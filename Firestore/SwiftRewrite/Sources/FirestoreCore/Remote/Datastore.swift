@@ -234,6 +234,17 @@ final class Datastore: Sendable {
     return AggregateQuerySnapshot(query: query, results: merged)
   }
 
+  func executePipeline(_ pipeline: StructuredPipeline,
+                       options: ExecutePipelineOptions = .init(),
+                       metadata: GRPCMetadata) async throws -> PipelineExecutionResult {
+    let reqBytes = try serializer.encodeExecutePipelineRequestBytes(pipeline, options: options)
+    return try await executeRawPipeline(
+      path: Self.executePipelineRPCPath,
+      requestBytes: reqBytes,
+      metadata: metadata
+    )
+  }
+
   func executeRawPipeline(path: String,
                           requestBytes: Data,
                           metadata: GRPCMetadata) async throws -> PipelineExecutionResult {
@@ -253,51 +264,81 @@ final class Datastore: Sendable {
       throw CancellationError()
     }
 
-    var allResults: [PipelineResult] = []
-    var lastExecTime: SnapshotVersion?
-    var txID: Data?
-    var finalStatus: GRPCStatus?
-    for await ev in stream.incoming {
-      if Task.isCancelled {
-        await stream.cancel()
-        throw CancellationError()
-      }
-      switch ev {
-      case .initialHeaders:
-        break
-      case let .message(bytes):
-        do {
-          let res = try serializer.decodeExecutePipelineResponseBytes(bytes)
-          allResults.append(contentsOf: res.results)
-          if let t = res.executionTime { lastExecTime = t }
-          if let tx = res.transaction { txID = tx }
-        } catch {
+    let collected: (
+      results: [PipelineDocumentResult],
+      executionTime: Timestamp?,
+      transaction: Data?,
+      explainStatsBytes: Data?,
+      receivedAnyResponse: Bool,
+      finalStatus: GRPCStatus?
+    ) = try await withTaskCancellationHandler {
+      var allResults: [PipelineDocumentResult] = []
+      var lastExecTime: Timestamp?
+      var txID: Data?
+      var lastExplainStatsBytes: Data?
+      var receivedAnyResponse = false
+      var finalStatus: GRPCStatus?
+      for await ev in stream.incoming {
+        if Task.isCancelled {
           await stream.cancel()
-          throw error
+          throw CancellationError()
         }
-      case let .closed(status):
-        finalStatus = status
-        if !status.isOK {
-          await handleCallStatus(status)
-          throw status
+        switch ev {
+        case .initialHeaders:
+          break
+        case let .message(bytes):
+          receivedAnyResponse = true
+          do {
+            let res = try serializer.decodeExecutePipelineResponseBytes(bytes)
+            allResults.append(contentsOf: res.results)
+            if let t = res.executionTime { lastExecTime = t }
+            if let tx = res.transaction { txID = tx }
+            if let stats = res.explainStatsBytes { lastExplainStatsBytes = stats }
+          } catch {
+            await stream.cancel()
+            throw error
+          }
+        case let .closed(status):
+          finalStatus = status
+          if !status.isOK {
+            await handleCallStatus(status)
+            throw status
+          }
         }
+      }
+      return (
+        allResults,
+        lastExecTime,
+        txID,
+        lastExplainStatsBytes,
+        receivedAnyResponse,
+        finalStatus
+      )
+    } onCancel: {
+      Task {
+        await stream.cancel()
       }
     }
+
     if Task.isCancelled {
       await stream.cancel()
       throw CancellationError()
     }
-    guard let status = finalStatus else {
+    guard let status = collected.finalStatus else {
       throw GRPCStatus(code: .unavailable, message: "Pipeline stream ended without closing status.")
     }
     if !status.isOK {
       await handleCallStatus(status)
       throw status
     }
+    guard collected.receivedAnyResponse else {
+      throw GRPCStatus(code: .internal, message: "Received empty response for RunPipeline")
+    }
     return PipelineExecutionResult(
-      results: allResults,
-      executionTime: lastExecTime,
-      transaction: txID
+      results: collected.results,
+      executionTime: collected.executionTime,
+      transaction: collected.transaction,
+      explainStatsBytes: collected.explainStatsBytes
     )
   }
 }

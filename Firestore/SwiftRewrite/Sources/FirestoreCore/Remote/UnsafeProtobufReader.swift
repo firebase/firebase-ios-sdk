@@ -18,7 +18,7 @@ import Foundation
 ///
 /// Safety invariants match `ProtobufReader`:
 /// - Never traps on arbitrary untrusted byte slices (all errors thrown as `ProtobufWireError`).
-/// - Enforces `maxDepth` (default 64) against maliciously nested messages.
+/// - Enforces `maxDepth` (default 128) against maliciously nested messages.
 /// - Enforces 10-byte varint cap, overflow-safe slice bounds, and strict RFC 3629 UTF-8.
 /// - Callers must guarantee the backing buffer outlives the `UnsafeProtobufReader` instance.
 public struct UnsafeProtobufReader {

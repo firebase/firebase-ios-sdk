@@ -124,7 +124,10 @@ public struct WireFieldPredicate: Sendable {
   private func mightMatchUncompressed(_ maybeDocumentBytes: UnsafeBufferPointer<UInt8>,
                                       serializer: RemoteSerializer) -> Bool {
     do {
-      var outer = UnsafeProtobufReader(maybeDocumentBytes)
+      var outer = UnsafeProtobufReader(
+        maybeDocumentBytes,
+        maxDepth: LocalSerializer.trustedLocalMaxDepth
+      )
       var docReader: UnsafeProtobufReader? = nil
       while let (fn, wt) = try outer.nextTag() {
         if fn == LocalSerializer.maybeDocumentDocumentFieldNumber {
@@ -219,7 +222,11 @@ public struct WireFieldPredicate: Sendable {
       if fn == 2 {
         try entry.expectWireType(wt, .lengthDelimited)
         var valSub = try entry.readSubmessage()
-        value = try serializer.readValue(from: &valSub)
+        value = try serializer.readValue(
+          from: &valSub,
+          logicalDepth: 1,
+          unpackSerializedContainers: false
+        )
       } else {
         try entry.skip(wireType: wt)
       }

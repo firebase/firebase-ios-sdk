@@ -100,9 +100,10 @@ final class WaveO3CodecAndFilterTests: XCTestCase {
       }
     }
 
-    // 4. Depth > 64 nested submessages MUST throw recursionLimitExceeded without crashing.
+    // 4. Depth > defaultMaxDepth (128) nested submessages MUST throw recursionLimitExceeded
+    // without crashing.
     var nested: [UInt8] = [0x08, 0x01]
-    for _ in 0 ..< 70 {
+    for _ in 0 ..< (UnsafeProtobufReader.defaultMaxDepth + 6) {
       var w = ProtobufWriter()
       w.writeRawBytes(fieldNumber: 1, value: nested, emitDefault: true)
       nested = w.bytes

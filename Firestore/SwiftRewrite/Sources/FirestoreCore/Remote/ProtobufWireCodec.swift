@@ -274,12 +274,12 @@ enum FastUTF8 {
 ///
 /// Key safety invariants:
 /// - Never traps on arbitrary untrusted byte slices (all errors thrown as `ProtobufWireError`).
-/// - Enforces `maxDepth` (default 64) against maliciously nested messages.
+/// - Enforces `maxDepth` (default 128) against maliciously nested messages.
 /// - Enforces 10-byte varint cap and integer-overflow-safe slice bounds.
 /// - Preserves exact raw UTF-8 byte sequences (`readRawUTF8Key()`) so NFD/NFC sibling map keys
 ///   never collide under Swift `String` canonical Unicode equality.
 public struct ProtobufReader: Sendable {
-  public static let defaultMaxDepth = 64
+  public static let defaultMaxDepth = 128
 
   private let buffer: [UInt8]
   private var cursor: Int

@@ -76,6 +76,7 @@ public actor FirestoreClient {
   static let commitRPCPath = Datastore.commitRPCPath
   static let batchGetRPCPath = Datastore.batchGetRPCPath
   static let runAggregationQueryRPCPath = Datastore.runAggregationQueryRPCPath
+  static let executePipelineRPCPath = Datastore.executePipelineRPCPath
   static let maxPendingWrites = 10
 
   public static let defaultCacheSizeBytes: Int64 = LruParams.defaultCacheSizeBytes
@@ -460,23 +461,43 @@ public actor FirestoreClient {
     return try await datastore.runAggregationQuery(query, aggregates: aggregates, metadata: md)
   }
 
-  func runRawServerStreamPipeline(path: String,
-                                  requestBytes: Data) async throws -> PipelineExecutionResult {
-    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+  /// Executes an Enterprise Firestore Pipeline via server-streaming
+  /// `/google.firestore.v1.Firestore/ExecutePipeline`.
+  public func executePipeline(_ pipeline: StructuredPipeline,
+                              options: ExecutePipelineOptions = .init()) async throws
+    -> PipelineExecutionResult {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
     guard remoteStore.networkEnabled else {
-      throw GRPCStatus(
-        code: .unavailable,
-        message: "Failed to execute pipeline because the client is offline."
-      )
+      throw GRPCStatus(code: .unavailable, message: "Failed to get result from server.")
     }
     let md = try await fetchMetadataForRPC()
     try Task.checkCancellation()
-    guard !isTerminated else { throw EngineError.failedPrecondition("Engine terminated") }
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
     guard remoteStore.networkEnabled else {
-      throw GRPCStatus(
-        code: .unavailable,
-        message: "Failed to execute pipeline because the client is offline."
-      )
+      throw GRPCStatus(code: .unavailable, message: "Failed to get result from server.")
+    }
+    return try await datastore.executePipeline(pipeline, options: options, metadata: md)
+  }
+
+  func runRawServerStreamPipeline(path: String,
+                                  requestBytes: Data) async throws -> PipelineExecutionResult {
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(code: .unavailable, message: "Failed to get result from server.")
+    }
+    let md = try await fetchMetadataForRPC()
+    try Task.checkCancellation()
+    guard !isTerminated else {
+      throw EngineError.failedPrecondition("The client has already been terminated.")
+    }
+    guard remoteStore.networkEnabled else {
+      throw GRPCStatus(code: .unavailable, message: "Failed to get result from server.")
     }
     return try await datastore.executeRawPipeline(
       path: path,
