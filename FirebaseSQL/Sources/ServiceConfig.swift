@@ -18,9 +18,9 @@ import Foundation
 /// instance reaches the service.
 ///
 /// With the project ID of the app, the config gives the ``SQL/restURL`` and the ``SQL/schemaName``
-/// of the instance, which identify it: ``SQL/sql(config:)`` returns the same instance for configs
-/// that give the same URL and schema. The headers that every request sends are not part of the
-/// config: set them on the instance with ``SQL/setHeaders(_:)``.
+/// of the instance, which identify it: ``SQL/sql(app:config:)`` returns the same instance for
+/// configs that give the same URL and schema. The headers that every request sends are not part of
+/// the config: set them on the instance with ``SQL/setHeaders(_:)``.
 ///
 /// Only ``serviceID`` and ``location`` are required. With the defaults, the requests go to
 /// `https://firebasedataconnect.googleapis.com/v1/` followed by

@@ -38,7 +38,9 @@ public struct OperationResult<T> {
   ///   `select(_:)`.
   public let data: Data
 
-  /// The HTTP response, with its headers.
+  /// The HTTP response that the data came from, with its headers, or `nil` for a result that
+  /// didn't come from the network. Every result has a response today; the property is optional so
+  /// that a later local cache can return results without one.
   public let response: HTTPURLResponse?
 
   /// The total number of rows, from the `Content-Range` header, when the request asked for a
@@ -48,8 +50,11 @@ public struct OperationResult<T> {
   /// The body, decoded into `T`.
   public let value: T
 
-  /// The HTTP status, for example `200` for a read, `201` for an insert, or `204` for a write
-  /// without `select(_:)`.
+  /// The HTTP status of the response that the data came from, for example `200` for a read, `201`
+  /// for an insert, or `204` for a write without `select(_:)`. `maybeSingle()` gives `200` when a
+  /// write matches no row. A result without a ``response``, such as one from a later local cache,
+  /// keeps the status of the response that it was cached from, so `status` is always an HTTP
+  /// status.
   public let status: Int
 
   init(data: Data, response: HTTPURLResponse?, count: Int?, value: T, status: Int) {

@@ -529,10 +529,10 @@ final class ExecutorTests: XCTestCase {
 
   // MARK: - Retries
 
-  func testReadsAreSentAgainAfterA503OrA520() async throws {
+  func testReadsAreSentAgainAfterA502A503OrA520() async throws {
     let attempts = Recorder<Int>()
-    let transport = TransportFake(responses: [.status(503), .status(520)])
-    let fixture = SQLFixture(transport: transport, retryDelay: { attempt, _ in
+    let transport = TransportFake(responses: [.status(502), .status(503), .status(520)])
+    let fixture = SQLFixture(transport: transport, retryDelay: { attempt in
       attempts.append(attempt)
       return 0
     })
@@ -540,8 +540,8 @@ final class ExecutorTests: XCTestCase {
     let result = try await fixture.sql.from("todos").select().execute()
 
     XCTAssertEqual(result.status, 200)
-    XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2"])
-    XCTAssertEqual(attempts.values, [0, 1])
+    XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
+    XCTAssertEqual(attempts.values, [0, 1, 2])
   }
 
   func testReadsAreSentAgainAfterATransientNetworkError() async throws {
@@ -609,7 +609,7 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testOtherStatusesAndErrorsAreNotSentAgain() async throws {
-    for status in [400, 404, 429, 500, 502, 504] {
+    for status in [400, 404, 429, 500, 504] {
       let transport = TransportFake(responses: [.status(status)])
       let fixture = SQLFixture(transport: transport)
 
@@ -633,7 +633,7 @@ final class ExecutorTests: XCTestCase {
   func testTheRetriesStopAfterThreeRetries() async throws {
     let attempts = Recorder<Int>()
     let transport = TransportFake(defaultResponse: .unavailable)
-    let fixture = SQLFixture(transport: transport, retryDelay: { attempt, _ in
+    let fixture = SQLFixture(transport: transport, retryDelay: { attempt in
       attempts.append(attempt)
       return 0
     })
@@ -690,54 +690,12 @@ final class ExecutorTests: XCTestCase {
     for (attempt, range) in ranges {
       var delays = Set<TimeInterval>()
       for _ in 0 ..< 100 {
-        let delay = RequestExecutor.defaultRetryDelay(attempt: attempt, retryAfter: nil)
+        let delay = RequestExecutor.defaultRetryDelay(attempt: attempt)
         XCTAssertTrue(range.contains(delay), "attempt \(attempt): \(delay)")
         delays.insert(delay)
       }
       XCTAssertGreaterThan(delays.count, 1, "The wait after the attempt \(attempt) is random")
     }
-  }
-
-  func testTheDefaultWaitBeforeARetryFollowsTheRetryAfterOfTheResponse() {
-    XCTAssertEqual(RequestExecutor.defaultRetryDelay(attempt: 0, retryAfter: "3"), 3)
-    XCTAssertEqual(RequestExecutor.defaultRetryDelay(attempt: 2, retryAfter: "0"), 0)
-    // At most 30 seconds.
-    XCTAssertEqual(RequestExecutor.defaultRetryDelay(attempt: 0, retryAfter: "120"), 30)
-    // A value that can't be read gives the backoff.
-    for retryAfter in ["soon", "-1", ""] {
-      let delay = RequestExecutor.defaultRetryDelay(attempt: 0, retryAfter: retryAfter)
-      XCTAssertTrue((0.75 ... 1.25).contains(delay), "\(retryAfter): \(delay)")
-    }
-  }
-
-  func testARetryAfterIsANumberOfSecondsOrAnHTTPDate() {
-    // Fri, 15 Jan 2027 08:00:00 GMT.
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-
-    XCTAssertEqual(RequestExecutor.retryAfterDelay("5", now: now), 5)
-    XCTAssertEqual(RequestExecutor.retryAfterDelay(" 7 ", now: now), 7)
-    XCTAssertEqual(RequestExecutor.retryAfterDelay("0", now: now), 0)
-    XCTAssertEqual(RequestExecutor.retryAfterDelay("Fri, 15 Jan 2027 08:00:10 GMT", now: now), 10)
-    for value in ["-1", "1.5", "soon", "Fri, 15 Jan 2027 07:59:50 GMT"] {
-      XCTAssertNil(RequestExecutor.retryAfterDelay(value, now: now), value)
-    }
-  }
-
-  func testTheWaitBeforeARetryGetsTheRetryAfterOfTheResponse() async throws {
-    let retryAfters = Recorder<String?>()
-    let transport = TransportFake([
-      .success(.status(503, headers: ["Retry-After": "3"])), .failure(URLError(.timedOut)),
-      .success(.status(520)),
-    ])
-    let fixture = SQLFixture(transport: transport, retryDelay: { _, retryAfter in
-      retryAfters.append(retryAfter)
-      return 0
-    })
-
-    let result = try await fixture.sql.from("todos").select().execute()
-
-    XCTAssertEqual(result.status, 200)
-    XCTAssertEqual(retryAfters.values, ["3", nil, nil])
   }
 
   // MARK: - Errors
@@ -1076,7 +1034,7 @@ final class ExecutorTests: XCTestCase {
   func testTerminateDuringTheWaitBeforeARetryStopsTheRetries() async throws {
     let waiting = AsyncEvent()
     let transport = TransportFake(defaultResponse: .unavailable)
-    let fixture = SQLFixture(transport: transport, retryDelay: { _, _ in
+    let fixture = SQLFixture(transport: transport, retryDelay: { _ in
       waiting.signal()
       return 60
     })
@@ -1130,7 +1088,7 @@ final class ExecutorTests: XCTestCase {
   func testCancellingTheTaskDuringTheWaitBeforeARetryThrowsACancellationError() async throws {
     let waiting = AsyncEvent()
     let transport = TransportFake(defaultResponse: .unavailable)
-    let fixture = SQLFixture(transport: transport, retryDelay: { _, _ in
+    let fixture = SQLFixture(transport: transport, retryDelay: { _ in
       waiting.signal()
       return 60
     })

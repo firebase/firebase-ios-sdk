@@ -45,15 +45,15 @@ struct ExecutedResponse: Sendable {
 /// - When the server answers `401` because it rejects a token, the tokens are refreshed and the
 ///   request is sent once more, even a write: the server rejects a token before it runs the
 /// request.
-/// - A GET or HEAD request is sent again, up to 3 times, as supabase-swift does: after a transient
-///   network error, a timeout included, or a `503` or `520` response. It waits about 1, 2, and 4
-///   seconds, as the other Firebase SQL SDKs do, or for the `Retry-After` of the response, up to 30
-///   seconds, and sends the number of the retry in `X-Retry-Count`.
+/// - A GET or HEAD request is sent again, up to 3 times, after a transient network error, a
+///   timeout included, or a `503` or `520` response, as supabase-swift does, and after a `502`,
+///   which the Google front end answers during rollouts. It waits about 1, 2, and 4 seconds, as
+///   the other Firebase SQL SDKs do, and sends the number of the retry in `X-Retry-Count`. It
+///   ignores the `Retry-After` header, which the service doesn't pass on to clients.
 /// - ``terminate()`` cancels the requests in flight.
 final class RequestExecutor: Sendable {
-  /// Returns the wait before the retry that follows the attempt number `attempt`, from 0, given
-  /// the `Retry-After` header of its response, or `nil`.
-  typealias RetryDelay = @Sendable (_ attempt: Int, _ retryAfter: String?) -> TimeInterval
+  /// Returns the wait before the retry that follows the attempt number `attempt`, from 0.
+  typealias RetryDelay = @Sendable (_ attempt: Int) -> TimeInterval
 
   /// The URL of the service, which the path of each request follows.
   let serviceURL: URL
@@ -271,17 +271,15 @@ final class RequestExecutor: Sendable {
     var attempt = 0
     while true {
       let canRetry = request.isRetryable && attempt < SQLConstants.maxRetries
-      var retryAfter: String?
       do {
         let response = try await sendRefreshingTokens(request, attempt: attempt)
         guard canRetry, Self.retryableStatuses.contains(response.status) else {
           return response
         }
-        retryAfter = response.response.value(forHTTPHeaderField: "Retry-After")
       } catch let error as URLError where canRetry && Self.isTransient(error) {
         // Sent again below.
       }
-      let delay = retryDelay(attempt, retryAfter)
+      let delay = retryDelay(attempt)
       try await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
       attempt += 1
     }
@@ -569,10 +567,11 @@ final class RequestExecutor: Sendable {
   /// example an expired one.
   private static let postgrestTokenErrors: Set<String> = ["PGRST301", "PGRST303"]
 
-  /// The statuses after which a read is sent again, the same as supabase-swift's: 503, which
-  /// PostgREST answers while it loads its schema cache or can't reach the database, and 520, the
-  /// status of Cloudflare for an unknown error of the server behind it.
-  private static let retryableStatuses: Set<Int> = [503, 520]
+  /// The statuses after which a read is sent again: those of supabase-swift, 503, which PostgREST
+  /// answers while it loads its schema cache or can't reach the database, and 520, the status of
+  /// Cloudflare for an unknown error of the server behind it; and 502, which the Google front end
+  /// answers when it gets no valid response from the service, for example during a rollout.
+  private static let retryableStatuses: Set<Int> = [502, 503, 520]
 
   /// The network errors after which a read is sent again, the same as supabase-swift's, a timeout
   /// included. Other errors, such as a URL that isn't valid or a certificate that isn't trusted,
@@ -591,34 +590,12 @@ final class RequestExecutor: Sendable {
     transientErrors.contains(error.code)
   }
 
-  /// Returns the wait before the retry that follows the attempt number `attempt`, from 0: the
-  /// `Retry-After` of the response when it can be read, up to 30 seconds, as supabase-swift waits;
-  /// or else `2^attempt` seconds (1, 2, 4), as the other Firebase SQL SDKs wait, up to 25% more or
-  /// less at random, so that the clients that failed at the same time don't all come back at once,
-  /// and at most 30 seconds.
-  @Sendable static func defaultRetryDelay(attempt: Int, retryAfter: String?) -> TimeInterval {
-    if let retryAfter, let delay = retryAfterDelay(retryAfter, now: Date()) {
-      return min(delay, SQLConstants.maxRetryDelay)
-    }
+  /// Returns the wait before the retry that follows the attempt number `attempt`, from 0:
+  /// `2^attempt` seconds (1, 2, 4), as the other Firebase SQL SDKs wait, up to 25% more or less at
+  /// random, so that the clients that failed at the same time don't all come back at once, and at
+  /// most 30 seconds.
+  @Sendable static func defaultRetryDelay(attempt: Int) -> TimeInterval {
     let backoff = min(pow(2, Double(min(attempt, 5))), SQLConstants.maxRetryDelay)
     return min(backoff * Double.random(in: 0.75 ... 1.25), SQLConstants.maxRetryDelay)
-  }
-
-  /// Returns the wait that the value of a `Retry-After` header asks for, in seconds: a number of
-  /// seconds that isn't negative, or an HTTP date after `now`. Returns `nil` for any other value,
-  /// such as a date that has passed.
-  static func retryAfterDelay(_ value: String, now: Date) -> TimeInterval? {
-    let value = value.trimmingCharacters(in: .whitespaces)
-    if let seconds = Int(value) {
-      return seconds >= 0 ? TimeInterval(seconds) : nil
-    }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-    guard let date = formatter.date(from: value), date > now else {
-      return nil
-    }
-    return date.timeIntervalSince(now)
   }
 }

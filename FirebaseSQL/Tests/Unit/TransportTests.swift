@@ -100,7 +100,7 @@ final class TransportTests: XCTestCase {
     let serviceURL = try SQLTestValues.config.serviceURL(projectID: SQLTestValues.projectID).get()
     let sql = SQL(app: app, config: SQLTestValues.config, serviceURL: serviceURL,
                   auth: AuthInteropFake(token: "auth-token"), appCheck: nil,
-                  transport: Self.makeTransport(), retryDelay: { _, _ in 0 })
+                  transport: Self.makeTransport(), retryDelay: { _ in 0 })
 
     let result: OperationResult<Echo> = try await sql.from("todos").select("id,title")
       .eq("title", value: "a b+c;d")

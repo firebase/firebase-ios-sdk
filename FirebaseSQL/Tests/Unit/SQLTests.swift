@@ -222,7 +222,8 @@ final class SQLTests: XCTestCase {
       first.executor.isTerminated && second.executor.isTerminated
     }
     XCTAssertTrue(terminated)
-    assertHeadersFrozen(first)
+    let headersError = syncSQLError { try first.setHeaders(["X-A": "1"]) }
+    XCTAssertEqual(headersError?.code, FirebaseSQLError.Code.terminated)
     XCTAssertFalse(otherApp.executor.isTerminated)
     let error = await sqlError { try await first.from("todos").select().execute() }
     XCTAssertEqual(error?.code, FirebaseSQLError.Code.terminated)
@@ -379,13 +380,22 @@ final class SQLTests: XCTestCase {
     assertHeadersNotFrozen(sql)
   }
 
-  func testTerminateFreezesTheHeaders() async {
+  func testSetHeadersOnATerminatedInstanceThrowsTerminated() async {
     let sql = SQLFixture().sql
 
     await sql.terminate()
 
-    let error = syncSQLError { try sql.setHeaders(["X-A": "1"]) }
-    XCTAssertEqual(error?.code, FirebaseSQLError.Code.alreadyInitialized)
+    // Whatever the headers: other headers, the headers of the instance, which are empty, a
+    // reserved header, and a header that HTTP does not allow.
+    let allHeaders: [[String: String]] = [
+      ["X-A": "1"], [:], ["Authorization": "Bearer x"], ["Bad Name": "value"],
+    ]
+    for headers in allHeaders {
+      let error = syncSQLError { try sql.setHeaders(headers) }
+      XCTAssertEqual(error?.code, FirebaseSQLError.Code.terminated, "\(headers)")
+      XCTAssertEqual(error?.category, .client, "\(headers)")
+      XCTAssertNil(error?.status, "\(headers)")
+    }
   }
 
   func testOtherHeadersThrowOnceTheInstanceIsInUse() async throws {
@@ -399,9 +409,8 @@ final class SQLTests: XCTestCase {
 
     XCTAssertEqual(error, FirebaseSQLError(
       message: "The headers of this SQL instance can no longer change, because the instance was " +
-        "already used by from() or rpc(), or was terminated. Call setHeaders(_:) before the " +
-        "first call of from() or rpc(), or set a header for one request with " +
-        "setHeader(name:value:).",
+        "already used by from() or rpc(). Call setHeaders(_:) before the first call of " +
+        "from() or rpc(), or set a header for one request with setHeader(name:value:).",
       category: .client,
       code: FirebaseSQLError.Code.alreadyInitialized
     ))

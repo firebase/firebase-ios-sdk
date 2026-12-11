@@ -68,7 +68,7 @@ struct SQLFixture: Sendable {
        app: FirebaseApp? = nil,
        auth: AuthInteropFake? = nil,
        appCheck: AppCheckInteropFake? = nil,
-       retryDelay: @escaping RequestExecutor.RetryDelay = { _, _ in 0 }) {
+       retryDelay: @escaping RequestExecutor.RetryDelay = { _ in 0 }) {
     let app = app ?? SQLTestValues.makeApp()
     let serviceURL = try! config.serviceURL(projectID: app.options.projectID ?? "").get()
     self.transport = transport
