@@ -414,8 +414,7 @@
 - (void)testDeleteAllTokensWithDeallocatedTokenManagerAndNilHandler {
   id mockKeychain = OCMClassMock([FIRMessagingKeychain class]);
   OCMStub([mockKeychain sharedInstance]).andReturn(mockKeychain);
-  [OCMStub([mockKeychain itemWithQuery:OCMOCK_ANY])
-      andReturnValue:[NSValue valueWithPointer:NULL]];
+  [OCMStub([mockKeychain itemWithQuery:OCMOCK_ANY]) andReturnValue:[NSValue valueWithPointer:NULL]];
   OCMStub([mockKeychain removeItemWithQuery:OCMOCK_ANY handler:OCMOCK_ANY]);
   [self addTeardownBlock:^{
     [mockKeychain stopMocking];
@@ -454,8 +453,7 @@
 - (void)testDeleteAllTokensWhenTokenManagerDeallocatedReportsError {
   id mockKeychain = OCMClassMock([FIRMessagingKeychain class]);
   OCMStub([mockKeychain sharedInstance]).andReturn(mockKeychain);
-  [OCMStub([mockKeychain itemWithQuery:OCMOCK_ANY])
-      andReturnValue:[NSValue valueWithPointer:NULL]];
+  [OCMStub([mockKeychain itemWithQuery:OCMOCK_ANY]) andReturnValue:[NSValue valueWithPointer:NULL]];
   OCMStub([mockKeychain removeItemWithQuery:OCMOCK_ANY handler:OCMOCK_ANY]);
   [self addTeardownBlock:^{
     [mockKeychain stopMocking];
