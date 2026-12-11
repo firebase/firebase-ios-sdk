@@ -87,6 +87,43 @@ RESERVED_NESTED_TYPE_NAMES = frozenset({"Type", "Protocol", "Self"})
 
 
 @dataclasses.dataclass(frozen=True)
+class BackendFieldAlias:
+  """Maps backend-specific wire (JSON) property names to one Swift property.
+
+  Attributes:
+      developer_json_name: Wire property name in the Gemini Developer API.
+      enterprise_json_name: Wire property name in the Gemini Enterprise Agent
+        Platform.
+  """
+
+  developer_json_name: str
+  enterprise_json_name: str
+
+  def __post_init__(self) -> None:
+    if (
+        not isinstance(self.developer_json_name, str)
+        or not self.developer_json_name
+    ):
+      raise ValueError(
+          "BackendFieldAlias.developer_json_name must be a non-empty string,"
+          f" got {self.developer_json_name!r}."
+      )
+    if (
+        not isinstance(self.enterprise_json_name, str)
+        or not self.enterprise_json_name
+    ):
+      raise ValueError(
+          "BackendFieldAlias.enterprise_json_name must be a non-empty string,"
+          f" got {self.enterprise_json_name!r}."
+      )
+    if self.developer_json_name == self.enterprise_json_name:
+      raise ValueError(
+          "BackendFieldAlias wire names must differ across backends, got"
+          f" {self.developer_json_name!r}."
+      )
+
+
+@dataclasses.dataclass(frozen=True)
 class OneOfConfig:
   """Configuration for a polymorphic oneOf union on a schema.
 
@@ -271,6 +308,8 @@ class GeneratorConfig:
       excluded_properties: Mapping of schema name to set of property names to
         exclude.
       oneofs: Mapping of schema name to polymorphic oneOf union configuration.
+      backend_field_aliases: Mapping of schema name to unified Swift property
+        names and their per-backend JSON property names.
       backends: Backends to strip and merge. Prefixes and tags must be unique.
         List order is not significant: backends are always merged in
         BACKEND_TAGS order (Developer API first).
@@ -303,6 +342,9 @@ class GeneratorConfig:
       default_factory=dict
   )
   oneofs: dict[str, OneOfConfig] = dataclasses.field(default_factory=dict)
+  backend_field_aliases: dict[str, dict[str, BackendFieldAlias]] = (
+      dataclasses.field(default_factory=dict)
+  )
   backends: list[Backend] = dataclasses.field(default_factory=list)
   preserved_files: set[str] = dataclasses.field(default_factory=set)
   output_layout: OutputLayout | None = None
@@ -400,6 +442,12 @@ class GeneratorConfig:
       raise ValueError(
           f"generatorConfig.oneOfs must be a mapping, got {oneofs_raw!r}."
       )
+    aliases_raw = gen_config.get("backendFieldAliases")
+    if aliases_raw is not None and not isinstance(aliases_raw, dict):
+      raise ValueError(
+          "generatorConfig.backendFieldAliases must be a mapping, got"
+          f" {aliases_raw!r}."
+      )
     return cls(
         type_overrides=gen_config.get("typeOverrides") or {},
         property_type_overrides=(gen_config.get("propertyTypeOverrides") or {}),
@@ -418,6 +466,10 @@ class GeneratorConfig:
         oneofs={
             schema_name: _parse_oneof(schema_name, entry)
             for schema_name, entry in (oneofs_raw or {}).items()
+        },
+        backend_field_aliases={
+            schema_name: _parse_backend_field_aliases(schema_name, entry)
+            for schema_name, entry in (aliases_raw or {}).items()
         },
         backends=[
             _parse_backend(entry) for entry in gen_config.get("backends") or []
@@ -572,3 +624,58 @@ def _parse_oneof(schema_name: str, entry: Any) -> OneOfConfig:
       property=prop_name,
       enum_name=enum_name,
   )
+
+
+def _parse_backend_field_aliases(
+    schema_name: str, entry: Any
+) -> dict[str, BackendFieldAlias]:
+  """Parses one generatorConfig.backendFieldAliases schema entry.
+
+  Args:
+      schema_name: Schema name the aliases apply to.
+      entry: Mapping from unified Swift property name to per-backend JSON
+        property names keyed by BACKEND_TAGS.
+
+  Returns:
+      Mapping from Swift property name to BackendFieldAlias.
+
+  Raises:
+      ValueError: If the entry is malformed or maps duplicate wire names.
+  """
+  if not isinstance(schema_name, str) or not schema_name:
+    raise ValueError(
+        "generatorConfig.backendFieldAliases schema name must be a non-empty"
+        f" string, got {schema_name!r}."
+    )
+  if not isinstance(entry, dict) or not entry:
+    raise ValueError(
+        f"generatorConfig.backendFieldAliases.{schema_name} must be a"
+        f" non-empty mapping, got {entry!r}."
+    )
+  expected_tags = set(BACKEND_TAGS)
+  aliases: dict[str, BackendFieldAlias] = {}
+  seen_json_names: set[str] = set()
+  for prop_name, mapping in entry.items():
+    if not _is_swift_identifier(prop_name):
+      raise ValueError(
+          f"generatorConfig.backendFieldAliases.{schema_name} property name"
+          f" must be a Swift identifier, got {prop_name!r}."
+      )
+    if not isinstance(mapping, dict) or set(mapping) != expected_tags:
+      raise ValueError(
+          f"generatorConfig.backendFieldAliases.{schema_name}.{prop_name} must"
+          f" map exact backend tags {sorted(expected_tags)}, got {mapping!r}."
+      )
+    alias = BackendFieldAlias(
+        developer_json_name=mapping[DEVELOPER_TAG],
+        enterprise_json_name=mapping[ENTERPRISE_TAG],
+    )
+    for json_name in (alias.developer_json_name, alias.enterprise_json_name):
+      if json_name in seen_json_names:
+        raise ValueError(
+            f"generatorConfig.backendFieldAliases.{schema_name} claims wire"
+            f" property '{json_name}' more than once."
+        )
+      seen_json_names.add(json_name)
+    aliases[prop_name] = alias
+  return aliases

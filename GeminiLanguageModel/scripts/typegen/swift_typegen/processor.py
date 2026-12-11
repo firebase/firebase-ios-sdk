@@ -26,6 +26,13 @@ from swift_typegen import graph
 from swift_typegen import models
 from swift_typegen import naming
 
+_DEVELOPER_DESCRIPTION = config_lib.provenance_key(
+    config_lib.DEVELOPER_TAG, "description"
+)
+_ENTERPRISE_DESCRIPTION = config_lib.provenance_key(
+    config_lib.ENTERPRISE_TAG, "description"
+)
+
 
 def get_primitive_type(prop_data: dict[str, Any]) -> str | None:
   """Maps OpenAPI primitive types and formats to Swift standard types.
@@ -94,6 +101,64 @@ def strip_enum_prefix(cases: list[str]) -> tuple[str, list[str]]:
   else:
     prefix = ""
   return prefix, filtered_cases
+
+
+def _is_nested_or_const_property(prop_data: dict[str, Any]) -> bool:
+  """Returns whether prop_data requires constant or inline nested codegen."""
+  if prop_data.get("const") is not None:
+    return True
+  if "enum" in prop_data:
+    return True
+  prop_type = prop_data.get("type")
+  if isinstance(prop_type, list):
+    non_null_types = [item for item in prop_type if item != "null"]
+    prop_type = non_null_types[0] if non_null_types else None
+  items_data = prop_data.get("items")
+  if (
+      prop_type == "array"
+      and isinstance(items_data, dict)
+      and isinstance(items_data.get("enum"), list)
+      and items_data["enum"]
+  ):
+    return True
+  return prop_data.get("type") == "object" and "properties" in prop_data
+
+
+def _validate_and_disambiguate_aliased_keys(
+    schema_name: str, st: models.SwiftType
+) -> None:
+  """Checks for Swift property/CodingKey collisions involving aliased fields."""
+  seen_swift_names: set[str] = set()
+  for prop in st.properties:
+    if prop.swift_name in seen_swift_names:
+      raise ValueError(
+          f"Property '{prop.swift_name}' on schema '{schema_name}' collides"
+          " with an existing property."
+      )
+    seen_swift_names.add(prop.swift_name)
+
+  used_coding_keys = {
+      p.swift_name for p in st.properties if not p.is_backend_aliased
+  } | {p.swift_name for p in st.oneof_properties}
+
+  for prop in st.properties:
+    if not prop.is_backend_aliased:
+      continue
+    assert prop.developer_coding_key is not None
+    assert prop.enterprise_coding_key is not None
+    if (
+        prop.developer_coding_key in used_coding_keys
+        or prop.enterprise_coding_key in used_coding_keys
+    ):
+      prop.developer_coding_key = f"{prop.swift_name}Developer"
+      prop.enterprise_coding_key = f"{prop.swift_name}Enterprise"
+    for key in (prop.developer_coding_key, prop.enterprise_coding_key):
+      if key in used_coding_keys:
+        raise ValueError(
+            f"CodingKey '{key}' for aliased property '{prop.swift_name}'"
+            f" on schema '{schema_name}' collides with an existing CodingKey."
+        )
+      used_coding_keys.add(key)
 
 
 class SchemaProcessor:
@@ -267,6 +332,7 @@ class SchemaProcessor:
 
     properties = data.get("properties", {})
     required_props = data.get("required", [])
+    excluded_props = self.config.excluded_properties.get(name, set())
 
     oneof_config = self.config.oneofs.get(name)
     if oneof_config is not None:
@@ -281,11 +347,140 @@ class SchemaProcessor:
         )
       oneof_keys.update(oneof_config.properties)
 
+    aliased_json_names: set[str] = set()
+    aliases_config = self.config.backend_field_aliases.get(name, {})
+    for alias_swift_name, alias in aliases_config.items():
+      for json_name in (alias.developer_json_name, alias.enterprise_json_name):
+        if json_name in oneof_keys:
+          raise ValueError(
+              f"backendFieldAliases.{name}.{alias_swift_name} cannot alias"
+              f" oneOf property '{json_name}'."
+          )
+        if json_name in excluded_props:
+          raise ValueError(
+              f"backendFieldAliases.{name}.{alias_swift_name} cannot alias"
+              f" excluded property '{json_name}'."
+          )
+
+      dev_prop_data = properties.get(alias.developer_json_name)
+      ent_prop_data = properties.get(alias.enterprise_json_name)
+      if dev_prop_data is None and ent_prop_data is None:
+        print(
+            "Warning:"
+            f" generatorConfig.backendFieldAliases.{name}.{alias_swift_name}"
+            " references unknown properties:"
+            f" {[alias.developer_json_name, alias.enterprise_json_name]}"
+        )
+        continue
+      if dev_prop_data is None or ent_prop_data is None:
+        missing = (
+            alias.developer_json_name
+            if dev_prop_data is None
+            else alias.enterprise_json_name
+        )
+        print(
+            "Warning:"
+            f" generatorConfig.backendFieldAliases.{name}.{alias_swift_name}"
+            f" references missing property: '{missing}'"
+        )
+
+      present_entries = [
+          (json_name, prop_data)
+          for json_name, prop_data in (
+              (alias.developer_json_name, dev_prop_data),
+              (alias.enterprise_json_name, ent_prop_data),
+          )
+          if prop_data is not None
+      ]
+
+      resolved_types: list[str] = []
+      for json_name, prop_data in present_entries:
+        ref_target = graph.property_ref_target(prop_data)
+        if ref_target in self.config.excluded_schemas:
+          raise ValueError(
+              f"backendFieldAliases.{name}.{alias_swift_name} references"
+              f" excluded schema '{ref_target}' on '{json_name}'."
+          )
+        if _is_nested_or_const_property(prop_data):
+          raise ValueError(
+              f"backendFieldAliases.{name}.{alias_swift_name} does not support"
+              f" const or inline nested types on '{json_name}'."
+          )
+        override_type = self._property_type_override(
+            alias_swift_name, lookup_name
+        )
+        if override_type is not None:
+          resolved_types.append(override_type)
+        else:
+          resolved_types.append(
+              self._resolve_swift_type_string(json_name, prop_data, lookup_name)
+          )
+
+      if len(set(resolved_types)) > 1:
+        raise ValueError(
+            f"backendFieldAliases.{name}.{alias_swift_name} cannot unify"
+            f" '{alias.developer_json_name}' ({resolved_types[0]}) and"
+            f" '{alias.enterprise_json_name}' ({resolved_types[1]}) with"
+            " differing Swift types."
+        )
+      swift_type_str = resolved_types[0]
+
+      if dev_prop_data is not None and ent_prop_data is not None:
+        combined_data = dict(dev_prop_data)
+        combined_data[_DEVELOPER_DESCRIPTION] = dev_prop_data.get(
+            _DEVELOPER_DESCRIPTION, dev_prop_data.get("description", "")
+        )
+        combined_data[_ENTERPRISE_DESCRIPTION] = ent_prop_data.get(
+            _ENTERPRISE_DESCRIPTION, ent_prop_data.get("description", "")
+        )
+      else:
+        combined_data = present_entries[0][1]
+
+      is_prop_deprecated = all(
+          bool(prop_data.get("deprecated", False))
+          or (
+              (ref := graph.property_ref_target(prop_data)) in resolved_schemas
+              and bool(resolved_schemas[ref].get("deprecated", False))
+          )
+          for _, prop_data in present_entries
+      )
+
+      dev_key = naming.to_camel_case(alias.developer_json_name, lower=True)
+      ent_key = naming.to_camel_case(alias.enterprise_json_name, lower=True)
+      if dev_key == ent_key:
+        dev_key = f"{alias_swift_name}Developer"
+        ent_key = f"{alias_swift_name}Enterprise"
+
+      aliased_json_names.update(
+          (alias.developer_json_name, alias.enterprise_json_name)
+      )
+      st.properties.append(
+          models.SwiftProperty(
+              swift_name=alias_swift_name,
+              json_name=alias.developer_json_name,
+              swift_type=swift_type_str,
+              description=docc.format_property_docc(
+                  combined_data, wrap_width=self.member_wrap_width
+              ),
+              init_description=docc.format_init_description(
+                  combined_data, alias_swift_name
+              ),
+              is_deprecated=is_prop_deprecated,
+              is_required=all(j in required_props for j, _ in present_entries),
+              developer_json_name=alias.developer_json_name,
+              enterprise_json_name=alias.enterprise_json_name,
+              developer_coding_key=dev_key,
+              enterprise_coding_key=ent_key,
+          )
+      )
+
+    dev_only_by_type: dict[str, list[str]] = {}
+    ent_only_by_type: dict[str, list[str]] = {}
+
     for prop_name, prop_data in properties.items():
-      if (
-          name in self.config.excluded_properties
-          and prop_name in self.config.excluded_properties[name]
-      ):
+      if prop_name in aliased_json_names:
+        continue
+      if prop_name in excluded_props:
         continue
 
       ref_target = graph.property_ref_target(prop_data)
@@ -413,6 +608,18 @@ class SchemaProcessor:
       else:
         st.properties.append(prop)
 
+      if (
+          prop_name not in oneof_keys
+          and not is_const
+          and not _is_nested_or_const_property(prop_data)
+      ):
+        has_dev = _DEVELOPER_DESCRIPTION in prop_data
+        has_ent = _ENTERPRISE_DESCRIPTION in prop_data
+        if has_dev and not has_ent:
+          dev_only_by_type.setdefault(prop.swift_type, []).append(prop_name)
+        elif has_ent and not has_dev:
+          ent_only_by_type.setdefault(prop.swift_type, []).append(prop_name)
+
     if st.oneof_properties:
       st.has_oneof = True
       if oneof_config is not None:
@@ -442,6 +649,18 @@ class SchemaProcessor:
         st.oneof_name = f"{actual_name}Data"
 
       self._oneof_structs.append((name, st))
+
+    _validate_and_disambiguate_aliased_keys(name, st)
+
+    for swift_type in sorted(set(dev_only_by_type) & set(ent_only_by_type)):
+      dev_props = sorted(dev_only_by_type[swift_type])
+      ent_props = sorted(ent_only_by_type[swift_type])
+      print(
+          f"Warning: Schema '{name}' has single-backend properties of the same"
+          f" type '{swift_type}' ({config_lib.DEVELOPER_TAG}: {dev_props},"
+          f" {config_lib.ENTERPRISE_TAG}: {ent_props}). If they represent the"
+          " same concept, unify them in generatorConfig.backendFieldAliases."
+      )
 
     st.properties.sort(key=lambda p: p.swift_name)
     st.oneof_properties.sort(key=lambda p: p.swift_name)

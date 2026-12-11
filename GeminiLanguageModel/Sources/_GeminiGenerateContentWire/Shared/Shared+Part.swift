@@ -198,20 +198,20 @@ extension Shared {
 
     public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encodeIfPresent(audioMetadata, forKey: .audioMetadata)
-      try container.encodeIfPresent(audioTranscription, forKey: .audioTranscription)
-      try container.encodeIfPresent(documentMetadata, forKey: .documentMetadata)
-      try container.encodeIfPresent(imageMetadata, forKey: .imageMetadata)
-      try container.encodeIfPresent(mediaProcessing, forKey: .mediaProcessing)
-      try container.encodeIfPresent(mediaResolution, forKey: .mediaResolution)
-      try container.encodeIfPresent(partMetadata, forKey: .partMetadata)
-      try container.encodeIfPresent(speechMetadata, forKey: .speechMetadata)
-      try container.encodeIfPresent(spreadsheetMetadata, forKey: .spreadsheetMetadata)
-      try container.encodeIfPresent(thought, forKey: .thought)
-      try container.encodeIfPresent(thoughtSignature, forKey: .thoughtSignature)
-      try container.encodeIfPresent(videoMetadata, forKey: .videoMetadata)
+      try container.encodeIfPresent(self.audioMetadata, forKey: .audioMetadata)
+      try container.encodeIfPresent(self.audioTranscription, forKey: .audioTranscription)
+      try container.encodeIfPresent(self.documentMetadata, forKey: .documentMetadata)
+      try container.encodeIfPresent(self.imageMetadata, forKey: .imageMetadata)
+      try container.encodeIfPresent(self.mediaProcessing, forKey: .mediaProcessing)
+      try container.encodeIfPresent(self.mediaResolution, forKey: .mediaResolution)
+      try container.encodeIfPresent(self.partMetadata, forKey: .partMetadata)
+      try container.encodeIfPresent(self.speechMetadata, forKey: .speechMetadata)
+      try container.encodeIfPresent(self.spreadsheetMetadata, forKey: .spreadsheetMetadata)
+      try container.encodeIfPresent(self.thought, forKey: .thought)
+      try container.encodeIfPresent(self.thoughtSignature, forKey: .thoughtSignature)
+      try container.encodeIfPresent(self.videoMetadata, forKey: .videoMetadata)
 
-      switch data {
+      switch self.data {
       case .none: break
       case .codeExecutionResult(let val): try container.encode(val, forKey: .codeExecutionResult)
       case .executableCode(let val): try container.encode(val, forKey: .executableCode)

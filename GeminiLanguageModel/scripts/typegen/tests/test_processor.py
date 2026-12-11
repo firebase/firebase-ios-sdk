@@ -826,3 +826,299 @@ class TestQualifiedNames(unittest.TestCase):
             "list": "[Core.JSONValue]",
         },
     )
+
+
+class TestBackendFieldAliases(unittest.TestCase):
+
+  def test_unifies_single_backend_properties_and_silences_warning(self):
+    config = config_lib.GeneratorConfig(
+        backend_field_aliases={
+            "CitationMetadata": {
+                "citations": config_lib.BackendFieldAlias(
+                    developer_json_name="citationSources",
+                    enterprise_json_name="citations",
+                )
+            }
+        }
+    )
+    resolved = {
+        "CitationMetadata": {
+            "type": "object",
+            "properties": {
+                "citationSources": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/Citation"},
+                    "x-gl-developer-description": "Citations to sources.",
+                },
+                "citations": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/Citation"},
+                    "x-ai-enterprise-description": "A list of citations.",
+                },
+            },
+        },
+        "Citation": {"type": "object", "properties": {}},
+    }
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      types = process(resolved, config=config)
+    self.assertEqual(out.getvalue(), "")
+    meta = next(t for t in types if t.name == "CitationMetadata")
+    self.assertEqual(len(meta.properties), 1)
+    prop = meta.properties[0]
+    self.assertTrue(prop.is_backend_aliased)
+    self.assertEqual(prop.swift_name, "citations")
+    self.assertEqual(prop.swift_type, "[Citation]")
+    self.assertEqual(prop.developer_json_name, "citationSources")
+    self.assertEqual(prop.enterprise_json_name, "citations")
+    self.assertEqual(prop.developer_coding_key, "citationSources")
+    self.assertEqual(prop.enterprise_coding_key, "citations")
+    self.assertNotIn("not supported", prop.description or "")
+    self.assertEqual(prop.description, "A list of citations.")
+
+  def test_disambiguates_colliding_coding_keys(self):
+    config = config_lib.GeneratorConfig(
+        backend_field_aliases={
+            "Item": {
+                "value": config_lib.BackendFieldAlias(
+                    developer_json_name="foo_bar",
+                    enterprise_json_name="fooBar",
+                )
+            }
+        }
+    )
+    resolved = {
+        "Item": {
+            "type": "object",
+            "properties": {
+                "foo_bar": {
+                    "type": "string",
+                    "x-gl-developer-description": "Dev.",
+                },
+                "fooBar": {
+                    "type": "string",
+                    "x-ai-enterprise-description": "Ent.",
+                },
+            },
+        }
+    }
+    (item,) = process(resolved, config=config)
+    (prop,) = item.properties
+    self.assertEqual(prop.developer_coding_key, "valueDeveloper")
+    self.assertEqual(prop.enterprise_coding_key, "valueEnterprise")
+    self.assertTrue(prop.needs_explicit_developer_coding_key)
+    self.assertTrue(prop.needs_explicit_enterprise_coding_key)
+
+  def test_warns_on_missing_or_unknown_alias_properties(self):
+    config = config_lib.GeneratorConfig(
+        backend_field_aliases={
+            "Item": {
+                "partial": config_lib.BackendFieldAlias("devOnly", "missing"),
+                "unknown": config_lib.BackendFieldAlias("nope1", "nope2"),
+            }
+        }
+    )
+    resolved = {
+        "Item": {
+            "type": "object",
+            "properties": {
+                "devOnly": {
+                    "type": "string",
+                    "x-gl-developer-description": "Dev only.",
+                }
+            },
+        }
+    }
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      (item,) = process(resolved, config=config)
+    self.assertIn("references missing property: 'missing'", out.getvalue())
+    self.assertIn(
+        "references unknown properties: ['nope1', 'nope2']", out.getvalue()
+    )
+    self.assertEqual([p.swift_name for p in item.properties], ["partial"])
+
+  def test_rejects_invalid_alias_configurations(self):
+    cases = (
+        (
+            "differing Swift types",
+            config_lib.GeneratorConfig(
+                backend_field_aliases={
+                    "Item": {
+                        "field": config_lib.BackendFieldAlias("dev", "ent")
+                    }
+                }
+            ),
+            {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "dev": {"type": "string"},
+                        "ent": {"type": "integer"},
+                    },
+                }
+            },
+        ),
+        (
+            "cannot alias\n oneOf property|cannot alias oneOf property",
+            config_lib.GeneratorConfig(
+                oneofs={"Item": config_lib.OneOfConfig(properties=("dev",))},
+                backend_field_aliases={
+                    "Item": {
+                        "field": config_lib.BackendFieldAlias("dev", "ent")
+                    }
+                },
+            ),
+            {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "dev": {"type": "string"},
+                        "ent": {"type": "string"},
+                    },
+                }
+            },
+        ),
+        (
+            "collides with an existing property",
+            config_lib.GeneratorConfig(
+                backend_field_aliases={
+                    "Item": {
+                        "other": config_lib.BackendFieldAlias("dev", "ent")
+                    }
+                }
+            ),
+            {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "dev": {"type": "string"},
+                        "ent": {"type": "string"},
+                        "other": {"type": "string"},
+                    },
+                }
+            },
+        ),
+        (
+            "const or inline nested types",
+            config_lib.GeneratorConfig(
+                backend_field_aliases={
+                    "Item": {"kind": config_lib.BackendFieldAlias("dev", "ent")}
+                }
+            ),
+            {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "dev": {"type": "string", "enum": ["A", "B"]},
+                        "ent": {"type": "string", "enum": ["A", "B"]},
+                    },
+                }
+            },
+        ),
+    )
+    for pattern, config, resolved in cases:
+      with self.subTest(pattern=pattern):
+        with self.assertRaisesRegex(ValueError, pattern):
+          process(resolved, config=config)
+
+  def test_warns_when_single_backend_properties_share_swift_type(self):
+    resolved = {
+        "Candidate": {
+            "type": "object",
+            "properties": {
+                "devFlag": {
+                    "type": "boolean",
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entFlag": {
+                    "type": "boolean",
+                    "x-ai-enterprise-description": "Ent.",
+                },
+                "devText": {
+                    "type": "string",
+                    "x-gl-developer-description": "Dev text.",
+                },
+                "entCount": {
+                    "type": "integer",
+                    "x-ai-enterprise-description": "Ent count.",
+                },
+            },
+        }
+    }
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      process(resolved)
+    warning = out.getvalue()
+    self.assertIn("Schema 'Candidate'", warning)
+    self.assertIn("same type 'Bool'", warning)
+    self.assertIn("gl-developer: ['devFlag']", warning)
+    self.assertIn("ai-enterprise: ['entFlag']", warning)
+    self.assertNotIn("devText", warning)
+    self.assertNotIn("entCount", warning)
+
+  def test_single_backend_warning_skips_non_aliasable_properties(self):
+    cfg = config_lib.GeneratorConfig(
+        oneofs={
+            "Item": config_lib.OneOfConfig(properties=("devOneof", "entOneof"))
+        },
+        property_type_overrides={
+            "Item.devEnum": "SharedMode",
+            "Item.entEnum": "SharedMode",
+            "Item.devObj": "SharedObj",
+            "Item.entObj": "SharedObj",
+        },
+    )
+    resolved = {
+        "Item": {
+            "type": "object",
+            "properties": {
+                "devOneof": {
+                    "type": "string",
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entOneof": {
+                    "type": "string",
+                    "x-ai-enterprise-description": "Ent.",
+                },
+                "devConst": {
+                    "const": "a",
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entConst": {
+                    "const": "b",
+                    "x-ai-enterprise-description": "Ent.",
+                },
+                "devSingle": {
+                    "type": "string",
+                    "enum": ["A"],
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entSingle": {
+                    "type": "string",
+                    "enum": ["B"],
+                    "x-ai-enterprise-description": "Ent.",
+                },
+                "devEnum": {
+                    "type": "string",
+                    "enum": ["A", "B"],
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entEnum": {
+                    "type": "string",
+                    "enum": ["A", "B"],
+                    "x-ai-enterprise-description": "Ent.",
+                },
+                "devObj": {
+                    "type": "object",
+                    "properties": {"x": {"type": "string"}},
+                    "x-gl-developer-description": "Dev.",
+                },
+                "entObj": {
+                    "type": "object",
+                    "properties": {"y": {"type": "string"}},
+                    "x-ai-enterprise-description": "Ent.",
+                },
+            },
+        }
+    }
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      process(resolved, config=cfg)
+    self.assertNotIn("Warning:", out.getvalue())
