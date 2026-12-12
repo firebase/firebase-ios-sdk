@@ -109,6 +109,25 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
 }
 
 /**
+ *  A message ID from the push payload can contain non-ASCII characters, which take more than
+ *  one byte in UTF-8. The stored ID must survive the round trip intact, and an ID that only
+ *  shares a prefix with it must not match.
+ */
+- (void)testSyncMessageWithNonASCIIRmqIDIsMatchedExactly {
+  NSString *rmqID = @"rmq-\u00e9-id-1";
+  NSString *otherRmqID = @"rmq-\u00e9-id-2";
+  int64_t expirationTime = FIRMessagingCurrentTimestampInSeconds() + 1;
+  [self.rmqManager saveSyncMessageWithRmqID:rmqID expirationTime:expirationTime];
+
+  FIRMessagingPersistentSyncMessage *persistentMessage =
+      [self.rmqManager querySyncMessageWithRmqID:rmqID];
+  XCTAssertEqualObjects(persistentMessage.rmqID, rmqID);
+  XCTAssertEqual(persistentMessage.expirationTime, expirationTime);
+
+  XCTAssertNil([self.rmqManager querySyncMessageWithRmqID:otherRmqID]);
+}
+
+/**
  *  Test updating a sync message initially received via MCS, now being received via APNS.
  */
 - (void)testUpdateMessageReceivedViaAPNS {

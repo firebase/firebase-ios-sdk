@@ -1,3 +1,10 @@
+# Unreleased
+- [fixed] Fixed duplicate detection for `content-available` messages whose
+  `gcm.message_id` contains non-ASCII characters. Two different messages could
+  be treated as the same one, so Messaging skipped its own handling of the
+  second (analytics logging, local-time scheduling, and link handling).
+  (#17210)
+
 # 13.3.0
 - [fixed] Fixed a potential crash when
   `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`
