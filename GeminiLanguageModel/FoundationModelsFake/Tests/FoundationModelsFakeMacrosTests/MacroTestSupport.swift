@@ -43,8 +43,8 @@ enum MacroTestPaths {
 
 /// Whether to rewrite snapshots from the current expansions instead of comparing against them.
 ///
-/// Set `RECORD_MACRO_SNAPSHOTS=1` in the environment to re-record after an intentional change,
-/// then review the diff of `Snapshots/`.
+/// Set `RECORD_MACRO_SNAPSHOTS=1` in the environment to re-record after an intentional change, then
+/// review the diff of `Snapshots/`.
 private let isRecordingSnapshots =
   ProcessInfo.processInfo.environment["RECORD_MACRO_SNAPSHOTS"] == "1"
 

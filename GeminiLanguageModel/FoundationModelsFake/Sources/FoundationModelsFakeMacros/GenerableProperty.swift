@@ -32,8 +32,8 @@ struct GenerableProperty {
   /// The unlabeled arguments of the property's `@Guide` attributes.
   var guides: [ExprSyntax]
 
-  /// The property's declaration modifiers as written (such as `public private(set)`), each
-  /// followed by a space, or an empty string.
+  /// The property's declaration modifiers as written (such as `public private(set)`), each followed
+  /// by a space, or an empty string.
   ///
   /// Like Apple's macro, the matching `PartiallyGenerated` property repeats them.
   var modifierPrefix: String
@@ -121,9 +121,9 @@ struct GenerableProperty {
 extension GenerableProperty {
   /// Collects the stored instance properties of a struct, in declaration order.
   ///
-  /// Static, `lazy`, and computed properties are skipped, as are `let` constants with an
-  /// initial value (they can't be assigned by `init(_:)`). Properties without a type annotation
-  /// are skipped with a warning.
+  /// Static, `lazy`, and computed properties are skipped, as are `let` constants with an initial
+  /// value (they can't be assigned by `init(_:)`). Properties without a type annotation are skipped
+  /// with a warning.
   ///
   /// - Parameters:
   ///   - declaration: The struct declaration.

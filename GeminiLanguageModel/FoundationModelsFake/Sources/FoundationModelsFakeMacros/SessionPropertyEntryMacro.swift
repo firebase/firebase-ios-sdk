@@ -102,8 +102,8 @@ struct SessionPropertyEntryMacro: AccessorMacro, PeerMacro {
     ]
   }
 
-  /// Synthesizes the private `__Key_<name>: FoundationModelsFake.SessionPropertyKey` peer
-  /// struct for a `@SessionPropertyEntry` property.
+  /// Synthesizes the private `__Key_<name>: FoundationModelsFake.SessionPropertyKey` peer struct
+  /// for a `@SessionPropertyEntry` property.
   ///
   /// - Parameters:
   ///   - node: The `@SessionPropertyEntry` attribute.

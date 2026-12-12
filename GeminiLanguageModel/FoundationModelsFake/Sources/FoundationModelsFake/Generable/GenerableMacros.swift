@@ -17,8 +17,8 @@
   ///
   /// - Parameter description: An optional description of the generable type.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Generable`](https://developer.apple.com/documentation/foundationmodels/generable(description:)).
   @attached(extension, conformances: Generable, names: named(init(_:)), named(generatedContent))
   @attached(member, names: arbitrary)
@@ -34,8 +34,8 @@
   ///   - representNilExplicitlyInGeneratedContent: Whether `nil` properties are represented
   ///     explicitly.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Generable`](https://developer.apple.com/documentation/foundationmodels/generable(description:representnilexplicitlyingeneratedcontent:)).
   @attached(extension, conformances: Generable, names: named(init(_:)), named(generatedContent))
   @attached(member, names: arbitrary)
@@ -54,8 +54,8 @@
   ///   - representNilExplicitlyInGeneratedContent: Whether `nil` properties are represented
   ///     explicitly.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Generable`](https://developer.apple.com/documentation/foundationmodels/generable(name:description:representnilexplicitlyingeneratedcontent:)).
   @attached(extension, conformances: Generable, names: named(init(_:)), named(generatedContent))
   @attached(member, names: arbitrary)
@@ -73,8 +73,8 @@
   ///   - description: An optional description of the property.
   ///   - guides: One or more generation guides to apply to the property.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Guide`](https://developer.apple.com/documentation/foundationmodels/guide(description:_:)).
   @attached(peer)
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
@@ -89,8 +89,8 @@
   ///   - description: An optional description of the property.
   ///   - guides: A regular expression pattern that the property value must match.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Guide`](https://developer.apple.com/documentation/foundationmodels/guide(description:_:)).
   @attached(peer)
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
@@ -102,8 +102,8 @@
   ///
   /// - Parameter description: A description of the property.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Guide`](https://developer.apple.com/documentation/foundationmodels/guide(description:)).
   @attached(peer)
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)

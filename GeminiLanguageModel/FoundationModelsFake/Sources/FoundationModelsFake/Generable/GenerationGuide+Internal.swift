@@ -52,9 +52,9 @@
     /// Creates a pattern guide from a regex, printing it the way Apple does.
     ///
     /// The pattern is regenerated from the regex instead of using the literal's source text, so
-    /// `/\d{3}-\d{4}/` becomes `\d{3}\-\d{4}`. `Regex._literalPattern` produces exactly that
-    /// form, and returns `nil` for regexes (such as some `RegexBuilder` components) that have no
-    /// literal representation.
+    /// `/\d{3}-\d{4}/` becomes `\d{3}\-\d{4}`. `Regex._literalPattern` produces exactly that form,
+    /// and returns `nil` for regexes (such as some `RegexBuilder` components) that have no literal
+    /// representation.
     ///
     /// - Parameter regex: The regex to print.
     /// - Returns: A pattern guide.

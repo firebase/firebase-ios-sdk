@@ -21,8 +21,8 @@
 
   /// A schema that defines the structure and constraints of generated content.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`GenerationSchema`](https://developer.apple.com/documentation/foundationmodels/generationschema).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -57,7 +57,8 @@
   extension GenerationSchema {
     /// A property within a structured generation schema.
     ///
-    /// - SeeAlso: [`GenerationSchema.Property`](https://developer.apple.com/documentation/foundationmodels/generationschema/property)
+    /// - SeeAlso:
+    ///   [`GenerationSchema.Property`](https://developer.apple.com/documentation/foundationmodels/generationschema/property)
     public struct Property: Sendable {
       /// The property's name.
       let name: String

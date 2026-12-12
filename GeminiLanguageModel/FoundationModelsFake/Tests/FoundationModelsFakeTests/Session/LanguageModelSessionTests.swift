@@ -274,8 +274,8 @@
 
     // MARK: - Per-Session Executor Caching
 
-    /// Executors are cached per session, as in Apple's session: sessions with equal
-    /// configurations get separate executors.
+    /// Executors are cached per session, as in Apple's session: sessions with equal configurations
+    /// get separate executors.
     @Test
     func executorCachingIsPerSession() async throws {
       let keyA = "cache-key-A-\(UUID().uuidString)"

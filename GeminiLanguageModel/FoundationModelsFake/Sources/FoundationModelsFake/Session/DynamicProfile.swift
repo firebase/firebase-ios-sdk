@@ -24,7 +24,8 @@
   extension LanguageModelSession {
     /// A type that defines dynamic configuration, instructions, and lifecycle hooks for a session.
     ///
-    /// - SeeAlso: [`LanguageModelSession.DynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.DynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofile)
     @_typeEraser(AnyDynamicProfile)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
@@ -66,7 +67,8 @@
   extension LanguageModelSession {
     /// A type-erased dynamic profile container.
     ///
-    /// - SeeAlso: [`LanguageModelSession.AnyDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/anydynamicprofile)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.AnyDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/anydynamicprofile)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct AnyDynamicProfile: LanguageModelSession.DynamicProfile {
@@ -106,7 +108,8 @@
   extension LanguageModelSession {
     /// A leaf dynamic profile configured with dynamic instructions and tools.
     ///
-    /// - SeeAlso: [`LanguageModelSession.Profile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/profile)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.Profile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/profile)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct Profile: LanguageModelSession.DynamicProfile {
@@ -137,7 +140,8 @@
   extension LanguageModelSession {
     /// A dynamic profile that represents an alternative between two profile branches.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ConditionalDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/conditionaldynamicprofile)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ConditionalDynamicProfile`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/conditionaldynamicprofile)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct ConditionalDynamicProfile<
@@ -178,7 +182,8 @@
   extension LanguageModelSession {
     /// A result builder used to construct dynamic profiles.
     ///
-    /// - SeeAlso: [`LanguageModelSession.DynamicProfileBuilder`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilebuilder)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.DynamicProfileBuilder`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/dynamicprofilebuilder)
     @resultBuilder
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)

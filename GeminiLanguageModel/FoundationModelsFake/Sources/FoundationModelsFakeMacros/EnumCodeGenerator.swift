@@ -263,8 +263,8 @@ struct EnumCodeGenerator {
 
   /// A statement that throws a `ParsingError` for the content.
   ///
-  /// - Parameter debugDescription: The contents of the debug description string literal, which
-  ///   may contain interpolations.
+  /// - Parameter debugDescription: The contents of the debug description string literal, which may
+  ///   contain interpolations.
   /// - Returns: The `throw` statement.
   private func parsingError(_ debugDescription: String) -> String {
     "throw \(moduleName).GeneratedContent.ParsingError(rawContent: content.jsonString, "

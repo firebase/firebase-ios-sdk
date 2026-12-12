@@ -22,7 +22,8 @@
   extension Transcript {
     /// System instructions and tool definitions provided to a model.
     ///
-    /// - SeeAlso: [`Transcript.Instructions`](https://developer.apple.com/documentation/foundationmodels/transcript/instructions)
+    /// - SeeAlso:
+    ///   [`Transcript.Instructions`](https://developer.apple.com/documentation/foundationmodels/transcript/instructions)
     public struct Instructions: Sendable, Identifiable, Equatable {
       /// The unique identifier of the instructions entry.
       public var id: String
@@ -57,7 +58,8 @@
   extension Transcript {
     /// A description of a tool available to a language model.
     ///
-    /// - SeeAlso: [`Transcript.ToolDefinition`](https://developer.apple.com/documentation/foundationmodels/transcript/tooldefinition)
+    /// - SeeAlso:
+    ///   [`Transcript.ToolDefinition`](https://developer.apple.com/documentation/foundationmodels/transcript/tooldefinition)
     public struct ToolDefinition: Sendable, Equatable {
       /// The name of the tool.
       public var name: String

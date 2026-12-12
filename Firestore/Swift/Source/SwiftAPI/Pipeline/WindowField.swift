@@ -12,14 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// **[Public Preview]** A protocol for named values that can be computed by the `addWindowFields`
+/// A protocol for named values that can be computed by the `addWindowFields`
 /// stage.
 ///
 /// `WindowField` is adopted by `AliasedAggregate` (an `AggregateFunction` given an alias with
 /// `.as()`) and `AliasedWindowFunction` (a `WindowFunction`, such as `Rank()` or an aggregate
 /// with `.over()`, given an alias with `.as()`).
-///
-/// > Warning: Window Functions SDK features are in preview until the backend feature
-/// > launches. Look for the launch announcement at:
-/// > https://docs.cloud.google.com/firestore/docs/release-notes
 public protocol WindowField: Sendable {}

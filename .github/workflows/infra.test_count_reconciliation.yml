@@ -1,0 +1,101 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: infra.test_count_reconciliation
+
+# Checks that every test an SDK's CocoaPods test specs run also runs with Swift
+# Package Manager, using scripts/reconcile_test_counts.sh. Run it manually for
+# an SDK before removing that SDK's CocoaPods CI jobs.
+#
+# Pull requests that change the tool run it for FirebaseInstallations on macOS
+# as a self-test.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      pod:
+        description: 'Podspec name, for example FirebaseInstallations'
+        required: true
+        type: string
+      platform:
+        description: 'Platform to run the tests on'
+        required: true
+        type: choice
+        options:
+          - iOS
+          - tvOS
+          - macOS
+        default: iOS
+      test_specs:
+        description: 'Comma-separated CocoaPods test specs, for example unit'
+        required: true
+        type: string
+        default: unit
+      spm_schemes:
+        description: 'Comma-separated SPM test schemes from scripts/spm_test_schemes'
+        required: true
+        type: string
+  pull_request:
+    paths:
+    - '.github/workflows/infra.test_count_reconciliation.yml'
+    - 'scripts/compare_test_results.py'
+    - 'scripts/reconcile_test_counts.sh'
+    - 'scripts/test_count_allowlists/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
+
+jobs:
+  reconcile:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # Pull requests run the self-test; manual runs use the inputs.
+      POD: ${{ inputs.pod || 'FirebaseInstallations' }}
+      PLATFORM: ${{ inputs.platform || 'macOS' }}
+      TEST_SPECS: ${{ inputs.test_specs || 'unit' }}
+      SPM_SCHEMES: ${{ inputs.spm_schemes || 'InstallationsUnit' }}
+    steps:
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+    - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+    - name: Setup Bundler
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+      with:
+        timeout_minutes: 10
+        max_attempts: 5
+        retry_wait_seconds: 300
+        command: scripts/setup_bundler.sh
+    - name: Xcode
+      run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+    - name: Initialize xcodebuild
+      run: scripts/setup_spm_tests.sh
+    - name: Reconcile test counts
+      env:
+        OUTPUT_DIR: ${{ runner.temp }}/reconcile-test-counts
+      run: scripts/reconcile_test_counts.sh "$POD" "$PLATFORM" "$TEST_SPECS" "$SPM_SCHEMES"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      if: ${{ always() }}
+      with:
+        name: test-count-reconciliation-${{ env.POD }}-${{ env.PLATFORM }}
+        path: ${{ runner.temp }}/reconcile-test-counts
+        if-no-files-found: warn

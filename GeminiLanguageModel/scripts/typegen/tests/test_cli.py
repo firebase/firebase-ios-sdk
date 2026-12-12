@@ -22,69 +22,67 @@ from swift_typegen import cli
 
 class TestCli(unittest.TestCase):
 
-    def test_typegen_dir_contains_expected_directories(self):
-        for name in ("swift_typegen", "templates", "discovery_documents"):
-            self.assertTrue(
-                os.path.isdir(os.path.join(cli.TYPEGEN_DIR, name)),
-                f"{name}/ not found under TYPEGEN_DIR={cli.TYPEGEN_DIR}",
-            )
+  def test_typegen_dir_contains_expected_directories(self):
+    for name in ("swift_typegen", "templates", "discovery_documents"):
+      self.assertTrue(
+          os.path.isdir(os.path.join(cli.TYPEGEN_DIR, name)),
+          f"{name}/ not found under TYPEGEN_DIR={cli.TYPEGEN_DIR}",
+      )
 
-    def test_default_paths_exist(self):
-        options = cli.parse_args([])
-        self.assertEqual(
-            options.openapi_spec,
-            os.path.join(
-                cli.TYPEGEN_DIR,
-                "discovery_documents",
-                "firebasevertexai-openapi.yaml",
-            ),
+  def test_default_paths_exist(self):
+    options = cli.parse_args([])
+    self.assertEqual(
+        options.openapi_spec,
+        os.path.join(
+            cli.TYPEGEN_DIR,
+            "discovery_documents",
+            "firebasevertexai-openapi.yaml",
+        ),
+    )
+    self.assertTrue(os.path.isfile(options.overrides_file))
+    self.assertTrue(
+        os.path.isfile(
+            os.path.join(options.templates_dir, "struct.swift.jinja")
         )
-        self.assertTrue(os.path.isfile(options.overrides_file))
-        self.assertTrue(
-            os.path.isfile(
-                os.path.join(options.templates_dir, "struct.swift.jinja")
-            )
-        )
-        self.assertIsNone(options.strip_prefixes)
-        self.assertEqual(
-            options.output_dir,
-            os.path.join(
-                cli.PACKAGE_ROOT,
-                "Sources",
-                "GeminiAPIDataModels",
-                "GenerateContent",
-            ),
-        )
-        self.assertTrue(os.path.isdir(options.output_dir))
+    )
+    self.assertIsNone(options.strip_prefixes)
+    self.assertIsNone(options.roots)
+    self.assertEqual(
+        options.output_dir,
+        os.path.join(
+            cli.PACKAGE_ROOT,
+            "Sources",
+            "_GeminiGenerateContentWire",
+        ),
+    )
+    self.assertTrue(os.path.isdir(options.output_dir))
 
-    def test_flags_map_to_options(self):
-        options = cli.parse_args(
-            [
-                "--roots",
-                "A",
-                "B",
-                "--strip-prefix",
-                "--namespace",
-                "NS",
-                "--access-level",
-                "public",
-                "--doc-wrap-width",
-                "80",
-                "--verbose",
-            ]
-        )
-        self.assertEqual(options.roots, ("A", "B"))
-        self.assertEqual(options.strip_prefixes, ())
-        self.assertEqual(options.namespace, "NS")
-        self.assertEqual(options.access_level, "public")
-        self.assertEqual(options.doc_wrap_width, 80)
-        self.assertTrue(options.verbose)
+  def test_flags_map_to_options(self):
+    options = cli.parse_args([
+        "--roots",
+        "A",
+        "B",
+        "--strip-prefix",
+        "--namespace",
+        "NS",
+        "--access-level",
+        "public",
+        "--doc-wrap-width",
+        "80",
+        "--verbose",
+    ])
+    self.assertEqual(options.roots, ("A", "B"))
+    self.assertEqual(options.strip_prefixes, ())
+    self.assertEqual(options.namespace, "NS")
+    self.assertEqual(options.access_level, "public")
+    self.assertEqual(options.doc_wrap_width, 80)
+    self.assertTrue(options.verbose)
 
-    def test_invalid_access_level_is_rejected(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                cli.parse_args(["--access-level", "pubic"])
+  def test_invalid_access_level_is_rejected(self):
+    with contextlib.redirect_stderr(io.StringIO()):
+      with self.assertRaises(SystemExit):
+        cli.parse_args(["--access-level", "pubic"])
 
-    def test_strip_prefix_values_map_to_tuple(self):
-        options = cli.parse_args(["--strip-prefix", "B", "A"])
-        self.assertEqual(options.strip_prefixes, ("B", "A"))
+  def test_strip_prefix_values_map_to_tuple(self):
+    options = cli.parse_args(["--strip-prefix", "B", "A"])
+    self.assertEqual(options.strip_prefixes, ("B", "A"))

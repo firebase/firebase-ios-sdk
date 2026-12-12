@@ -97,8 +97,8 @@
 
   /// An asynchronous sequence of generation events produced by a language model executor.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`LanguageModelExecutorGenerationChannel`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -119,7 +119,8 @@
   extension LanguageModelExecutorGenerationChannel {
     /// An asynchronous iterator over the events in a generation channel.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.AsyncIterator`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/asynciterator)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.AsyncIterator`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/asynciterator)
     public struct AsyncIterator: AsyncIteratorProtocol {
       /// The type of element produced by the iterator.
       public typealias Element = LanguageModelExecutorGenerationChannel.Event
@@ -177,8 +178,8 @@
 
     /// Ends the channel normally.
     ///
-    /// Suspended senders resume without delivering their events, and `next()` returns `nil`
-    /// from then on. Has no effect if the channel already terminated.
+    /// Suspended senders resume without delivering their events, and `next()` returns `nil` from
+    /// then on. Has no effect if the channel already terminated.
     internal func finish() {
       storage.terminate(.finished)
     }
@@ -274,8 +275,8 @@
 
       /// Returns the next event, suspending until one is sent or the channel terminates.
       ///
-      /// Cancelling the calling task makes a suspended call return `nil` without terminating
-      /// the channel. Runs on the caller's isolation.
+      /// Cancelling the calling task makes a suspended call return `nil` without terminating the
+      /// channel. Runs on the caller's isolation.
       ///
       /// - Returns: The next event, or `nil` at the end of the sequence or on cancellation.
       /// - Throws: The error passed to `finish(throwing:)`, once.
@@ -288,8 +289,8 @@
         return try await iterator.next()
       }
 
-      /// Terminates the channel, resuming suspended senders and consumers and running
-      /// termination handlers.
+      /// Terminates the channel, resuming suspended senders and consumers and running termination
+      /// handlers.
       ///
       /// - Parameter termination: How the channel terminates.
       func terminate(_ termination: Termination) {
@@ -349,7 +350,8 @@
   extension LanguageModelExecutorGenerationChannel {
     /// An event emitted into a generation channel.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Event`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/event)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Event`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/event)
     public struct Event: Sendable {
       /// The kind of entry an event targets, with its payload.
       internal enum Kind: Sendable {
@@ -371,8 +373,8 @@
       /// The kind of entry this event targets, with its payload.
       internal let kind: Kind
 
-      /// The entry ID the event targets, whatever its kind; `nil` asks the session to
-      /// coalesce or mint one.
+      /// The entry ID the event targets, whatever its kind; `nil` asks the session to coalesce or
+      /// mint one.
       internal var entryID: String? {
         switch kind {
         case .response(let response): response.entryID
@@ -449,7 +451,8 @@
   extension LanguageModelExecutorGenerationChannel {
     /// Metadata associated with a transcript entry or generation payload.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Metadata`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/metadata)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Metadata`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/metadata)
     public struct Metadata: Sendable {
       /// The metadata key-value mappings.
       public var values: [String: GeneratedContent]
@@ -485,7 +488,8 @@
 
     /// A fragment of text appended during streaming generation.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.TextFragment`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/textfragment)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.TextFragment`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/textfragment)
     public struct TextFragment: Sendable {
       /// The text content of the fragment.
       public var content: String
@@ -499,7 +503,8 @@
 
     /// Replacement text for an existing text segment.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.TextSegmentReplacement`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/textsegmentreplacement)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.TextSegmentReplacement`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/textsegmentreplacement)
     public struct TextSegmentReplacement: Sendable {
       /// The replacement text content.
       public var content: String
@@ -513,7 +518,8 @@
 
     /// A generation payload targeting a model response entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Response`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/response)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Response`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/response)
     public struct Response: Sendable {
       /// The identifier of the response entry, or `nil` to let the session assign one.
       public var entryID: String?
@@ -524,7 +530,8 @@
 
     /// A generation payload targeting a reasoning entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Reasoning`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoning)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Reasoning`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoning)
     public struct Reasoning: Sendable {
       /// The identifier of the reasoning entry, or `nil` to let the session assign one.
       public var entryID: String?
@@ -535,7 +542,8 @@
 
     /// A cryptographic or opaque signature representing a model's reasoning trace.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ReasoningSignature`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoningsignature)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ReasoningSignature`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoningsignature)
     public struct ReasoningSignature: Sendable {
       /// The signature byte data.
       public var signature: Data
@@ -546,7 +554,8 @@
 
     /// A generation payload targeting a tool-calls entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ToolCalls`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ToolCalls`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls)
     public struct ToolCalls: Sendable {
       /// The identifier of the tool-calls entry, or `nil` to let the session assign one.
       public var entryID: String?
@@ -558,7 +567,8 @@
     #if compiler(>=6.4.2)
       /// A generation payload targeting a binary data entry.
       ///
-      /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.DataEntry`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry)
+      /// - SeeAlso:
+      ///   [`LanguageModelExecutorGenerationChannel.DataEntry`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry)
       @available(iOS 27.2, macOS 27.2, visionOS 27.2, watchOS 27.2, *)
       @available(tvOS, unavailable)
       public struct DataEntry: Sendable {
@@ -574,7 +584,8 @@
   extension LanguageModelExecutorGenerationChannel.Usage {
     /// Input token usage metrics.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Usage.Input`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/usage/input)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Usage.Input`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/usage/input)
     public struct Input: Sendable {
       /// The total number of input tokens processed.
       public var totalTokenCount: Int
@@ -595,7 +606,8 @@
 
     /// Output token usage metrics.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Usage.Output`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/usage/output)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Usage.Output`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/usage/output)
     public struct Output: Sendable {
       /// The total number of output tokens produced.
       public var totalTokenCount: Int
@@ -620,7 +632,8 @@
   extension LanguageModelExecutorGenerationChannel.Response {
     /// An action to perform on a response entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Response.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/response/action)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Response.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/response/action)
     public struct Action: Sendable {
       /// The operation, with its payload.
       internal enum Kind: Sendable {
@@ -651,7 +664,8 @@
   extension LanguageModelExecutorGenerationChannel.Reasoning {
     /// An action to perform on a reasoning entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.Reasoning.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoning/action)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.Reasoning.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/reasoning/action)
     public struct Action: Sendable {
       /// The operation, with its payload.
       internal enum Kind: Sendable {
@@ -679,7 +693,8 @@
   extension LanguageModelExecutorGenerationChannel.ToolCalls {
     /// An action to perform on a tool-calls entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ToolCalls.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/action)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ToolCalls.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/action)
     public struct Action: Sendable {
       /// The operation, with its payload.
       internal enum Kind: Sendable {
@@ -703,7 +718,8 @@
 
     /// An individual tool call within a tool-calls entry.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall)
     public struct ToolCall: Sendable {
       /// The unique identifier of the tool call.
       public var id: String
@@ -719,7 +735,8 @@
   extension LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall {
     /// An action to perform on an individual tool call.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall/action)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall/action)
     public struct Action: Sendable {
       /// The operation, with its payload.
       internal enum Kind: Sendable {
@@ -736,7 +753,8 @@
 
     /// A fragment of serialized tool call arguments to append.
     ///
-    /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall.ArgumentsFragment`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall/argumentsfragment)
+    /// - SeeAlso:
+    ///   [`LanguageModelExecutorGenerationChannel.ToolCalls.ToolCall.ArgumentsFragment`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/toolcalls/toolcall/argumentsfragment)
     public struct ArgumentsFragment: Sendable {
       /// The argument string fragment.
       public var content: String
@@ -750,7 +768,8 @@
     extension LanguageModelExecutorGenerationChannel.DataEntry {
       /// An action to perform on a data entry.
       ///
-      /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.DataEntry.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry/action)
+      /// - SeeAlso:
+      ///   [`LanguageModelExecutorGenerationChannel.DataEntry.Action`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry/action)
       public struct Action: Sendable {
         /// The operation, with its payload.
         internal enum Kind: Sendable {
@@ -764,7 +783,8 @@
 
       /// A payload containing updated content and metadata for a data entry.
       ///
-      /// - SeeAlso: [`LanguageModelExecutorGenerationChannel.DataEntry.Update`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry/update)
+      /// - SeeAlso:
+      ///   [`LanguageModelExecutorGenerationChannel.DataEntry.Update`](https://developer.apple.com/documentation/foundationmodels/languagemodelexecutorgenerationchannel/dataentry/update)
       public struct Update: Sendable {
         /// The uniform type identifier describing the data content.
         public var contentType: UTType

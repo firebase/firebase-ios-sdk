@@ -23,8 +23,8 @@
 
   /// A dynamic instructions container that groups multiple child instructions together.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`TupleDynamicInstructions`](https://developer.apple.com/documentation/foundationmodels/tupledynamicinstructions).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -53,8 +53,8 @@
 
   /// A dynamic instructions container that conditionally represents one of two branches.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`ConditionalDynamicInstructions`](https://developer.apple.com/documentation/foundationmodels/conditionaldynamicinstructions).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -92,8 +92,8 @@
 
   /// A dynamic instructions container that produces instructions from an identified collection.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`DynamicInstructionsForEach`](https://developer.apple.com/documentation/foundationmodels/dynamicinstructionsforeach).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -208,7 +208,8 @@
       segments.isEmpty && tools.isEmpty
     }
 
-    /// Tool definitions to include in the transcript's `.instructions` entry (`includesSchemaInInstructions == true`).
+    /// Tool definitions to include in the transcript's `.instructions` entry
+    /// (`includesSchemaInInstructions == true`).
     internal var instructionToolDefinitions: [Transcript.ToolDefinition] {
       tools.compactMap { tool in
         guard tool.includesSchemaInInstructions else { return nil }
@@ -254,15 +255,15 @@
   internal enum DynamicInstructionsFlattener {
     /// Evaluates and flattens a ``DynamicInstructions`` hierarchy in tree traversal order.
     ///
-    /// Before evaluating a composite `DynamicInstructions` node's `body`, `binder` is invoked on the
-    /// node so that any `@SessionProperty` wrappers on that struct are bound to the session prior to
-    /// `body` evaluation. When a `Tool` leaf is visited, `binder` is invoked on the tool and the tool
-    /// is appended to `tools` on a first-wins basis by `tool.name`.
+    /// Before evaluating a composite `DynamicInstructions` node's `body`, `binder` is invoked on
+    /// the node so that any `@SessionProperty` wrappers on that struct are bound to the session
+    /// prior to `body` evaluation. When a `Tool` leaf is visited, `binder` is invoked on the tool
+    /// and the tool is appended to `tools` on a first-wins basis by `tool.name`.
     ///
     /// - Parameters:
     ///   - root: The root dynamic instructions node to flatten.
-    ///   - binder: An optional closure invoked on each composite dynamic instructions struct (before
-    ///     its `body` is read) and on each encountered tool.
+    ///   - binder: An optional closure invoked on each composite dynamic instructions struct
+    ///     (before its `body` is read) and on each encountered tool.
     /// - Returns: A ``FlattenedDynamicInstructions`` containing segments, deduplicated tools, and
     ///   visited bind targets.
     internal static func flatten<I: DynamicInstructions>(
