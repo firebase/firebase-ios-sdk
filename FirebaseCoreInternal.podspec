@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'FirebaseCoreInternal'
-  s.version          = '13.0.0'
+  s.version          = '13.3.0'
   s.summary          = 'APIs for internal FirebaseCore usage.'
 
   s.description      = <<-DESC
@@ -38,7 +38,7 @@ Pod::Spec.new do |s|
 
   s.swift_version = '5.9'
 
-  s.dependency 'GoogleUtilities/NSData+zlib', '>= 8.1.3', '< 9.0'
+  s.dependency 'GoogleUtilities/NSData+zlib', '>= 8.1.5', '< 9.0'
 
   s.pod_target_xcconfig = {
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseCoreInternal'
@@ -54,6 +54,7 @@ Pod::Spec.new do |s|
     unit_tests.source_files = [
       'FirebaseCore/Internal/Tests/Unit/**/*.swift',
       'FirebaseCore/Internal/Tests/Common/**/*.swift',
+      'FirebaseTestingSupport/WireCompatibility/Sources/*.swift',
     ]
     unit_tests.requires_app_host = true
   end

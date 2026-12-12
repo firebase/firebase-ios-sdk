@@ -430,7 +430,7 @@ static NSString *kFirebaseTestAltNamespace = @"https://foobar.firebaseio.com";
 
   int oneMegabyte = 1 * 1024 * 1024;
 
-  XCTAssertThrows([database setPersistenceCacheSizeBytes:1], @"Cache must be a least 1 MB.");
+  XCTAssertThrows([database setPersistenceCacheSizeBytes:1], @"Cache must be at least 1 MB.");
   XCTAssertThrows([database setPersistenceCacheSizeBytes:101 * oneMegabyte],
                   @"Cache must be less than 100 MB.");
   database.persistenceCacheSizeBytes = 2 * oneMegabyte;

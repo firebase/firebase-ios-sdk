@@ -52,7 +52,7 @@ import FirebaseCoreExtension
     open func application(_ application: UIApplication,
                           didFailToRegisterForRemoteNotificationsWithError error: Error) {
       kAuthGlobalWorkQueue.sync {
-        self.tokenManager.cancel(withError: error)
+        self.tokenManager?.cancel(withError: error)
       }
     }
 
@@ -1006,8 +1006,14 @@ extension Auth: AuthInterop {
           let response = try await self.backend.call(with: request)
 
           let operation = ActionCodeInfo.actionCodeOperation(forRequestType: response.requestType)
-          guard let email = response.email else {
-            fatalError("Internal Auth Error: Failed to get a ResetPasswordResponse")
+          let email: String
+          if let responseEmail = response.email {
+            email = responseEmail
+          } else if operation == .emailLink {
+            // The backend doesn't return an email address for email sign-in codes.
+            email = ""
+          } else {
+            throw AuthErrorUtils.unexpectedResponse(deserializedResponse: response)
           }
           let actionCodeInfo = ActionCodeInfo(withOperation: operation,
                                               email: email,
@@ -1303,6 +1309,8 @@ extension Auth: AuthInterop {
     ///
     /// If you change the tenant ID of the `Auth` instance, the configuration will be
     /// reloaded.
+    ///
+    /// If reCAPTCHA isn't enabled for any provider, this only loads the configuration.
     @objc(initializeRecaptchaConfigWithCompletion:)
     open func initializeRecaptchaConfig(completion: ((Error?) -> Void)?) {
       Task {
@@ -1323,11 +1331,19 @@ extension Auth: AuthInterop {
     ///
     /// If you change the tenant ID of the `Auth` instance, the configuration will be
     /// reloaded.
+    ///
+    /// If reCAPTCHA isn't enabled for any provider, this only loads the configuration.
     open func initializeRecaptchaConfig() async throws {
-      // Trigger recaptcha verification flow to initialize the recaptcha client and
-      // config. Recaptcha token will be returned.
       let verifier = AuthRecaptchaVerifier.shared(auth: self)
-      _ = try await verifier.verify(forceRefresh: true, action: AuthRecaptchaAction.defaultAction)
+      try await verifier.retrieveRecaptchaConfig(forceRefresh: true)
+      // Like the web SDK, only initialize the reCAPTCHA client when a provider uses reCAPTCHA.
+      // Otherwise there's no site key and nothing to initialize.
+      guard verifier.isAnyProviderEnabled() else {
+        return
+      }
+      // Trigger recaptcha verification flow to initialize the recaptcha client. Recaptcha token
+      // will be returned.
+      _ = try await verifier.verify(forceRefresh: false, action: AuthRecaptchaAction.defaultAction)
     }
   #endif
 
@@ -1343,6 +1359,9 @@ extension Auth: AuthInterop {
   /// making sure the block does not inadvertently retain objects which should not be retained by
   /// the long-lived block. The block itself will be retained by `Auth` until it is
   /// unregistered or until the `Auth` instance is otherwise deallocated.
+  ///
+  /// If `Auth` is still loading the persisted user at startup, the initial invocation happens
+  /// after loading has finished.
   /// - Parameter listener: The block to be invoked. The block is always invoked asynchronously on
   /// the main thread, even for it's initial invocation after having been added as a listener.
   /// - Returns: A handle useful for manually unregistering the block as a listener.
@@ -1368,7 +1387,7 @@ extension Auth: AuthInterop {
     NotificationCenter.default.removeObserver(listenerHandle)
     objc_sync_enter(Auth.self)
     defer { objc_sync_exit(Auth.self) }
-    listenerHandles.remove(listenerHandle)
+    listenerHandles.removeAll { $0 === listenerHandle }
   }
 
   /// Registers a block as an "ID token did change" listener.
@@ -1384,6 +1403,9 @@ extension Auth: AuthInterop {
   /// making sure the block does not inadvertently retain objects which should not be retained by
   /// the long-lived block. The block itself will be retained by `Auth` until it is
   /// unregistered or until the `Auth` instance is otherwise deallocated.
+  ///
+  /// If `Auth` is still loading the persisted user at startup, the initial invocation happens
+  /// after loading has finished.
   /// - Parameter listener: The block to be invoked. The block is always invoked asynchronously on
   /// the main thread, even for it's initial invocation after having been added as a listener.
   /// - Returns: A handle useful for manually unregistering the block as a listener.
@@ -1398,11 +1420,23 @@ extension Auth: AuthInterop {
         listener(auth, auth._currentUser)
       }
     }
-    objc_sync_enter(Auth.self)
-    listenerHandles.add(listener)
-    objc_sync_exit(Auth.self)
-    DispatchQueue.main.async {
-      listener(self, self._currentUser)
+    do {
+      objc_sync_enter(Auth.self)
+      defer { objc_sync_exit(Auth.self) }
+      listenerHandles.append(handle)
+    }
+    // Go through the serial work queue first, so the initial call runs after work that is
+    // already queued, such as loading the persisted user at startup. Otherwise a listener added
+    // right after `FirebaseApp.configure()` could get `nil` before the signed-in user is loaded.
+    // Then read the user when the call runs on the main queue, like the notification observer
+    // above. Otherwise a change in between, such as `signOut()`, could be followed by a call with
+    // the old user. `currentUser` reads `_currentUser` on the work queue.
+    kAuthGlobalWorkQueue.async { [weak self] in
+      guard self != nil else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        listener(self, self.currentUser)
+      }
     }
     return handle
   }
@@ -1412,8 +1446,8 @@ extension Auth: AuthInterop {
   @objc open func removeIDTokenDidChangeListener(_ listenerHandle: NSObjectProtocol) {
     NotificationCenter.default.removeObserver(listenerHandle)
     objc_sync_enter(Auth.self)
-    listenerHandles.remove(listenerHandle)
-    objc_sync_exit(Auth.self)
+    defer { objc_sync_exit(Auth.self) }
+    listenerHandles.removeAll { $0 === listenerHandle }
   }
 
   /// Sets `languageCode` to the app's current language.
@@ -1558,7 +1592,8 @@ extension Auth: AuthInterop {
     /// by either setting this property or by calling `setAPNSToken(_:type:)`.
     @objc(APNSToken) open var apnsToken: Data? {
       kAuthGlobalWorkQueue.sync {
-        self.tokenManager.token?.data
+        // Phone number auth may not be set up yet. See `protectedDataInitialization()`.
+        self.tokenManager?.token?.data ?? self.pendingAPNSToken?.data
       }
     }
 
@@ -1570,7 +1605,13 @@ extension Auth: AuthInterop {
     /// by either setting calling this method or by setting the `APNSToken` property.
     @objc open func setAPNSToken(_ token: Data, type: AuthAPNSTokenType) {
       kAuthGlobalWorkQueue.sync {
-        self.tokenManager.token = AuthAPNSToken(withData: token, type: type)
+        let apnsToken = AuthAPNSToken(withData: token, type: type)
+        if let tokenManager = self.tokenManager {
+          tokenManager.token = apnsToken
+        } else {
+          // Phone number auth isn't set up yet. Keep the token until it is.
+          self.pendingAPNSToken = apnsToken
+        }
       }
     }
 
@@ -1588,7 +1629,8 @@ extension Auth: AuthInterop {
     /// the caller should continue handling this notification as usual.
     @objc open func canHandleNotification(_ userInfo: [AnyHashable: Any]) -> Bool {
       kAuthGlobalWorkQueue.sync {
-        self.notificationManager.canHandle(notification: userInfo)
+        // Before phone number auth is set up, no notification can be for Auth.
+        self.notificationManager?.canHandle(notification: userInfo) ?? false
       }
     }
 
@@ -1664,6 +1706,16 @@ extension Auth: AuthInterop {
     super.init()
     requestConfiguration.auth = self
 
+    #if os(iOS)
+      // Register for App and Scene Delegate callbacks now, not when phone number auth is set up,
+      // which can be later (see `protectedDataInitialization()`). The callbacks are safe to receive
+      // before then, and an APNs token received early is kept for phone number auth.
+      if !GULAppEnvironmentUtil.isAppExtension() {
+        GULAppDelegateSwizzler.registerAppDelegateInterceptor(self)
+        GULSceneDelegateSwizzler.registerSceneDelegateInterceptor(self)
+      }
+    #endif
+
     protectedDataInitialization()
   }
 
@@ -1708,27 +1760,56 @@ extension Auth: AuthInterop {
           return
         }
 
-        // Using reflection here to avoid build errors in extensions.
-        let sel = NSSelectorFromString("sharedApplication")
-        guard UIApplication.responds(to: sel),
-              let rawApplication = UIApplication.perform(sel),
-              let application = rawApplication.takeUnretainedValue() as? UIApplication else {
+        guard let application = Auth.applicationProvider() else {
+          // A SwiftUI app can configure Firebase in its `App` initializer, which runs before the
+          // application object exists. The main queue runs only once `UIApplicationMain` is
+          // running, when the application object exists, so try again from there.
+          DispatchQueue.main.async { [weak self] in
+            guard let self, let application = Auth.applicationProvider() else {
+              return
+            }
+            kAuthGlobalWorkQueue.async { [weak self] in
+              // `protectedDataInitialization()` may have run again and set up phone auth in the
+              // meantime. Don't replace those managers and lose their state.
+              guard let self, self.tokenManager == nil else {
+                return
+              }
+              self.initializePhoneAuth(application: application)
+            }
+          }
           return
         }
-
-        // Initialize for phone number auth.
-        self.tokenManager = AuthAPNSTokenManager(withApplication: application)
-        self.appCredentialManager = AuthAppCredentialManager(withKeychain: self.keychainServices)
-        self.notificationManager = AuthNotificationManager(
-          withApplication: application,
-          appCredentialManager: self.appCredentialManager
-        )
-
-        GULAppDelegateSwizzler.registerAppDelegateInterceptor(self)
-        GULSceneDelegateSwizzler.registerSceneDelegateInterceptor(self)
+        self.initializePhoneAuth(application: application)
       #endif
     }
   }
+
+  #if os(iOS)
+    /// Sets up phone number auth. Must be called on `kAuthGlobalWorkQueue`.
+    private func initializePhoneAuth(application: UIApplication) {
+      tokenManager = AuthAPNSTokenManager(withApplication: application)
+      if let pendingAPNSToken {
+        tokenManager.token = pendingAPNSToken
+        self.pendingAPNSToken = nil
+      }
+      appCredentialManager = AuthAppCredentialManager(withKeychain: keychainServices)
+      notificationManager = AuthNotificationManager(
+        withApplication: application,
+        appCredentialManager: appCredentialManager
+      )
+    }
+
+    /// Returns the shared application, or `nil` if it doesn't exist yet.
+    static func sharedApplication() -> UIApplication? {
+      // Using reflection here to avoid build errors in extensions.
+      let sel = NSSelectorFromString("sharedApplication")
+      guard UIApplication.responds(to: sel),
+            let rawApplication = UIApplication.perform(sel) else {
+        return nil
+      }
+      return rawApplication.takeUnretainedValue() as? UIApplication
+    }
+  #endif
 
   #if os(iOS) || os(tvOS) || targetEnvironment(macCatalyst)
     private func addProtectedDataDidBecomeAvailableObserver() {
@@ -1753,13 +1834,11 @@ extension Auth: AuthInterop {
 
   deinit {
     let defaultCenter = NotificationCenter.default
-    while listenerHandles.count > 0 {
-      let handleToRemove = listenerHandles.lastObject
-      defaultCenter.removeObserver(handleToRemove as Any)
-      listenerHandles.removeLastObject()
+    for listenerHandle in listenerHandles {
+      defaultCenter.removeObserver(listenerHandle)
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
       defaultCenter.removeObserver(applicationDidBecomeActiveObserver as Any,
                                    name: UIApplication.didBecomeActiveNotification,
                                    object: nil)
@@ -1850,11 +1929,20 @@ extension Auth: AuthInterop {
     return serviceName
   }
 
+  /// Signs out the user with the given ID if they're still the current user.
+  ///
+  /// Unlike `signOut()`, this signs out even if removing the stored user from the keychain fails,
+  /// and then throws that error. Like `signOut()`, it runs synchronously on
+  /// `kAuthGlobalWorkQueue`, so it doesn't race with `signOut()`, `currentUser`, or other work on
+  /// that queue. Don't call it on that queue.
+  /// - Parameter userID: The ID of the user to sign out.
   func signOutByForce(withUserID userID: String) throws {
-    guard _currentUser?.uid == userID else {
-      return
+    try kAuthGlobalWorkQueue.sync {
+      guard self._currentUser?.uid == userID else {
+        return
+      }
+      try self.updateCurrentUser(nil, byForce: true, savingToDisk: true)
     }
-    try updateCurrentUser(nil, byForce: true, savingToDisk: true)
   }
 
   // MARK: Private methods
@@ -1907,6 +1995,10 @@ extension Auth: AuthInterop {
     guard let accessToken = _currentUser?.rawAccessToken() else {
       return
     }
+    // Bound the delay before any use. A delay from an expiration date that isn't finite or is too
+    // far in the future would otherwise crash the conversion to `Int`, or postpone the refresh for
+    // too long. Such a delay becomes 0, which refreshes the token right away.
+    let delay = AuthTokenLifetime.boundedRefreshDelay(delay)
     let intDelay = Int(ceil(delay))
     if retry {
       AuthLog.logInfo(code: "I-AUT000003", message: "Token auto-refresh re-scheduled in " +
@@ -2347,8 +2439,15 @@ extension Auth: AuthInterop {
     /// The manager for remote notifications used by phone number auth.
     var notificationManager: AuthNotificationManager!
 
+    /// An APNs token set before phone number auth was set up. Accessed on `kAuthGlobalWorkQueue`.
+    private var pendingAPNSToken: AuthAPNSToken?
+
     /// An object that takes care of presenting URLs via the auth instance.
     var authURLPresenter: AuthWebViewControllerDelegate
+
+    /// Returns the shared application, or `nil` if it doesn't exist yet. Replaced in tests.
+    nonisolated(unsafe) static var applicationProvider: () -> UIApplication? =
+      Auth.sharedApplication
 
   #endif // TARGET_OS_IOS
 
@@ -2407,5 +2506,5 @@ extension Auth: AuthInterop {
   /// change" notification listeners.
   ///
   /// Mutations should occur within a @synchronized(self) context.
-  private var listenerHandles: NSMutableArray = []
+  private var listenerHandles: [NSObjectProtocol] = []
 }

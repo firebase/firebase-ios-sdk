@@ -1,0 +1,284 @@
+# Manual overrides to be merged into the OpenAPI 3.1.0 specification.
+# Because the overrides are applied before prefix-stripping, we use the original
+# prefixed names.
+
+schemas:
+  # Gemini Developer API
+  GoogleAiGenerativelanguageV1betaGenerateContentRequest:
+    required:
+      - contents
+  GoogleAiGenerativelanguageV1betaSafetyRating:
+    required: []
+  FunctionCall:
+    required:
+      - name
+  GoogleAiGenerativelanguageV1betaContent:
+    required: []
+  GoogleAiGenerativelanguageV1betaGenerationConfig:
+    properties:
+      topK:
+        type: integer
+        format: int32
+      responseFormat:
+        $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaResponseFormatConfig"
+      responseJsonSchema:
+        description: |-
+          Optional. Output schema of the generated response. This is an alternative to
+          `response_schema` that accepts [JSON Schema](https://json-schema.org/).
+
+          If set, `response_schema` must be omitted, but `response_mime_type` is
+          required.
+
+          While the full JSON Schema may be sent, not all features are supported.
+          Specifically, only the following properties are supported:
+
+          - `$id`
+          - `$defs`
+          - `$ref`
+          - `$anchor`
+          - `type`
+          - `format`
+          - `title`
+          - `description`
+          - `enum` (for strings and numbers)
+          - `items`
+          - `prefixItems`
+          - `minItems`
+          - `maxItems`
+          - `minimum`
+          - `maximum`
+          - `anyOf`
+          - `oneOf` (interpreted the same as `anyOf`)
+          - `properties`
+          - `additionalProperties`
+          - `required`
+
+          The non-standard `propertyOrdering` property may also be set.
+
+          Cyclic references are unrolled to a limited degree and, as such, may only
+          be used within non-required properties. (Nullable properties are not
+          sufficient.) If `$ref` is set on a sub-schema, no other properties, except
+          for than those starting as a `$`, may be set.
+
+  # Gemini Enterprise Agent Platform (formerly Vertex AI)
+  GoogleCloudAiplatformV1beta1GenerateContentRequest:
+    required:
+      - contents
+    properties:
+      continuationToken:
+        description: >-
+          Optional. An opaque continuation token used to resume generation from a previous
+          `GenerateContent` or `StreamGenerateContent` response that stopped with `finish_reason`
+          set to `CONTINUATION`. When a continuation token is provided, `contents` is required and
+          must identically replicate the prompt and conversation history from the initial request.
+  GoogleCloudAiplatformV1beta1Content:
+    required: []
+  GoogleCloudAiplatformV1beta1GenerationConfig:
+    properties:
+      topK:
+        type: integer
+        format: int32
+      responseFormat:
+        $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1ResponseFormat"
+
+
+# Code generator configurations (used by generate_types.py)
+generatorConfig:
+  # Backend schema prefixes to strip. Order is not significant: backends are
+  # always merged Developer API (gl-developer) first, so its definitions take
+  # precedence. Tags select the x-gl-developer-* / x-ai-enterprise-*
+  # provenance fields used for availability callouts in DocC.
+  backends:
+    - prefix: GoogleAiGenerativelanguageV1beta
+      tag: gl-developer
+    - prefix: GoogleCloudAiplatformV1beta1
+      tag: ai-enterprise
+  # Output layout under Sources/_GeminiGenerateContentWire: types reachable from
+  # only one surface's roots go to that surface's directory; types reachable
+  # from several go to the shared directory. Each directory is also a Swift
+  # namespace (e.g. `Shared.Content` in `Shared/Shared+Content.swift`), with a
+  # redundant leading directory name dropped from type names (e.g.
+  # `GenerateContent.Request`). Hand-written sources live in `Core/` and
+  # `Manual/`, which the generator never touches.
+  output:
+    sharedDirectory: Shared
+    namespaces: true
+    surfaces:
+      - name: GenerateContent
+        roots:
+          - GenerateContentRequest
+          - GenerateContentResponse
+          - CountTokensRequest
+          - CountTokensResponse
+      # TemplateGenerateContent RPCs also return GenerateContentResponse, which
+      # deliberately stays in GenerateContent/.
+      - name: TemplateGenerateContent
+        roots:
+          - TemplateGenerateContentRequest
+      - name: BidiGenerateContent
+        roots:
+          - BidiGenerateContentClientMessage
+          - BidiGenerateContentServerMessage
+  # Hand-written Swift files in the output directory that must not be pruned.
+  # Empty because hand-written sources live in
+  # `Sources/_GeminiGenerateContentWire/{Core,Manual}`, which the generator
+  # never writes to or prunes.
+  preservedFiles: []
+  # Generated types are SPI so that they can be shared with other modules (e.g.
+  # FirebaseAILogic) without becoming public API.
+  spiGroup: GeminiWireTypes
+  # `JSONValue` and `JSONObject` are nested in the hand-written `Core`
+  # namespace because FirebaseAILogic declares public types with the same names.
+  jsonValueType: Core.JSONValue
+  jsonObjectType: Core.JSONObject
+  typeOverrides: {}
+  propertyTypeOverrides:
+    GenerationConfig.responseJsonSchema: Core.JSONObject
+    FunctionDeclaration.parametersJsonSchema: Core.JSONObject
+    FunctionDeclaration.responseJsonSchema: Core.JSONObject
+    TextResponseFormat.schema: Core.JSONObject
+    # Opaque signature round-tripped as the base64 string from the wire.
+    Part.thoughtSignature: String
+    HistoryPart.thoughtSignature: String
+    # Opaque continuation token round-tripped as the base64 string from the wire.
+    Candidate.continuationToken: String
+    GenerateContentRequest.continuationToken: String
+  excludedSchemas:
+    - ApiAuth
+    - AuthConfig
+    # Enterprise's Bidi-only subset of AudioTranscriptionConfig; resolved to
+    # AudioTranscriptionConfig via typeDivergencesResolutions below.
+    - BidiGenerateContentSetupAudioTranscriptionConfig
+    - DynamicRetrievalConfig
+    - EnterpriseWebSearch
+    - ExternalApi
+    - FileSearch
+    - GenerationConfigModelConfig
+    - GenerationConfigRoutingConfig
+    - ModelArmorConfig
+    - PartialArg
+    - RagChunk
+    - RagRetrievalConfig
+    - Retrieval
+    - RetrievedContextChunk
+    - TranslationConfig
+  excludedProperties:
+    Candidate:
+      - groundingAttributions
+    GenerationConfig:
+      - _responseJsonSchema
+    Tool:
+      - computerUse
+      - enterpriseWebSearch
+      - exaAiSearch
+      - fileSearch
+      - googleSearchRetrieval
+      - mcpServers
+      - parallelAiSearch
+  # Cross-backend property type divergence resolutions, keyed by schema then
+  # property.
+  typeDivergencesResolutions:
+    BidiGenerateContentSetup:
+      inputAudioTranscription:
+        $ref: "#/components/schemas/AudioTranscriptionConfig"
+      outputAudioTranscription:
+        $ref: "#/components/schemas/AudioTranscriptionConfig"
+  # Renames for inline nested Swift types, keyed by
+  # '<EnclosingType>.<DefaultName>'.
+  nestedTypeRenames:
+    # Swift prohibits declaring a nested type named `Type`.
+    VoiceActivity.Type: ActivityType
+  # Properties that represent the same concept under different wire (JSON) names
+  # across backends, keyed by post-prefix-strip/post-rename schema name, then by
+  # unified Swift property name.
+  backendFieldAliases:
+    BidiGenerateContentUsageMetadata:
+      responseTokenCount:
+        gl-developer: responseTokenCount
+        ai-enterprise: candidatesTokenCount
+      responseTokensDetails:
+        gl-developer: responseTokensDetails
+        ai-enterprise: candidatesTokensDetails
+    CitationMetadata:
+      citations:
+        gl-developer: citationSources
+        ai-enterprise: citations
+  # Polymorphic oneOf unions, keyed by post-prefix-strip/post-rename schema name.
+  oneOfs:
+    BidiGenerateContentClientMessage:
+      property: messageType
+      properties:
+        - setup
+        - clientContent
+        - realtimeInput
+        - toolResponse
+        - contextUpdate
+    BidiGenerateContentServerMessage:
+      property: messageType
+      properties:
+        - setupComplete
+        - serverContent
+        - toolCall
+        - toolCallCancellation
+        - goAway
+        - sessionResumptionUpdate
+    Part:
+      properties:
+        - text
+        - inlineData
+        - functionCall
+        - functionResponse
+        - fileData
+        - executableCode
+        - codeExecutionResult
+        - toolCall
+        - toolResponse
+  manualOverrideSchemas:
+    - Shared.ResponseFormatConfig
+    # `Schema` is self-recursive (`items`, `properties`, `anyOf`, `defs`), which
+    # the generator rejects for value types, so it is hand-written in
+    # `Manual/Manual+Schema.swift`.
+    - Shared.Schema
+  renameMappings:
+    CitationSource: Citation
+    ResponseFormat: Shared.ResponseFormatConfig
+    ResponseFormatConfig: Shared.ResponseFormatConfig
+    GenerateContentResponsePromptFeedback: PromptFeedback
+    GenerateContentResponseUsageMetadata: UsageMetadata
+    # OpenAPI 3.0 inputs also export BidiGenerateContent's own `UsageMetadata`
+    # schema, which would otherwise collide with the rename above.
+    UsageMetadata: BidiGenerateContentUsageMetadata
+    ToolGoogleSearch: GoogleSearch
+    ToolComputerUse: ComputerUse
+    ToolCodeExecution: CodeExecution
+    GenerationConfigThinkingConfig: ThinkingConfig
+    GoogleTypeLatLng: LatLng
+    PartMediaResolution: Part.MediaResolution
+    MediaResolution: Part.MediaResolution
+    FunctionResponseMediaResolution: Part.MediaResolution
+    DocumentMediaMetadata: DocumentMetadata
+    FunctionResponseVideoMetadata: VideoMetadata
+    PartToolCall: ToolCall
+    PartToolResponse: ToolResponse
+    LogprobsResultTopCandidates: TopCandidates
+    GoogleAiGenerativelanguageV1betaGroundingSupport: GroundingSupport
+    GoogleAiGenerativelanguageV1betaSegment: Segment
+    GroundingChunkImage: ImageChunk
+    GroundingChunkRetrievedContext: RetrievedContextChunk
+    GroundingChunkWeb: WebChunk
+    GroundingChunkMaps: MapsChunk
+    ToolGoogleSearchSearchTypes: SearchTypes
+    ToolGoogleSearchWebSearch: WebSearch
+    ToolGoogleSearchImageSearch: ImageSearch
+    GroundingChunkMapsPlaceAnswerSources: PlaceAnswerSources
+    GroundingChunkMapsPlaceAnswerSourcesReviewSnippet: ReviewSnippet
+    GroundingChunkMapsRoute: MapsRoute
+    Type: DataType
+    Schema: Shared.Schema
+    Date: CalendarDate
+    BidiGenerateContentServerContentTranscription: BidiGenerateContentTranscription
+    AvatarConfigCustomizedAvatar: CustomizedAvatar
+    BidiGenerateContentRealtimeInputActivityStart: ActivityStart
+    BidiGenerateContentRealtimeInputActivityEnd: ActivityEnd
+    ContextWindowCompressionConfigSlidingWindow: SlidingWindow
+    RealtimeInputConfigAutomaticActivityDetection: AutomaticActivityDetection

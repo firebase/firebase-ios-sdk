@@ -258,7 +258,8 @@
   FIRDatabaseReference *writerRef = [FTestHelpers getRandomNode];
   FDevice *device = [[FDevice alloc] initOnlineWithUrl:[writerRef description]];
 
-  [[writerRef child:@"test"] setValue:@"test"];
+  // Wait for the server to have the data, so the device caches it rather than null.
+  [self waitForCompletionOf:[writerRef child:@"test"] setValue:@"test"];
   [device do:^(FIRDatabaseReference *ref) {
     // Cache this location.
     __block id val = nil;
@@ -290,7 +291,8 @@
   FIRDatabaseReference *writerRef = [FTestHelpers getRandomNode];
   FDevice *device = [[FDevice alloc] initOnlineWithUrl:[writerRef description]];
 
-  [writerRef setValue:@"test"];
+  // Wait for the server to have the data, so the device gets it in a single update.
+  [self waitForCompletionOf:writerRef setValue:@"test"];
 
   [device do:^(FIRDatabaseReference *ref) {
     // Cache this location.
@@ -325,7 +327,8 @@
     longList[key] = @{@"order" : @1, @"text" : @"This is an awesome message!"};
   }
 
-  [writerRef setValue:longList];
+  // Wait for the server to have the data, so the device gets it in a single update.
+  [self waitForCompletionOf:writerRef setValue:longList];
 
   [device do:^(FIRDatabaseReference *ref) {
     // Cache this location.

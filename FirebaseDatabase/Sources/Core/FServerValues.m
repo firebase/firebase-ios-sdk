@@ -38,6 +38,20 @@ BOOL canBeRepresentedAsLong(NSNumber *num) {
     return YES;
 }
 
+// Returns num as a double. Read unsigned values with -unsignedLongLongValue:
+// -doubleValue of a compile-time NSNumber literal (NSConstantIntegerNumber)
+// greater than LLONG_MAX reinterprets the value as signed, so
+// @(ULLONG_MAX).doubleValue is -1.
+static double doubleValueOf(NSNumber *num) {
+    switch (num.objCType[0]) {
+    case 'L': // unsigned long; fallthrough
+    case 'Q': // unsigned long long
+        return (double)num.unsignedLongLongValue;
+    default:
+        return num.doubleValue;
+    }
+}
+
 // Running through CompoundWrites for all update paths has been shown to
 // be a 20% pessimization in microbenchmarks. This is because it slows
 // down by O(N) of the write queue length. To eliminate the performance
@@ -179,7 +193,7 @@ BOOL canBeRepresentedAsLong(NSNumber *num) {
             return @(r);
         }
     }
-    return @(delta.doubleValue + existingNum.doubleValue);
+    return @(doubleValueOf(delta) + doubleValueOf(existingNum));
 }
 
 + (FCompoundWrite *)resolveDeferredValueCompoundWrite:(FCompoundWrite *)write

@@ -102,8 +102,8 @@ extension URLRequest {
   /// to `nil` before delivering the request to a `URLProtocol`.
   ///
   /// This test helper enables `MockHTTPURLProtocol` handlers to inspect the intercepted JSON
-  /// payload by reading directly from `httpBody` when present, or by draining `httpBodyStream`
-  /// if `URLSession` has already transformed it.
+  /// payload by reading directly from `httpBody` when present, or by draining `httpBodyStream` if
+  /// `URLSession` has already transformed it.
   package var httpBodyData: Data? {
     if let httpBody { return httpBody }
     guard let stream = httpBodyStream else { return nil }

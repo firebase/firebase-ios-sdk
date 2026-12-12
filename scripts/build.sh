@@ -45,6 +45,7 @@ product can be one of:
   GoogleDataTransport
   Performance
   FirebaseAIIntegration
+  HostedTests-<scheme> (see IntegrationTesting/HostedTests/README.md)
   ClientApp
 platform can be one of:
   iOS (default)
@@ -123,6 +124,12 @@ function RunXcodebuild() {
   local xcodebuild_args=("$@")
   local buildaction="${xcodebuild_args[$# - 1]}" # buildaction is the last arg
   local log_filename="xcodebuild-${buildaction}.log"
+  # The retry below writes its own log. An incremental rebuild doesn't recompile
+  # up-to-date files, so the first log keeps any compiler warnings, which
+  # scripts/check_xcodebuild_warnings.py reads.
+  local retry_log_filename="xcodebuild-${buildaction}-retry.log"
+  rm -f "$retry_log_filename"
+  local active_log="$log_filename"
 
   local xcbeautify_cmd
   if command -v xcbeautify &> /dev/null; then
@@ -147,21 +154,29 @@ function RunXcodebuild() {
     || result=$?
 
   if [[ $result == 65 && "$has_retry_flag" == "false" ]]; then
-    ExportLogs "$@"
+    ExportLogs "$@" || echo "Warning: ExportLogs failed" 1>&2
 
     echo "xcodebuild exited with 65, retrying" 1>&2
     sleep 5
 
+    active_log="$retry_log_filename"
     result=0
-    NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$log_filename" | \
-      "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$log_filename" \
+    NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$retry_log_filename" | \
+      "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
       || result=$?
   fi
 
   if [[ $result != 0 ]]; then
     echo "xcodebuild exited with $result" 1>&2
 
-    ExportLogs "$@"
+    ExportLogs "$@" || echo "Warning: ExportLogs failed" 1>&2
+
+    if [[ "${xcbeautify_cmd[0]}" != "cat" && -f "$active_log" ]]; then
+      echo "--- Last 50 lines of ${active_log} ---" 1>&2
+      tail -n 50 "$active_log" 1>&2 || true
+      echo "--- End of ${active_log} ---" 1>&2
+    fi
+
     return $result
   fi
 }
@@ -201,6 +216,18 @@ else
   spm_macosx_deployment_target="11.0"
   spm_watchos_deployment_target="8.0"
 fi
+
+# Extra flags for `test` and `test-without-building` runs.
+#
+# By default, xcodebuild collects verbose simulator diagnostics (`simctl
+# diagnose`) after a test run that records a failure or a runtime issue, such
+# as a SwiftUI runtime warning. On Xcode 27, that collection can stall until
+# its 10 minute timeout even when every test passes, which pushes CI attempts
+# past their timeout. The result bundle still has the test logs and failures
+# without these diagnostics, so don't collect them.
+test_flags=(
+  -collect-test-diagnostics never
+)
 
 ios_device_flags=(
   -destination 'generic/platform=iOS'
@@ -299,6 +326,20 @@ cmake_options=(
   -Wdeprecated
   -DCMAKE_BUILD_TYPE=Debug
 )
+
+if [[ "$method" == "cmake" && "$system" == "Darwin" && -z "${OPENSSL_ROOT_DIR:-}" ]]; then
+  # Pin macOS CMake builds to Homebrew's openssl@3 because the gRPC version
+  # pinned in cmake/external/grpc.cmake (1.69.0) fails to compile against
+  # OpenSSL 4.x, which Homebrew now uses as the default unversioned openssl.
+  # TODO: Unpin openssl@3 once the gRPC dependency in cmake/external/grpc.cmake
+  # is upgraded to a version that supports OpenSSL 4.x.
+  if openssl_prefix="$(brew --prefix openssl@3 2>/dev/null)" && [[ -d "$openssl_prefix" ]]; then
+    echo "Using OpenSSL from ${openssl_prefix} for CMake build"
+    cmake_options+=(
+      "-DOPENSSL_ROOT_DIR=${openssl_prefix}"
+    )
+  fi
+fi
 
 if [[ -n "${SANITIZERS:-}" ]]; then
   for sanitizer in $SANITIZERS; do
@@ -424,7 +465,7 @@ case "$product-$platform-$method" in
         trap '"${firestore_emulator}" stop' ERR EXIT
       fi
 
-      xctestrun_files=(Firestore/Example/DerivedData/Build/Products/${scheme}_*.xctestrun)
+      xctestrun_files=("Firestore/Example/DerivedData/Build/Products/${scheme}_"*.xctestrun)
       if [[ -f "${xctestrun_files[0]}" ]]; then
         # Update GoogleService-Info.plist inside the prebuilt app bundle (for prod/nightly secrets)
         for app_bundle in Firestore/Example/DerivedData/Build/Products/*/Firestore_Example_*.app; do
@@ -647,10 +688,39 @@ case "$product-$platform-$method" in
       -project 'FirebaseAI/Tests/TestApp/FirebaseAITestApp.xcodeproj' \
       -scheme "FirebaseAITestApp-SPM" \
       "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
       -parallel-testing-enabled NO \
       -retry-tests-on-failure \
       -test-iterations 3 \
       test-without-building
+    ;;
+
+  # Test suites that need a host app, in IntegrationTesting/HostedTests. The product is
+  # "HostedTests-<scheme>", for example `scripts/build.sh HostedTests-HostSmokeTests tvOS`.
+  HostedTests-*-build | HostedTests-*-build-for-testing)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "$method"
+    ;;
+
+  HostedTests-*-test-without-building)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
+      test-without-building
+    ;;
+
+  HostedTests-*-*)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
+      test
     ;;
 
   Sessions-*-integration)
@@ -823,6 +893,7 @@ case "$product-$platform-$method" in
     RunXcodebuild \
       -scheme "$product" \
       "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
       IPHONEOS_DEPLOYMENT_TARGET=15.0 \
       TVOS_DEPLOYMENT_TARGET=15.0 \
       test
@@ -832,6 +903,7 @@ case "$product-$platform-$method" in
     RunXcodebuild \
       -scheme "$product" \
       "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
       IPHONEOS_DEPLOYMENT_TARGET=15.0 \
       MACOSX_DEPLOYMENT_TARGET="$spm_macosx_deployment_target" \
       TVOS_DEPLOYMENT_TARGET=15.0 \

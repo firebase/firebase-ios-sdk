@@ -46,9 +46,13 @@ function ensure_exists() {
   fi
 }
 
-# Runs the emulator synchronously
+# Runs the emulator synchronously.
+#
+# Bind 127.0.0.1 explicitly. The emulator's default host, "localhost", binds
+# only IPv4, but the emulator also sends that name to clients in its handshake,
+# and clients then try "::1" first on every new connection.
 function run() {
-  exec java -jar "$jar" "$@"
+  exec java -jar "$jar" --host 127.0.0.1 --port 9000 "$@"
 }
 
 # Verifies the emulator isn't already running at the PID in the pid_file

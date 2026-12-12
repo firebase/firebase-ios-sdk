@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import FirebaseCoreInternal
 import Foundation
 import XCTest
 
@@ -24,16 +25,10 @@ import XCTest
 
     override func setUp() {
       super.setUp()
-      URLProtocol.registerClass(MockURLProtocol.self)
       MockURLProtocol.requestHandlersQueue.removeAll()
       MockURLProtocol.errorToThrowMidStream = nil
       MockURLProtocol.stopLoadingExpectation = nil
       MockURLProtocol.neverFinishes = false
-    }
-
-    override func tearDown() {
-      URLProtocol.unregisterClass(MockURLProtocol.self)
-      super.tearDown()
     }
 
     func testStream_cancellation_resourceLeak() async throws {
@@ -71,15 +66,7 @@ import XCTest
       let receivedFirstItemExpectation =
         XCTestExpectation(description: "Stream should receive first item before cancellation")
 
-      // Using test-specific initialization so we don't need a real FirebaseApp
-      let functions = Functions(
-        projectID: "test-project",
-        region: "us-central1",
-        customDomain: nil,
-        auth: nil,
-        messaging: nil,
-        appCheck: nil
-      )
+      let functions = makeFunctions()
       let callable: Callable<EmptyRequest, String> = functions.httpsCallable("testStream")
 
       let consumerTask = Task {
@@ -133,14 +120,7 @@ import XCTest
       // Simulate a network drop mid-stream
       MockURLProtocol.errorToThrowMidStream = URLError(.networkConnectionLost)
 
-      let functions = Functions(
-        projectID: "test-project",
-        region: "us-central1",
-        customDomain: nil,
-        auth: nil,
-        messaging: nil,
-        appCheck: nil
-      )
+      let functions = makeFunctions()
       let callable: Callable<EmptyRequest, String> = functions.httpsCallable("testStream")
 
       do {
@@ -160,6 +140,104 @@ import XCTest
         }
       } catch {
         XCTFail("Stream threw unexpected error type: \(error)")
+      }
+    }
+
+    // MARK: - SSE comment / heartbeat handling (#16605)
+
+    func testStream_ignoresSSECommentHeartbeats() async throws {
+      let responseBody = """
+      : ping
+
+      data: {"message": "hello"}
+
+      : ping
+
+      data: {"message": "world"}
+
+      data: {"result": "done"}
+
+
+      """
+      try setUpStreamingResponse(body: responseBody)
+
+      let callable: Callable<EmptyRequest, String> = makeFunctions()
+        .httpsCallable("testStream")
+      var received: [String] = []
+      for try await chunk in try callable.stream() {
+        received.append(chunk)
+      }
+      XCTAssertEqual(received, ["hello", "world"])
+    }
+
+    func testStream_onlyHeartbeatsThenResult_completesWithoutError() async throws {
+      let responseBody = """
+      : ping
+
+      : ping
+
+      data: {"result": "done"}
+
+
+      """
+      try setUpStreamingResponse(body: responseBody)
+
+      let callable: Callable<EmptyRequest, String> = makeFunctions()
+        .httpsCallable("testStream")
+      var received: [String] = []
+      for try await chunk in try callable.stream() {
+        received.append(chunk)
+      }
+      XCTAssertEqual(received, [])
+    }
+
+    func testStream_nonSSEBody_throwsDataLoss() async throws {
+      try setUpStreamingResponse(body: "{\"result\": 17}\n")
+
+      let callable: Callable<EmptyRequest, String> = makeFunctions()
+        .httpsCallable("testStream")
+      do {
+        for try await _ in try callable.stream() {
+          XCTFail("Expected error to be thrown from stream.")
+        }
+        XCTFail("Stream should not finish successfully for a non-SSE body.")
+      } catch let error as FunctionsError {
+        XCTAssertEqual(error.code, .dataLoss)
+        XCTAssertEqual(error.localizedDescription, "Unexpected format for streamed response.")
+      }
+    }
+
+    // MARK: - Helpers
+
+    /// Returns a `Functions` instance whose HTTP traffic goes through `MockURLProtocol`.
+    private func makeFunctions() -> Functions {
+      let transport = URLSessionTransport { $0.protocolClasses = [MockURLProtocol.self] }
+      return Functions(
+        projectID: "test-project",
+        region: "us-central1",
+        customDomain: nil,
+        auth: nil,
+        messaging: nil,
+        appCheck: nil,
+        httpClient: FirebaseHTTPClient(transport: transport)
+      )
+    }
+
+    private func setUpStreamingResponse(body: String) throws {
+      let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      addTeardownBlock {
+        try? FileManager.default.removeItem(at: tempURL)
+      }
+      try body.write(to: tempURL, atomically: true, encoding: .utf8)
+
+      MockURLProtocol.requestHandler = { request in
+        let response = HTTPURLResponse(
+          url: request.url!,
+          statusCode: 200,
+          httpVersion: nil,
+          headerFields: ["Content-Type": "text/event-stream"]
+        )!
+        return (response, tempURL.lines)
       }
     }
   }

@@ -14,8 +14,8 @@
 
 /// Defines the various string representations of a model required for API routing and payloads.
 ///
-/// Since Gemini APIs use Resource-Oriented Design, a single model requires different string
-/// formats depending on whether it is being placed in a URL path or serialized into a JSON body.
+/// Since Gemini APIs use Resource-Oriented Design, a single model requires different string formats
+/// depending on whether it is being placed in a URL path or serialized into a JSON body.
 package struct ModelResource: Sendable, Hashable, Equatable {
   /// The raw, unqualified identifier for the model.
   ///
@@ -25,27 +25,27 @@ package struct ModelResource: Sendable, Hashable, Equatable {
 
   /// The fully qualified resource name used when constructing HTTP request URLs.
   ///
-  /// The format depends on the target backend and whether the request is routed directly
-  /// or through Firebase AI Logic.
+  /// The format depends on the target backend and whether the request is routed directly or through
+  /// Firebase AI Logic.
   ///
   /// ### Gemini Developer API
   /// - **Direct:** `models/{modelID}`
   /// - **Firebase AI Logic:** `projects/{projectID}/models/{modelID}`
   ///
-  /// ### Gemini Enterprise API
+  /// ### Gemini Enterprise Agent Platform
   /// The format is identical for both direct and Firebase AI Logic requests:
   /// - `projects/{projectID}/locations/{locationID}/publishers/google/models/{modelID}`
   let urlResourceName: String
 
   /// The canonical resource name used when serializing nested JSON payloads.
   ///
-  /// Unlike the URL path, the JSON payload format must always use the canonical name
-  /// expected by the downstream service, regardless of whether the request is routed directly or
-  /// through Firebase AI Logic.
+  /// Unlike the URL path, the JSON payload format must always use the canonical name expected by
+  /// the downstream service, regardless of whether the request is routed directly or through
+  /// Firebase AI Logic.
   ///
   /// ### Formats
   /// - **Gemini Developer API:** `models/{modelID}`
-  /// - **Gemini Enterprise API:** `publishers/google/models/{modelID}`
+  /// - **Gemini Enterprise Agent Platform:** `publishers/google/models/{modelID}`
   let payloadResourceName: String
 
   /// Creates a new model resource configuration.
