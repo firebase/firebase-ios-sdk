@@ -44,17 +44,13 @@ public class AggregateFunction: AggregateBridgeWrapper, @unchecked Sendable {
     )
   }
 
-  /// **[Public Preview]** Evaluates this aggregate function over the given window frame. Can only
+  /// Evaluates this aggregate function over the given window frame. Can only
   /// be used when the enclosing `addWindowFields` stage does not specify a window frame.
   ///
   /// - Note: Only `documents` or `range` window frames are supported on individual accumulators
   ///   (using `WindowSpec.documents(...)` or `WindowSpec.range(...)`). Specifying other window
   ///   parameters, such as `partition` or `sort`, is not supported here and must be specified
   ///   on the enclosing `addWindowFields` stage.
-  ///
-  /// > Warning: Window Functions SDK features are in preview until the backend feature
-  /// > launches. Look for the launch announcement at:
-  /// > https://docs.cloud.google.com/firestore/docs/release-notes
   ///
   /// - Parameter window: The window specification containing the `documents` or `range` frame to
   ///   evaluate this aggregate over.

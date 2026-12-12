@@ -22,8 +22,8 @@
 
   /// Tests for the `Observable` conformance of `LanguageModelSession`.
   ///
-  /// The expected notification sequences match Apple's framework. Abbreviations in comments:
-  /// `R` is `isResponding`, `T` is `transcript`, and `U` is `usage`.
+  /// The expected notification sequences match Apple's framework. Abbreviations in comments: `R` is
+  /// `isResponding`, `T` is `transcript`, and `U` is `usage`.
   @Suite("LanguageModelSession observation")
   struct SessionObservationTests {
     // MARK: - Test support
@@ -873,9 +873,9 @@
       (false, false), (false, true), (true, false), (true, true),
     ]
 
-    /// Matches Apple's runtime: a cancelled `respond`
-    /// throws the mutation error (keeping the write plus the partial response under
-    /// `.preserveTranscript`), while a cancelled stream ends normally and the policy decides.
+    /// Matches Apple's runtime: a cancelled `respond` throws the mutation error (keeping the write
+    /// plus the partial response under `.preserveTranscript`), while a cancelled stream ends
+    /// normally and the policy decides.
     @Test(arguments: writeThenCancelCases)
     func externalWriteThenCancellationMatchesApple(isStream: Bool, preserves: Bool) async throws {
       let entered = Signal()

@@ -22,4 +22,4 @@ package alongside this script.
 from swift_typegen import cli
 
 if __name__ == "__main__":
-    cli.main()
+  cli.main()

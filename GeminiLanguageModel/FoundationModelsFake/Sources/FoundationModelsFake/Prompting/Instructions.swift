@@ -21,8 +21,8 @@
 
   /// A structured set of instructions guiding language model behavior.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`Instructions`](https://developer.apple.com/documentation/foundationmodels/instructions).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -166,8 +166,8 @@
 
   /// A type that can be converted into instructions for a language model.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`InstructionsRepresentable`](https://developer.apple.com/documentation/foundationmodels/instructionsrepresentable).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -207,8 +207,8 @@
 
   /// A result builder that constructs instructions from representable components.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`InstructionsBuilder`](https://developer.apple.com/documentation/foundationmodels/instructionsbuilder).
   @resultBuilder
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)

@@ -16,7 +16,8 @@
   extension Transcript {
     /// An individual record in a transcript.
     ///
-    /// - SeeAlso: [`Transcript.Entry`](https://developer.apple.com/documentation/foundationmodels/transcript/entry)
+    /// - SeeAlso:
+    ///   [`Transcript.Entry`](https://developer.apple.com/documentation/foundationmodels/transcript/entry)
     @nonexhaustive
     public enum Entry: Sendable, Identifiable, Equatable {
       /// System instructions or tool definitions provided to the model.

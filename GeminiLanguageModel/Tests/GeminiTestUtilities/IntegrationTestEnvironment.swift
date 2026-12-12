@@ -26,8 +26,7 @@ package struct IntegrationTestEnvironment: Sendable {
 
   private var googleServiceInfo: GoogleServiceInfo?
 
-  /// An instance backed by the current process environment
-  /// (`ProcessInfo.processInfo.environment`).
+  /// An instance backed by the current process environment (`ProcessInfo.processInfo.environment`).
   package static let process =
     IntegrationTestEnvironment(variables: ProcessInfo.processInfo.environment)
 
@@ -67,8 +66,7 @@ package struct IntegrationTestEnvironment: Sendable {
 
   // MARK: - Firebase AI Logic Credentials
 
-  /// Resolves the Firebase Project ID from `FIREBASE_PLIST_PATH` (if set) or
-  /// `FIREBASE_PROJECT_ID`.
+  /// Resolves the Firebase Project ID from `FIREBASE_PLIST_PATH` (if set) or `FIREBASE_PROJECT_ID`.
   package var firebaseProjectID: String? {
     if let info = googleServiceInfo {
       return info.projectID

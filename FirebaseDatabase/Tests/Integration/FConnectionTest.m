@@ -20,6 +20,8 @@
 
 #import "FirebaseDatabase/Sources/Api/Private/FIRDatabaseQuery_Private.h"
 #import "FirebaseDatabase/Sources/Realtime/FConnection.h"
+#import "FirebaseDatabase/Sources/Utilities/FParsedUrl.h"
+#import "FirebaseDatabase/Sources/Utilities/FUtilities.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestBase.h"
 #import "FirebaseDatabase/Tests/Helpers/FTestHelpers.h"
 
@@ -52,35 +54,49 @@
 @end
 @implementation FConnectionTest
 
-- (void)XXXtestObtainSessionId {
-  NSString *host =
-      [NSString stringWithFormat:@"%@.firebaseio.com", [[FIRApp defaultApp] options].projectID];
-  FRepoInfo *info = [[FRepoInfo alloc] initWithHost:host isSecure:YES withNamespace:@"default"];
-  FConnection *conn = [[FConnection alloc] initWith:info
-                                   andDispatchQueue:[FIRDatabaseQuery sharedQueue]
-                                        googleAppID:@"fake-app-id"
-                                      lastSessionID:nil
-                                      appCheckToken:nil];
+- (void)testObtainSessionId {
+  // Connect to the same backend as the other integration tests: the emulator, unless a
+  // GoogleService-Info.plist is provided.
+  FRepoInfo *info = [FUtilities parseUrl:[FTestHelpers databaseURL]].repoInfo;
+  dispatch_queue_t queue = [FIRDatabaseQuery sharedQueue];
   FTestConnectionDelegate *delegate = [[FTestConnectionDelegate alloc] init];
 
-  __block BOOL done = NO;
+  __block FConnection *conn = nil;
+  // delegate.onDisconnect retains connect, so connect mustn't retain delegate.
+  __weak FTestConnectionDelegate *weakDelegate = delegate;
+  __block void (^connect)(void) = ^{
+    conn = [[FConnection alloc] initWith:info
+                        andDispatchQueue:queue
+                             googleAppID:@"fake-app-id"
+                           lastSessionID:nil
+                           appCheckToken:nil];
+    conn.delegate = weakDelegate;
+    [conn open];
+  };
 
+  __block BOOL done = NO;
   delegate.onDisconnect = ^(FDisconnectReason reason) {
     if (reason == DISCONNECT_REASON_SERVER_RESET) {
-      // It is very likely that the first connection attempt sends us a redirect to the project's
-      // designated server. We need follow that redirect before 'onReady' is invoked.
-      [conn open];
+      // A production server can redirect the first connection to the database's designated
+      // host. FConnection then updates the repo info and closes, so reconnect to the new host
+      // before 'onReady' is invoked.
+      connect();
     }
   };
   delegate.onReady = ^(NSString *sessionID) {
-    NSAssert(sessionID, @"sessionID cannot be null");
-    NSAssert([sessionID length] != 0, @"sessionID must have length > 0");
+    XCTAssertNotNil(sessionID);
+    XCTAssertGreaterThan(sessionID.length, 0);
     done = YES;
   };
 
-  conn.delegate = delegate;
-  [conn open];
-
+  dispatch_async(queue, connect);
   WAIT_FOR(done);
+
+  dispatch_sync(queue, ^{
+    delegate.onDisconnect = ^(FDisconnectReason reason) {
+    };
+    [conn close];
+  });
+  connect = nil;
 }
 @end

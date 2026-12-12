@@ -23,12 +23,13 @@
 
   // MARK: - SessionModelRegistry
 
-  /// A per-session registry that caches instantiated language model executors across model switches.
+  /// A per-session registry that caches instantiated language model executors across model
+  /// switches.
   ///
   /// Each ``LanguageModelSession`` owns its own `SessionModelRegistry` instance so executors are
-  /// never shared across sessions, while switching between models within the same session (`Model A`
-  /// -> `Model B` -> `Model A`) reuses `Model A`'s cached executor when its executor type and
-  /// configuration match.
+  /// never shared across sessions, while switching between models within the same session
+  /// (`Model A` -> `Model B` -> `Model A`) reuses `Model A`'s cached executor when its executor
+  /// type and configuration match.
   internal final class SessionModelRegistry: Sendable {
     /// Composite cache key identifying an executor type and its configuration value.
     internal struct ModelCacheKey: Hashable, Sendable {

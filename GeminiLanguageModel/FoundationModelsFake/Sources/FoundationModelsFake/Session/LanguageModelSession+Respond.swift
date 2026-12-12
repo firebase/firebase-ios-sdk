@@ -255,7 +255,8 @@
           }
 
           // Early exit if external code mutated session.transcript while the turn was running, so
-          // the mutation error wins over event errors; the locked check in the commit is what counts.
+          // the mutation error wins over event errors; the locked check in the commit is what
+          // counts.
           let mutatedExternally = state.withLock {
             $0.externalMutationCount != preCallMutationCount
           }
@@ -272,8 +273,8 @@
             throw LanguageModelSession.Error.transcriptMutationWhileResponding
           }
 
-          // Apply buffered events for this turn to a working copy first so failed turns in `respond`
-          // do not leave partial entries behind under `.preserveTranscript`.
+          // Apply buffered events for this turn to a working copy first so failed turns in
+          // `respond` do not leave partial entries behind under `.preserveTranscript`.
           var workingTranscript = state.withLock { $0.transcript }
           var reducer = TurnReducer(schema: schema, generationID: generationID)
           for event in collectedEvents.events {
@@ -354,8 +355,9 @@
             promptIndex = max(0, firstResponseIdx - 1)
           }
           // The turn's response is read from the transcript as the turn left it, so an
-          // `onReasoning` hook that rewrites the history doesn't drop it, as with Apple's framework.
-          // The checked read catches an external mutation during the `onReasoning` hooks.
+          // `onReasoning` hook that rewrites the history doesn't drop it, as with Apple's
+          // framework. The checked read catches an external mutation during the `onReasoning`
+          // hooks.
           _ = try checkedTranscript(since: preCallMutationCount)
           if !config.onResponseHooks.isEmpty {
             if let responseEntry = Self.extractFinalResponseEntry(
@@ -468,7 +470,8 @@
     /// Returns the entries of `transcript` that a call added after its prompt.
     ///
     /// Profile hooks can rewrite the history during a call, so the prompt is looked up by ID. If a
-    /// hook removed it, the call's entries are those that weren't in the transcript before the call.
+    /// hook removed it, the call's entries are those that weren't in the transcript before the
+    /// call.
     ///
     /// - Parameters:
     ///   - transcript: The transcript at the end of the call.

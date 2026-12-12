@@ -27,10 +27,17 @@ extension {{ namespace }} {
   {% if description %}
 {{ description | docc(2) }}
   {% endif %}
+  {#
+    Deprecation markers are only emitted when `@diagnose` is available to suppress internal
+    deprecation warnings in generated `Codable` methods.
+    TODO: Remove the `hasAttribute` checks when the minimum supported version is Swift 6.4.
+  #}
   {% if is_deprecated %}
-  @available(*, deprecated)
+  #if hasAttribute(diagnose)
+    @available(*, deprecated)
+  #endif
   {% endif %}
-  {{ access_level }} struct {{ name }}: Codable, Sendable, Equatable, Hashable, Buildable {
+  {{ type_access_level }} struct {{ name }}: Codable, Sendable, Equatable, Hashable, Buildable {
     {% for prop in properties %}
     {% if not loop.first %}
 
@@ -39,7 +46,9 @@ extension {{ namespace }} {
 {{ prop.description | docc(4) }}
     {% endif %}
     {% if prop.is_deprecated %}
-    @available(*, deprecated)
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
     {% endif %}
     {% if prop.is_const %}
     {{ access_level }} var {{ prop.swift_name }}: {{ prop.swift_type }} = {{ prop.const_value }}
@@ -55,10 +64,10 @@ extension {{ namespace }} {
       {% for prop in oneof_properties %}
       case {{ prop.swift_name }}({{ prop.swift_type }})
       {% endfor %}
-      case unrecognized([String: JSONValue])
+      case unrecognized([String: {{ json_value_type }}])
     }
 
-    {{ access_level }} var data: {{ oneof_name }}?
+    {{ access_level }} var {{ oneof_property_name }}: {{ oneof_name }}?
     {% endif %}
     {% if properties or has_oneof %}
 
@@ -69,7 +78,12 @@ extension {{ namespace }} {
 
     enum CodingKeys: String, CodingKey {
       {% for prop in properties %}
+      {% if prop.is_backend_aliased %}
+      case {{ prop.developer_coding_key }}{{ ' = "' ~ prop.developer_json_name ~ '"' if prop.needs_explicit_developer_coding_key else '' }}
+      case {{ prop.enterprise_coding_key }}{{ ' = "' ~ prop.enterprise_json_name ~ '"' if prop.needs_explicit_enterprise_coding_key else '' }}
+      {% else %}
       case {{ prop.swift_name }}{{ ' = "' ~ prop.json_name ~ '"' if prop.needs_explicit_coding_key else '' }}
+      {% endif %}
       {% endfor %}
       {% if has_oneof %}
       {% for prop in oneof_properties %}
@@ -79,6 +93,8 @@ extension {{ namespace }} {
     }
     {% endif %}
     {% set has_const = properties | selectattr('is_const') | list | length > 0 %}
+    {% set has_aliases = properties | selectattr('is_backend_aliased') | list | length > 0 %}
+    {% set has_deprecated_props = properties | selectattr('is_deprecated') | list | length > 0 %}
     {% if has_oneof %}
 
     private struct DynamicCodingKey: CodingKey {
@@ -88,13 +104,32 @@ extension {{ namespace }} {
       init?(intValue: Int) { nil }
     }
     {% endif %}
-    {% if has_oneof or has_const %}
+    {% if has_oneof or has_const or has_aliases %}
 
+    {% if has_deprecated_props %}
+    #if hasAttribute(diagnose)
+      @diagnose(DeprecatedDeclaration, as: ignored)
+    #endif
+    {% endif %}
     {{ access_level }} init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
+      {% if has_aliases %}
+      let backend = decoder.userInfo[.geminiWireBackend] as? Core.WireBackend
+      {% endif %}
       {% for prop in properties %}
       {% if prop.is_const %}
       self.{{ prop.swift_name }} = (try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.swift_name }})) ?? {{ prop.const_value }}
+      {% elif prop.is_backend_aliased %}
+      switch backend {
+      case .enterpriseAPI:
+        self.{{ prop.swift_name }} =
+          try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.enterprise_coding_key }})
+          ?? container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.developer_coding_key }})
+      case .developerAPI, .none:
+        self.{{ prop.swift_name }} =
+          try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.developer_coding_key }})
+          ?? container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.enterprise_coding_key }})
+      }
       {% else %}
       self.{{ prop.swift_name }} = try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.swift_name }})
       {% endif %}
@@ -103,35 +138,50 @@ extension {{ namespace }} {
 
       {% for prop in oneof_properties %}
       {% if loop.first %}if{% else %}else if{% endif %} let {{ prop.swift_name }} = try container.decodeIfPresent({{ prop.swift_type }}.self, forKey: .{{ prop.swift_name }}) {
-        self.data = .{{ prop.swift_name }}({{ prop.swift_name }})
+        self.{{ oneof_property_name }} = .{{ prop.swift_name }}({{ prop.swift_name }})
       }
       {% endfor %}
       {% if oneof_properties %}else {% endif %}{
         let dynamicContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
-        var unrecognizedFields = [String: JSONValue]()
+        var unrecognizedFields = [String: {{ json_value_type }}]()
         for key in dynamicContainer.allKeys {
           if CodingKeys(stringValue: key.stringValue) == nil,
-             let value = try? dynamicContainer.decode(JSONValue.self, forKey: key) {
+             let value = try? dynamicContainer.decode({{ json_value_type }}.self, forKey: key) {
             unrecognizedFields[key.stringValue] = value
           }
         }
-        self.data = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
+        self.{{ oneof_property_name }} = unrecognizedFields.isEmpty ? nil : .unrecognized(unrecognizedFields)
       }
       {% endif %}
     }
 
+    {% if has_deprecated_props %}
+    #if hasAttribute(diagnose)
+      @diagnose(DeprecatedDeclaration, as: ignored)
+    #endif
+    {% endif %}
     {{ access_level }} func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
+      {% if has_aliases %}
+      let backend = encoder.userInfo[.geminiWireBackend] as? Core.WireBackend ?? .developerAPI
+      {% endif %}
       {% for prop in properties %}
       {% if prop.is_const %}
-      try container.encode({{ prop.swift_name }}, forKey: .{{ prop.swift_name }})
+      try container.encode(self.{{ prop.swift_name }}, forKey: .{{ prop.swift_name }})
+      {% elif prop.is_backend_aliased %}
+      switch backend {
+      case .developerAPI:
+        try container.encodeIfPresent(self.{{ prop.swift_name }}, forKey: .{{ prop.developer_coding_key }})
+      case .enterpriseAPI:
+        try container.encodeIfPresent(self.{{ prop.swift_name }}, forKey: .{{ prop.enterprise_coding_key }})
+      }
       {% else %}
-      try container.encodeIfPresent({{ prop.swift_name }}, forKey: .{{ prop.swift_name }})
+      try container.encodeIfPresent(self.{{ prop.swift_name }}, forKey: .{{ prop.swift_name }})
       {% endif %}
       {% endfor %}
       {% if has_oneof %}
 
-      switch data {
+      switch self.{{ oneof_property_name }} {
       case .none: break
       {% for prop in oneof_properties %}
       case let .{{ prop.swift_name }}(val): try container.encode(val, forKey: .{{ prop.swift_name }})

@@ -60,9 +60,8 @@ supports email and password accounts, as well as several 3rd party authenticatio
   s.dependency 'FirebaseAppCheckInterop', '~> 13.3.0'
   s.dependency 'FirebaseCore', '~> 13.3.0'
   s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
-  s.dependency 'GoogleUtilities/AppDelegateSwizzler', '>= 8.1.3', '< 9.0'
-  s.dependency 'GoogleUtilities/Environment', '>= 8.1.3', '< 9.0'
-  s.dependency 'GTMSessionFetcher/Core', '>= 4.0', '< 6.0'
+  s.dependency 'GoogleUtilities/AppDelegateSwizzler', '>= 8.1.5', '< 9.0'
+  s.dependency 'GoogleUtilities/Environment', '>= 8.1.5', '< 9.0'
   s.ios.dependency 'RecaptchaInterop', '~> 101.0'
   s.test_spec 'unit' do |unit_tests|
     unit_tests.scheme = { :code_coverage => true }
@@ -72,7 +71,10 @@ supports email and password accounts, as well as several 3rd party authenticatio
       :osx => osx_deployment_target,
       :tvos => tvos_deployment_target
     }
-    unit_tests.source_files = 'FirebaseAuth/Tests/Unit*/**/*.{m,h,swift}'
+    unit_tests.source_files = [
+      'FirebaseAuth/Tests/Unit*/**/*.{m,h,swift}',
+      'FirebaseTestingSupport/WireCompatibility/Sources/*.swift',
+    ]
     # app_host is needed for tests with keychain
     unit_tests.requires_app_host = true
   end

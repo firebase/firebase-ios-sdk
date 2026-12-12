@@ -26,8 +26,8 @@
 
   /// A key type used to identify and store custom values in session property storage.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`SessionPropertyKey`](https://developer.apple.com/documentation/foundationmodels/sessionpropertykey).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -41,8 +41,8 @@
 
   /// A macro that declares a custom session property entry on ``SessionPropertyValues``.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`SessionPropertyEntry`](https://developer.apple.com/documentation/foundationmodels/sessionpropertyentry()).
   @attached(accessor)
   @attached(peer, names: prefixed(__Key_))
@@ -66,8 +66,8 @@
 
   /// A storage container for custom and system properties associated with a session.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`SessionPropertyValues`](https://developer.apple.com/documentation/foundationmodels/sessionpropertyvalues).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -88,7 +88,8 @@
       /// Weak reference to the owning session, avoiding reference cycles.
       weak var session: LanguageModelSession?
 
-      /// Custom property values keyed by the `ObjectIdentifier` of the `SessionPropertyKey` metatype.
+      /// Custom property values keyed by the `ObjectIdentifier` of the `SessionPropertyKey`
+      /// metatype.
       var storage: [ObjectIdentifier: any Sendable] = [:]
     }
 
@@ -179,7 +180,8 @@
   extension LanguageModelSession {
     /// A property wrapper that reads and writes one entry of a session's ``SessionPropertyValues``.
     ///
-    /// - SeeAlso: [`LanguageModelSession.SessionProperty`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/sessionproperty)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.SessionProperty`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/sessionproperty)
     @propertyWrapper
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)

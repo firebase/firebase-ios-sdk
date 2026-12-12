@@ -1,4 +1,4 @@
-# Unreleased
+# 13.3.0
 - [fixed] Fixed an issue where Remote Config returns empty data after device
   restore if the app was opened with an SDK version older than 12.6.0 before
   upgrading. (#15764)

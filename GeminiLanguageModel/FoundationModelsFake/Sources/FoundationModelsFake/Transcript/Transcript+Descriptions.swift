@@ -193,8 +193,8 @@
 
     /// Returns tool definitions as a compact JSON array with sorted keys.
     ///
-    /// Each element has the `name`, `description`, and `parameters` keys of the `function`
-    /// object in transcript JSON.
+    /// Each element has the `name`, `description`, and `parameters` keys of the `function` object
+    /// in transcript JSON.
     ///
     /// - Parameter toolDefinitions: The tool definitions to serialize.
     /// - Returns: The JSON text, or `"[]"` if encoding fails.

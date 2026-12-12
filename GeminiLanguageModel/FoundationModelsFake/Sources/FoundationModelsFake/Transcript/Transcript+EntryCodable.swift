@@ -182,8 +182,8 @@
     /// Encodes the entry into the given encoder.
     ///
     /// - Parameter encoder: The encoder to write data to.
-    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded,
-    ///   or an encoding error.
+    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded, or
+    ///   an encoding error.
     func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       switch entry {
@@ -295,8 +295,8 @@
     ///   - segments: The segments to encode.
     ///   - container: The container to encode into.
     ///   - key: The key of the segment array.
-    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded,
-    ///   or an encoding error.
+    /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if an image can't be loaded, or
+    ///   an encoding error.
     static func encode<Key: CodingKey>(
       _ segments: [Transcript.Segment],
       to container: inout KeyedEncodingContainer<Key>,

@@ -23,8 +23,8 @@
 
   /// A session managing a multi-turn conversation with a language model.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`LanguageModelSession`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession).
   @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -250,8 +250,8 @@
     ///
     /// Like Apple's session, the stored transcript carries the definitions of the tools whose
     /// `includesSchemaInInstructions` is `true` in its leading instructions entry (see
-    /// `transcript(_:carryingToolDefinitions:insertedInstructionsID:)`); an entry inserted here gets
-    /// a fresh ID.
+    /// `transcript(_:carryingToolDefinitions:insertedInstructionsID:)`); an entry inserted here
+    /// gets a fresh ID.
     internal init(
       modelBox: any AnyModelBox,
       tools: [any Tool],
@@ -418,8 +418,9 @@
     /// Applies the dynamic instructions from `config` in-place to `transcript`.
     ///
     /// If `transcript` already starts with `.instructions(var existing)`, its `segments` and
-    /// `toolDefinitions` are updated in-place while preserving `existing.id`. Otherwise, if `config`
-    /// has non-empty instructions or tools, a new `.instructions` entry is inserted at index 0.
+    /// `toolDefinitions` are updated in-place while preserving `existing.id`. Otherwise, if
+    /// `config` has non-empty instructions or tools, a new `.instructions` entry is inserted at
+    /// index 0.
     ///
     /// - Parameters:
     ///   - config: The resolved dynamic configuration.
@@ -448,8 +449,8 @@
       return true
     }
 
-    /// Copies the leading `.instructions` entry from `source` into `target`, preserving or inserting
-    /// it at index 0.
+    /// Copies the leading `.instructions` entry from `source` into `target`, preserving or
+    /// inserting it at index 0.
     internal static func syncLeadingInstructions(
       from source: Transcript,
       to target: inout Transcript
@@ -472,7 +473,8 @@
     ///
     /// - Parameters:
     ///   - transcript: The transcript to store.
-    ///   - toolDefinitions: The definitions of the session's tools that are included in instructions.
+    ///   - toolDefinitions: The definitions of the session's tools that are included in
+    ///     instructions.
     ///   - insertedInstructionsID: The ID for an inserted instructions entry.
     /// - Returns: The transcript to store.
     internal static func transcript(
@@ -530,8 +532,8 @@
   /// Observation tracks `transcript`, `isResponding`, and `usage`, like Apple's session.
   ///
   /// `transcriptErrorHandlingPolicy` doesn't notify observers, matching Apple. The conformance is
-  /// spelled `nonisolated Observable`, as in Apple's interface; the session isn't actor-isolated, so
-  /// the modifier only documents that the conformance is usable from any isolation domain.
+  /// spelled `nonisolated Observable`, as in Apple's interface; the session isn't actor-isolated,
+  /// so the modifier only documents that the conformance is usable from any isolation domain.
   extension LanguageModelSession: nonisolated Observable {}
 
   extension LanguageModelSession {
@@ -907,7 +909,8 @@
     /// the same lock that it wasn't written externally since `mutationCount`.
     ///
     /// Observers run in `willSet`, before `body` takes the lock, so an observer that writes
-    /// `session.transcript` from `onChange` is detected here instead of being overwritten by `body`.
+    /// `session.transcript` from `onChange` is detected here instead of being overwritten by
+    /// `body`.
     ///
     /// - Parameters:
     ///   - mutationCount: The `externalMutationCount` captured when the call started.
@@ -927,8 +930,8 @@
       }
     }
 
-    /// Replaces the transcript internally, and notifies `transcript` observers, after checking under
-    /// the same lock that it wasn't written externally since `mutationCount`.
+    /// Replaces the transcript internally, and notifies `transcript` observers, after checking
+    /// under the same lock that it wasn't written externally since `mutationCount`.
     ///
     /// - Parameters:
     ///   - transcript: The new transcript.
@@ -956,14 +959,14 @@
       }
     }
 
-    /// Applies `events` with a fresh reducer to the current transcript after an external write,
-    /// and notifies `transcript` observers.
+    /// Applies `events` with a fresh reducer to the current transcript after an external write, and
+    /// notifies `transcript` observers.
     ///
-    /// This matches Apple's session after an external write: it keeps the written
-    /// transcript and appends the call's events to it (`respond`: the whole turn; streams: the
-    /// event being applied), then throws `transcriptMutationWhileResponding`. Under
-    /// `.revertTranscript` the caller reverts afterwards. Nothing is applied if an observer wrote
-    /// from inside one of this session's notifications, because those calls always revert.
+    /// This matches Apple's session after an external write: it keeps the written transcript and
+    /// appends the call's events to it (`respond`: the whole turn; streams: the event being
+    /// applied), then throws `transcriptMutationWhileResponding`. Under `.revertTranscript` the
+    /// caller reverts afterwards. Nothing is applied if an observer wrote from inside one of this
+    /// session's notifications, because those calls always revert.
     ///
     /// - Parameters:
     ///   - events: The events to apply, in order.
@@ -1004,9 +1007,10 @@
 
     /// Returns whether to restore the pre-call transcript after `error`.
     ///
-    /// `.revertTranscript` (the default) always reverts. `.preserveTranscript` keeps the transcript,
-    /// including an external write and the events merged onto it, except when an observer wrote
-    /// from inside one of this session's notifications: those mutation errors always revert.
+    /// `.revertTranscript` (the default) always reverts. `.preserveTranscript` keeps the
+    /// transcript, including an external write and the events merged onto it, except when an
+    /// observer wrote from inside one of this session's notifications: those mutation errors always
+    /// revert.
     ///
     /// - Parameters:
     ///   - error: The error the call is about to throw.
@@ -1081,8 +1085,8 @@
       )
     }
 
-    /// Validates model capabilities in Apple's exact precedence order:
-    /// `guidedGeneration` -> `vision` -> `toolCalling` -> `reasoning`.
+    /// Validates model capabilities in Apple's exact precedence order: `guidedGeneration` ->
+    /// `vision` -> `toolCalling` -> `reasoning`.
     internal func validateCapabilities(
       modelBox: any AnyModelBox,
       tools: [any Tool],
@@ -1895,8 +1899,8 @@
 
     /// Executes all tool calls from `.toolCalls` entries created in the just-completed turn.
     ///
-    /// - Returns: `.some(toolCallOutputs)` if there were tool calls to execute, or `nil` if the turn
-    ///   produced no tool calls.
+    /// - Returns: `.some(toolCallOutputs)` if there were tool calls to execute, or `nil` if the
+    ///   turn produced no tool calls.
     internal func executeTurnToolCalls(
       createdIndices: [Int],
       in transcript: Transcript,

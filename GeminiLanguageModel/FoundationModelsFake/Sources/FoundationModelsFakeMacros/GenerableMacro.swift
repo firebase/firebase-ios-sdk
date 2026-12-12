@@ -20,10 +20,9 @@ import SwiftSyntaxMacros
 /// Implements `@Generable`, which conforms a struct or enum to `Generable`.
 ///
 /// The member macro adds `generationSchema`, `generatedContent`, and (for structs and enums with
-/// associated values) a nested `PartiallyGenerated` type. The extension macro adds the
-/// `Generable` conformance and `init(_:)`, so that a struct keeps its memberwise initializer.
-/// Every type reference is qualified with `FoundationModelsFake`, and every generated
-/// member is `nonisolated`.
+/// associated values) a nested `PartiallyGenerated` type. The extension macro adds the `Generable`
+/// conformance and `init(_:)`, so that a struct keeps its memberwise initializer. Every type
+/// reference is qualified with `FoundationModelsFake`, and every generated member is `nonisolated`.
 struct GenerableMacro: ExtensionMacro, MemberMacro {
   /// Adds the `Generable` members of `declaration`.
   ///

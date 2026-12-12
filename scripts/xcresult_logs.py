@@ -312,12 +312,12 @@ def collect_log_output(activity_log, result):
     result: An array into which all log data should be appended.
   """
   output = activity_log.get('emittedOutput')
-  if output:
+  if output and '_value' in output:
     result.append(output['_value'])
   else:
     subsections = activity_log.get('subsections')
     if subsections:
-      for subsection in subsections['_values']:
+      for subsection in subsections.get('_values', []):
         collect_log_output(subsection, result)
 
 

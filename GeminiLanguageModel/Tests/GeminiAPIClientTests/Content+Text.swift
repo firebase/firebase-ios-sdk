@@ -12,18 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import GeminiAPIDataModels
+@_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
-extension Content {
+extension Shared.Content {
   /// Returns a `Content` containing a single text part.
   ///
   /// - Parameters:
   ///   - text: The text of the part.
   ///   - role: The producer of the content, such as `"user"` or `"model"`.
   /// - Returns: A `Content` with one text `Part`.
-  static func text(_ text: String, role: String? = nil) -> Content {
-    Content {
-      $0.parts = [Part { $0.data = .text(text) }]
+  static func text(_ text: String, role: String? = nil) -> Shared.Content {
+    Shared.Content {
+      $0.parts = [Shared.Part { $0.data = .text(text) }]
       $0.role = role
     }
   }
