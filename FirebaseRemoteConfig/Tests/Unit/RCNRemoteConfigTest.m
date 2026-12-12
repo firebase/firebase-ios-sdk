@@ -62,6 +62,9 @@
         updateCompletionHandler:(RCNConfigFetchCompletion)updateCompletionHandler;
 - (NSString *)constructServerURL;
 - (NSURLSession *)currentNetworkSession;
+- (void)refreshInstallationsTokenWithFetchHeader:(NSString *)fetchTypeHeader
+                               completionHandler:(FIRRemoteConfigFetchCompletion)completionHandler
+                         updateCompletionHandler:(RCNConfigFetchCompletion)updateCompletionHandler;
 @end
 
 @interface RCNConfigRealtime (ForTest)
@@ -992,6 +995,220 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                handler:^(NSError *error) {
                                  XCTAssertNil(error);
                                }];
+}
+
+#pragma mark - Fetch throttling
+
+/// Returns a config fetch for the default instance that skips the Installations token request and
+/// answers each network request with the next status code in `statusCodes`.
+- (RCNConfigFetch *)throttlingTestFetchWithSettings:(RCNConfigSettings *)settings
+                                        statusCodes:(NSMutableArray<NSNumber *> *)statusCodes {
+  NSString *fullyQualifiedNamespace =
+      [NSString stringWithFormat:@"%@:%@", RCNTestsFIRNamespace, RCNTestsDefaultFIRAppName];
+  RCNConfigContent *configContent = [[RCNConfigContent alloc] initWithDBManager:_DBManager];
+  dispatch_queue_t queue = dispatch_queue_create("throttlingTestQueue", DISPATCH_QUEUE_SERIAL);
+  RCNConfigFetch *configFetch =
+      OCMPartialMock([[RCNConfigFetch alloc] initWithContent:configContent
+                                                   DBManager:_DBManager
+                                                    settings:settings
+                                                   analytics:nil
+                                                  experiment:_experimentMock
+                                                       queue:queue
+                                                   namespace:fullyQualifiedNamespace
+                                                     options:[self firstAppOptions]]);
+  NSData *data = [NSJSONSerialization
+      dataWithJSONObject:@{@"state" : @"UPDATE", @"entries" : @{@"key1" : @"value1"}}
+                 options:0
+                   error:nil];
+  __weak RCNConfigFetch *weakFetch = configFetch;
+  OCMStub([configFetch refreshInstallationsTokenWithFetchHeader:OCMOCK_ANY
+                                              completionHandler:OCMOCK_ANY
+                                        updateCompletionHandler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained NSString *fetchTypeHeader = nil;
+        __unsafe_unretained FIRRemoteConfigFetchCompletion handler = nil;
+        [invocation getArgument:&fetchTypeHeader atIndex:2];
+        [invocation getArgument:&handler atIndex:3];
+        [weakFetch fetchWithUserProperties:@{}
+                           fetchTypeHeader:fetchTypeHeader
+                         completionHandler:handler
+                   updateCompletionHandler:nil];
+      });
+  OCMStub([configFetch URLSessionDataTaskWithContent:OCMOCK_ANY
+                                     fetchTypeHeader:OCMOCK_ANY
+                                   completionHandler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained RCNConfigFetcherCompletion completion = nil;
+        [invocation getArgument:&completion atIndex:4];
+        NSInteger statusCode = 200;
+        if (statusCodes.count == 0) {
+          XCTFail(@"Unexpected network request.");
+        } else {
+          statusCode = statusCodes.firstObject.integerValue;
+          [statusCodes removeObjectAtIndex:0];
+        }
+        NSHTTPURLResponse *response =
+            [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://firebase.com"]
+                                        statusCode:statusCode
+                                       HTTPVersion:nil
+                                      headerFields:@{@"etag" : @"etag1"}];
+        NSError *noError = nil;
+        completion(data, response, noError);
+      });
+  return configFetch;
+}
+
+- (RCNConfigSettings *)throttlingTestSettings {
+  NSString *fullyQualifiedNamespace =
+      [NSString stringWithFormat:@"%@:%@", RCNTestsFIRNamespace, RCNTestsDefaultFIRAppName];
+  RCNConfigSettings *settings =
+      [[RCNConfigSettings alloc] initWithDatabaseManager:_DBManager
+                                               namespace:fullyQualifiedNamespace
+                                         firebaseAppName:RCNTestsDefaultFIRAppName
+                                             googleAppID:[self firstAppOptions].googleAppID];
+  settings.configInstallationsIdentifier = @"iid";
+  return settings;
+}
+
+/// Checks that a fetch that gets `statusCode` after a successful fetch enters exponential backoff
+/// and reports a throttled error whose end time is within the first backoff interval.
+- (void)checkFetchEntersBackoffOnStatusCode:(NSInteger)statusCode {
+  RCNConfigSettings *settings = [self throttlingTestSettings];
+  NSMutableArray<NSNumber *> *statusCodes = [@[ @200, @(statusCode) ] mutableCopy];
+  RCNConfigFetch *configFetch = [self throttlingTestFetchWithSettings:settings
+                                                          statusCodes:statusCodes];
+  XCTestExpectation *expectation =
+      [self expectationWithDescription:[NSString stringWithFormat:@"Fetch %ld", (long)statusCode]];
+
+  [configFetch
+      fetchConfigWithExpirationDuration:0
+                      completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                        XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                        XCTAssertNil(error);
+                        NSTimeInterval start = [[NSDate date] timeIntervalSince1970];
+                        [configFetch
+                            fetchConfigWithExpirationDuration:0
+                                            completionHandler:^(FIRRemoteConfigFetchStatus status,
+                                                                NSError *error) {
+                                              NSTimeInterval now =
+                                                  [[NSDate date] timeIntervalSince1970];
+                                              XCTAssertEqual(status,
+                                                             FIRRemoteConfigFetchStatusThrottled);
+                                              XCTAssertEqualObjects(error.domain,
+                                                                    FIRRemoteConfigErrorDomain);
+                                              XCTAssertEqual(error.code,
+                                                             FIRRemoteConfigErrorThrottled);
+                                              // The first backoff interval is 2 minutes, +/- 50%,
+                                              // so the end time is 1 or 3 minutes after the SDK
+                                              // handled the response, which was between `start` and
+                                              // `now`.
+                                              NSTimeInterval endTime =
+                                                  [error.userInfo
+                                                          [FIRRemoteConfigThrottledEndTimeInSecondsKey]
+                                                      doubleValue];
+                                              XCTAssertGreaterThanOrEqual(endTime, start + 60);
+                                              XCTAssertLessThanOrEqual(endTime, now + 180);
+                                              XCTAssertEqual(
+                                                  settings.exponentialBackoffRetryInterval, 120);
+                                              XCTAssertEqual(statusCodes.count, 0);
+                                              [expectation fulfill];
+                                            }];
+                      }];
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+}
+
+- (void)testFetchHTTP429EntersBackoff {
+  [self checkFetchEntersBackoffOnStatusCode:429];
+}
+
+- (void)testFetchHTTP500EntersBackoff {
+  [self checkFetchEntersBackoffOnStatusCode:500];
+}
+
+- (void)testFetchHTTP503EntersBackoff {
+  [self checkFetchEntersBackoffOnStatusCode:503];
+}
+
+- (void)testFetchHTTP504EntersBackoff {
+  [self checkFetchEntersBackoffOnStatusCode:504];
+}
+
+/// A fetch during the backoff period is throttled without a network request.
+- (void)testFetchDuringBackoffIsThrottledWithoutNetworkRequest {
+  RCNConfigSettings *settings = [self throttlingTestSettings];
+  NSMutableArray<NSNumber *> *statusCodes = [@[ @200, @429 ] mutableCopy];
+  RCNConfigFetch *configFetch = [self throttlingTestFetchWithSettings:settings
+                                                          statusCodes:statusCodes];
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Throttled fetch"];
+
+  [configFetch
+      fetchConfigWithExpirationDuration:0
+                      completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                        XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                        [configFetch
+                            fetchConfigWithExpirationDuration:0
+                                            completionHandler:^(FIRRemoteConfigFetchStatus status,
+                                                                NSError *error) {
+                                              XCTAssertEqual(status,
+                                                             FIRRemoteConfigFetchStatusThrottled);
+                                              [configFetch
+                                                  fetchConfigWithExpirationDuration:0
+                                                                  completionHandler:^(
+                                                                      FIRRemoteConfigFetchStatus
+                                                                          status,
+                                                                      NSError *error) {
+                                                                    XCTAssertEqual(
+                                                                        status,
+                                                                        FIRRemoteConfigFetchStatusThrottled);
+                                                                    XCTAssertEqual(
+                                                                        error.code,
+                                                                        FIRRemoteConfigErrorThrottled);
+                                                                    XCTAssertNotNil(
+                                                                        error.userInfo
+                                                                            [FIRRemoteConfigThrottledEndTimeInSecondsKey]);
+                                                                    [expectation fulfill];
+                                                                  }];
+                                            }];
+                      }];
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+}
+
+/// Errors other than 429, 500, 503 and 504 fail the fetch without entering backoff.
+- (void)testFetchHTTP400DoesNotEnterBackoff {
+  RCNConfigSettings *settings = [self throttlingTestSettings];
+  NSMutableArray<NSNumber *> *statusCodes = [@[ @200, @400 ] mutableCopy];
+  RCNConfigFetch *configFetch = [self throttlingTestFetchWithSettings:settings
+                                                          statusCodes:statusCodes];
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Failed fetch"];
+
+  [configFetch
+      fetchConfigWithExpirationDuration:0
+                      completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                        XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                        [configFetch
+                            fetchConfigWithExpirationDuration:0
+                                            completionHandler:^(FIRRemoteConfigFetchStatus status,
+                                                                NSError *error) {
+                                              XCTAssertEqual(status,
+                                                             FIRRemoteConfigFetchStatusFailure);
+                                              XCTAssertEqual(error.code,
+                                                             FIRRemoteConfigErrorInternalError);
+                                              XCTAssertEqual(
+                                                  settings.exponentialBackoffRetryInterval, 0);
+                                              XCTAssertFalse([settings shouldThrottle]);
+                                              [expectation fulfill];
+                                            }];
+                      }];
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+}
+
+/// Under SPM the main bundle is the test runner, which may have no bundle identifier.
+- (void)testSettingsWithoutMainBundleIdentifier {
+  id mockBundle = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([mockBundle bundleIdentifier]).andReturn(nil);
+  RCNConfigSettings *settings = [self throttlingTestSettings];
+  XCTAssertNotNil(settings);
+  [mockBundle stopMocking];
 }
 
 // Activate should return false if a fetch response returns 200 with NO_CHANGE as the response body.
