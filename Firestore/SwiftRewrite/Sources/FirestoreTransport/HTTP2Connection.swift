@@ -28,6 +28,279 @@ struct ConnectionUnusableError: Error, Sendable {
   let message: String
 }
 
+/// Thread-safe counter bounding fire-and-forget control frames queued in `NWConnection`.
+// SAFETY: `count` is synchronized exclusively by `lock` (`NSLock`).
+private final class InFlightControlCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count: Int = 0
+
+  func tryIncrement(limit: Int) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard count < limit else { return false }
+    count += 1
+    return true
+  }
+
+  func decrement() {
+    lock.lock()
+    if count > 0 {
+      count -= 1
+    }
+    lock.unlock()
+  }
+
+  func current() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return count
+  }
+}
+
+/// Cancels an active HTTP/2 stream (or reclaims unread queued bytes) if its `incoming`
+/// `AsyncStream` is dropped before finishing.
+private final class StreamDropGuard: Sendable {
+  private let connection: HTTP2Connection
+  private let streamID: UInt32
+
+  init(connection: HTTP2Connection, streamID: UInt32) {
+    self.connection = connection
+    self.streamID = streamID
+  }
+
+  func nextEvent() async -> TransportEvent? {
+    await connection.dequeueInboundEvent(streamID: streamID)
+  }
+
+  deinit {
+    let conn = connection
+    let sid = streamID
+    Task {
+      await conn.cancelStreamIfUnfinished(streamID: sid)
+    }
+  }
+}
+
+/// Fixed-capacity FIFO history tracking closed stream IDs in O(1) amortized time and memory.
+struct BoundedStreamIDHistory: Sendable {
+  private let capacity: Int
+  private var set: Set<UInt32> = []
+  private var order: [UInt32] = []
+  private var head: Int = 0
+
+  init(capacity: Int) {
+    self.capacity = max(1, capacity)
+  }
+
+  func contains(_ streamID: UInt32) -> Bool {
+    set.contains(streamID)
+  }
+
+  mutating func insert(_ streamID: UInt32) {
+    guard !set.contains(streamID) else { return }
+    while set.count >= capacity, head < order.count {
+      let oldest = order[head]
+      head += 1
+      set.remove(oldest)
+    }
+    if head >= capacity && head >= order.count / 2 {
+      order.removeFirst(head)
+      head = 0
+    }
+    set.insert(streamID)
+    order.append(streamID)
+  }
+
+  mutating func remove(_ streamID: UInt32) {
+    set.remove(streamID)
+  }
+}
+
+/// Canonical validated network endpoint shared uniformly across `NWEndpoint.Host`, TLS hostname
+/// verification (`SecPolicyCreateSSL`), HTTP/2 `:authority`, loopback checks, and system proxy
+/// URL resolution so no parser differentials can occur across layers.
+struct ValidatedEndpoint: Sendable, Equatable {
+  enum HostKind: Sendable, Equatable {
+    case ipv6(canonical: String, tlsHostName: String, isLoopback: Bool)
+    case ipv4(canonical: String, isLoopback: Bool)
+    case dnsName(canonical: String, isLoopback: Bool)
+  }
+
+  let kind: HostKind
+  let bareHost: String
+  let tlsHostName: String
+  let port: UInt16
+  let useTLS: Bool
+  let isLoopback: Bool
+
+  var authority: String {
+    let hostPart = bareHost.contains(":") ? "[\(bareHost)]" : bareHost
+    let isDefaultPort = (useTLS && port == 443) || (!useTLS && port == 80)
+    return isDefaultPort ? hostPart : "\(hostPart):\(port)"
+  }
+
+  static func parse(rawHost: String, port: UInt16, useTLS: Bool) throws -> ValidatedEndpoint {
+    guard port > 0 else {
+      throw TransportError.protocolViolation("Invalid port: \(port)")
+    }
+    let wasBracketed = rawHost.hasPrefix("[") || rawHost.hasSuffix("]")
+    let bare: String
+    if wasBracketed {
+      guard rawHost.hasPrefix("["), rawHost.hasSuffix("]"), rawHost.count >= 2 else {
+        throw TransportError.protocolViolation("Malformed bracketed host name '\(rawHost)'")
+      }
+      bare = String(rawHost.dropFirst().dropLast())
+      guard !bare.contains("["), !bare.contains("]") else {
+        throw TransportError.protocolViolation("Malformed bracketed host name '\(rawHost)'")
+      }
+    } else {
+      guard !rawHost.contains("["), !rawHost.contains("]") else {
+        throw TransportError.protocolViolation("Malformed host name '\(rawHost)'")
+      }
+      bare = rawHost
+    }
+
+    guard !bare.isEmpty else {
+      throw TransportError.protocolViolation("Empty host name")
+    }
+    guard !bare.utf8.contains(0) else {
+      throw TransportError.protocolViolation("Host name contains a NUL byte")
+    }
+    guard !bare.contains("%") else {
+      throw TransportError.protocolViolation("Host name must not contain an IPv6 zone ID")
+    }
+    guard bare.utf8.allSatisfy({ $0 >= 0x21 && $0 <= 0x7E }) else {
+      throw TransportError.protocolViolation("Host name must contain only visible ASCII characters")
+    }
+
+    var addr6 = in6_addr()
+    if inet_pton(AF_INET6, bare, &addr6) == 1 {
+      var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+      guard inet_ntop(AF_INET6, &addr6, &buf, socklen_t(buf.count)) != nil else {
+        throw TransportError.protocolViolation("Invalid IPv6 address in host name")
+      }
+      let len = buf.firstIndex(of: 0) ?? buf.count
+      let canonical = String(decoding: buf[..<len].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+      let tlsName: String
+      if canonical.contains("."), let lastColon = canonical.lastIndex(of: ":") {
+        let bytes = addr6.__u6_addr.__u6_addr8
+        let hi = (UInt16(bytes.12) << 8) | UInt16(bytes.13)
+        let lo = (UInt16(bytes.14) << 8) | UInt16(bytes.15)
+        let prefix = canonical[...lastColon]
+        tlsName = "\(prefix)\(String(hi, radix: 16)):\(String(lo, radix: 16))"
+      } else {
+        tlsName = canonical
+      }
+      let b = addr6.__u6_addr.__u6_addr8
+      let firstTenZero = b.0 == 0 && b.1 == 0 && b.2 == 0 && b.3 == 0 && b.4 == 0
+        && b.5 == 0 && b.6 == 0 && b.7 == 0 && b.8 == 0 && b.9 == 0
+      let isIPv6Loopback = firstTenZero && b.10 == 0 && b.11 == 0 && b.12 == 0
+        && b.13 == 0 && b.14 == 0 && b.15 == 1
+      let isIPv4MappedLoopback = firstTenZero && b.10 == 0xFF && b.11 == 0xFF && b.12 == 127
+      let loopback = isIPv6Loopback || isIPv4MappedLoopback
+      return ValidatedEndpoint(
+        kind: .ipv6(canonical: canonical, tlsHostName: tlsName, isLoopback: loopback),
+        bareHost: bare,
+        tlsHostName: tlsName,
+        port: port,
+        useTLS: useTLS,
+        isLoopback: loopback
+      )
+    }
+
+    guard !bare.contains(":") else {
+      throw TransportError.protocolViolation("Invalid IPv6 host name '\(bare)'")
+    }
+    guard !wasBracketed else {
+      throw TransportError.protocolViolation("Bracketed host name must be a valid IPv6 literal")
+    }
+
+    var addr4 = in_addr()
+    if inet_pton(AF_INET, bare, &addr4) == 1 {
+      var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+      if inet_ntop(AF_INET, &addr4, &buf, socklen_t(buf.count)) != nil {
+        let len = buf.firstIndex(of: 0) ?? buf.count
+        let canonical = String(decoding: buf[..<len].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        if canonical == bare {
+          let loopback = (UInt32(bigEndian: addr4.s_addr) >> 24) == 127
+          return ValidatedEndpoint(
+            kind: .ipv4(canonical: bare, isLoopback: loopback),
+            bareHost: bare,
+            tlsHostName: bare,
+            port: port,
+            useTLS: useTLS,
+            isLoopback: loopback
+          )
+        }
+      }
+      throw TransportError.protocolViolation(
+        "Host name '\(bare)' is not a canonical dotted-quad IPv4 address"
+      )
+    }
+
+    // Reject non-canonical IPv4 forms accepted by BSD `inet_aton` / `getaddrinfo` (hex, octal,
+    // shorthand integers such as `0x7f000001`, `0x7f.0.0.1`, `0177.0.0.1`, `127.1`, `2130706433`).
+    var legacyAddr4 = in_addr()
+    if Darwin.inet_aton(bare, &legacyAddr4) != 0 {
+      throw TransportError.protocolViolation(
+        "Host name '\(bare)' is not a canonical dotted-quad IPv4 address"
+      )
+    }
+    if bare.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2E }) {
+      throw TransportError.protocolViolation(
+        "Host name '\(bare)' is not a canonical dotted-quad IPv4 address"
+      )
+    }
+
+    // Validate strict ASCII DNS hostname (RFC 1035 / RFC 1123): rejects `@`, `/`, `?`, `#`,
+    // whitespace, control characters, empty labels, and oversized labels.
+    let withoutTrailingDot = bare.hasSuffix(".") ? String(bare.dropLast()) : bare
+    guard !withoutTrailingDot.isEmpty, withoutTrailingDot.utf8.count <= 253 else {
+      throw TransportError.protocolViolation("Invalid DNS host name '\(bare)'")
+    }
+    let labels = withoutTrailingDot.split(separator: ".", omittingEmptySubsequences: false)
+    for label in labels {
+      let utf8 = label.utf8
+      guard !utf8.isEmpty, utf8.count <= 63 else {
+        throw TransportError.protocolViolation("Invalid DNS host name label in '\(bare)'")
+      }
+      if utf8.first == 0x2D || utf8.last == 0x2D { // '-'
+        throw TransportError.protocolViolation("Invalid DNS host name label in '\(bare)'")
+      }
+      for b in utf8 {
+        let isAlpha = (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+        let isDigit = (b >= 0x30 && b <= 0x39)
+        if isAlpha || isDigit || b == 0x2D { continue }
+        throw TransportError.protocolViolation("Invalid character in host name '\(bare)'")
+      }
+    }
+    if let lastLabel = labels.last {
+      let lowerLast = GRPCMetadata.Entry.asciiLowercased(String(lastLabel))
+      if lowerLast.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
+        || (lowerLast.hasPrefix("0x")
+          && lowerLast.count > 2
+          && lowerLast.dropFirst(2).utf8.allSatisfy {
+            ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66)
+          }) {
+        throw TransportError.protocolViolation(
+          "Host name '\(bare)' is not a valid DNS name or canonical IPv4 address"
+        )
+      }
+    }
+
+    let lower = GRPCMetadata.Entry.asciiLowercased(withoutTrailingDot)
+    let loopback = (lower == "localhost" || lower.hasSuffix(".localhost"))
+    return ValidatedEndpoint(
+      kind: .dnsName(canonical: bare, isLoopback: loopback),
+      bareHost: bare,
+      tlsHostName: bare,
+      port: port,
+      useTLS: useTLS,
+      isLoopback: loopback
+    )
+  }
+}
+
 /// Sendable stream handle returned by `NWConnectionHTTP2Transport`.
 final class HTTP2StreamHandle: TransportBidiStream, TransportServerStream, Sendable {
   let streamID: UInt32
@@ -78,11 +351,24 @@ actor HTTP2Connection {
     let timeoutTask: Task<Void, Never>
   }
 
+  struct InboundStreamQueue {
+    struct QueuedEvent {
+      let event: TransportEvent
+      let byteCost: Int
+    }
+
+    var events: [QueuedEvent?] = []
+    var head: Int = 0
+    var queuedBytes: Int = 0
+    var finished: Bool = false
+    var consumerWaiter: CheckedContinuation<TransportEvent?, Never>?
+  }
+
   struct StreamState {
     let streamID: UInt32
-    let continuation: AsyncStream<TransportEvent>.Continuation
     var frameBuffer: GRPCFrameBuffer = .init()
     var sendWindow: Int
+    var recvWindow: Int = HTTP2Connection.initialReceiveWindowBytes
     var unackedRecvBytes: Int = 0
     var receivedInitialHeaders: Bool = false
     var interimHeaderCount: Int = 0
@@ -90,8 +376,15 @@ actor HTTP2Connection {
     var httpStatus: Int = 200
     var finished: Bool = false
     var localHalfClosed: Bool = false
+    var remoteHalfClosed: Bool = false
     var isWriting: Bool = false
     var writeWaiters: [WriteWaiter] = []
+    var maxInboundMessages: Int? = nil
+    var deliveredMessageCount: Int = 0
+    var decodePausedForBackpressure: Bool = false
+    var pendingTrailerMetadata: GRPCMetadata? = nil
+    var pendingDataEndStream: Bool = false
+    var discardedNon200Bytes: Int = 0
   }
 
   struct PendingHeaderBlock {
@@ -103,8 +396,15 @@ actor HTTP2Connection {
 
   static let maxContinuationFrames: Int = 128
   static let maxInterimHeaderBlocks: Int = 16
+  static let maxInFlightControlFrames: Int = 256
+  static let maxPeerAnomalyPoints: Int = 1000
+  static let maxClosedStreamHistory: Int = 1024
+  static let maxLocallyResetGraceFrames: Int = 64
+  static let maxNon200DiscardBytes: Int = 64 * 1024
+  static let initialReceiveWindowBytes: Int = 4 * 1024 * 1024
 
   private let queue: DispatchQueue
+  let endpoint: ValidatedEndpoint
   let bareHost: String
   let configuration: HTTP2TransportConfiguration
   let nwConnection: NWConnection
@@ -113,6 +413,7 @@ actor HTTP2Connection {
   var nextStreamID: UInt32 = 1
   var streamIDsExhausted: Bool = false
   var streams: [UInt32: StreamState] = [:]
+  var streamQueues: [UInt32: InboundStreamQueue] = [:]
   var pendingHeaders: PendingHeaderBlock?
   var receivedServerSettings: Bool = false
 
@@ -123,7 +424,31 @@ actor HTTP2Connection {
   var encoderHeaderTableSize: Int = 4096
   var pendingHeaderTableSizeUpdate: Int?
   var connSendWindow: Int = 65535
+  var connRecvWindow: Int = HTTP2Connection.initialReceiveWindowBytes
   var connUnackedRecvBytes: Int = 0
+
+  // Inbound memory budget & CVE-class flood accounting
+  var totalBufferedFrameBytes: Int = 0
+  var unconsumedDeliveredBytes: Int = 0
+  private let inFlightControlCounter = InFlightControlCounter()
+  var peerAnomalyPoints: Int = 0
+  var locallyResetStreams = BoundedStreamIDHistory(capacity: HTTP2Connection.maxClosedStreamHistory)
+  var remotelyClosedStreams = BoundedStreamIDHistory(
+    capacity: HTTP2Connection.maxClosedStreamHistory
+  )
+  var locallyResetGraceFrames: Int = 0
+
+  var effectiveInboundBufferLimit: Int {
+    max(configuration.maxConnectionInboundBufferBytes, configuration.maxInboundMessageBytes)
+  }
+
+  var totalUnconsumedInboundBytes: Int {
+    totalBufferedFrameBytes + unconsumedDeliveredBytes
+  }
+
+  var currentInFlightControlFrames: Int {
+    inFlightControlCounter.current()
+  }
 
   var nextWaiterID: UInt64 = 1
   var windowWaiters: [WindowWaiter] = []
@@ -159,25 +484,21 @@ actor HTTP2Connection {
 
   init(configuration: HTTP2TransportConfiguration,
        onClosed: (@Sendable () -> Void)? = nil) throws {
-    guard configuration.port > 0, let nwPort = NWEndpoint.Port(rawValue: configuration.port) else {
+    let validated = try ValidatedEndpoint.parse(
+      rawHost: configuration.host,
+      port: configuration.port,
+      useTLS: configuration.useTLS
+    )
+    guard let nwPort = NWEndpoint.Port(rawValue: validated.port) else {
       throw TransportError.protocolViolation("Invalid port: \(configuration.port)")
-    }
-    let normalizedHost = Self.normalizedBareHost(configuration.host)
-    guard !normalizedHost.isEmpty else {
-      throw TransportError.protocolViolation("Empty host name")
-    }
-    guard !normalizedHost.utf8.contains(0) else {
-      throw TransportError.protocolViolation("Host name contains a NUL byte")
-    }
-    guard !normalizedHost.contains("%") else {
-      throw TransportError.protocolViolation("Host name must not contain an IPv6 zone ID")
     }
 
     self.configuration = configuration
     onClosedHandler = onClosed
-    bareHost = normalizedHost
+    endpoint = validated
+    bareHost = validated.bareHost
     queue = DispatchQueue(
-      label: "com.google.firebase.firestore.h2.\(normalizedHost):\(configuration.port)"
+      label: "com.google.firebase.firestore.h2.\(validated.bareHost):\(validated.port)"
     )
     hpackDecoder = HPACKDecoder(
       maxDynamicTableSize: 4096,
@@ -189,25 +510,31 @@ actor HTTP2Connection {
 
     let params: NWParameters
     if configuration.useTLS {
-      let tlsHost = try Self.tlsHostName(for: normalizedHost)
       let tlsOptions = Self.makeTLSOptions(
-        tlsHostName: tlsHost,
+        tlsHostName: validated.tlsHostName,
         customRootDER: configuration.customRootCADER,
         verifyQueue: queue
       )
       params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
+      if configuration.customRootCADER != nil {
+        if #available(iOS 15.0, macOS 12.0, tvOS 15.0, visionOS 1.0, *) {
+          let customRootContext = NWParameters
+            .PrivacyContext(description: "com.google.firebase.firestore.custom-root")
+          params.setPrivacyContext(customRootContext)
+        }
+      }
     } else {
       params = NWParameters(tls: nil, tcp: tcpOptions)
     }
     Self.configureSystemProxyIfNeeded(
       on: params,
-      bareHost: normalizedHost,
-      port: configuration.port,
+      bareHost: validated.bareHost,
+      port: validated.port,
       useTLS: configuration.useTLS
     )
 
     nwConnection = NWConnection(
-      host: NWEndpoint.Host(normalizedHost),
+      host: NWEndpoint.Host(validated.bareHost),
       port: nwPort,
       using: params
     )
@@ -244,6 +571,16 @@ actor HTTP2Connection {
     let tlsOptions = NWProtocolTLS.Options()
     let secOpts = tlsOptions.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(secOpts, .TLSv12)
+    // RFC 9113 §9.2.2 & Appendix A: forbid non-PFS RSA key exchange and CBC suites on TLS 1.2
+    // while keeping modern TLS 1.3 AEAD suites enabled.
+    sec_protocol_options_append_tls_ciphersuite_group(secOpts, .ats)
+    // RFC 9113 §9.2.1: HTTP/2 over TLS 1.2 MUST disable renegotiation.
+    sec_protocol_options_set_tls_renegotiation_enabled(secOpts, false)
+    // Prevent cached session tickets from a different trust policy (e.g. system roots vs pinned
+    // custom CA) from skipping `sec_protocol_options_set_verify_block`.
+    if customRootDER != nil {
+      sec_protocol_options_set_tls_resumption_enabled(secOpts, false)
+    }
     sec_protocol_options_add_tls_application_protocol(secOpts, "h2")
 
     // TRUST BOUNDARY (`SecTrust`): Force offline certificate validation so TLS handshakes never
@@ -433,10 +770,37 @@ actor HTTP2Connection {
 
   private func verifyNegotiatedALPNIfNeeded() throws {
     guard configuration.useTLS else { return }
+    guard let tlsMeta = nwConnection.metadata(definition: NWProtocolTLS.definition)
+      as? NWProtocolTLS.Metadata
+    else {
+      nwConnection.cancel()
+      markClosed()
+      throw TransportError.tlsFailed("Missing TLS protocol metadata after handshake")
+    }
+    let secMeta = tlsMeta.securityProtocolMetadata
+    let version = sec_protocol_metadata_get_negotiated_tls_protocol_version(secMeta)
+    let cipher = sec_protocol_metadata_get_negotiated_tls_ciphersuite(secMeta)
+    switch version {
+    case .TLSv13:
+      break
+    case .TLSv12:
+      guard HTTP2FrameCodec.allowedTLS12HTTP2CipherSuites.contains(cipher.rawValue) else {
+        nwConnection.cancel()
+        markClosed()
+        throw TransportError.tlsFailed(
+          "Disallowed TLS 1.2 cipher suite 0x\(String(cipher.rawValue, radix: 16)) for HTTP/2"
+        )
+      }
+    default:
+      nwConnection.cancel()
+      markClosed()
+      throw TransportError.tlsFailed(
+        "Disallowed negotiated TLS protocol version (\(version.rawValue))"
+      )
+    }
+
     var negotiated: String?
-    if let tlsMeta = nwConnection.metadata(definition: NWProtocolTLS.definition)
-      as? NWProtocolTLS.Metadata,
-      let cStr = sec_protocol_metadata_get_negotiated_protocol(tlsMeta.securityProtocolMetadata) {
+    if let cStr = sec_protocol_metadata_get_negotiated_protocol(secMeta) {
       negotiated = String(cString: cStr)
     }
     guard negotiated == "h2" else {
@@ -591,6 +955,7 @@ actor HTTP2Connection {
     for sid in Array(streams.keys) {
       finishStream(streamID: sid, status: status, fromRemote: false)
     }
+    drainOrphanInboundConsumerWaiters()
   }
 
   func shutdown() {
@@ -605,6 +970,7 @@ actor HTTP2Connection {
         fromRemote: false
       )
     }
+    drainOrphanInboundConsumerWaiters()
   }
 
   func markClosed() {
@@ -626,12 +992,30 @@ actor HTTP2Connection {
 
   /// Submits a small control frame (`SETTINGS ACK`, `PING`, `PING ACK`, `WINDOW_UPDATE`,
   /// `RST_STREAM`, `GOAWAY`) directly to `NWConnection`'s FIFO send queue without suspending
-  /// `runReadLoop` on TCP send backpressure.
-  func enqueueControlFrame(_ data: Data) {
+  /// `runReadLoop` on TCP send backpressure, enforcing a strict in-flight control frame cap to
+  /// prevent OOM under stalled-read `PING`/`SETTINGS`/`RST_STREAM` floods
+  /// (CVE-2019-9512/9514/9515).
+  func enqueueControlFrame(_ data: Data, countTowardLimit: Bool = true) {
     guard !isClosed else { return }
+    let counter = inFlightControlCounter
+    if countTowardLimit {
+      guard counter.tryIncrement(limit: Self.maxInFlightControlFrames) else {
+        sendGoawayBestEffort(errorCode: 0xB, debug: "Control frame send queue overflow")
+        closeWithStatus(
+          GRPCStatus(
+            code: .unavailable,
+            message: "HTTP/2 control frame send queue limit exceeded"
+          )
+        )
+        return
+      }
+    }
     nwConnection.send(
       content: data,
       completion: .contentProcessed { [weak self] err in
+        if countTowardLimit {
+          counter.decrement()
+        }
         if let err {
           Task { [weak self] in
             await self?.handleConnectionFailure(TransportError.connectionClosed("\(err)"))
@@ -644,7 +1028,8 @@ actor HTTP2Connection {
   func sendGoawayBestEffort(errorCode: UInt32, debug: String = "") {
     guard !isClosed else { return }
     enqueueControlFrame(
-      HTTP2FrameCodec.encodeGoaway(lastStreamID: 0, errorCode: errorCode, debugMessage: debug)
+      HTTP2FrameCodec.encodeGoaway(lastStreamID: 0, errorCode: errorCode, debugMessage: debug),
+      countTowardLimit: false
     )
   }
 
@@ -775,6 +1160,33 @@ extension HTTP2Connection {
     streamID % 2 == 0 || (!streamIDsExhausted && streamID >= nextStreamID)
   }
 
+  private func recordPeerAnomaly(points: Int) throws {
+    peerAnomalyPoints += points
+    if peerAnomalyPoints >= Self.maxPeerAnomalyPoints {
+      sendGoawayBestEffort(errorCode: 0xB, debug: "Excessive control or empty frames")
+      throw TransportError.protocolViolation(
+        "Peer exceeded HTTP/2 control/empty frame anomaly budget (\(peerAnomalyPoints))"
+      )
+    }
+  }
+
+  private func rechargePeerAnomaly(points: Int) {
+    if peerAnomalyPoints > 0 {
+      peerAnomalyPoints = max(0, peerAnomalyPoints - points)
+    }
+  }
+
+  private func recordLocallyResetGraceFrame(streamID: UInt32, kind: String) throws {
+    locallyResetGraceFrames += 1
+    try recordPeerAnomaly(points: 20)
+    if locallyResetGraceFrames > Self.maxLocallyResetGraceFrames {
+      sendGoawayBestEffort(errorCode: 0xB, debug: "Excessive frames on reset stream")
+      throw TransportError.protocolViolation(
+        "Peer exceeded grace limit for \(kind) frames on locally reset stream \(streamID)"
+      )
+    }
+  }
+
   private func handleFrame(typeRaw: UInt8,
                            flags: UInt8,
                            streamID: UInt32,
@@ -793,7 +1205,8 @@ extension HTTP2Connection {
     }
 
     guard let frameType = H2FrameType(rawValue: typeRaw) else {
-      return // Ignore unknown extension frame types per RFC 9113 §4.1.
+      try recordPeerAnomaly(points: 10)
+      return // Ignore unknown extension frame types per RFC 9113 §4.1 within anomaly budget.
     }
 
     switch frameType {
@@ -822,6 +1235,7 @@ extension HTTP2Connection {
         sendGoawayBestEffort(errorCode: 0x6, debug: "Invalid PRIORITY length")
         throw TransportError.protocolViolation("PRIORITY payload length \(payload.count) != 5")
       }
+      try recordPeerAnomaly(points: 10)
     case .pushPromise:
       sendGoawayBestEffort(errorCode: 0x1, debug: "PUSH_PROMISE forbidden")
       throw TransportError.protocolViolation("Received PUSH_PROMISE despite SETTINGS_ENABLE_PUSH=0")
@@ -838,6 +1252,7 @@ extension HTTP2Connection {
         sendGoawayBestEffort(errorCode: 0x6, debug: "SETTINGS ACK with payload")
         throw TransportError.protocolViolation("SETTINGS ACK must have empty payload")
       }
+      try recordPeerAnomaly(points: 5)
       return
     }
     guard payload.count % 6 == 0 else {
@@ -845,6 +1260,11 @@ extension HTTP2Connection {
       throw TransportError.protocolViolation(
         "SETTINGS payload length \(payload.count) is not a multiple of 6"
       )
+    }
+
+    if receivedServerSettings {
+      // Mid-connection SETTINGS flood protection (CVE-2019-9515).
+      try recordPeerAnomaly(points: 20)
     }
 
     var i = 0
@@ -928,6 +1348,8 @@ extension HTTP2Connection {
       throw TransportError.protocolViolation("PING payload length \(payload.count) != 8")
     }
     if (flags & H2Flag.ack) == 0 {
+      // Unsolicited peer PING flood protection (CVE-2019-9512).
+      try recordPeerAnomaly(points: 10)
       enqueueControlFrame(
         HTTP2FrameCodec.encodeFrame(
           type: .ping,
@@ -947,6 +1369,8 @@ extension HTTP2Connection {
         let rtt =
           nowNanos >= entry.sentAtNanos ? Double(nowNanos - entry.sentAtNanos) / 1e9 : 0.0
         entry.continuation.resume(returning: rtt)
+      } else {
+        try recordPeerAnomaly(points: 10)
       }
     }
   }
@@ -973,12 +1397,23 @@ extension HTTP2Connection {
         sendGoawayBestEffort(errorCode: 0x1, debug: "Connection WINDOW_UPDATE increment 0")
         throw TransportError.protocolViolation("Connection WINDOW_UPDATE with zero increment")
       }
-      enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x1))
-      finishStream(
-        streamID: streamID,
-        status: GRPCStatus(code: .internal, message: "Stream WINDOW_UPDATE with zero increment"),
-        fromRemote: true
-      )
+      if streams[streamID] != nil {
+        locallyResetStreams.insert(streamID)
+        enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x1))
+        finishStream(
+          streamID: streamID,
+          status: GRPCStatus(code: .internal, message: "Stream WINDOW_UPDATE with zero increment"),
+          fromRemote: true
+        )
+      } else if locallyResetStreams.contains(streamID) {
+        // Never emit duplicate RST_STREAM for an already-reset stream (CVE-2019-9514).
+        try recordLocallyResetGraceFrame(streamID: streamID, kind: "WINDOW_UPDATE(0)")
+      } else {
+        sendGoawayBestEffort(errorCode: 0x1, debug: "Zero WINDOW_UPDATE on closed stream")
+        throw TransportError.protocolViolation(
+          "Stream WINDOW_UPDATE with zero increment on closed stream \(streamID)"
+        )
+      }
       return
     }
 
@@ -993,6 +1428,7 @@ extension HTTP2Connection {
     } else if let cur = streams[streamID]?.sendWindow {
       let (sum, overflow) = cur.addingReportingOverflow(inc)
       guard !overflow, sum <= 0x7FFF_FFFF else {
+        locallyResetStreams.insert(streamID)
         enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x3))
         finishStream(
           streamID: streamID,
@@ -1003,6 +1439,10 @@ extension HTTP2Connection {
       }
       streams[streamID]?.sendWindow = sum
       resumeWindowWaiters(for: streamID)
+    } else {
+      // RFC 9113 §5.1 permits late WINDOW_UPDATE on closed streams, but charge anomaly budget
+      // against closed-stream floods.
+      try recordPeerAnomaly(points: 20)
     }
   }
 
@@ -1014,6 +1454,18 @@ extension HTTP2Connection {
     if isIdleStream(streamID) {
       sendGoawayBestEffort(errorCode: 0x1, debug: "HEADERS on idle stream")
       throw TransportError.protocolViolation("HEADERS frame on idle stream \(streamID)")
+    }
+    if let existing = streams[streamID] {
+      if existing.remoteHalfClosed || existing.finished {
+        sendGoawayBestEffort(errorCode: 0x5, debug: "HEADERS on closed stream")
+        throw TransportError.protocolViolation("HEADERS frame on closed stream \(streamID)")
+      }
+    } else if !locallyResetStreams.contains(streamID) {
+      // RFC 9113 §5.1: HEADERS received after remote END_STREAM or RST_STREAM is STREAM_CLOSED.
+      sendGoawayBestEffort(errorCode: 0x5, debug: "HEADERS on closed stream")
+      throw TransportError.protocolViolation("HEADERS frame on closed stream \(streamID)")
+    } else {
+      try recordLocallyResetGraceFrame(streamID: streamID, kind: "HEADERS")
     }
     var start = 0
     var end = payload.count
@@ -1077,6 +1529,59 @@ extension HTTP2Connection {
     }
   }
 
+  private func flushRecvWindowUpdatesIfAllowed(streamID: UInt32?) {
+    guard !isClosed else { return }
+    guard totalUnconsumedInboundBytes < effectiveInboundBufferLimit else { return }
+
+    var combined = Data()
+    if connUnackedRecvBytes >= 32768 {
+      let inc = connUnackedRecvBytes
+      connUnackedRecvBytes = 0
+      connRecvWindow += inc
+      combined.append(HTTP2FrameCodec.encodeWindowUpdate(streamID: 0, increment: inc))
+    }
+    if let sid = streamID,
+       let st = streams[sid],
+       !st.finished,
+       !st.remoteHalfClosed,
+       st.unackedRecvBytes >= 32768 {
+      let inc = st.unackedRecvBytes
+      streams[sid]?.unackedRecvBytes = 0
+      streams[sid]?.recvWindow += inc
+      combined.append(HTTP2FrameCodec.encodeWindowUpdate(streamID: sid, increment: inc))
+    }
+    if !combined.isEmpty {
+      enqueueControlFrame(combined)
+    }
+  }
+
+  private func flushAllEligibleRecvWindowUpdates() {
+    guard !isClosed else { return }
+    guard totalUnconsumedInboundBytes < effectiveInboundBufferLimit else { return }
+
+    var combined = Data()
+    if connUnackedRecvBytes >= 32768 {
+      let inc = connUnackedRecvBytes
+      connUnackedRecvBytes = 0
+      connRecvWindow += inc
+      combined.append(HTTP2FrameCodec.encodeWindowUpdate(streamID: 0, increment: inc))
+    }
+    for sid in Array(streams.keys) {
+      guard let st = streams[sid],
+            !st.finished,
+            !st.remoteHalfClosed,
+            st.unackedRecvBytes >= 32768
+      else { continue }
+      let inc = st.unackedRecvBytes
+      streams[sid]?.unackedRecvBytes = 0
+      streams[sid]?.recvWindow += inc
+      combined.append(HTTP2FrameCodec.encodeWindowUpdate(streamID: sid, increment: inc))
+    }
+    if !combined.isEmpty {
+      enqueueControlFrame(combined)
+    }
+  }
+
   private func handleDataFrame(flags: UInt8, streamID: UInt32, payload: [UInt8]) throws {
     guard streamID != 0 else {
       sendGoawayBestEffort(errorCode: 0x1, debug: "DATA on stream 0")
@@ -1103,32 +1608,60 @@ extension HTTP2Connection {
       throw TransportError.protocolViolation("Invalid DATA padding")
     }
 
-    // Replenish connection and stream flow-control windows eagerly without waiting on
-    // `AsyncStream` consumption so single gRPC messages up to 17 MiB can exceed the 4 MiB initial
-    // stream window and full-duplex Watch/Write streams cannot deadlock while the client actor is
-    // busy in SQLite. Skip stream-level `WINDOW_UPDATE` once `END_STREAM` arrives because the peer
-    // cannot send more bytes.
+    // RFC 9113 §6.9.1: Enforce advertised connection receive flow-control window.
     if rawLen > 0 {
-      connUnackedRecvBytes += rawLen
-      if connUnackedRecvBytes >= 32768 {
-        let inc = connUnackedRecvBytes
-        connUnackedRecvBytes = 0
-        enqueueControlFrame(HTTP2FrameCodec.encodeWindowUpdate(streamID: 0, increment: inc))
-      }
-      if !endStream, streams[streamID] != nil {
-        streams[streamID]?.unackedRecvBytes += rawLen
-        if let unacked = streams[streamID]?.unackedRecvBytes, unacked >= 32768 {
-          streams[streamID]?.unackedRecvBytes = 0
-          enqueueControlFrame(
-            HTTP2FrameCodec.encodeWindowUpdate(streamID: streamID, increment: unacked)
-          )
-        }
+      connRecvWindow -= rawLen
+      if connRecvWindow < 0 {
+        sendGoawayBestEffort(errorCode: 0x3, debug: "Connection receive window exceeded")
+        throw TransportError.protocolViolation("Peer exceeded connection receive window")
       }
     }
 
-    guard let st = streams[streamID], !st.finished else { return }
+    guard let st = streams[streamID], !st.finished else {
+      if locallyResetStreams.contains(streamID) {
+        try recordLocallyResetGraceFrame(streamID: streamID, kind: "DATA")
+        if rawLen > 0 {
+          connUnackedRecvBytes += rawLen
+          flushRecvWindowUpdatesIfAllowed(streamID: nil)
+        }
+        return
+      }
+      // RFC 9113 §5.1: DATA on a remotely-closed stream is a STREAM_CLOSED error and must never
+      // replenish flow-control windows.
+      sendGoawayBestEffort(errorCode: 0x5, debug: "DATA on closed stream")
+      throw TransportError.protocolViolation("DATA frame on closed stream \(streamID)")
+    }
+
+    if st.remoteHalfClosed {
+      sendGoawayBestEffort(errorCode: 0x5, debug: "DATA on half-closed(remote) stream")
+      throw TransportError.protocolViolation("DATA frame on half-closed(remote) stream \(streamID)")
+    }
+
+    if rawLen > 0 {
+      streams[streamID]!.recvWindow -= rawLen
+      if streams[streamID]!.recvWindow < 0 {
+        if !endStream {
+          locallyResetStreams.insert(streamID)
+          enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x3))
+        }
+        finishStream(
+          streamID: streamID,
+          status: GRPCStatus(code: .internal, message: "Peer exceeded stream receive window"),
+          fromRemote: true
+        )
+        connUnackedRecvBytes += rawLen
+        flushRecvWindowUpdatesIfAllowed(streamID: nil)
+        return
+      }
+    }
+
+    if start == end, !endStream {
+      try recordPeerAnomaly(points: 10)
+    }
+
     guard st.receivedInitialHeaders else {
       if !endStream {
+        locallyResetStreams.insert(streamID)
         enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x1))
       }
       finishStream(
@@ -1136,15 +1669,72 @@ extension HTTP2Connection {
         status: GRPCStatus(code: .internal, message: "Received DATA before initial HEADERS"),
         fromRemote: true
       )
+      if rawLen > 0 {
+        connUnackedRecvBytes += rawLen
+        flushRecvWindowUpdatesIfAllowed(streamID: nil)
+      }
       return
     }
-    if start < end, st.httpStatus == 200 {
-      streams[streamID]?.frameBuffer.append(Data(payload[start ..< end]))
-      if deliverDecodedGRPCFrames(for: streamID, remoteEndStream: endStream) {
-        return
+
+    if start < end {
+      if st.httpStatus == 200 {
+        rechargePeerAnomaly(points: 2)
+        let beforeUnread = streams[streamID]?.frameBuffer.unreadByteCount ?? 0
+        streams[streamID]?.frameBuffer.append(Data(payload[start ..< end]))
+        let afterUnread = streams[streamID]?.frameBuffer.unreadByteCount ?? 0
+        totalBufferedFrameBytes += (afterUnread - beforeUnread)
+        if deliverDecodedGRPCFrames(for: streamID, remoteEndStream: endStream) {
+          if rawLen > 0 {
+            connUnackedRecvBytes += rawLen
+            flushRecvWindowUpdatesIfAllowed(streamID: nil)
+          }
+          return
+        }
+      } else {
+        let bodyBytes = end - start
+        streams[streamID]?.discardedNon200Bytes += bodyBytes
+        if let discarded = streams[streamID]?.discardedNon200Bytes,
+           discarded > Self.maxNon200DiscardBytes {
+          if !endStream {
+            locallyResetStreams.insert(streamID)
+            enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
+          }
+          finishStream(
+            streamID: streamID,
+            status: GRPCStatus(
+              code: HTTP2FrameCodec.grpcCodeFromHTTPStatus(st.httpStatus),
+              message: "HTTP \(st.httpStatus) body exceeded \(Self.maxNon200DiscardBytes) bytes"
+            ),
+            fromRemote: true
+          )
+          if rawLen > 0 {
+            connUnackedRecvBytes += rawLen
+            flushRecvWindowUpdatesIfAllowed(streamID: nil)
+          }
+          return
+        }
       }
     }
+
+    // Credit-gated flow-control replenishment: replenish connection and stream windows eagerly
+    // while under `effectiveInboundBufferLimit` (preserving 17 MiB single-message throughput and
+    // full-duplex Watch/Write liveness), and withhold `WINDOW_UPDATE` once backpressured so a
+    // malicious or fast peer cannot exhaust heap memory via unbounded `AsyncStream` buffering or
+    // 1000:1 gzip amplification.
+    if rawLen > 0 {
+      connUnackedRecvBytes += rawLen
+      if !endStream, streams[streamID] != nil {
+        streams[streamID]?.unackedRecvBytes += rawLen
+      }
+      flushRecvWindowUpdatesIfAllowed(streamID: endStream ? nil : streamID)
+    }
+
     if endStream, let cur = streams[streamID], !cur.finished {
+      if cur.decodePausedForBackpressure, cur.frameBuffer.unreadByteCount > 0 {
+        streams[streamID]?.remoteHalfClosed = true
+        streams[streamID]?.pendingDataEndStream = true
+        return
+      }
       // Per gRPC-over-HTTP/2 spec, DATA(END_STREAM) without trailing HEADERS carrying
       // `grpc-status` is a protocol failure even when the initial HTTP status was 200.
       let code: GRPCStatusCode =
@@ -1173,6 +1763,12 @@ extension HTTP2Connection {
     if isIdleStream(streamID) {
       sendGoawayBestEffort(errorCode: 0x1, debug: "RST_STREAM on idle stream")
       throw TransportError.protocolViolation("RST_STREAM frame on idle stream \(streamID)")
+    }
+    guard streams[streamID] != nil else {
+      // RFC 9113 §5.1 / §8.1 permits a late RST_STREAM on a recently closed stream, but charge the
+      // anomaly budget against closed-stream RST_STREAM floods.
+      try recordPeerAnomaly(points: 20)
+      return
     }
     let errCode =
       (UInt32(payload[0]) << 24)
@@ -1303,6 +1899,7 @@ extension HTTP2Connection {
       )
     } catch {
       if !block.endStream {
+        locallyResetStreams.insert(block.streamID)
         enqueueControlFrame(
           HTTP2FrameCodec.encodeRstStream(streamID: block.streamID, errorCode: 0x1)
         )
@@ -1315,6 +1912,7 @@ extension HTTP2Connection {
       return
     }
 
+    rechargePeerAnomaly(points: 5)
     let metadata = GRPCMetadata(decoded)
     if isInitial {
       applyInitialResponseHeaders(
@@ -1323,6 +1921,12 @@ extension HTTP2Connection {
         httpCode: validatedStatus ?? 0,
         metadata: metadata
       )
+    } else if st.decodePausedForBackpressure, st.frameBuffer.unreadByteCount > 0 {
+      // Trailers arrived while compressed frames remain queued under inbound backpressure; mark
+      // the stream half-closed(remote) and deliver trailers once buffered frames drain.
+      st.remoteHalfClosed = true
+      st.pendingTrailerMetadata = metadata
+      streams[block.streamID] = st
     } else {
       finishStreamWithTrailers(streamID: block.streamID, state: st, metadata: metadata)
     }
@@ -1336,6 +1940,7 @@ extension HTTP2Connection {
       st.interimHeaderCount += 1
       if block.endStream || st.interimHeaderCount > Self.maxInterimHeaderBlocks {
         if !block.endStream {
+          locallyResetStreams.insert(block.streamID)
           enqueueControlFrame(
             HTTP2FrameCodec.encodeRstStream(streamID: block.streamID, errorCode: 0x1)
           )
@@ -1361,6 +1966,7 @@ extension HTTP2Connection {
        !HTTP2FrameCodec.isValidGRPCContentType(metadata.firstValue(for: "content-type")) {
       let ct = metadata.firstValue(for: "content-type") ?? "<missing>"
       if !block.endStream {
+        locallyResetStreams.insert(block.streamID)
         enqueueControlFrame(
           HTTP2FrameCodec.encodeRstStream(streamID: block.streamID, errorCode: 0x8)
         )
@@ -1377,8 +1983,8 @@ extension HTTP2Connection {
       return
     }
 
-    st.continuation.yield(.initialHeaders(metadata))
     streams[block.streamID] = st
+    enqueueInboundEvent(streamID: block.streamID, event: .initialHeaders(metadata), byteCost: 0)
 
     if block.endStream {
       finishStreamWithTrailers(streamID: block.streamID, state: st, metadata: metadata)
@@ -1392,7 +1998,8 @@ extension HTTP2Connection {
   func openStream(path: String,
                   metadata: GRPCMetadata,
                   initialPayload: Data?,
-                  endStreamAfterInitial: Bool) async throws -> HTTP2StreamHandle {
+                  endStreamAfterInitial: Bool,
+                  maxInboundMessages: Int? = nil) async throws -> HTTP2StreamHandle {
     let encodedHeaders = try validateAndPrepareOutboundHeaders(path: path, metadata: metadata)
     let framedInitial: Data?
     if let initialPayload {
@@ -1423,20 +2030,24 @@ extension HTTP2Connection {
     }
 
     let sid = allocateStreamID()
-    let (incoming, capturedCont) = AsyncStream<TransportEvent>.makeStream()
-    capturedCont.onTermination = { [weak self] termination in
-      if case .cancelled = termination {
+    streamQueues[sid] = InboundStreamQueue()
+    let dropGuard = StreamDropGuard(connection: self, streamID: sid)
+    let incoming = AsyncStream<TransportEvent>(
+      unfolding: {
+        await dropGuard.nextEvent()
+      },
+      onCancel: { [weak self] in
         Task { [weak self] in
           await self?.cancelStream(streamID: sid)
         }
       }
-    }
+    )
     streams[sid] = StreamState(
       streamID: sid,
-      continuation: capturedCont,
       sendWindow: peerInitialWindowSize,
       localHalfClosed: endStreamAfterInitial,
-      isWriting: true
+      isWriting: true,
+      maxInboundMessages: maxInboundMessages
     )
     reservedStreamSlots -= 1
     slotReserved = false
@@ -1461,11 +2072,16 @@ extension HTTP2Connection {
         return HTTP2StreamHandle(streamID: sid, connection: self, incoming: incoming)
       }
       if let removed = streams.removeValue(forKey: sid) {
+        totalBufferedFrameBytes = max(
+          0,
+          totalBufferedFrameBytes - removed.frameBuffer.unreadByteCount
+        )
         failWindowWaiters(for: sid, error: error)
         failWriteWaiters(removed.writeWaiters, error: error)
-        removed.continuation.finish()
+        discardAndFinishInboundQueue(streamID: sid)
         wakeNextStreamSlotWaiterIfAvailable()
         if headersTransmitted, !isClosed {
+          locallyResetStreams.insert(sid)
           enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: sid, errorCode: 0x8))
         }
         if goawayReceived || streamIDsExhausted, streams.isEmpty {
@@ -1483,23 +2099,15 @@ extension HTTP2Connection {
     name: String,
     value: String
   )] {
-    guard !path.isEmpty, path.first == "/",
-          HTTP2FrameCodec.isValidHTTP2FieldValue(path, rejectControlChars: true),
-          !path.utf8.contains(0x20), !path.utf8.contains(0x09)
-    else {
+    guard HTTP2FrameCodec.isValidGRPCPath(path) else {
       throw TransportError.protocolViolation("Invalid outbound gRPC :path '\(path)'")
     }
 
-    let authority = Self.formattedAuthority(
-      bareHost: bareHost,
-      port: configuration.port,
-      useTLS: configuration.useTLS
-    )
     var headers: [(name: String, value: String)] = [
       (":method", "POST"),
       (":scheme", configuration.useTLS ? "https" : "http"),
       (":path", path),
-      (":authority", authority),
+      (":authority", endpoint.authority),
       ("content-type", "application/grpc"),
       ("te", "trailers"),
       ("grpc-accept-encoding", "gzip"),
@@ -1518,8 +2126,10 @@ extension HTTP2Connection {
           "Forbidden HTTP/2 connection-specific header '\(entry.name)'"
         )
       }
-      guard entry.name != "te" || entry.value == "trailers" else {
-        throw TransportError.protocolViolation("Invalid outbound 'te' header value")
+      guard !HTTP2FrameCodec.isForbiddenCallerMetadataHeader(entry.name) else {
+        throw TransportError.protocolViolation(
+          "Caller metadata must not specify transport-managed header '\(entry.name)'"
+        )
       }
       guard HTTP2FrameCodec.isValidHTTP2FieldValue(entry.value, rejectControlChars: true) else {
         throw TransportError.protocolViolation(
@@ -1638,22 +2248,238 @@ extension HTTP2Connection {
     performCancelStream(streamID: streamID)
   }
 
+  func cancelStreamIfUnfinished(streamID: UInt32) {
+    if streams[streamID] != nil {
+      performCancelStream(streamID: streamID)
+    } else if streamQueues[streamID] != nil {
+      discardAndFinishInboundQueue(streamID: streamID)
+      resumeInboundFlowIfNeeded()
+    }
+  }
+
   private func performCancelStream(streamID: UInt32) {
-    guard let st = streams.removeValue(forKey: streamID) else { return }
+    guard let st = streams.removeValue(forKey: streamID) else {
+      if streamQueues[streamID] != nil {
+        discardAndFinishInboundQueue(streamID: streamID)
+        resumeInboundFlowIfNeeded()
+      }
+      return
+    }
+    totalBufferedFrameBytes = max(0, totalBufferedFrameBytes - st.frameBuffer.unreadByteCount)
     let cancelErr = TransportError.connectionClosed("Stream cancelled")
     failWindowWaiters(for: streamID, error: cancelErr)
     failWriteWaiters(st.writeWaiters, error: cancelErr)
     wakeNextStreamSlotWaiterIfAvailable()
     if !st.finished {
-      st.continuation.yield(.closed(GRPCStatus(code: .cancelled, message: "Cancelled")))
-      st.continuation.finish()
+      closeInboundQueue(
+        streamID: streamID,
+        status: GRPCStatus(code: .cancelled, message: "Cancelled"),
+        dropBufferedEvents: true
+      )
+    } else {
+      discardAndFinishInboundQueue(streamID: streamID)
     }
-    if !isClosed {
+    if !isClosed && !st.remoteHalfClosed {
+      locallyResetStreams.insert(streamID)
       enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
     }
+    resumeInboundFlowIfNeeded()
     if goawayReceived || streamIDsExhausted, streams.isEmpty {
       shutdown()
     }
+  }
+
+  // MARK: - Credit-Tracked Inbound Event Queues & Backpressure Resumption
+
+  func enqueueInboundEvent(streamID: UInt32, event: TransportEvent, byteCost: Int) {
+    guard var q = streamQueues[streamID], !q.finished else { return }
+    if let waiter = q.consumerWaiter {
+      q.consumerWaiter = nil
+      streamQueues[streamID] = q
+      waiter.resume(returning: event)
+      return
+    }
+    q.events.append(.init(event: event, byteCost: byteCost))
+    q.queuedBytes += byteCost
+    unconsumedDeliveredBytes += byteCost
+    streamQueues[streamID] = q
+  }
+
+  func closeInboundQueue(streamID: UInt32, status: GRPCStatus, dropBufferedEvents: Bool) {
+    guard var q = streamQueues[streamID] else { return }
+    if dropBufferedEvents, q.queuedBytes > 0 {
+      unconsumedDeliveredBytes = max(0, unconsumedDeliveredBytes - q.queuedBytes)
+      q.queuedBytes = 0
+      q.events.removeAll(keepingCapacity: false)
+      q.head = 0
+    }
+    if q.finished {
+      if let waiter = q.consumerWaiter {
+        q.consumerWaiter = nil
+        streamQueues[streamID] = q
+        waiter.resume(returning: nil)
+      }
+      return
+    }
+    q.finished = true
+    if let waiter = q.consumerWaiter {
+      q.consumerWaiter = nil
+      streamQueues.removeValue(forKey: streamID)
+      waiter.resume(returning: .closed(status))
+      return
+    }
+    q.events.append(.init(event: .closed(status), byteCost: 0))
+    streamQueues[streamID] = q
+  }
+
+  func discardAndFinishInboundQueue(streamID: UInt32) {
+    guard var q = streamQueues.removeValue(forKey: streamID) else { return }
+    if q.queuedBytes > 0 {
+      unconsumedDeliveredBytes = max(0, unconsumedDeliveredBytes - q.queuedBytes)
+      q.queuedBytes = 0
+    }
+    if let waiter = q.consumerWaiter {
+      q.consumerWaiter = nil
+      waiter.resume(returning: nil)
+    }
+  }
+
+  func dequeueInboundEvent(streamID: UInt32) async -> TransportEvent? {
+    if Task.isCancelled {
+      cancelStreamIfUnfinished(streamID: streamID)
+      return nil
+    }
+    if var q = streamQueues[streamID] {
+      if q.head < q.events.count, let item = q.events[q.head] {
+        q.events[q.head] = nil
+        q.head += 1
+        if item.byteCost > 0 {
+          q.queuedBytes = max(0, q.queuedBytes - item.byteCost)
+          unconsumedDeliveredBytes = max(0, unconsumedDeliveredBytes - item.byteCost)
+        }
+        if q.head >= q.events.count {
+          q.events.removeAll(keepingCapacity: false)
+          q.head = 0
+          if q.finished {
+            streamQueues.removeValue(forKey: streamID)
+          } else {
+            streamQueues[streamID] = q
+          }
+        } else {
+          if q.head >= 64, q.head >= q.events.count / 2 {
+            q.events.removeFirst(q.head)
+            q.head = 0
+          }
+          streamQueues[streamID] = q
+        }
+        if item.byteCost > 0 {
+          resumeInboundFlowIfNeeded()
+        }
+        return item.event
+      }
+      if q.finished {
+        streamQueues.removeValue(forKey: streamID)
+        return nil
+      }
+    } else {
+      return nil
+    }
+
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { (cont: CheckedContinuation<TransportEvent?, Never>) in
+        if Task.isCancelled {
+          cont.resume(returning: nil)
+          return
+        }
+        guard var q = streamQueues[streamID] else {
+          cont.resume(returning: nil)
+          return
+        }
+        if q.head < q.events.count, let item = q.events[q.head] {
+          q.events[q.head] = nil
+          q.head += 1
+          if item.byteCost > 0 {
+            q.queuedBytes = max(0, q.queuedBytes - item.byteCost)
+            unconsumedDeliveredBytes = max(0, unconsumedDeliveredBytes - item.byteCost)
+          }
+          if q.head >= q.events.count {
+            q.events.removeAll(keepingCapacity: false)
+            q.head = 0
+            if q.finished {
+              streamQueues.removeValue(forKey: streamID)
+            } else {
+              streamQueues[streamID] = q
+            }
+          } else {
+            if q.head >= 64, q.head >= q.events.count / 2 {
+              q.events.removeFirst(q.head)
+              q.head = 0
+            }
+            streamQueues[streamID] = q
+          }
+          if item.byteCost > 0 {
+            resumeInboundFlowIfNeeded()
+          }
+          cont.resume(returning: item.event)
+          return
+        }
+        if q.finished {
+          streamQueues.removeValue(forKey: streamID)
+          cont.resume(returning: nil)
+          return
+        }
+        q.consumerWaiter = cont
+        streamQueues[streamID] = q
+      }
+    } onCancel: {
+      Task { [weak self] in
+        await self?.cancelInboundConsumerWaiter(streamID: streamID)
+      }
+    }
+  }
+
+  private func cancelInboundConsumerWaiter(streamID: UInt32) {
+    if var q = streamQueues[streamID], let waiter = q.consumerWaiter {
+      q.consumerWaiter = nil
+      streamQueues[streamID] = q
+      waiter.resume(returning: nil)
+    }
+    cancelStreamIfUnfinished(streamID: streamID)
+  }
+
+  private func resumeInboundFlowIfNeeded() {
+    guard !isClosed else { return }
+    // First resume any streams whose frame decoding was paused for inbound backpressure.
+    for sid in Array(streams.keys).sorted() {
+      guard totalUnconsumedInboundBytes < effectiveInboundBufferLimit else { break }
+      guard let st = streams[sid], !st.finished, st.decodePausedForBackpressure else { continue }
+      streams[sid]?.decodePausedForBackpressure = false
+      let remoteClosed = st.remoteHalfClosed
+      if deliverDecodedGRPCFrames(for: sid, remoteEndStream: remoteClosed) {
+        continue
+      }
+      if let updated = streams[sid], !updated.finished, !updated.decodePausedForBackpressure {
+        if let pendingTrailers = updated.pendingTrailerMetadata {
+          streams[sid]?.pendingTrailerMetadata = nil
+          finishStreamWithTrailers(streamID: sid, state: updated, metadata: pendingTrailers)
+        } else if updated.pendingDataEndStream {
+          let code: GRPCStatusCode =
+            updated.httpStatus == 200
+              ? .internal
+              : HTTP2FrameCodec.grpcCodeFromHTTPStatus(updated.httpStatus)
+          let msg =
+            updated.httpStatus == 200
+              ? "Missing grpc-status trailer on DATA(END_STREAM)"
+              : "HTTP \(updated.httpStatus)"
+          finishStream(
+            streamID: sid,
+            status: GRPCStatus(code: code, message: msg),
+            fromRemote: true
+          )
+        }
+      }
+    }
+    flushAllEligibleRecvWindowUpdates()
   }
 
   // MARK: - Per-Stream Write Serialization & Stream-Slot Gating
@@ -2015,8 +2841,12 @@ extension HTTP2Connection {
 
   func finishStream(streamID: UInt32, status: GRPCStatus, fromRemote: Bool) {
     guard var st = streams.removeValue(forKey: streamID) else { return }
-    if fromRemote, openingStreamIDs.contains(streamID) {
-      openingStreamsFinishedRemotely.insert(streamID)
+    totalBufferedFrameBytes = max(0, totalBufferedFrameBytes - st.frameBuffer.unreadByteCount)
+    if fromRemote {
+      remotelyClosedStreams.insert(streamID)
+      if openingStreamIDs.contains(streamID) {
+        openingStreamsFinishedRemotely.insert(streamID)
+      }
     }
     let closedErr = TransportError.connectionClosed("Stream closed")
     failWindowWaiters(for: streamID, error: closedErr)
@@ -2024,8 +2854,10 @@ extension HTTP2Connection {
     wakeNextStreamSlotWaiterIfAvailable()
     guard !st.finished else { return }
     st.finished = true
-    st.continuation.yield(.closed(status))
-    st.continuation.finish()
+    closeInboundQueue(streamID: streamID, status: status, dropBufferedEvents: false)
+    if !isClosed {
+      resumeInboundFlowIfNeeded()
+    }
     if goawayReceived || streamIDsExhausted, streams.isEmpty {
       shutdown()
     }
@@ -2034,6 +2866,33 @@ extension HTTP2Connection {
   /// Decodes and yields buffered gRPC frames; returns `true` if the stream failed and closed.
   func deliverDecodedGRPCFrames(for streamID: UInt32, remoteEndStream: Bool) -> Bool {
     while true {
+      guard let st = streams[streamID], !st.finished else { return true }
+      guard st.frameBuffer.unreadByteCount >= 5 else { return false }
+
+      // Enforce unary cardinality BEFORE decoding or decompressing a second gRPC frame so an
+      // attacker cannot force 1000:1 gzip decompression of extra messages on a unary RPC.
+      if let maxMsgs = st.maxInboundMessages, st.deliveredMessageCount >= maxMsgs {
+        failLocalStreamDecode(
+          streamID: streamID,
+          remoteEndStream: remoteEndStream,
+          status: GRPCStatus(
+            code: .unimplemented,
+            message: "Unary RPC received multiple response messages"
+          )
+        )
+        return true
+      }
+
+      // Credit-gated inbound decompression backpressure: once at least one message is already
+      // delivered for forward progress and connection-wide unconsumed bytes reach
+      // `effectiveInboundBufferLimit`, pause further decompression until the consumer drains.
+      if st.deliveredMessageCount > 0,
+         totalUnconsumedInboundBytes >= effectiveInboundBufferLimit {
+        streams[streamID]?.decodePausedForBackpressure = true
+        return false
+      }
+
+      let beforeUnread = st.frameBuffer.unreadByteCount
       let decodedOpt: (compressed: Bool, payload: Data)?
       do {
         decodedOpt = try streams[streamID]?.frameBuffer.decodeNext(
@@ -2064,6 +2923,8 @@ extension HTTP2Connection {
         )
         return true
       }
+      let afterUnread = streams[streamID]?.frameBuffer.unreadByteCount ?? 0
+      totalBufferedFrameBytes = max(0, totalBufferedFrameBytes + (afterUnread - beforeUnread))
 
       guard let decoded = decodedOpt else {
         return false
@@ -2114,7 +2975,12 @@ extension HTTP2Connection {
       } else {
         payloadToYield = decoded.payload
       }
-      streams[streamID]?.continuation.yield(.message(payloadToYield))
+      streams[streamID]?.deliveredMessageCount += 1
+      enqueueInboundEvent(
+        streamID: streamID,
+        event: .message(payloadToYield),
+        byteCost: payloadToYield.count
+      )
     }
   }
 
@@ -2122,9 +2988,21 @@ extension HTTP2Connection {
                                      remoteEndStream: Bool,
                                      status: GRPCStatus) {
     if !remoteEndStream {
+      locallyResetStreams.insert(streamID)
       enqueueControlFrame(HTTP2FrameCodec.encodeRstStream(streamID: streamID, errorCode: 0x8))
     }
     finishStream(streamID: streamID, status: status, fromRemote: true)
+  }
+
+  private func drainOrphanInboundConsumerWaiters() {
+    for sid in Array(streamQueues.keys) {
+      if var q = streamQueues[sid], let waiter = q.consumerWaiter {
+        q.consumerWaiter = nil
+        q.finished = true
+        streamQueues[sid] = q
+        waiter.resume(returning: nil)
+      }
+    }
   }
 
   func handleConnectionFailure(_ error: any Error) {
@@ -2139,6 +3017,7 @@ extension HTTP2Connection {
         fromRemote: false
       )
     }
+    drainOrphanInboundConsumerWaiters()
   }
 }
 
@@ -2160,117 +3039,50 @@ extension HTTP2Connection {
   /// literals (such as `::ffff:127.0.0.1`) to all-hex form (`::ffff:7f00:1`) so Apple's
   /// `SecPolicyCreateSSL` matches certificate IP SANs (mirroring C++ `ExtractTlsHostName`).
   static func tlsHostName(for bareHost: String) throws -> String {
-    let bare = normalizedBareHost(bareHost)
-    guard !bare.isEmpty else {
-      throw TransportError.protocolViolation("Empty TLS target host name")
-    }
-    guard !bare.utf8.contains(0) else {
-      throw TransportError.protocolViolation("TLS target host name contains a NUL byte")
-    }
-    guard !bare.contains("%") else {
-      throw TransportError.protocolViolation(
-        "TLS target host name must not contain an IPv6 zone ID"
-      )
-    }
-    guard bare.utf8.allSatisfy({ $0 < 0x80 }) else {
-      throw TransportError.protocolViolation("TLS target host name must be ASCII")
-    }
-
-    var addr6 = in6_addr()
-    if inet_pton(AF_INET6, bare, &addr6) == 1 {
-      var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-      guard inet_ntop(AF_INET6, &addr6, &buf, socklen_t(buf.count)) != nil else {
-        throw TransportError.protocolViolation("Invalid IPv6 address in TLS target host name")
-      }
-      let len = buf.firstIndex(of: 0) ?? buf.count
-      let canonical = String(decoding: buf[..<len].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-      if canonical.contains("."), let lastColon = canonical.lastIndex(of: ":") {
-        let bytes = addr6.__u6_addr.__u6_addr8
-        let hi = (UInt16(bytes.12) << 8) | UInt16(bytes.13)
-        let lo = (UInt16(bytes.14) << 8) | UInt16(bytes.15)
-        let prefix = canonical[...lastColon]
-        return "\(prefix)\(String(hi, radix: 16)):\(String(lo, radix: 16))"
-      }
-      return canonical
-    }
-    guard !bare.contains(":") else {
-      throw TransportError.protocolViolation("Invalid IPv6 TLS target host name '\(bare)'")
-    }
-
-    var addr4 = in_addr()
-    if inet_pton(AF_INET, bare, &addr4) == 1 {
-      var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-      if inet_ntop(AF_INET, &addr4, &buf, socklen_t(buf.count)) != nil {
-        let len = buf.firstIndex(of: 0) ?? buf.count
-        let canonical = String(decoding: buf[..<len].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        if canonical == bare {
-          return bare
-        }
-      }
-      throw TransportError.protocolViolation(
-        "TLS target host name '\(bare)' is not a canonical dotted-quad IPv4 address"
-      )
-    }
-    if bare.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2E }) {
-      throw TransportError.protocolViolation(
-        "TLS target host name '\(bare)' is not a canonical dotted-quad IPv4 address"
-      )
-    }
-    return bare
+    try ValidatedEndpoint.parse(rawHost: bareHost, port: 443, useTLS: true).tlsHostName
   }
 
-  /// Returns whether `rawHost` refers to a loopback address (`localhost`, `127.0.0.0/8`, `::1`, or
-  /// IPv4-mapped IPv6 `::ffff:127.0.0.0/104`).
+  /// Returns whether `rawHost` refers to a loopback address (`localhost`, `*.localhost`,
+  /// `127.0.0.0/8`, `::1`, or IPv4-mapped IPv6 `::ffff:127.0.0.0/104`).
   static func isLoopbackHost(_ rawHost: String) -> Bool {
-    let bare = normalizedBareHost(rawHost).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !bare.isEmpty, !bare.utf8.contains(0) else { return false }
-
-    let lower = bare.lowercased()
-    let withoutTrailingDot = lower.hasSuffix(".") ? String(lower.dropLast()) : lower
-    if withoutTrailingDot == "localhost" {
-      return true
+    let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let parsed = try? ValidatedEndpoint.parse(rawHost: trimmed, port: 443, useTLS: true)
+    else {
+      return false
     }
-
-    var addr4 = in_addr()
-    if inet_pton(AF_INET, bare, &addr4) == 1 {
-      return (UInt32(bigEndian: addr4.s_addr) >> 24) == 127
-    }
-
-    var addr6 = in6_addr()
-    if inet_pton(AF_INET6, bare, &addr6) == 1 {
-      let b = addr6.__u6_addr.__u6_addr8
-      let firstTenZero = b.0 == 0 && b.1 == 0 && b.2 == 0 && b.3 == 0 && b.4 == 0
-        && b.5 == 0 && b.6 == 0 && b.7 == 0 && b.8 == 0 && b.9 == 0
-      guard firstTenZero else { return false }
-      let isIPv6Loopback = b.10 == 0 && b.11 == 0 && b.12 == 0 && b.13 == 0
-        && b.14 == 0 && b.15 == 1
-      let isIPv4MappedLoopback = b.10 == 0xFF && b.11 == 0xFF && b.12 == 127
-      return isIPv6Loopback || isIPv4MappedLoopback
-    }
-
-    return false
+    return parsed.isLoopback
   }
 
   #if canImport(CFNetwork)
     /// Resolves the first applicable system proxy entry for `(bareHost, port, useTLS)` using
-    /// `CFNetworkCopyProxiesForURL`, honoring loopback/`*.local` exclusions, `ExceptionsList`,
-    /// `ExcludeSimpleHostnames`, and platform HTTP/HTTPS/SOCKS rules.
+    /// `CFNetworkCopyProxiesForURL`, honoring loopback/`*.localhost`/`*.local` exclusions,
+    /// `ExceptionsList`, `ExcludeSimpleHostnames`, and platform HTTP/HTTPS/SOCKS rules.
     static func resolveProxy(bareHost: String,
                              port: UInt16,
                              useTLS: Bool,
                              settings: [String: Any]) -> ResolvedProxy? {
-      let bare = normalizedBareHost(bareHost).trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !bare.isEmpty, !bare.utf8.contains(0) else { return nil }
+      let trimmed = bareHost.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let endpoint = try? ValidatedEndpoint.parse(
+        rawHost: trimmed,
+        port: port,
+        useTLS: useTLS
+      ) else {
+        return nil
+      }
 
-      let lower = bare.lowercased()
+      let lower = GRPCMetadata.Entry.asciiLowercased(endpoint.bareHost)
       let withoutTrailingDot = lower.hasSuffix(".") ? String(lower.dropLast()) : lower
-      if isLoopbackHost(bare) || withoutTrailingDot.hasSuffix(".local") {
+      if endpoint.isLoopback || withoutTrailingDot.hasSuffix(".local") {
         return nil
       }
 
       let scheme = useTLS ? "https" : "http"
-      let urlHost = bare.contains(":") ? "[\(bare)]" : bare
-      guard let targetURL = URL(string: "\(scheme)://\(urlHost):\(port)") else { return nil }
+      let urlHost = endpoint.bareHost.contains(":") ? "[\(endpoint.bareHost)]" : endpoint.bareHost
+      guard let targetURL = URL(string: "\(scheme)://\(urlHost):\(port)"),
+            targetURL.host != nil
+      else {
+        return nil
+      }
 
       let proxies = CFNetworkCopyProxiesForURL(
         targetURL as CFURL,
@@ -2300,23 +3112,26 @@ extension HTTP2Connection {
         } else {
           continue
         }
-        guard let rawProxyHost = entry[hostKey] as? String else { continue }
-        let proxyHost = normalizedBareHost(
-          rawProxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        guard !proxyHost.isEmpty,
-              !proxyHost.utf8.contains(0),
+        guard let rawProxyHost = entry[hostKey] as? String,
               let portNum = (entry[portKey] as? NSNumber)?.intValue,
               portNum > 0, portNum <= Int(UInt16.max)
         else {
+          continue
+        }
+        let trimmedProxyHost = rawProxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let validatedProxy = try? ValidatedEndpoint.parse(
+          rawHost: trimmedProxyHost,
+          port: UInt16(portNum),
+          useTLS: false
+        ) else {
           continue
         }
         let username = entry[userKey] as? String
         let password = entry[passKey] as? String
         return ResolvedProxy(
           kind: kind,
-          host: proxyHost,
-          port: UInt16(portNum),
+          host: validatedProxy.bareHost,
+          port: validatedProxy.port,
           username: username,
           password: password
         )

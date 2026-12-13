@@ -1033,25 +1033,47 @@ public extension Firestore {
 
   internal static func parseHostAndPort(_ rawHost: String,
                                         defaultPort: UInt16) -> (String, UInt16) {
-    if rawHost.hasPrefix("["), let closeBracket = rawHost.firstIndex(of: "]") {
+    if rawHost.hasPrefix("[") {
+      guard let closeBracket = rawHost.firstIndex(of: "]") else {
+        return (rawHost, 0)
+      }
       let hostStart = rawHost.index(after: rawHost.startIndex)
       let host = String(rawHost[hostStart ..< closeBracket])
       let afterBracket = rawHost.index(after: closeBracket)
-      if afterBracket < rawHost.endIndex, rawHost[afterBracket] == ":" {
-        let portStart = rawHost.index(after: afterBracket)
-        if let port = UInt16(rawHost[portStart...]) {
-          return (host, port)
-        }
+      if afterBracket == rawHost.endIndex {
+        return (host, defaultPort)
       }
-      return (host, defaultPort)
+      guard rawHost[afterBracket] == ":" else {
+        return (rawHost, 0)
+      }
+      let portStart = rawHost.index(after: afterBracket)
+      let portSlice = rawHost[portStart...]
+      guard !portSlice.isEmpty,
+            portSlice.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
+            let port = UInt16(portSlice),
+            port > 0
+      else {
+        return (host, 0)
+      }
+      return (host, port)
+    }
+    if rawHost.contains("[") || rawHost.contains("]") {
+      return (rawHost, 0)
     }
     if let firstColon = rawHost.firstIndex(of: ":"), let lastColon = rawHost.lastIndex(of: ":") {
       if firstColon != lastColon {
         return (rawHost, defaultPort)
       }
-      if let port = UInt16(rawHost[rawHost.index(after: lastColon)...]) {
-        return (String(rawHost[..<lastColon]), port)
+      let host = String(rawHost[..<lastColon])
+      let portSlice = rawHost[rawHost.index(after: lastColon)...]
+      guard !portSlice.isEmpty,
+            portSlice.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
+            let port = UInt16(portSlice),
+            port > 0
+      else {
+        return (host, 0)
       }
+      return (host, port)
     }
     return (rawHost, defaultPort)
   }

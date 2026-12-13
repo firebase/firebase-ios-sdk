@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -31,9 +33,10 @@ var (
 	globalConnCounter atomic.Int64
 	activeConnCounter atomic.Int64
 	aiaCanaryHits     atomic.Int64
-	sharedOneKBFrame  []byte
-	sharedBigPayload  []byte
-	sharedBigSHA256   string
+	sharedOneKBFrame   []byte
+	sharedBigPayload   []byte
+	sharedBigSHA256    string
+	sharedGzip2MBFrame []byte
 )
 
 func initSharedPayloads() {
@@ -50,14 +53,31 @@ func initSharedPayloads() {
 	}
 	sum := sha256.Sum256(sharedBigPayload)
 	sharedBigSHA256 = hex.EncodeToString(sum[:])
+
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	zeros2MiB := make([]byte, 2*1024*1024)
+	if _, err := gzw.Write(zeros2MiB); err != nil {
+		panic(err)
+	}
+	if err := gzw.Close(); err != nil {
+		panic(err)
+	}
+	compressed := gzBuf.Bytes()
+	sharedGzip2MBFrame = make([]byte, 5+len(compressed))
+	sharedGzip2MBFrame[0] = 1
+	binary.BigEndian.PutUint32(sharedGzip2MBFrame[1:5], uint32(len(compressed)))
+	copy(sharedGzip2MBFrame[5:], compressed)
 }
 
 type certBundle struct {
-	rootDER       []byte
-	validTLS      tls.Certificate
-	expiredTLS    tls.Certificate
-	wrongHostTLS  tls.Certificate
-	aiaCanaryTLS  tls.Certificate
+	rootDER      []byte
+	altRootDER   []byte
+	validTLS     tls.Certificate
+	validRSATLS  tls.Certificate
+	expiredTLS   tls.Certificate
+	wrongHostTLS tls.Certificate
+	aiaCanaryTLS tls.Certificate
 }
 
 func generateCertBundle(aiaURL string) certBundle {
@@ -115,10 +135,58 @@ func generateCertBundle(aiaURL string) certBundle {
 
 	now := time.Now()
 	localIPs := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+
+	// Independent second Root CA (never signs validTLS) for testing TLS resumption isolation.
+	altCAKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	altCATmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(100),
+		Subject:               pkix.Name{CommonName: "Firestore Alternate Unrelated Root CA"},
+		NotBefore:             now.Add(-24 * time.Hour),
+		NotAfter:              now.Add(48 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	altRootDER, err := x509.CreateCertificate(rand.Reader, altCATmpl, altCATmpl, &altCAKey.PublicKey, altCAKey)
+	if err != nil {
+		panic(err)
+	}
+
+	// RSA-2048 leaf signed by primary CA so Go can negotiate static RSA key-exchange TLS 1.2 suites.
+	rsaLeafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	rsaLeafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  localIPs,
+	}
+	rsaLeafDER, err := x509.CreateCertificate(rand.Reader, rsaLeafTmpl, caCert, &rsaLeafKey.PublicKey, caKey)
+	if err != nil {
+		panic(err)
+	}
+	rsaLeafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rsaLeafDER})
+	rsaKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaLeafKey)})
+	validRSATLS, err := tls.X509KeyPair(rsaLeafPEM, rsaKeyPEM)
+	if err != nil {
+		panic(err)
+	}
+
 	return certBundle{
-		rootDER: caDER,
-		validTLS: makeLeaf(2, []string{"localhost"}, localIPs, now.Add(-time.Hour), now.Add(24*time.Hour), nil),
-		expiredTLS: makeLeaf(3, []string{"localhost"}, localIPs, now.Add(-48*time.Hour), now.Add(-24*time.Hour), nil),
+		rootDER:      caDER,
+		altRootDER:   altRootDER,
+		validTLS:     makeLeaf(2, []string{"localhost"}, localIPs, now.Add(-time.Hour), now.Add(24*time.Hour), nil),
+		validRSATLS:  validRSATLS,
+		expiredTLS:   makeLeaf(3, []string{"localhost"}, localIPs, now.Add(-48*time.Hour), now.Add(-24*time.Hour), nil),
 		wrongHostTLS: makeLeaf(4, []string{"evil.example.com"}, nil, now.Add(-time.Hour), now.Add(24*time.Hour), nil),
 		// Signed by a different untrusted intermediate CA that points AIA to a local canary trap.
 		aiaCanaryTLS: func() tls.Certificate {
@@ -380,6 +448,42 @@ func makeHandler(goawaySrv **http.Server, mountGoaway bool) http.Handler {
 		w.Header().Add("Trailer", "grpc-status")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(grpcFrame([]byte(strconv.FormatInt(aiaCanaryHits.Load(), 10))))
+		w.Header().Set("grpc-status", "0")
+	})
+
+	mux.HandleFunc("/gzip-bomb-stream", func(w http.ResponseWriter, r *http.Request) {
+		setConnIDHeader(w, r)
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("grpc-encoding", "gzip")
+		w.Header().Add("Trailer", "grpc-status")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < 20; i++ {
+			if _, err := w.Write(sharedGzip2MBFrame); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		w.Header().Set("grpc-status", "0")
+	})
+
+	mux.HandleFunc("/gzip-unary-multi-bomb", func(w http.ResponseWriter, r *http.Request) {
+		setConnIDHeader(w, r)
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("grpc-encoding", "gzip")
+		w.Header().Add("Trailer", "grpc-status")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < 3; i++ {
+			if _, err := w.Write(sharedGzip2MBFrame); err != nil {
+				return
+			}
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
 		w.Header().Set("grpc-status", "0")
 	})
 
@@ -924,6 +1028,59 @@ func main() {
 		MinVersion:   tls.VersionTLS13,
 	})
 
+	// 4b. TLS downgrade & RFC 9113 §9.2.2 disallowed cipher-suite servers (FT-03).
+	// Use raw tls.Server listeners (instead of net/http's HTTP/2 Server.ServeTLS) because Go's
+	// net/http refuses to start an HTTP/2 server when CipherSuites lacks an RFC 9113 ECDHE-GCM
+	// cipher suite. Serving raw TLS ensures Accept()+Handshake() runs and sends a real TLS alert
+	// (or completes the weak handshake so the client's post-handshake guard is exercised).
+	serveRawTLS := func(ln net.Listener, cfg *tls.Config) {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(raw net.Conn) {
+				defer raw.Close()
+				_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+				tc := tls.Server(raw, cfg)
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				// If a client ever accepts a disallowed TLS config, send an empty HTTP/2 SETTINGS
+				// frame and hold briefly so the client's post-handshake check (or test) fires.
+				_, _ = tc.Write([]byte{0, 0, 0, 0x4, 0, 0, 0, 0, 0})
+				var drain [64]byte
+				_, _ = tc.Read(drain[:])
+			}(c)
+		}
+	}
+
+	tls11Ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	tls11Cfg := &tls.Config{
+		Certificates: []tls.Certificate{certs.validTLS},
+		NextProtos:   []string{"h2"},
+		MinVersion:   tls.VersionTLS10,
+		MaxVersion:   tls.VersionTLS11,
+	}
+
+	tls12RSALn, _ := net.Listen("tcp", "127.0.0.1:0")
+	tls12RSACfg := &tls.Config{
+		Certificates: []tls.Certificate{certs.validRSATLS},
+		NextProtos:   []string{"h2"},
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_GCM_SHA256},
+	}
+
+	tls12CBCLn, _ := net.Listen("tcp", "127.0.0.1:0")
+	tls12CBCCfg := &tls.Config{
+		Certificates: []tls.Certificate{certs.validTLS},
+		NextProtos:   []string{"h2"},
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA},
+	}
+
 	// 5. Cleartext h2c prior-knowledge server
 	h2cLn, _ := net.Listen("tcp", "127.0.0.1:0")
 	pH2C := new(http.Protocols)
@@ -987,21 +1144,28 @@ func main() {
 	go expiredSrv.ServeTLS(expiredLn, "", "")
 	go wrongHostSrv.ServeTLS(wrongHostLn, "", "")
 	go aiaTLSSrv.ServeTLS(aiaTLSLn, "", "")
+	go serveRawTLS(tls11Ln, tls11Cfg)
+	go serveRawTLS(tls12RSALn, tls12RSACfg)
+	go serveRawTLS(tls12CBCLn, tls12CBCCfg)
 
 	// Atomic write of ports.env AFTER all listeners are bound & serving!
 	ports := fmt.Sprintf(
-		"TLS_H2_PORT=%d\nGOAWAY_PORT=%d\nTLS_H1_PORT=%d\nTLS_EXPIRED_PORT=%d\nTLS_WRONG_HOST_PORT=%d\nTLS_AIA_CANARY_PORT=%d\nH2C_PORT=%d\nRAW_H2_PORT=%d\nRAW_NON_H2_PORT=%d\nH2C_IPV6_PORT=%d\nTLS_H2_IPV6_PORT=%d\nBIG17MB_SHA256=%s\n",
+		"TLS_H2_PORT=%d\nGOAWAY_PORT=%d\nTLS_H1_PORT=%d\nTLS_EXPIRED_PORT=%d\nTLS_WRONG_HOST_PORT=%d\nTLS_AIA_CANARY_PORT=%d\nTLS_V11_PORT=%d\nTLS12_RSA_NON_PFS_PORT=%d\nTLS12_CBC_PORT=%d\nH2C_PORT=%d\nRAW_H2_PORT=%d\nRAW_NON_H2_PORT=%d\nH2C_IPV6_PORT=%d\nTLS_H2_IPV6_PORT=%d\nALT_ROOT_DER_HEX=%s\nBIG17MB_SHA256=%s\n",
 		tlsLn.Addr().(*net.TCPAddr).Port,
 		goawayLn.Addr().(*net.TCPAddr).Port,
 		h1Ln.Addr().(*net.TCPAddr).Port,
 		expiredLn.Addr().(*net.TCPAddr).Port,
 		wrongHostLn.Addr().(*net.TCPAddr).Port,
 		aiaTLSLn.Addr().(*net.TCPAddr).Port,
+		tls11Ln.Addr().(*net.TCPAddr).Port,
+		tls12RSALn.Addr().(*net.TCPAddr).Port,
+		tls12CBCLn.Addr().(*net.TCPAddr).Port,
 		h2cLn.Addr().(*net.TCPAddr).Port,
 		rawH2Ln.Addr().(*net.TCPAddr).Port,
 		rawNonH2Ln.Addr().(*net.TCPAddr).Port,
 		h2cIPv6Port,
 		tlsIPv6Port,
+		hex.EncodeToString(certs.altRootDER),
 		sharedBigSHA256,
 	)
 	tmpPorts := portFile + ".tmp"

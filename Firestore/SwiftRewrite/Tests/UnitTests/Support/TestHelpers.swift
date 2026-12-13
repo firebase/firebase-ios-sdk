@@ -131,6 +131,7 @@ func withAuditTimeout<T: Sendable>(seconds: Double = 2.0,
 
 func assertCrashProbeExitsCleanly(_ probeName: String,
                                   extraArgs: [String] = [],
+                                  extraEnvironment: [String: String] = [:],
                                   timeoutSeconds: Double = 5.0,
                                   file: StaticString = #filePath,
                                   line: UInt = #line) {
@@ -147,6 +148,13 @@ func assertCrashProbeExitsCleanly(_ probeName: String,
   let process = Process()
   process.executableURL = executable
   process.arguments = [probeName] + extraArgs
+  if !extraEnvironment.isEmpty {
+    var env = ProcessInfo.processInfo.environment
+    for (key, value) in extraEnvironment {
+      env[key] = value
+    }
+    process.environment = env
+  }
   let stdoutPipe = Pipe()
   let stderrPipe = Pipe()
   process.standardOutput = stdoutPipe

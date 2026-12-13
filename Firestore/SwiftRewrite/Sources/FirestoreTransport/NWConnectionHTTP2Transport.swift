@@ -492,7 +492,9 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
   private func openStreamWithRetry(path: String,
                                    metadata: GRPCMetadata,
                                    initialPayload: Data?,
-                                   endStreamAfterInitial: Bool) async throws -> HTTP2StreamHandle {
+                                   endStreamAfterInitial: Bool,
+                                   maxInboundMessages: Int? = nil) async throws
+    -> HTTP2StreamHandle {
     let maxAttempts = 32
     for attempt in 0 ..< maxAttempts {
       let conn = try await ensureConnection()
@@ -501,7 +503,8 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
           path: path,
           metadata: metadata,
           initialPayload: initialPayload,
-          endStreamAfterInitial: endStreamAfterInitial
+          endStreamAfterInitial: endStreamAfterInitial,
+          maxInboundMessages: maxInboundMessages
         )
       } catch let unusable as ConnectionUnusableError {
         await demoteActiveConnectionIfCurrent(conn)
@@ -546,7 +549,13 @@ public actor NWConnectionHTTP2Transport: FirestoreTransport {
     trailers: GRPCMetadata
   ) {
     try Task.checkCancellation()
-    let stream = try await openServerStream(path: path, request: request, metadata: metadata)
+    let stream = try await openStreamWithRetry(
+      path: path,
+      metadata: metadata,
+      initialPayload: request,
+      endStreamAfterInitial: true,
+      maxInboundMessages: 1
+    )
     return try await withTaskCancellationHandler {
       var initialHeaders = GRPCMetadata()
       var responseData = Data()

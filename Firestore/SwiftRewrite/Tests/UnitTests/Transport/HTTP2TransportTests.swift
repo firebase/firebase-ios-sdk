@@ -2429,6 +2429,7 @@ final class TransportAuditTests: XCTestCase {
             payload: h100
           )
           sock.sendUnaryOK(streamID: frame.streamID, payload: Data("after-100".utf8))
+          _ = sock.waitForEOF(timeoutSeconds: 2.0)
           return
         }
       }
@@ -2444,7 +2445,6 @@ final class TransportAuditTests: XCTestCase {
         enablePathMonitor: false
       )
     )
-    defer { Task { await interimTransport.shutdown() } }
 
     let resp = try await withAuditTimeout(seconds: 2.0, description: "P1-06 interim 100 Continue") {
       try await interimTransport.unaryCall(
@@ -2454,6 +2454,7 @@ final class TransportAuditTests: XCTestCase {
       )
     }
     XCTAssertEqual(resp.response, Data("after-100".utf8))
+    await interimTransport.shutdown()
   }
 
   func testP1_06_hpackDynamicTableCountsRawOctetsNotReplacementUTF8() throws {

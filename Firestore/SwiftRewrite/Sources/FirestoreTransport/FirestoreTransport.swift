@@ -193,6 +193,8 @@ public enum AppLifecycleEvent: Sendable, Equatable {
 public struct HTTP2TransportConfiguration: Sendable {
   /// Default single-message send and receive cap (17 MiB).
   public static let defaultMaxMessageBytes: Int = 17 * 1024 * 1024
+  /// Default connection-wide cap on buffered and unconsumed inbound message bytes (32 MiB).
+  public static let defaultMaxConnectionInboundBufferBytes: Int = 32 * 1024 * 1024
 
   /// Remote server host name or IP literal.
   public let host: String
@@ -208,6 +210,10 @@ public struct HTTP2TransportConfiguration: Sendable {
   public let maxInboundMessageBytes: Int
   /// Cap on outbound single gRPC message size (bytes). Defaults to 17 MiB.
   public let maxOutboundMessageBytes: Int
+  /// Cap on connection-wide buffered and unconsumed inbound message bytes before flow-control
+  /// backpressure pauses further decompression and `WINDOW_UPDATE` replenishment. Defaults to
+  /// 32 MiB.
+  public let maxConnectionInboundBufferBytes: Int
   /// Interval (seconds) between HTTP/2 keepalive `PING` probes while streams are active. `nil`
   /// disables keepalive probes.
   public let keepaliveIntervalSeconds: TimeInterval?
@@ -229,7 +235,9 @@ public struct HTTP2TransportConfiguration: Sendable {
               keepaliveTimeoutSeconds: TimeInterval = 10.0,
               enablePathMonitor: Bool = true,
               maxOutboundMessageBytes: Int = HTTP2TransportConfiguration.defaultMaxMessageBytes,
-              connectTimeoutSeconds: TimeInterval = 30.0) {
+              connectTimeoutSeconds: TimeInterval = 30.0,
+              maxConnectionInboundBufferBytes: Int = HTTP2TransportConfiguration
+                .defaultMaxConnectionInboundBufferBytes) {
     self.host = host
     self.port = port
     self.useTLS = useTLS
@@ -238,6 +246,7 @@ public struct HTTP2TransportConfiguration: Sendable {
     self.maxHeaderListBytes = min(max(0, maxHeaderListBytes), upperHeaderBound)
     self.maxInboundMessageBytes = max(0, maxInboundMessageBytes)
     self.maxOutboundMessageBytes = max(0, maxOutboundMessageBytes)
+    self.maxConnectionInboundBufferBytes = max(0, maxConnectionInboundBufferBytes)
     self.keepaliveIntervalSeconds = keepaliveIntervalSeconds
     self.keepaliveTimeoutSeconds = keepaliveTimeoutSeconds
     self.enablePathMonitor = enablePathMonitor

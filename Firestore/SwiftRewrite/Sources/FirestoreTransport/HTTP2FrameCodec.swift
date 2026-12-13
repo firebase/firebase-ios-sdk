@@ -122,7 +122,17 @@ enum HTTP2FrameCodec {
     return UInt64(clamped * 1_000_000_000)
   }
 
-  // MARK: - RFC 9113 Header Validation
+  // MARK: - RFC 9113 Header, Path & TLS Policy Validation
+
+  /// TLS 1.2 forward-secret AEAD cipher suites permitted by RFC 9113 §9.2.2 and Apple ATS.
+  static let allowedTLS12HTTP2CipherSuites: Set<UInt16> = [
+    0xC02B, // TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    0xC02C, // TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    0xC02F, // TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    0xC030, // TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+    0xCCA8, // TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+    0xCCA9, // TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+  ]
 
   private static let forbiddenConnectionHeaders: Set<String> = [
     "connection",
@@ -132,8 +142,42 @@ enum HTTP2FrameCodec {
     "upgrade",
   ]
 
+  /// Transport-managed or smuggling-sensitive headers that caller metadata must never inject.
+  private static let forbiddenCallerMetadataHeaders: Set<String> = [
+    "host",
+    "content-length",
+    "content-type",
+    "te",
+    "grpc-encoding",
+    "grpc-accept-encoding",
+  ]
+
   static func isForbiddenConnectionHeader(_ lowerName: String) -> Bool {
     forbiddenConnectionHeaders.contains(lowerName)
+  }
+
+  static func isForbiddenCallerMetadataHeader(_ lowerName: String) -> Bool {
+    forbiddenCallerMetadataHeaders.contains(lowerName)
+  }
+
+  /// Validates an outbound gRPC `:path` per RFC 9113 §8.3.1 and gRPC-over-HTTP/2: must start with
+  /// `/`, consist exclusively of visible ASCII (`0x21...0x7E`), exclude query/fragment/backslash
+  /// delimiters (`?`, `#`, `\`), and contain no `.` or `..` traversal segments.
+  static func isValidGRPCPath(_ path: String) -> Bool {
+    let utf8 = path.utf8
+    guard let first = utf8.first, first == 0x2F else { return false }
+    for b in utf8 {
+      guard b >= 0x21 && b <= 0x7E else { return false }
+      if b == 0x3F || b == 0x23 || b == 0x5C { // '?', '#', '\\'
+        return false
+      }
+    }
+    for segment in path.split(separator: "/", omittingEmptySubsequences: false) {
+      if segment == "." || segment == ".." {
+        return false
+      }
+    }
+    return true
   }
 
   /// Validates an HTTP/2 regular header field name per RFC 9113 §8.2.1 (non-empty lowercase ASCII

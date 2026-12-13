@@ -2130,8 +2130,9 @@ final class Pass2TransportAuditTests: XCTestCase {
       }
     }
 
-    // Positive control: frames on an already-closed odd stream (< nextStreamID) must be ignored
-    // without tearing down the connection.
+    // Positive control (RFC 9113 §5.1): late RST_STREAM / WINDOW_UPDATE after remote END_STREAM
+    // and late in-flight DATA after a local client cancellation must be tolerated without tearing
+    // down the connection.
     let closedStreamServer = try Pass2RawH2Server { sock in
       guard sock.readClientPreface() else { return }
       sock.sendSettings()
@@ -2143,14 +2144,20 @@ final class Pass2TransportAuditTests: XCTestCase {
           sock.sendPingAck(frame.payload)
         case Pass2RawH2Wire.typeHeaders where frame.streamID == 1:
           sock.sendUnaryOK(streamID: 1)
-          // Send late RST_STREAM and DATA for previously-opened closed odd stream 1.
+          // RFC 9113 §5.1 / §8.1 permits late RST_STREAM(NO_ERROR) and WINDOW_UPDATE on closed
+          // stream 1.
           sock.writeAll(Pass2RawH2Wire.rstStreamFrame(streamID: 1, errorCode: 0x0))
+          sock.writeAll(Pass2RawH2Wire.windowUpdateFrame(streamID: 1, increment: 1024))
+        case Pass2RawH2Wire.typeHeaders where frame.streamID == 3:
+          // Keep stream 3 open until the client cancels locally, then emit late in-flight DATA.
+          sock.writeAll(Pass2RawH2Wire.initialOKHeadersFrame(streamID: 3))
+        case Pass2RawH2Wire.typeRstStream where frame.streamID == 3:
           sock.writeAll(
             Pass2RawH2Wire.frame(
               type: Pass2RawH2Wire.typeData,
               flags: 0,
-              streamID: 1,
-              payload: Data("late".utf8)
+              streamID: 3,
+              payload: Data("late-in-flight".utf8)
             )
           )
         default:
@@ -2178,6 +2185,15 @@ final class Pass2TransportAuditTests: XCTestCase {
           metadata: GRPCMetadata()
         )
       }
+      let cancelledStream = try await closedStreamTransport.openServerStream(
+        path: "/test/LocalCancelGrace",
+        request: Data(),
+        metadata: GRPCMetadata()
+      )
+      for await ev in cancelledStream.incoming {
+        if case .initialHeaders = ev { break }
+      }
+      await cancelledStream.cancel()
       _ = try await withAuditTimeout(seconds: 2.0, description: "P2-05 control post-late PING") {
         try await closedStreamTransport.ping(timeoutSeconds: 1.5)
       }
