@@ -100,6 +100,7 @@ enum UserDataConverter {
                            databaseID: DatabaseID) throws -> ParsedSetData {
     var transforms: [FieldTransform] = []
     var mask = Set<FirestoreCore.FieldPath>()
+    var activeContainers = Set<ObjectIdentifier>()
     let options = ParseOptions(allowDelete: false, collectMask: false, databaseID: databaseID)
     let mapVal = try parseMap(
       input,
@@ -107,7 +108,8 @@ enum UserDataConverter {
       options: options,
       depth: 0,
       mask: &mask,
-      transforms: &transforms
+      transforms: &transforms,
+      activeContainers: &activeContainers
     )
     return ParsedSetData(data: ObjectValue(mapVal), fieldMask: nil, transforms: transforms)
   }
@@ -117,6 +119,7 @@ enum UserDataConverter {
                              databaseID: DatabaseID) throws -> ParsedSetData {
     var transforms: [FieldTransform] = []
     var collectedMask = Set<FirestoreCore.FieldPath>()
+    var activeContainers = Set<ObjectIdentifier>()
     let options = ParseOptions(allowDelete: true, collectMask: true, databaseID: databaseID)
     let mapVal = try parseMap(
       input,
@@ -124,7 +127,8 @@ enum UserDataConverter {
       options: options,
       depth: 0,
       mask: &collectedMask,
-      transforms: &transforms
+      transforms: &transforms,
+      activeContainers: &activeContainers
     )
     let fullObject = ObjectValue(mapVal)
     guard let mergeFields else {
@@ -282,6 +286,7 @@ enum UserDataConverter {
         )
       } else {
         var nestedMask = Set<FirestoreCore.FieldPath>()
+        var activeContainers = Set<ObjectIdentifier>()
         let options = ParseOptions(
           allowDelete: false,
           isNestedInUpdate: true,
@@ -295,7 +300,8 @@ enum UserDataConverter {
           isDirectArrayElement: false,
           depth: 0,
           mask: &nestedMask,
-          transforms: &transforms
+          transforms: &transforms,
+          activeContainers: &activeContainers
         ) {
           obj.set(parsed, at: fp)
           mask.insert(fp)
@@ -360,6 +366,7 @@ enum UserDataConverter {
                                          databaseID: DatabaseID) throws -> FirestoreValue {
     var mask = Set<FirestoreCore.FieldPath>()
     var transforms: [FieldTransform] = []
+    var activeContainers = Set<ObjectIdentifier>()
     let options = ParseOptions(
       allowDelete: false,
       allowReservedFields: true,
@@ -374,7 +381,8 @@ enum UserDataConverter {
         isDirectArrayElement: true,
         depth: 0,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       ), transforms.isEmpty
     else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
@@ -389,6 +397,7 @@ enum UserDataConverter {
                               allowArrays: Bool = true) throws -> FirestoreValue {
     var mask = Set<FirestoreCore.FieldPath>()
     var transforms: [FieldTransform] = []
+    var activeContainers = Set<ObjectIdentifier>()
     let options = ParseOptions(
       allowDelete: false,
       inQuery: true,
@@ -404,7 +413,8 @@ enum UserDataConverter {
         isDirectArrayElement: !allowArrays,
         depth: 0,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       ), transforms.isEmpty
     else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
@@ -530,7 +540,8 @@ enum UserDataConverter {
                                options: ParseOptions,
                                depth: Int,
                                mask: inout Set<FirestoreCore.FieldPath>,
-                               transforms: inout [FieldTransform]) throws
+                               transforms: inout [FieldTransform],
+                               activeContainers: inout Set<ObjectIdentifier>) throws
     -> [RawUTF8Key: FirestoreValue] {
     guard depth <= maxNestingDepth else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
@@ -556,7 +567,8 @@ enum UserDataConverter {
         isDirectArrayElement: false,
         depth: depth + 1,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       ) {
         out[RawUTF8Key(k)] = parsed
       }
@@ -569,7 +581,8 @@ enum UserDataConverter {
                                         options: ParseOptions,
                                         depth: Int,
                                         mask: inout Set<FirestoreCore.FieldPath>,
-                                        transforms: inout [FieldTransform]) throws
+                                        transforms: inout [FieldTransform],
+                                        activeContainers: inout Set<ObjectIdentifier>) throws
     -> [RawUTF8Key: FirestoreValue] {
     guard depth <= maxNestingDepth else {
       throw FirestoreErrorCode.invalidArgument.makeNSError(
@@ -579,6 +592,16 @@ enum UserDataConverter {
         )
       )
     }
+    let containerID = ObjectIdentifier(nsDict)
+    guard activeContainers.insert(containerID).inserted else {
+      throw FirestoreErrorCode.invalidArgument.makeNSError(
+        description: withFieldSuffix(
+          "Invalid data. Cyclic dictionary reference detected.",
+          path: path
+        )
+      )
+    }
+    defer { activeContainers.remove(containerID) }
     if nsDict.count == 0, options.collectMask, let path, !path.isEmpty {
       mask.insert(FirestoreCore.FieldPath(path))
       return [:]
@@ -604,7 +627,8 @@ enum UserDataConverter {
         isDirectArrayElement: false,
         depth: depth + 1,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       ) {
         out[RawUTF8Key(k)] = parsed
       }
@@ -612,38 +636,20 @@ enum UserDataConverter {
     return out
   }
 
-  private static func parseDataValue(_ raw: Any,
-                                     path: [String]?,
-                                     options: ParseOptions,
-                                     isDirectArrayElement: Bool,
-                                     depth: Int,
-                                     mask: inout Set<FirestoreCore.FieldPath>,
-                                     transforms: inout [FieldTransform]) throws -> FirestoreValue? {
-    guard depth <= maxNestingDepth else {
-      throw FirestoreErrorCode.invalidArgument.makeNSError(
-        description: withFieldSuffix(
-          "Invalid data. Nested data exceeded maximum depth of \(maxNestingDepth).",
-          path: path
-        )
-      )
-    }
-    if let opt = raw as? any _OptionalMarker {
-      guard let unwrapped = opt._unwrappedOptional else {
-        if options.collectMask, let path, !path.isEmpty {
-          mask.insert(FirestoreCore.FieldPath(path))
-        }
-        return .null
-      }
-      return try parseDataValue(
-        unwrapped,
-        path: path,
-        options: options,
-        isDirectArrayElement: isDirectArrayElement,
-        depth: depth,
-        mask: &mask,
-        transforms: &transforms
-      )
-    }
+  private enum LeafParseOutcome {
+    case value(FirestoreValue?)
+    case container
+  }
+
+  /// `@inline(never)` leaf fast-path so scalar/sentinel temporaries are released from the stack
+  /// before `parseDataValue` recurses into nested arrays or dictionaries.
+  @inline(never)
+  private static func tryParseLeafDataValue(_ raw: Any,
+                                            path: [String]?,
+                                            options: ParseOptions,
+                                            mask: inout Set<FirestoreCore.FieldPath>,
+                                            transforms: inout [FieldTransform]) throws
+    -> LeafParseOutcome {
     if let fv = raw as? FieldValue {
       try parseFieldValueSentinel(
         fv,
@@ -652,15 +658,54 @@ enum UserDataConverter {
         mask: &mask,
         transforms: &transforms
       )
-      return nil
+      return .value(nil)
     }
     if let scalar = try parseScalarDataValue(raw, path: path, databaseID: options.databaseID) {
       if options.collectMask, let path, !path.isEmpty {
         mask.insert(FirestoreCore.FieldPath(path))
       }
-      return scalar
+      return .value(scalar)
     }
-    if let arr = raw as? [Any] {
+    return .container
+  }
+
+  private static func parseDataValue(_ raw: Any,
+                                     path: [String]?,
+                                     options: ParseOptions,
+                                     isDirectArrayElement: Bool,
+                                     depth: Int,
+                                     mask: inout Set<FirestoreCore.FieldPath>,
+                                     transforms: inout [FieldTransform],
+                                     activeContainers: inout Set<ObjectIdentifier>) throws
+    -> FirestoreValue? {
+    guard depth <= maxNestingDepth else {
+      throw FirestoreErrorCode.invalidArgument.makeNSError(
+        description: withFieldSuffix(
+          "Invalid data. Nested data exceeded maximum depth of \(maxNestingDepth).",
+          path: path
+        )
+      )
+    }
+    var current = raw
+    while let opt = current as? any _OptionalMarker {
+      guard let unwrapped = opt._unwrappedOptional else {
+        if options.collectMask, let path, !path.isEmpty {
+          mask.insert(FirestoreCore.FieldPath(path))
+        }
+        return .null
+      }
+      current = unwrapped
+    }
+    if case let .value(leaf) = try tryParseLeafDataValue(
+      current,
+      path: path,
+      options: options,
+      mask: &mask,
+      transforms: &transforms
+    ) {
+      return leaf
+    }
+    if let arr = current as? [Any] {
       guard !isDirectArrayElement else {
         throw FirestoreErrorCode.invalidArgument.makeNSError(
           description: "Nested arrays are not supported"
@@ -677,7 +722,8 @@ enum UserDataConverter {
           isDirectArrayElement: true,
           depth: depth + 1,
           mask: &mask,
-          transforms: &transforms
+          transforms: &transforms,
+          activeContainers: &activeContainers
         ) {
           parsedElems.append(v)
         }
@@ -687,30 +733,32 @@ enum UserDataConverter {
       }
       return .array(parsedElems)
     }
-    if type(of: raw) is NSDictionary.Type, let nsDict = raw as? NSDictionary {
+    if type(of: current) is NSDictionary.Type, let nsDict = current as? NSDictionary {
       let nested = try parseNSDictionary(
         nsDict,
         path: path,
         options: options,
         depth: depth,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       )
       return .map(nested)
     }
-    if let dict = raw as? [String: Any] {
+    if let dict = current as? [String: Any] {
       let nested = try parseMap(
         dict,
         path: path,
         options: options,
         depth: depth,
         mask: &mask,
-        transforms: &transforms
+        transforms: &transforms,
+        activeContainers: &activeContainers
       )
       return .map(nested)
     }
     throw FirestoreErrorCode.invalidArgument.makeNSError(
-      description: withFieldSuffix("Unsupported type: \(type(of: raw))", path: path)
+      description: withFieldSuffix("Unsupported type: \(type(of: current))", path: path)
     )
   }
 

@@ -581,107 +581,130 @@ final class _FirestoreValueEncoder: Swift.Encoder {
   }
 
   func encodeValue<T: Encodable>(_ value: T) throws {
-    guard depth <= UserDataConverter.maxNestingDepth else {
-      throw state.makeDepthExceededError(value, codingPath: codingPath)
+    if depth > UserDataConverter.maxNestingDepth
+      || state.activeEncodeDepth >= UserDataConverter.maxNestingDepth * 2 {
+      try throwDepthExceeded(value)
     }
     state.activeEncodeDepth += 1
-    defer { state.activeEncodeDepth -= 1 }
-    guard state.activeEncodeDepth <= UserDataConverter.maxNestingDepth * 2 else {
-      throw state.makeDepthExceededError(value, codingPath: codingPath)
+    do {
+      if try !tryEncodeSpecialValue(value) {
+        try value.encode(to: self)
+        boxEmptyMapIfNeeded()
+      }
+      state.activeEncodeDepth -= 1
+    } catch {
+      state.activeEncodeDepth -= 1
+      throw error
     }
-    if value is any DocumentIDIgnoredOnEncode {
+  }
+
+  @inline(never)
+  private func boxEmptyMapIfNeeded() {
+    if case .empty = storage, !codingPath.isEmpty {
+      box(.map([:]))
+    }
+  }
+
+  @inline(never)
+  private func throwDepthExceeded<T>(_ value: T) throws -> Never {
+    throw state.makeDepthExceededError(value, codingPath: codingPath)
+  }
+
+  /// `@inline(never)` helper so the 20+ type-cast temporaries are popped off the stack before
+  /// `value.encode(to: self)` recurses (keeps recursive stack frames small on 512 KiB Swift
+  /// Concurrency cooperative threads, including under AddressSanitizer).
+  @inline(never)
+  private func tryEncodeSpecialValue<T>(_ value: T) throws -> Bool {
+    if T.self is any DocumentIDIgnoredOnEncode.Type {
       if isDirectArrayElement || fieldPathSegments.isEmpty {
         throw FirestoreEncodingError.encodingIsNotSupported(
           "DocumentID values cannot be encoded as top-level values or array elements."
         )
       }
       boxOmitted()
-      return
+      return true
     }
     if let date = value as? Date {
       try encodeDate(date)
-      return
+      return true
     }
     if let data = value as? Data {
       try encodeData(data)
-      return
+      return true
     }
     if let url = value as? URL {
       box(.string(url.absoluteString))
-      return
+      return true
     }
     if let dec = value as? Decimal {
       try boxDouble(NSDecimalNumber(decimal: dec).doubleValue)
-      return
+      return true
     }
     if let decNum = value as? NSDecimalNumber {
       try boxDouble(decNum.doubleValue)
-      return
+      return true
     }
     if let ts = value as? Timestamp {
       boxTimestamp(toCoreTimestamp(ts))
-      return
+      return true
     }
     if let coreTS = value as? FirestoreCore.Timestamp {
       boxTimestamp(coreTS)
-      return
+      return true
     }
     if let gp = value as? GeoPoint {
       box(.geoPoint(gp.coreGeoPoint))
-      return
+      return true
     }
     if let vec = value as? VectorValue {
       box(.vector(vec.coreVector))
-      return
+      return true
     }
     if let docRef = value as? DocumentReference {
       try boxDocumentReference(docRef)
-      return
+      return true
     }
     if let fv = value as? FieldValue {
       try boxFieldValue(fv)
-      return
+      return true
     }
     if let blob = value as? Blob {
       boxBlob(blob)
-      return
+      return true
     }
     if let minKey = value as? MinKey {
       boxMinKey(minKey)
-      return
+      return true
     }
     if let maxKey = value as? MaxKey {
       boxMaxKey(maxKey)
-      return
+      return true
     }
     if let rx = value as? RegexValue {
       boxRegexValue(rx)
-      return
+      return true
     }
     if let i32 = value as? Int32Value {
       boxInt32Value(i32)
-      return
+      return true
     }
     if let dec = value as? Decimal128Value {
       boxDecimal128Value(dec)
-      return
+      return true
     }
     if let oid = value as? BSONObjectId {
       boxBSONObjectId(oid)
-      return
+      return true
     }
     if let bts = value as? BSONTimestamp {
       boxBSONTimestamp(bts)
-      return
+      return true
     }
     if let stringDict = value as? any _FirestoreStringDictionaryEncodableMarker {
       try stringDict.encodePreservingKeys(to: self)
-      return
+      return true
     }
-    try value.encode(to: self)
-    if case .empty = storage, !codingPath.isEmpty {
-      box(.map([:]))
-    }
+    return false
   }
 
   private func encodeDate(_ date: Date) throws {
@@ -1121,7 +1144,17 @@ struct _FirestoreKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerP
   }
 
   mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
-    if value is any DocumentIDIgnoredOnEncode {
+    if T.self is any DocumentIDIgnoredOnEncode.Type {
+      return
+    }
+    let (rawKey, childEnc) = try makeChild(forKey: key)
+    try childEnc.encodeValue(value)
+    mapBox.entries[rawKey] = childEnc
+  }
+
+  mutating func encodeIfPresent<T: Encodable>(_ value: T?, forKey key: Key) throws {
+    guard let value else { return }
+    if T.self is any DocumentIDIgnoredOnEncode.Type {
       return
     }
     let (rawKey, childEnc) = try makeChild(forKey: key)
