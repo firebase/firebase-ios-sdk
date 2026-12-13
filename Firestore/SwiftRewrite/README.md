@@ -55,11 +55,17 @@ swift test --filter "TransportHardeningTests|CoreOracleTests"
 swift test --filter CoreOracleTests.JSONSpecOracleTests
 ```
 
-Run with ThreadSanitizer enabled:
+Run with sanitizers enabled (isolated scratch paths preserve `.build` caches):
 
 ```bash
 cd Firestore/SwiftRewrite
-swift test --sanitize=thread --filter CoreOracleTests
+
+# AddressSanitizer + UndefinedBehaviorSanitizer
+UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=1' \
+  swift test --scratch-path .build-asan --sanitize=address --sanitize=undefined
+
+# ThreadSanitizer
+swift test --scratch-path .build-tsan --sanitize=thread
 ```
 
 Build or test for iOS Simulator / tvOS Simulator using `xcodebuild` (run `xcrun simctl list devices available` to find an installed simulator name):

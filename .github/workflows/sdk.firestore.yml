@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       changed: ${{ steps.firestore_src_changes.outputs.sources == 'true' || steps.related_changes.outputs.other_changes == 'true' }}
+      swift_rewrite_changed: ${{ steps.swift_rewrite_changes.outputs.sources == 'true' || steps.swift_rewrite_workflow_changes.outputs.workflow == 'true' }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -49,6 +50,21 @@ jobs:
               # Firestore sources
               - 'Firestore/**'
               - '!Firestore/**/*.md'
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: swift_rewrite_changes
+        with:
+          predicate-quantifier: 'every'
+          filters: |
+            sources:
+              # Native Swift Firestore rewrite sources and tests
+              - 'Firestore/SwiftRewrite/**'
+              - '!Firestore/SwiftRewrite/**/*.md'
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: swift_rewrite_workflow_changes
+        with:
+          filters: |
+            workflow:
+              - '.github/workflows/sdk.firestore.yml'
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         id: related_changes
         with:
@@ -240,6 +256,55 @@ jobs:
         export CCACHE_DIR=${{ runner.temp }}/ccache
         scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
 
+
+  sanitizers-swift-mac:
+    needs: [changes, check]
+    # Run on scheduled public runs, manual dispatch, or PRs touching Firestore/SwiftRewrite.
+    if: |
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      needs.check.result != 'failure' &&
+      needs.check.result != 'cancelled' && (
+        (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && needs.changes.outputs.swift_rewrite_changed == 'true')
+      )
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: asan-ubsan
+            flags: '--sanitize=address --sanitize=undefined'
+          - sanitizer: tsan
+            flags: '--sanitize=thread'
+
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    env:
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+
+    steps:
+    - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+      with:
+        persist-credentials: false
+
+    - name: Select Xcode
+      run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+
+    - name: Cache SwiftPM sanitizer build
+      uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+      with:
+        path: Firestore/SwiftRewrite/.build-${{ matrix.sanitizer }}
+        key: swift-firestore-${{ matrix.sanitizer }}-${{ runner.os }}-${{ hashFiles('Firestore/SwiftRewrite/Package.swift') }}
+        restore-keys: |
+          swift-firestore-${{ matrix.sanitizer }}-${{ runner.os }}-
+
+    - name: Run SwiftRewrite tests (${{ matrix.sanitizer }})
+      working-directory: Firestore/SwiftRewrite
+      run: |
+        swift test --scratch-path .build-${{ matrix.sanitizer }} ${{ matrix.flags }}
 
   sanitizers-ubuntu:
     needs: [changes, check]
@@ -943,6 +1008,7 @@ jobs:
       - spm-source
       - spm-binary
       - sanitizers-mac
+      - sanitizers-swift-mac
       - sanitizers-ubuntu
       - pod_lib_lint
       - xcodetest_prod
