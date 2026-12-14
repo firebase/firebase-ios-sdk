@@ -678,7 +678,6 @@ jobs:
   xcodetest_nightly:
     needs: [check, build_xcodetest]
     # Either a scheduled run from public repo, or a pull request with firestore changes.
-    # Re-add `xcodetest_nightly` to `check-required-tests.needs` below once verified green.
     if: |
       (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
@@ -1209,8 +1208,7 @@ jobs:
       - sanitizers-ubuntu
       - pod_lib_lint
       - xcodetest_prod
-      # TODO(b/577081204): Uncomment when xcodetest_nightly is re-enabled.
-      # - xcodetest_nightly
+      - xcodetest_nightly
     steps:
       - name: Check test matrix
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
