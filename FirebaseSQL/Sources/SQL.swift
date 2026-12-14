@@ -44,7 +44,9 @@ private import FirebaseCoreInternal
 ///   Check.
 ///
 /// When the server rejects a token with a `401`, the SDK refreshes the tokens and sends the request
-/// once more, even a write: the server doesn't run a request whose token it rejects.
+/// once more, even a write: the server doesn't run a request whose token it rejects. When the token
+/// of the signed-in user can't be refreshed, `execute()` throws the error of Firebase
+/// Authentication instead, and the next request refreshes the token again before it is sent.
 ///
 /// An instance can be used from any task or thread. To cancel a request, cancel the task that
 /// calls `execute()`.
@@ -97,8 +99,8 @@ public final class SQL: Sendable {
   /// ```
   ///
   /// - Important: Without `app`, `FirebaseApp.configure()` must be called first. A missing default
-  ///   app, an app without a project ID in its options, and an invalid config, such as an empty
-  ///   ``ServiceConfig/serviceID``, are programming errors that stop the app.
+  ///   app, a deleted app, an app without a project ID in its options, and an invalid config, such
+  ///   as an empty ``ServiceConfig/serviceID``, are programming errors that stop the app.
   ///
   /// - Parameters:
   ///   - app: The app whose project ID and tokens the instance uses, or `nil`, the default, for the
@@ -108,6 +110,9 @@ public final class SQL: Sendable {
   public static func sql(app: FirebaseApp? = nil, config: ServiceConfig) -> SQL {
     guard let app = app ?? FirebaseApp.app() else {
       fatalError("`FirebaseApp.configure()` needs to be called before using Firebase SQL.")
+    }
+    if let message = deletedAppMessage(app) {
+      fatalError(message)
     }
     guard let projectID = app.options.projectID, !projectID.isEmpty else {
       fatalError("The Firebase app named \"\(app.name)\" has no project ID in its options.")
@@ -365,7 +370,7 @@ public final class SQL: Sendable {
   /// in flight that the call stops. ``setHeaders(_:)`` throws it too, whatever the headers.
   /// ``sql(app:config:)`` with the same config creates another instance, which works normally, and
   /// whose headers can be set again. Calling `terminate()` again has no effect. Deleting the
-  /// ``app`` terminates its instances.
+  /// ``app`` terminates its instances at once, without waiting for their requests in flight to end.
   ///
   /// ```swift
   /// // Change the headers of an instance that is in use.
@@ -425,6 +430,24 @@ public final class SQL: Sendable {
   /// Freezes the headers, so that ``setHeaders(_:)`` can no longer change them.
   private func freezeSettings() {
     settings.withLock { $0.isFrozen = true }
+  }
+
+  /// Terminates this instance like ``terminate()``, but at once, without waiting for its requests
+  /// in flight to end, when its app is deleted. The caller removes it from the cache.
+  func terminateWithoutWaiting() {
+    freezeSettings()
+    executor.terminateWithoutWaiting()
+  }
+
+  /// Returns the message of the programming error of getting an instance of `app` after it was
+  /// deleted, or `nil` when `app` was not deleted.
+  ///
+  /// FirebaseCore forgets a deleted app: `FirebaseApp.app(name:)` then returns `nil` for its name,
+  /// or the app that `FirebaseApp.configure(name:options:)` configured again with that name. An app
+  /// that FirebaseCore never knew, which only tests can create, counts as deleted too.
+  static func deletedAppMessage(_ app: FirebaseApp) -> String? {
+    guard FirebaseApp.app(name: app.name) !== app else { return nil }
+    return "The Firebase app named \"\(app.name)\" was deleted."
   }
 
   /// Sends a request, and returns its response without decoding it.
@@ -577,8 +600,9 @@ final class InstanceRegistry: Sendable {
       let keys = state.instances.keys.filter { $0.appName == appName }
       return keys.compactMap { state.instances.removeValue(forKey: $0) }
     }
+    // At once, so that the instances refuse every call as soon as the app is deleted.
     for instance in instances {
-      Task { await instance.terminate() }
+      instance.terminateWithoutWaiting()
     }
   }
 }

@@ -44,10 +44,24 @@ enum SQLTestValues {
     return options
   }
 
-  /// Returns an app that is not registered with `FirebaseApp.configure()`.
+  /// Returns an app that is not registered with `FirebaseApp.configure()`, for an `SQLFixture`.
+  /// ``SQL/sql(app:config:)`` rejects it as deleted: use
+  /// ``configureApp(name:projectID:deletedAfter:)`` there.
   static func makeApp(name: String = uniqueAppName(), projectID: String? = projectID,
                       appID: String = appID) -> FirebaseApp {
     FirebaseApp(instanceWithName: name, options: options(projectID: projectID, appID: appID))
+  }
+
+  /// Returns an app that `FirebaseApp.configure(name:options:)` registers, as
+  /// ``SQL/sql(app:config:)`` requires, and deletes it when `test` ends.
+  static func configureApp(name: String = uniqueAppName(), projectID: String? = projectID,
+                           deletedAfter test: XCTestCase) -> FirebaseApp {
+    FirebaseApp.configure(name: name, options: options(projectID: projectID))
+    let app = UncheckedSendable(value: FirebaseApp.app(name: name)!)
+    test.addTeardownBlock {
+      _ = await app.value.delete()
+    }
+    return app.value
   }
 
   /// Configures the default app, unless it exists.

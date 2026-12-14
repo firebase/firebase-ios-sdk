@@ -22,8 +22,8 @@ import Foundation
 /// (`23505`). ``category`` tells where the error comes from.
 ///
 /// Firebase SQL throws other errors as they are: a `URLError` when no response arrives, the error
-/// of Firebase Authentication when the token of the signed-in user can't be retrieved, a
-/// `DecodingError` or an `EncodingError` from `JSONDecoder` or `JSONEncoder`, and a
+/// of Firebase Authentication when the token of the signed-in user can't be retrieved or
+/// refreshed, a `DecodingError` or an `EncodingError` from `JSONDecoder` or `JSONEncoder`, and a
 /// `CancellationError` when the task is cancelled.
 ///
 /// ```swift
@@ -52,7 +52,9 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
   /// request.
   public let status: Int?
 
-  /// The details that the server sent, for example `The result contains 0 rows`, or `nil`.
+  /// The details that the server sent, for example `The result contains 0 rows`, or `nil`. An
+  /// error response without details gets the standard reason phrase of its HTTP status, for
+  /// example `Not Found`, or `nil` for a status without one.
   public let details: String?
 
   /// A hint from the server about how to fix the error, or `nil`.

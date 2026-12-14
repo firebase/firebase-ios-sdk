@@ -44,14 +44,16 @@ struct ExecutedResponse: Sendable {
 ///   request fails instead, like the callable functions of Cloud Functions for Firebase.
 /// - When the server answers `401` because it rejects a token, the tokens are refreshed and the
 ///   request is sent once more, even a write: the server rejects a token before it runs the
-/// request.
+///   request. When the refresh of the Firebase Authentication token fails, the request fails with
+///   the error of Firebase Authentication instead, and the next request refreshes the token again
+///   before it is sent.
 /// - A GET or HEAD request is sent again, up to 3 times, after a transient network error, a
 ///   timeout included, or a `503` response, as supabase-swift does, and after a `502`, which the
 ///   Google front end answers during rollouts. It waits about 1, 2, and 4 seconds, as the other
 ///   Firebase SQL SDKs do, and sends the number of the retry in `X-Retry-Count`. It ignores the
 ///   `Retry-After` header: the backend doesn't respect it, and the service doesn't pass it on to
 ///   clients.
-/// - ``terminate()`` cancels the requests in flight.
+/// - ``terminate()`` and ``terminateWithoutWaiting()`` cancel the requests in flight.
 final class RequestExecutor: Sendable {
   /// Returns the wait before the retry that follows the attempt number `attempt`, from 0.
   typealias RetryDelay = @Sendable (_ attempt: Int) -> TimeInterval
@@ -131,7 +133,7 @@ final class RequestExecutor: Sendable {
   ///
   /// - Throws: The rejected argument of the request; a ``FirebaseSQLError`` for an error response;
   ///   a `URLError` when no response arrives; the error of Firebase Authentication when the token
-  ///   of the signed-in user can't be retrieved; a `TERMINATED` client error when
+  ///   of the signed-in user can't be retrieved or refreshed; a `TERMINATED` client error when
   ///   the instance is terminated; or a `CancellationError`.
   func execute(_ requestState: RequestState) async throws -> ExecutedResponse {
     if isTerminated {
@@ -149,6 +151,17 @@ final class RequestExecutor: Sendable {
   /// Cancels the requests in flight, and returns when they have ended. A request that starts later
   /// throws a `TERMINATED` client error.
   func terminate() async {
+    for task in terminateWithoutWaiting() {
+      _ = await task.result
+    }
+  }
+
+  /// Cancels the requests in flight, and returns without waiting for them to end. A request that
+  /// starts later throws a `TERMINATED` client error.
+  ///
+  /// - Returns: The cancelled requests, which ``terminate()`` waits for.
+  @discardableResult
+  func terminateWithoutWaiting() -> [Task<RawResponse, any Error>] {
     let tasks = state.withLock { state in
       state.isTerminated = true
       return Array(state.tasks.values)
@@ -156,9 +169,7 @@ final class RequestExecutor: Sendable {
     for task in tasks {
       task.cancel()
     }
-    for task in tasks {
-      _ = await task.result
-    }
+    return tasks
   }
 
   // MARK: - Preparing a request
@@ -288,6 +299,10 @@ final class RequestExecutor: Sendable {
 
   /// Sends `request`, and sends it once more with refreshed tokens when the server rejects a token
   /// that it carried.
+  ///
+  /// - Throws: The error of Firebase Authentication when the refresh of its token fails, without
+  ///   sending the request again: neither with the token that the server rejected, nor without a
+  ///   token, when Firebase Authentication signed the user out.
   private func sendRefreshingTokens(_ request: PreparedRequest,
                                     attempt: Int) async throws -> RawResponse {
     let (response, tokens) = try await send(request, attempt: attempt)
@@ -307,7 +322,7 @@ final class RequestExecutor: Sendable {
     if isPostgrestError, !Self.postgrestTokenErrors.contains(error.code ?? "") {
       return response
     }
-    await tokenProvider.refresh(rejected: tokens, includingAppCheck: !isPostgrestError)
+    try await tokenProvider.refresh(rejected: tokens, includingAppCheck: !isPostgrestError)
     return try await send(request, attempt: attempt).response
   }
 

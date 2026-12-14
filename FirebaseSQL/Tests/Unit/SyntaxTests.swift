@@ -368,10 +368,12 @@ final class SyntaxTests: XCTestCase {
       .filter("id", operator: PostgrestOperator.eq, value: idValue)
     let transformBuilder: PostgrestTransformBuilder = filterBuilder.csv()
     let returning: PostgrestReturningOptions = .representation
+    let nestedOperator: PostgrestFilterBuilder.Operator = .eq
     let options = FetchOptions(head: false, count: .exact)
     let response: PostgrestResponse<[Todo]> = try await filterBuilder.execute(options: options)
 
     XCTAssertEqual(returning, ReturningOption.representation)
+    XCTAssertEqual(nestedOperator, FilterOperator.eq)
     XCTAssertEqual(options, FetchOptions(count: .exact))
     XCTAssertEqual(response.value, [Todo(id: 1, title: "a", done: false)])
     _ = transformBuilder

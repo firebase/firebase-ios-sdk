@@ -27,7 +27,7 @@ final class SQLTests: XCTestCase {
   // MARK: - The cache of instances
 
   func testTheInstanceKeepsTheAppTheURLAndTheSchema() {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let config = ServiceConfig(serviceID: "s", location: "l", schemaName: "api")
 
     let sql = SQL.sql(app: app, config: config)
@@ -43,13 +43,14 @@ final class SQLTests: XCTestCase {
   }
 
   func testTheDefaultSchemaIsNil() {
-    let sql = SQL.sql(app: SQLTestValues.makeApp(), config: SQLTestValues.config)
+    let sql = SQL.sql(app: SQLTestValues.configureApp(deletedAfter: self),
+                      config: SQLTestValues.config)
 
     XCTAssertNil(sql.schemaName)
   }
 
   func testEqualConfigsShareAnInstance() {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
 
     let first = SQL.sql(app: app, config: ServiceConfig(serviceID: "s", location: "l"))
     let second = SQL.sql(app: app, config: ServiceConfig(serviceID: "s", location: "l"))
@@ -58,7 +59,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testConfigsThatDifferGiveDifferentInstances() throws {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let configs = [
       ServiceConfig(serviceID: "s", location: "l"),
       ServiceConfig(serviceID: "s2", location: "l"),
@@ -81,8 +82,8 @@ final class SQLTests: XCTestCase {
   }
 
   func testEachAppHasItsOwnInstances() {
-    let firstApp = SQLTestValues.makeApp()
-    let secondApp = SQLTestValues.makeApp()
+    let firstApp = SQLTestValues.configureApp(deletedAfter: self)
+    let secondApp = SQLTestValues.configureApp(deletedAfter: self)
 
     let first = SQL.sql(app: firstApp, config: SQLTestValues.config)
     let second = SQL.sql(app: secondApp, config: SQLTestValues.config)
@@ -92,10 +93,14 @@ final class SQLTests: XCTestCase {
     XCTAssertTrue(second.app === secondApp)
   }
 
-  func testAnAppCreatedAgainWithTheSameNameGetsNewInstances() {
+  func testAnAppConfiguredAgainWithTheSameNameGetsNewInstances() async throws {
     let name = SQLTestValues.uniqueAppName()
-    let first = SQL.sql(app: SQLTestValues.makeApp(name: name), config: SQLTestValues.config)
-    let app = SQLTestValues.makeApp(name: name)
+    FirebaseApp.configure(name: name, options: SQLTestValues.options())
+    let first = try SQL.sql(app: XCTUnwrap(FirebaseApp.app(name: name)),
+                            config: SQLTestValues.config)
+    let deleted = await first.app.delete()
+    XCTAssertTrue(deleted)
+    let app = SQLTestValues.configureApp(name: name, deletedAfter: self)
 
     let second = SQL.sql(app: app, config: SQLTestValues.config)
 
@@ -105,7 +110,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testTheProjectIDComesFromTheApp() {
-    let app = SQLTestValues.makeApp(projectID: "other-project")
+    let app = SQLTestValues.configureApp(projectID: "other-project", deletedAfter: self)
 
     let sql = SQL.sql(app: app, config: SQLTestValues.config)
 
@@ -128,7 +133,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testConcurrentCallsWithTheSameConfigGetOneInstance() {
-    let app = UncheckedSendable(value: SQLTestValues.makeApp())
+    let app = UncheckedSendable(value: SQLTestValues.configureApp(deletedAfter: self))
     let instances = Recorder<ObjectIdentifier>()
 
     DispatchQueue.concurrentPerform(iterations: 64) { _ in
@@ -140,7 +145,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testHostsThatDifferOnlyInCaseShareAnInstance() {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
 
     let upper = SQL.sql(app: app, config: ServiceConfig(
       serviceID: "s", location: "l", host: "LocalHost", port: 9399, isSSLEnabled: false
@@ -154,7 +159,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testIDsThatDifferOnlyInCaseGiveDifferentInstances() {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let configs = [
       ServiceConfig(serviceID: "service", location: "us-central1", schemaName: "api"),
       ServiceConfig(serviceID: "Service", location: "us-central1", schemaName: "api"),
@@ -170,7 +175,7 @@ final class SQLTests: XCTestCase {
   // MARK: - terminate()
 
   func testTerminateRemovesTheInstanceFromTheCache() async throws {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let first = SQL.sql(app: app, config: SQLTestValues.config)
 
     await first.terminate()
@@ -183,7 +188,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testTerminatingAnOldInstanceAgainKeepsItsReplacement() async {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let first = SQL.sql(app: app, config: SQLTestValues.config)
     await first.terminate()
     let second = SQL.sql(app: app, config: SQLTestValues.config)
@@ -195,7 +200,7 @@ final class SQLTests: XCTestCase {
   }
 
   func testTerminatingAnInstanceDoesNotTerminateTheOthers() async {
-    let app = SQLTestValues.makeApp()
+    let app = SQLTestValues.configureApp(deletedAfter: self)
     let first = SQL.sql(app: app, config: ServiceConfig(serviceID: "a", location: "l"))
     let second = SQL.sql(app: app, config: ServiceConfig(serviceID: "b", location: "l"))
 
@@ -207,21 +212,21 @@ final class SQLTests: XCTestCase {
       second)
   }
 
-  func testDeletingTheAppTerminatesItsInstances() async throws {
+  func testDeletingTheAppTerminatesItsInstancesAtOnce() async throws {
     let name = SQLTestValues.uniqueAppName()
     FirebaseApp.configure(name: name, options: SQLTestValues.options())
     let app = try XCTUnwrap(FirebaseApp.app(name: name))
     let first = SQL.sql(app: app, config: SQLTestValues.config)
     let second = SQL.sql(app: app, config: ServiceConfig(serviceID: "other", location: "l"))
-    let otherApp = SQL.sql(app: SQLTestValues.makeApp(), config: SQLTestValues.config)
+    let otherApp = SQL.sql(app: SQLTestValues.configureApp(deletedAfter: self),
+                           config: SQLTestValues.config)
 
     let deleted = await app.delete()
 
     XCTAssertTrue(deleted)
-    let terminated = await waitUntil {
-      first.executor.isTerminated && second.executor.isTerminated
-    }
-    XCTAssertTrue(terminated)
+    // The instances are terminated by the time the deletion returns.
+    XCTAssertTrue(first.executor.isTerminated)
+    XCTAssertTrue(second.executor.isTerminated)
     let headersError = syncSQLError { try first.setHeaders(["X-A": "1"]) }
     XCTAssertEqual(headersError?.code, FirebaseSQLError.Code.terminated)
     XCTAssertFalse(otherApp.executor.isTerminated)
@@ -235,6 +240,24 @@ final class SQLTests: XCTestCase {
     XCTAssertFalse(replacement === first)
     XCTAssertFalse(replacement.executor.isTerminated)
     _ = await newApp.delete()
+  }
+
+  func testADeletedAppIsRejected() async throws {
+    let name = SQLTestValues.uniqueAppName()
+    FirebaseApp.configure(name: name, options: SQLTestValues.options())
+    let app = try XCTUnwrap(FirebaseApp.app(name: name))
+    XCTAssertNil(SQL.deletedAppMessage(app))
+
+    let deleted = await app.delete()
+
+    XCTAssertTrue(deleted)
+    XCTAssertEqual(SQL.deletedAppMessage(app), "The Firebase app named \"\(name)\" was deleted.")
+    // The app configured again with that name is another app, and the deleted app stays deleted.
+    let newApp = SQLTestValues.configureApp(name: name, deletedAfter: self)
+    XCTAssertNil(SQL.deletedAppMessage(newApp))
+    XCTAssertNotNil(SQL.deletedAppMessage(app))
+    // An app that FirebaseCore never knew, which only tests can create, counts as deleted.
+    XCTAssertNotNil(SQL.deletedAppMessage(SQLTestValues.makeApp()))
   }
 
   // MARK: - setHeaders(_:)

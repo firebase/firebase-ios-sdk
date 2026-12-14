@@ -222,8 +222,8 @@ final class FilterBuilderTests: XCTestCase {
         .textSearch("body", query: "a b", type: .plain)
         .textSearch("body", query: "a b", config: "simple", type: .phrase)
         .textSearch("body", query: "\"a b\" -c", type: .websearch)
-        .fts("body", query: "x | y")
-        .fts("body", query: "z", config: "english_2")
+        .textSearch("body", query: "x | y")
+        .textSearch("body", query: "z", config: "english_2")
     }
 
     XCTAssertEqual(sent, [

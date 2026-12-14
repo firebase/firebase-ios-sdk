@@ -41,6 +41,10 @@ import Foundation
 ///   .value
 /// ```
 public struct FilterBuilder: Sendable {
+  /// Compatibility alias of ``FilterOperator`` for migrating from `supabase-swift`, where the
+  /// operator of ``not(_:operator:value:)`` is a `PostgrestFilterBuilder.Operator`.
+  public typealias Operator = FilterOperator
+
   let sql: SQL
   let state: RequestState
 
@@ -256,12 +260,6 @@ public struct FilterBuilder: Sendable {
       $0.textSearch(column, query: query, config: config,
                     operator: type?.rawValue ?? FilterOperator.fts.rawValue)
     }
-  }
-
-  /// Keeps the rows where the `tsvector` in `column` matches the `to_tsquery` query `query`:
-  /// `<column>=fts.<query>`. The same as ``textSearch(_:query:config:type:)`` without a type.
-  public func fts(_ column: String, query: String, config: String? = nil) -> FilterBuilder {
-    textSearch(column, query: query, config: config, type: nil)
   }
 
   // MARK: - Logical and generic filters

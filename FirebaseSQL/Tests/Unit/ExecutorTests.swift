@@ -348,7 +348,8 @@ final class ExecutorTests: XCTestCase {
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "The token is not valid.", category: .platform,
-                                           code: "UNAUTHENTICATED", status: 401))
+                                           code: "UNAUTHENTICATED", status: 401,
+                                           details: "Unauthorized"))
     XCTAssertEqual(transport.requests.count, 2)
   }
 
@@ -377,7 +378,8 @@ final class ExecutorTests: XCTestCase {
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "permission denied for table todos",
-                                           category: .postgrest, code: "42501", status: 401))
+                                           category: .postgrest, code: "42501", status: 401,
+                                           details: "Unauthorized"))
     XCTAssertEqual(transport.requests.count, 1)
     XCTAssertEqual(auth.forcedRefreshCount, 0)
     XCTAssertEqual(appCheck.forcedRefreshCount, 0)
@@ -496,8 +498,9 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testAFailedRefreshIsForcedAgainByTheNextRequest() async throws {
-    // The refresh after the 401 fails, for example without network, so the request fails. The
-    // next request that the server rejects with the same token refreshes it again.
+    // The refresh after the 401 fails, for example without network, so the request fails with the
+    // error of Firebase Authentication. The next request refreshes the token again, instead of
+    // sending the token that the server rejected.
     let auth = AuthInteropFake(token: "cached-token",
                                refreshes: [.failure(AuthErrorFake()), .success("fresh-token")])
     let transport = TransportFake { request, _ in
@@ -505,14 +508,118 @@ final class ExecutorTests: XCTestCase {
     }
     let fixture = SQLFixture(transport: transport, auth: auth)
 
-    let failed = await sqlError { try await fixture.sql.from("todos").select().execute() }
+    let failed = await thrownError { try await fixture.sql.from("todos").select().execute() }
     let next = try await fixture.sql.from("todos").select().execute()
 
-    XCTAssertEqual(failed?.status, 401)
+    XCTAssertEqual(failed as? AuthErrorFake, AuthErrorFake(), "\(String(describing: failed))")
     XCTAssertEqual(next.status, 200)
-    XCTAssertEqual(auth.forcedRefreshCount, 2)
+    XCTAssertEqual(auth.calls, [false, true, true, false])
     XCTAssertEqual(transport.requests.map { $0.header("x-firebase-auth-token") },
-                   ["cached-token", "cached-token", "cached-token", "fresh-token"])
+                   ["cached-token", "fresh-token"])
+  }
+
+  func testARequestIsNeverSentAgainWithoutATokenAfterAFailedRefresh() async throws {
+    // Firebase Authentication signs the user out when the refresh fails because the token was
+    // revoked, for example. The request fails with that error, rather than being sent again
+    // without a token, with the permissions of a signed-out user.
+    let signedOut = AsyncEvent()
+    let auth = AuthInteropFake { forcingRefresh in
+      if signedOut.isSignaled {
+        return nil
+      }
+      guard forcingRefresh else { return "revoked-token" }
+      signedOut.signal()
+      throw AuthErrorFake(reason: "The token was revoked.")
+    }
+    let transport = TransportFake { request, _ in
+      request.header("x-firebase-auth-token") == "revoked-token" ? .unauthenticated : .json("[]")
+    }
+    let fixture = SQLFixture(transport: transport, auth: auth)
+
+    let error = await thrownError { try await fixture.sql.from("todos").select().execute() }
+
+    XCTAssertEqual(error as? AuthErrorFake, AuthErrorFake(reason: "The token was revoked."))
+    XCTAssertEqual(transport.requests.map { $0.header("x-firebase-auth-token") }, ["revoked-token"])
+
+    // The next request refreshes the token again and finds no signed-in user, so it's sent without
+    // a token, like any request of a signed-out user.
+    let next = try await fixture.sql.from("todos").select().execute()
+
+    XCTAssertEqual(next.status, 200)
+    XCTAssertEqual(auth.calls, [false, true, true, false])
+    XCTAssertEqual(transport.requests.map { $0.header("x-firebase-auth-token") },
+                   ["revoked-token", nil])
+  }
+
+  func testARequestThatStartsDuringARefreshWaitsForItRatherThanSendTheRejectedToken() async throws {
+    let refreshing = AsyncEvent()
+    let refreshGate = AsyncEvent()
+    let refreshed = AsyncEvent()
+    let auth = AuthInteropFake { forcingRefresh in
+      guard forcingRefresh else { return refreshed.isSignaled ? "new-token" : "old-token" }
+      refreshing.signal()
+      _ = await refreshGate.wait()
+      refreshed.signal()
+      return "new-token"
+    }
+    let transport = TransportFake { request, _ in
+      request.header("x-firebase-auth-token") == "old-token" ? .unauthenticated : .json("[]")
+    }
+    let fixture = SQLFixture(transport: transport, auth: auth)
+    let first = Task { try await fixture.sql.from("todos").select().execute() }
+    let didRefresh = await refreshing.wait()
+    XCTAssertTrue(didRefresh)
+
+    let second = Task { try await fixture.sql.from("todos").select().execute() }
+    // Leaves the second request the time to send the old token, which it must not do.
+    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(transport.requests.count, 1)
+    refreshGate.signal()
+
+    let statuses = try await [first.value.status, second.value.status]
+    XCTAssertEqual(statuses, [200, 200])
+    XCTAssertEqual(auth.forcedRefreshCount, 1)
+    XCTAssertEqual(transport.requests.compactMap { $0.header("x-firebase-auth-token") },
+                   ["old-token", "new-token", "new-token"])
+  }
+
+  func testAFailedRefreshOfTheAuthTokenStillRefreshesTheAppCheckToken() async throws {
+    // Both tokens are refreshed, because the response doesn't say which one the server rejected.
+    // The App Check token is refreshed even though the request fails, so the next request carries
+    // the new one.
+    let auth = AuthInteropFake(token: "cached-token",
+                               refreshes: [.failure(AuthErrorFake()), .success("fresh-token")])
+    let appCheck = AppCheckInteropFake(token: "app-check-1", refreshedTokens: ["app-check-2"])
+    let transport = TransportFake { request, _ in
+      request.header("X-Firebase-AppCheck") == "app-check-1" ? .unauthenticated : .json("[]")
+    }
+    let fixture = SQLFixture(transport: transport, auth: auth, appCheck: appCheck)
+
+    let failed = await thrownError { try await fixture.sql.from("todos").select().execute() }
+    let next = try await fixture.sql.from("todos").select().execute()
+
+    XCTAssertEqual(failed as? AuthErrorFake, AuthErrorFake(), "\(String(describing: failed))")
+    XCTAssertEqual(next.status, 200)
+    XCTAssertEqual(transport.requests.map { $0.header("x-firebase-auth-token") },
+                   ["cached-token", "fresh-token"])
+    XCTAssertEqual(transport.requests.map { $0.header("X-Firebase-AppCheck") },
+                   ["app-check-1", "app-check-2"])
+    XCTAssertEqual(appCheck.calls, [false, true, false])
+  }
+
+  func testAnAppCheckErrorDuringARefreshSendsTheRequestAgainWithThePlaceholderToken() async throws {
+    // Unlike Firebase Authentication, App Check doesn't fail: with an error, it returns the
+    // placeholder token, so that the server decides whether App Check is enforced.
+    let appCheck = AppCheckInteropFake(error: AppCheckErrorFake())
+    let transport = TransportFake(responses: [.unauthenticated])
+    let fixture = SQLFixture(transport: transport, appCheck: appCheck)
+
+    let result = try await fixture.sql.from("todos").select().execute()
+
+    XCTAssertEqual(result.status, 200)
+    XCTAssertEqual(transport.requests.map { $0.header("X-Firebase-AppCheck") },
+                   [AppCheckInteropFake.placeholderToken, AppCheckInteropFake.placeholderToken])
+    XCTAssertEqual(appCheck.calls, [false, true, false])
   }
 
   func testARefreshThatReturnsTheSameTokenSendsTheRequestOnlyOnceMore() async throws {
@@ -642,7 +749,8 @@ final class ExecutorTests: XCTestCase {
 
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503: ", category: .platform, status: 503))
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503: ", category: .platform, status: 503,
+                                           details: "Service Unavailable"))
     XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
     XCTAssertEqual(attempts.values, [0, 1, 2])
   }
@@ -732,7 +840,7 @@ final class ExecutorTests: XCTestCase {
     }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404: ", category: .postgrest,
-                                           code: "PGRST205", status: 404))
+                                           code: "PGRST205", status: 404, details: "Not Found"))
   }
 
   // MARK: - Responses
@@ -1058,6 +1166,30 @@ final class ExecutorTests: XCTestCase {
     await fixture.sql.terminate()
 
     XCTAssertTrue(fixture.sql.executor.isTerminated)
+  }
+
+  func testTerminatingWithoutWaitingRefusesEveryCallAtOnceAndStopsARequestInFlight() async throws {
+    let started = AsyncEvent()
+    let transport = TransportFake { _, _ in
+      started.signal()
+      try await Task.sleep(nanoseconds: 60_000_000_000)
+      return .json("[]")
+    }
+    let fixture = SQLFixture(transport: transport)
+    let task = Task { try await fixture.sql.from("todos").select().execute() }
+    let didStart = await started.wait()
+    XCTAssertTrue(didStart)
+
+    fixture.sql.terminateWithoutWaiting()
+
+    XCTAssertTrue(fixture.sql.executor.isTerminated)
+    let headersError = syncSQLError { try fixture.sql.setHeaders([:]) }
+    XCTAssertEqual(headersError?.code, FirebaseSQLError.Code.terminated)
+    let later = await sqlError { try await fixture.sql.from("todos").select().execute() }
+    XCTAssertEqual(later?.code, FirebaseSQLError.Code.terminated)
+    let error = await sqlError { try await task.value }
+    XCTAssertEqual(error?.code, FirebaseSQLError.Code.terminated)
+    XCTAssertEqual(transport.requests.count, 1)
   }
 
   // MARK: - Cancellation

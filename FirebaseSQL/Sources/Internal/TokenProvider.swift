@@ -21,8 +21,11 @@ private import FirebaseCoreInternal
 
 /// Gets the Firebase Authentication and Firebase App Check tokens of the requests.
 ///
-/// When the server rejects a token, ``refresh(rejected:)`` refreshes it. The requests that the
-/// server rejects with the same token share one refresh.
+/// When the server rejects a token, ``refresh(rejected:includingAppCheck:)`` refreshes it. The
+/// requests that the server rejects with the same token share one refresh. The requests that start
+/// during a refresh of the Firebase Authentication token wait for it, rather than send the token
+/// that the server rejected. When that refresh fails, the requests that wait for it fail with its
+/// error, and the next request refreshes the token again.
 final class TokenProvider: Sendable {
   private let auth: AuthInterop?
   private let appCheck: AppCheckInterop?
@@ -49,18 +52,26 @@ final class TokenProvider: Sendable {
 
   /// Returns the tokens of a request.
   ///
+  /// While the Firebase Authentication token that the server rejected is refreshed, the request
+  /// waits for the refresh, and after the refresh failed, the request refreshes the token again, so
+  /// that it doesn't carry the token that the server rejected.
+  ///
   /// When the task is cancelled, it stops waiting for the providers at once, even when they never
   /// answer, so that a cancelled request and ``RequestExecutor/terminate()`` end promptly.
   ///
   /// - Throws: The error of Firebase Authentication when the token of the signed-in user can't be
-  ///   retrieved: the request must not run with the permissions of a signed-out user; or a
-  ///   `CancellationError`.
+  ///   retrieved or refreshed: the request must not run with the permissions of a signed-out user;
+  ///   or a `CancellationError`.
   func tokens() async throws -> Tokens {
     // A `Task`, not `async let`, works around a Swift 6.3 regression; see
     // https://github.com/firebase/firebase-ios-sdk/issues/15974.
     let appCheckToken = Task { await self.appCheckToken(forcingRefresh: false) }
     return try await withTaskCancellationHandler {
       do {
+        if let rejectedToken = self.authRefresher.pendingToken {
+          try await self.refresh(rejected: Tokens(auth: rejectedToken, appCheck: nil),
+                                 includingAppCheck: false)
+        }
         let authToken = try await self.authToken(forcingRefresh: false)
         // An empty token is not sent, like no token.
         return await Tokens(auth: authToken.flatMap { $0.isEmpty ? nil : $0 },
@@ -79,18 +90,29 @@ final class TokenProvider: Sendable {
   /// The requests that the server rejected with the same token share the refresh, so a cancelled
   /// request stops waiting for it without stopping it.
   ///
+  /// App Check doesn't fail: with an error, it returns the placeholder token, which the request
+  /// then sends, so that the server decides whether App Check is enforced.
+  ///
   /// - Parameters:
   ///   - rejected: The tokens of the rejected request.
   ///   - includingAppCheck: Whether the App Check token can be the rejected one. PostgREST checks
   ///     only the Firebase Authentication token: the service checks App Check before.
-  func refresh(rejected: Tokens, includingAppCheck: Bool) async {
+  /// - Throws: The error of Firebase Authentication when the refresh of its token fails: the
+  ///   request must not be sent again with the token that the server rejected, or without a token
+  ///   when Firebase Authentication signed the user out. Or a `CancellationError`.
+  func refresh(rejected: Tokens, includingAppCheck: Bool) async throws {
     let box = ThrowingOnceContinuation<Void>()
-    try? await withTaskCancellationHandler {
+    try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         guard box.store(continuation) else { return }
         Task {
-          await self.refreshTokens(rejected: rejected, includingAppCheck: includingAppCheck)
-          box.resume(returning: ())
+          do {
+            try await self.refreshTokens(rejected: rejected,
+                                         includingAppCheck: includingAppCheck)
+            box.resume(returning: ())
+          } catch {
+            box.resume(throwing: error)
+          }
         }
       }
     } onCancel: {
@@ -98,16 +120,31 @@ final class TokenProvider: Sendable {
     }
   }
 
-  private func refreshTokens(rejected: Tokens, includingAppCheck: Bool) async {
-    if let token = rejected.auth, auth != nil {
-      await authRefresher.refresh(rejectedToken: token) {
-        (try? await self.authToken(forcingRefresh: true)) != nil
+  private func refreshTokens(rejected: Tokens, includingAppCheck: Bool) async throws {
+    // The tokens are refreshed at the same time. The App Check token is refreshed even when the
+    // refresh of the Firebase Authentication token fails, so that the next request carries a new
+    // one, and its refresh never fails.
+    var appCheckRefresh: Task<Void, Never>?
+    if includingAppCheck, let token = rejected.appCheck, appCheck != nil {
+      appCheckRefresh = Task {
+        try? await self.appCheckRefresher.refresh(rejectedToken: token) {
+          _ = await self.appCheckToken(forcingRefresh: true)
+        }
       }
     }
-    if includingAppCheck, let token = rejected.appCheck, appCheck != nil {
-      await appCheckRefresher.refresh(rejectedToken: token) {
-        await self.appCheckToken(forcingRefresh: true) != nil
+    var authError: (any Error)?
+    if let token = rejected.auth, auth != nil {
+      do {
+        try await authRefresher.refresh(rejectedToken: token) {
+          _ = try await self.authToken(forcingRefresh: true)
+        }
+      } catch {
+        authError = error
       }
+    }
+    await appCheckRefresh?.value
+    if let authError {
+      throw authError
     }
   }
 
@@ -290,26 +327,67 @@ private final class ThrowingOnceContinuation<Value: Sendable>: Sendable {
 ///
 /// A refresh that succeeded serves the later requests with the same rejected token, which the
 /// provider no longer returns. A refresh that failed is forgotten, so that the next request that
-/// the server rejects with that token refreshes it again.
-private actor TokenRefresher {
-  private var rejectedToken: String?
-  private var refresh: Task<Bool, Never>?
+/// the server rejects with that token refreshes it again. While a refresh runs, and after it
+/// failed, its token is the ``pendingToken``.
+private final class TokenRefresher: Sendable {
+  /// The refresh of the token that the server rejected last.
+  private enum State {
+    case idle
+    case running(rejectedToken: String, refresh: Task<Void, any Error>)
+    case succeeded(rejectedToken: String)
+    case failed(rejectedToken: String)
+  }
 
-  /// - Parameter operation: Refreshes the token, and returns whether it succeeded.
-  func refresh(rejectedToken token: String,
-               _ operation: @escaping @Sendable () async -> Bool) async {
-    if token == rejectedToken, let refresh {
-      // A refresh for this token is running or has succeeded.
-      _ = await refresh.value
-      return
+  private let state = UnfairLock(State.idle)
+
+  /// The rejected token whose refresh runs or failed, which a new request waits for or refreshes
+  /// again before it gets its token, or `nil`.
+  var pendingToken: String? {
+    state.withLock { state -> String? in
+      switch state {
+      case let .running(token, _), let .failed(token): return token
+      case .idle, .succeeded: return nil
+      }
     }
-    rejectedToken = token
-    let refresh = Task { await operation() }
-    self.refresh = refresh
-    let succeeded = await refresh.value
-    if !succeeded, rejectedToken == token {
-      rejectedToken = nil
-      self.refresh = nil
+  }
+
+  /// Refreshes the token, or waits for the refresh of the same rejected token that runs, or
+  /// returns at once after the refresh of that token succeeded.
+  ///
+  /// - Parameters:
+  ///   - token: The token that the server rejected.
+  ///   - operation: Refreshes the token, and throws when the refresh fails.
+  /// - Throws: The error of the refresh.
+  func refresh(rejectedToken token: String,
+               _ operation: @escaping @Sendable () async throws -> Void) async throws {
+    let refresh = state.withLock { state -> Task<Void, any Error>? in
+      switch state {
+      case let .running(rejectedToken, refresh) where rejectedToken == token:
+        return refresh
+      case let .succeeded(rejectedToken) where rejectedToken == token:
+        return nil
+      default:
+        let refresh = Task { try await operation() }
+        state = .running(rejectedToken: token, refresh: refresh)
+        return refresh
+      }
+    }
+    guard let refresh else { return }
+    do {
+      try await refresh.value
+      finish(refresh, as: .succeeded(rejectedToken: token))
+    } catch {
+      finish(refresh, as: .failed(rejectedToken: token))
+      throw error
+    }
+  }
+
+  /// Records the end of `refresh`, unless the refresh of another token replaced it.
+  private func finish(_ refresh: Task<Void, any Error>, as newState: State) {
+    state.withLock { state in
+      if case let .running(_, current) = state, current == refresh {
+        state = newState
+      }
     }
   }
 }
