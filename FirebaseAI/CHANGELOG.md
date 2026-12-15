@@ -1,3 +1,7 @@
+# Unreleased
+- [feature] `GeminiLanguageModel` now supports `ContextOptions.reasoningLevel`,
+  mapping built-in and custom levels to Gemini's `thinkingLevel`. (#17246)
+
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
   model, so tools that take an `ImageReference`, such as Vision's
