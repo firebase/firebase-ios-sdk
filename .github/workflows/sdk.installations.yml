@@ -11,6 +11,8 @@ on:
     - 'scripts/spm_test_schemes/InstallationsUnit.xcscheme'
     - '.github/workflows/sdk.installations.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseInstallations.json'
     - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
@@ -31,6 +33,7 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: InstallationsUnit
+      coverage_baseline: scripts/coverage_baselines/FirebaseInstallations.json
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
