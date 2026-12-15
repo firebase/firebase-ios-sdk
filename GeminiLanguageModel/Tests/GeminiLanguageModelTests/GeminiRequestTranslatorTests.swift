@@ -741,6 +741,177 @@
       #expect(functionDeclarations.map(\.name) == ["getWeather"])
     }
 
+    @Test(arguments: [
+      (ContextOptions.ReasoningLevel.light, Shared.ThinkingConfig.ThinkingLevel.low),
+      (.moderate, .medium),
+      (.deep, .high),
+    ])
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translate maps standard reasoning level to thinkingLevel`(
+      reasoningLevel: ContextOptions.ReasoningLevel,
+      expectedThinkingLevel: Shared.ThinkingConfig.ThinkingLevel
+    ) throws {
+      let request = LanguageModelExecutorGenerationRequest(
+        id: UUID(),
+        transcript: Transcript(
+          entries: [
+            .prompt(Transcript.Prompt(segments: [.text(Transcript.TextSegment(content: "Hello"))]))
+          ]
+        ),
+        enabledTools: [],
+        schema: nil,
+        generationOptions: GenerationOptions(),
+        contextOptions: ContextOptions(reasoningLevel: reasoningLevel),
+        metadata: [:]
+      )
+
+      let result = try GeminiRequestTranslator.translate(request, isAtToolCallingTurnLimit: false)
+
+      let generationConfig = try #require(result.generationConfig)
+      #expect(generationConfig.responseMIMEType == nil)
+      #expect(generationConfig.responseJSONSchema == nil)
+      let thinkingConfig = try #require(generationConfig.thinkingConfig)
+      #expect(thinkingConfig.thinkingLevel == expectedThinkingLevel)
+      #expect(thinkingConfig.includeThoughts == nil)
+      #expect(thinkingConfig.thinkingBudget == nil)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig returns nil when schema and reasoningLevel are nil`() throws {
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: nil,
+        reasoningLevel: nil
+      )
+
+      #expect(config == nil)
+    }
+
+    @Test(arguments: [
+      ("minimal", Shared.ThinkingConfig.ThinkingLevel.minimal),
+      ("MINIMAL", .minimal),
+      ("  xHigh\n", .xhigh),
+      ("Low", .low),
+      ("medium", .medium),
+      ("HIGH", .high),
+    ])
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig normalizes known .custom level to thinkingLevel`(
+      rawValue: String,
+      expectedThinkingLevel: Shared.ThinkingConfig.ThinkingLevel
+    ) throws {
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: nil,
+        reasoningLevel: .custom(rawValue)
+      )
+
+      let thinkingConfig = try #require(config?.thinkingConfig)
+      #expect(thinkingConfig.thinkingLevel == expectedThinkingLevel)
+      #expect(thinkingConfig.includeThoughts == nil)
+      #expect(thinkingConfig.thinkingBudget == nil)
+    }
+
+    @Test(arguments: [
+      ("light", "LIGHT"),
+      ("moderate", "MODERATE"),
+      ("deep", "DEEP"),
+    ])
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig forwards standard name in .custom as unrecognized`(
+      rawValue: String,
+      expectedRawValue: String
+    ) throws {
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: nil,
+        reasoningLevel: .custom(rawValue)
+      )
+
+      let thinkingLevel = try #require(config?.thinkingConfig?.thinkingLevel)
+      #expect(thinkingLevel == .unrecognized(expectedRawValue))
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig forwards unknown .custom level uppercased in JSON`() throws {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: nil,
+        reasoningLevel: .custom("xxhigh")
+      )
+
+      let thinkingLevel = try #require(config?.thinkingConfig?.thinkingLevel)
+      #expect(thinkingLevel == .unrecognized("XXHIGH"))
+      let json = String(decoding: try encoder.encode(config), as: UTF8.self)
+      #expect(json == #"{"thinkingConfig":{"thinkingLevel":"XXHIGH"}}"#)
+    }
+
+    @Test(arguments: [
+      "",
+      "   \t\n",
+      "THINKING_LEVEL_UNSPECIFIED",
+      "thinking_level_unspecified",
+    ])
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig throws unsupportedCapability for invalid .custom level`(
+      rawValue: String
+    ) {
+      do {
+        _ = try GeminiRequestTranslator.translateGenerationConfig(
+          schema: nil,
+          reasoningLevel: .custom(rawValue)
+        )
+        Issue.record("Expected unsupportedCapability error.")
+      } catch LanguageModelError.unsupportedCapability(let error) {
+        #expect(error.capability == .reasoning)
+      } catch {
+        Issue.record("Unexpected error thrown: \(error)")
+      }
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig sets schema and thinkingConfig together`() throws {
+      let schema = UserProfile.generationSchema
+
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: schema,
+        reasoningLevel: .deep
+      )
+
+      let generationConfig = try #require(config)
+      #expect(generationConfig.responseMIMEType == "application/json")
+      let schemaObject = try #require(generationConfig.responseJSONSchema)
+      #expect(schemaObject["x-order"] == nil)
+      #expect(schemaObject["propertyOrdering"] != nil)
+      let thinkingConfig = try #require(generationConfig.thinkingConfig)
+      #expect(thinkingConfig.thinkingLevel == .high)
+      #expect(thinkingConfig.includeThoughts == nil)
+      #expect(thinkingConfig.thinkingBudget == nil)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `translateGenerationConfig JSON omits includeThoughts and thinkingBudget`() throws {
+      let encoder = JSONEncoder()
+      let config = try #require(
+        try GeminiRequestTranslator.translateGenerationConfig(
+          schema: nil,
+          reasoningLevel: .light
+        )
+      )
+
+      let data = try encoder.encode(config)
+
+      let jsonObject = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+      let thinkingConfig = try #require(jsonObject["thinkingConfig"] as? [String: Any])
+      #expect(thinkingConfig.keys.sorted() == ["thinkingLevel"])
+      #expect(thinkingConfig["thinkingLevel"] as? String == "LOW")
+      #expect(thinkingConfig["includeThoughts"] == nil)
+      #expect(thinkingConfig["thinkingBudget"] == nil)
+    }
+
     // MARK: - Helper Methods
 
     /// Returns a request that enables no tools, after a tool call, with two instructions entries.

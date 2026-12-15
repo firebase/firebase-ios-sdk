@@ -34,7 +34,7 @@
     ///     call functions.
     /// - Returns: A `GenerateContent.Request` configured for the Gemini API.
     /// - Throws: An error if transcript or schema translation fails, or if the request specifies an
-    ///   unrecognized tool calling mode.
+    ///   unrecognized tool calling mode or an unsupported reasoning level.
     static func translate(
       _ request: LanguageModelExecutorGenerationRequest,
       isAtToolCallingTurnLimit: Bool
@@ -66,7 +66,10 @@
             isAtToolCallingTurnLimit: isAtToolCallingTurnLimit
           )
         )
-        $0.generationConfig = try translateGenerationConfig(schema: request.schema)
+        $0.generationConfig = try translateGenerationConfig(
+          schema: request.schema,
+          reasoningLevel: request.contextOptions.reasoningLevel
+        )
       }
     }
 
@@ -150,21 +153,93 @@
       return turnCount
     }
 
-    /// Translates an optional `GenerationSchema` into a Gemini `GenerationConfig`.
+    /// Translates an optional `GenerationSchema` and reasoning level into a Gemini
+    /// `GenerationConfig`.
     ///
-    /// - Parameter schema: An optional generation schema specifying structured output constraints.
-    /// - Returns: A `GenerationConfig` configured with response schema, or `nil` if `schema` is
-    ///   `nil`.
-    /// - Throws: An error if encoding the schema fails or if an unsupported generation guide is
-    ///   detected.
-    static func translateGenerationConfig(schema: GenerationSchema?) throws -> Shared
-      .GenerationConfig?
-    {
-      guard let schema else { return nil }
+    /// - Parameters:
+    ///   - schema: An optional generation schema specifying structured output constraints.
+    ///   - reasoningLevel: An optional reasoning level specifying the model's thinking depth.
+    /// - Returns: A `GenerationConfig` configured with the response schema and thinking
+    ///   configuration, or `nil` if both `schema` and `reasoningLevel` are `nil`.
+    /// - Throws: An error if encoding the schema fails, an unsupported generation guide is
+    ///   detected, or `reasoningLevel` is unsupported.
+    static func translateGenerationConfig(
+      schema: GenerationSchema?,
+      reasoningLevel: ContextOptions.ReasoningLevel? = nil
+    ) throws -> Shared.GenerationConfig? {
+      let thinkingConfig = try translateThinkingConfig(reasoningLevel: reasoningLevel)
+      guard schema != nil || thinkingConfig != nil else { return nil }
 
       return try Shared.GenerationConfig {
-        $0.responseMIMEType = "application/json"
-        $0.responseJSONSchema = try schema.toGeminiJSONSchema()
+        if let schema {
+          $0.responseMIMEType = "application/json"
+          $0.responseJSONSchema = try schema.toGeminiJSONSchema()
+        }
+        $0.thinkingConfig = thinkingConfig
+      }
+    }
+
+    /// Translates an optional `ContextOptions.ReasoningLevel` into a Gemini `ThinkingConfig`.
+    ///
+    /// Leaves `includeThoughts` and `thinkingBudget` unset (`nil`) so the backend keeps its default
+    /// behavior for thought summaries and does not combine legacy budgets with `thinkingLevel`.
+    ///
+    /// - Parameter reasoningLevel: An optional reasoning level specifying the model's thinking
+    ///   depth.
+    /// - Returns: A `ThinkingConfig` with `thinkingLevel` set, or `nil` if `reasoningLevel` is
+    ///   `nil`.
+    /// - Throws: `LanguageModelError.unsupportedCapability` if `reasoningLevel` is unsupported.
+    static func translateThinkingConfig(
+      reasoningLevel: ContextOptions.ReasoningLevel?
+    ) throws -> Shared.ThinkingConfig? {
+      guard let reasoningLevel else { return nil }
+      let level = try translateThinkingLevel(reasoningLevel)
+      return Shared.ThinkingConfig {
+        $0.thinkingLevel = level
+      }
+    }
+
+    /// Translates a `ContextOptions.ReasoningLevel` into a Gemini `ThinkingConfig.ThinkingLevel`.
+    ///
+    /// Maps `.light` to `.low`, `.moderate` to `.medium`, and `.deep` to `.high`. For
+    /// `.custom(String)`, trims surrounding whitespace and newlines, uppercases the value, rejects
+    /// empty strings and `"THINKING_LEVEL_UNSPECIFIED"`, and forwards all other values through
+    /// `Shared.ThinkingConfig.ThinkingLevel(rawValue:)`.
+    ///
+    /// - Parameter reasoningLevel: The reasoning level from the request's context options.
+    /// - Returns: The corresponding Gemini wire `ThinkingLevel`.
+    /// - Throws: `LanguageModelError.unsupportedCapability` with `capability` set to `.reasoning`
+    ///   if `reasoningLevel` is an empty or whitespace-only custom string,
+    ///   `"THINKING_LEVEL_UNSPECIFIED"` (case-insensitive), or a case that this version of the SDK
+    ///   does not recognize.
+    static func translateThinkingLevel(
+      _ reasoningLevel: ContextOptions.ReasoningLevel
+    ) throws -> Shared.ThinkingConfig.ThinkingLevel {
+      switch reasoningLevel {
+      case .light:
+        return .low
+      case .moderate:
+        return .medium
+      case .deep:
+        return .high
+      case .custom(let rawValue):
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty, normalized != "THINKING_LEVEL_UNSPECIFIED" else {
+          throw LanguageModelError.unsupportedCapability(
+            LanguageModelError.UnsupportedCapability(
+              capability: .reasoning,
+              debugDescription: "Unsupported custom reasoning level: \"\(rawValue)\"."
+            )
+          )
+        }
+        return Shared.ThinkingConfig.ThinkingLevel(rawValue: normalized)
+      @unknown default:
+        throw LanguageModelError.unsupportedCapability(
+          LanguageModelError.UnsupportedCapability(
+            capability: .reasoning,
+            debugDescription: "Unsupported reasoning level: \(reasoningLevel)."
+          )
+        )
       }
     }
 

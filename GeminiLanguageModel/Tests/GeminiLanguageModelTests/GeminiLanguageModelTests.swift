@@ -1395,6 +1395,162 @@
       }
     }
 
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `session.respond sends thinkingConfig for contextOptions.reasoningLevel`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedBodies = try Self.mockStreamResponseBodies([
+        Self.streamChunk("42", isFinal: true, usageMetadata: "{}")
+      ])
+      let session = LanguageModelSession(model: Self.makeMockModel())
+
+      let response = try await session.respond(
+        to: "What is 6x7?",
+        contextOptions: .init(reasoningLevel: .deep)
+      )
+
+      #expect(response.content == "42")
+      let bodies = recordedBodies.all
+      #expect(bodies.count == 1)
+      let body = try #require(bodies.first)
+      let bodyString = String(decoding: body, as: UTF8.self)
+      #expect(bodyString.contains(#""thinkingConfig":{"thinkingLevel":"HIGH"}"#))
+      let jsonObject = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+      let generationConfig = try #require(jsonObject["generationConfig"] as? [String: Any])
+      let thinkingConfig = try #require(generationConfig["thinkingConfig"] as? [String: Any])
+      #expect(thinkingConfig.keys.sorted() == ["thinkingLevel"])
+      #expect(thinkingConfig["thinkingLevel"] as? String == "HIGH")
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `DynamicProfile uses innermost reasoningLevel modifier`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(.light)
+        .reasoningLevel(.deep)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(to: "Hello")
+
+      #expect(response.content == "Hello")
+      let requests = recordedRequests.all
+      #expect(requests.count == 1)
+      #expect(requests.first?.generationConfig?.thinkingConfig?.thinkingLevel == .low)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `DynamicProfile inner nil clears outer reasoningLevel in request JSON`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedBodies = try Self.mockStreamResponseBodies([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(nil)
+        .reasoningLevel(.deep)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(to: "Hello")
+
+      #expect(response.content == "Hello")
+      let bodies = recordedBodies.all
+      #expect(bodies.count == 1)
+      let body = try #require(bodies.first)
+      let jsonObject = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+      #expect(jsonObject["generationConfig"] == nil)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `Per-call contextOptions.reasoningLevel overrides DynamicProfile`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(.light)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(
+        to: "Hello",
+        contextOptions: ContextOptions(reasoningLevel: .moderate)
+      )
+
+      #expect(response.content == "Hello")
+      let requests = recordedRequests.all
+      #expect(requests.count == 1)
+      #expect(requests.first?.generationConfig?.thinkingConfig?.thinkingLevel == .medium)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `Invalid custom reasoningLevel throws before HTTP and reverts transcript`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Unexpected", isFinal: true, usageMetadata: "{}")
+      ])
+      let session = LanguageModelSession(model: Self.makeMockModel())
+
+      do {
+        _ = try await session.respond(
+          to: "Hello",
+          contextOptions: ContextOptions(reasoningLevel: .custom(""))
+        )
+        Issue.record("Expected unsupportedCapability error.")
+      } catch LanguageModelError.unsupportedCapability(let error) {
+        #expect(error.capability == .reasoning)
+      } catch {
+        Issue.record("Unexpected error thrown: \(error)")
+      }
+
+      #expect(recordedRequests.all.isEmpty)
+      #expect(session.transcript.isEmpty)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `session.respond throws apiError for HTTP 400 unsupported reasoningLevel`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let model = Self.makeMockModel()
+      let expectedURL = try Self.makeExpectedStreamURL()
+      let httpResponse = try HTTPURLResponse.mock(
+        url: expectedURL,
+        statusCode: 400,
+        headerFields: ["Content-Type": "application/json"]
+      )
+      let errorPayload =
+        #"{"error": {"code": 400, "#
+        + #""message": "Thinking level MINIMAL is not supported for this model.", "#
+        + #""status": "INVALID_ARGUMENT"}}"#
+      MockHTTPURLProtocol.setHandler(for: expectedURL) { _, proto in
+        proto.client?.urlProtocol(proto, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+        proto.client?.urlProtocol(proto, didLoad: Data(errorPayload.utf8))
+        proto.client?.urlProtocolDidFinishLoading(proto)
+      }
+      let session = LanguageModelSession(model: model)
+
+      do {
+        _ = try await session.respond(
+          to: "Hello",
+          contextOptions: ContextOptions(reasoningLevel: .custom("minimal"))
+        )
+        Issue.record("Expected GeminiLanguageModel.Error.apiError.")
+      } catch GeminiLanguageModel.Error.apiError(let apiError) {
+        #expect(apiError.code == "INVALID_ARGUMENT")
+        #expect(apiError.statusCode == 400)
+        #expect(apiError.message.contains("MINIMAL"))
+      } catch {
+        Issue.record("Unexpected error thrown: \(error)")
+      }
+    }
+
     // MARK: - Helper Methods
 
     /// The final text response sent by `mockToolCallingLoop`.
@@ -1470,6 +1626,52 @@
         proto.client?.urlProtocolDidFinishLoading(proto)
       }
       return recordedRequests
+    }
+
+    /// Records the raw request bodies intercepted by `MockHTTPURLProtocol`.
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    private final class RecordedBodies: Sendable {
+      private let bodies = Mutex<[Data]>([])
+
+      /// The recorded request bodies, in the order they were sent.
+      var all: [Data] { bodies.withLock { $0 } }
+
+      /// Records a request body and returns the number of bodies recorded so far.
+      ///
+      /// - Parameter body: The raw HTTP body data to record.
+      /// - Returns: The number of bodies recorded, including `body`.
+      func append(_ body: Data) -> Int {
+        bodies.withLock {
+          $0.append(body)
+          return $0.count
+        }
+      }
+    }
+
+    /// Mocks a model that responds to each request with a server-sent events payload and records
+    /// the raw HTTP request bodies.
+    ///
+    /// - Parameter ssePayloads: The payloads to respond with, in request order. Requests after the
+    ///   last payload receive the last payload.
+    /// - Returns: The raw request bodies that the mock receives.
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    private static func mockStreamResponseBodies(_ ssePayloads: [String]) throws -> RecordedBodies {
+      try #require(!ssePayloads.isEmpty)
+      let expectedURL = try makeExpectedStreamURL()
+      let httpResponse = try HTTPURLResponse.mock(
+        url: expectedURL,
+        headerFields: ["Content-Type": "text/event-stream"]
+      )
+      let recordedBodies = RecordedBodies()
+      MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
+        let body = try #require(request.httpBodyData)
+        let requestNumber = recordedBodies.append(body)
+        let payload = ssePayloads[min(requestNumber, ssePayloads.count) - 1]
+        proto.client?.urlProtocol(proto, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+        proto.client?.urlProtocol(proto, didLoad: Data(payload.utf8))
+        proto.client?.urlProtocolDidFinishLoading(proto)
+      }
+      return recordedBodies
     }
 
     /// Mocks a model that responds to each request with a server-sent events payload.

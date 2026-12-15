@@ -114,6 +114,39 @@
     /// - Image files are read again for every request in the session, so a file must remain
     ///   available for as long as the session that references it is used.
     ///
+    /// ### Reasoning
+    ///
+    /// With the `reasoning` capability, you can configure Gemini's thinking depth using
+    /// `ContextOptions.reasoningLevel` or the `reasoningLevel(_:)` modifier of a
+    /// `LanguageModelSession.DynamicProfile`. When `reasoningLevel` is `nil`, no thinking
+    /// configuration is sent and Gemini uses the model's default. Otherwise, levels map to Gemini's
+    /// `thinkingLevel` as follows:
+    ///
+    /// - `.light` maps to `LOW`, `.moderate` maps to `MEDIUM`, and `.deep` maps to `HIGH`.
+    /// - `.custom(_:)` sends its value as the `thinkingLevel` after trimming surrounding whitespace
+    ///   and newlines and uppercasing it, so `.custom("minimal")` sends `MINIMAL` and
+    ///   `.custom("xhigh")` sends `XHIGH`. Empty or whitespace-only strings and
+    ///   `"THINKING_LEVEL_UNSPECIFIED"` (case-insensitive) are rejected locally with
+    ///   `LanguageModelError.unsupportedCapability`; all other normalized strings (including
+    ///   `"light"`, `"moderate"`, and `"deep"`, which aren't aliased to the standard cases) are
+    ///   forwarded for the backend to validate.
+    ///
+    /// When configuring defaults with `LanguageModelSession.DynamicProfile`, the innermost
+    /// `reasoningLevel(_:)` modifier wins, and passing `nil` clears an outer modifier. A non-`nil`
+    /// per-call `ContextOptions.reasoningLevel` overrides the profile's value.
+    ///
+    /// Keep the following backend details in mind:
+    ///
+    /// - Thinking can't be disabled on Gemini 3+ or Nano Banana models; `MINIMAL` reduces thinking
+    ///   rather than turning it off.
+    /// - Nano Banana models don't support `LOW` (and some don't support `MEDIUM`); use
+    ///   `.custom("minimal")` or omit `reasoningLevel` to use the model's default.
+    /// - Gemini 4 models, `gemini-3.8-flash`, and `gemini-3.7-flash` don't support `MINIMAL`.
+    /// - `includeThoughts` and `thinkingBudget` aren't set automatically, so the backend keeps its
+    ///   default thought-summary behavior.
+    /// - If the backend rejects a level that the chosen model doesn't support, the session throws
+    ///   ``GeminiLanguageModel/Error/apiError(_:)``.
+    ///
     /// ### Tool calling
     ///
     /// With the `toolCalling` capability, the model can call the tools that you provide to the
