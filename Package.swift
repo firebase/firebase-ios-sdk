@@ -982,6 +982,11 @@ func packageTargets() -> [Target] {
         .headerSearchPath("../../.."),
       ]
     ),
+    .testTarget(
+      name: "MessagingUnitSwift",
+      dependencies: ["FirebaseMessaging"],
+      path: "FirebaseMessaging/Tests/UnitTestsSwift"
+    ),
 
     .target(
       name: "FirebasePerformanceTarget",
