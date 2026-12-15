@@ -68,29 +68,38 @@ get_runtime() {
   echo "$runtime"
 }
 
-# Best-effort pre-boot of a simulator by UDID so background first-boot
-# initialization overlaps with build steps before xcodebuild tests run.
+# Best-effort pre-boot of a simulator by UDID, waiting for first-boot
+# initialization to complete before returning so it does not contend with
+# subsequent build steps.
 # Arguments:
 #   $1 - Simulator device name (for logging)
 #   $2 - Simulator device UDID
 boot_sim() {
   local sim_name="$1"
   local udid="$2"
+  local boot_timeout_seconds="${SIMULATOR_BOOT_TIMEOUT_SECONDS:-360}"
 
   if [[ -z "$udid" ]]; then
     echo "Warning: Could not determine UDID for '$sim_name'; skipping pre-boot." >&2
     return 0
   fi
 
-  if xcrun simctl list devices available | grep -F "$udid" | grep -Eq '\((Booted|Booting)\)'; then
-    echo "Simulator '$sim_name' ($udid) is already booted."
-    return 0
-  fi
+  echo "Booting simulator '$sim_name' ($udid) and waiting for boot to complete..."
+  local boot_status=0
+  python3 -c '
+import subprocess, sys
+try:
+  sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+  sys.exit(124)
+' "$boot_timeout_seconds" xcrun simctl bootstatus "$udid" -b || boot_status=$?
 
-  echo "Booting simulator '$sim_name' ($udid)..."
-  if ! xcrun simctl boot "$udid"; then
-    echo "Warning: Failed to pre-boot simulator '$sim_name' ($udid);" \
-      "continuing without pre-boot." >&2
+  if [[ "$boot_status" -eq 124 ]]; then
+    echo "Warning: Timed out after ${boot_timeout_seconds}s waiting for" \
+      "simulator '$sim_name' ($udid) to finish booting; continuing." >&2
+  elif [[ "$boot_status" -ne 0 ]]; then
+    echo "Warning: Failed to pre-boot simulator '$sim_name' ($udid)" \
+      "(exit code ${boot_status}); continuing without pre-boot." >&2
   fi
 }
 
