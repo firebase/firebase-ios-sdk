@@ -128,7 +128,10 @@
     @Test
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func translatesGenerationConfigWithNilSchemaReturnsNil() throws {
-      let config = try GeminiRequestTranslator.translateGenerationConfig(schema: nil)
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: nil,
+        reasoningLevel: nil
+      )
 
       #expect(config == nil)
     }
@@ -138,10 +141,14 @@
     func translatesGenerationConfigWithSchemaReturnsConfig() throws {
       let schema = UserProfile.generationSchema
 
-      let config = try GeminiRequestTranslator.translateGenerationConfig(schema: schema)
+      let config = try GeminiRequestTranslator.translateGenerationConfig(
+        schema: schema,
+        reasoningLevel: nil
+      )
 
       let generationConfig = try #require(config)
       #expect(generationConfig.responseMIMEType == "application/json")
+      #expect(generationConfig.thinkingConfig == nil)
       let schemaObject = try #require(generationConfig.responseJSONSchema)
       #expect(schemaObject["x-order"] == nil)
       #expect(schemaObject["propertyOrdering"] != nil)
@@ -153,7 +160,10 @@
       let schema = DataModelWithPattern.generationSchema
 
       do {
-        _ = try GeminiRequestTranslator.translateGenerationConfig(schema: schema)
+        _ = try GeminiRequestTranslator.translateGenerationConfig(
+          schema: schema,
+          reasoningLevel: nil
+        )
         Issue.record("Expected unsupportedGenerationGuide error.")
       } catch LanguageModelError.unsupportedGenerationGuide(let error) {
         #expect(error.debugDescription.contains("pattern"))
@@ -852,6 +862,7 @@
       "   \t\n",
       "THINKING_LEVEL_UNSPECIFIED",
       "thinking_level_unspecified",
+      "  thinking_level_unspecified\n",
     ])
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     func `translateGenerationConfig throws unsupportedCapability for invalid .custom level`(
@@ -865,6 +876,7 @@
         Issue.record("Expected unsupportedCapability error.")
       } catch LanguageModelError.unsupportedCapability(let error) {
         #expect(error.capability == .reasoning)
+        #expect(error.debugDescription.contains(String(reflecting: rawValue)))
       } catch {
         Issue.record("Unexpected error thrown: \(error)")
       }
@@ -904,12 +916,8 @@
 
       let data = try encoder.encode(config)
 
-      let jsonObject = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-      let thinkingConfig = try #require(jsonObject["thinkingConfig"] as? [String: Any])
-      #expect(thinkingConfig.keys.sorted() == ["thinkingLevel"])
-      #expect(thinkingConfig["thinkingLevel"] as? String == "LOW")
-      #expect(thinkingConfig["includeThoughts"] == nil)
-      #expect(thinkingConfig["thinkingBudget"] == nil)
+      let jsonObject = try JSONDecoder().decode(Core.JSONObject.self, from: data)
+      #expect(jsonObject == ["thinkingConfig": .object(["thinkingLevel": .string("LOW")])])
     }
 
     // MARK: - Helper Methods

@@ -165,7 +165,7 @@
     ///   detected, or `reasoningLevel` is unsupported.
     static func translateGenerationConfig(
       schema: GenerationSchema?,
-      reasoningLevel: ContextOptions.ReasoningLevel? = nil
+      reasoningLevel: ContextOptions.ReasoningLevel?
     ) throws -> Shared.GenerationConfig? {
       let thinkingConfig = try translateThinkingConfig(reasoningLevel: reasoningLevel)
       guard schema != nil || thinkingConfig != nil else { return nil }
@@ -228,7 +228,8 @@
           throw LanguageModelError.unsupportedCapability(
             LanguageModelError.UnsupportedCapability(
               capability: .reasoning,
-              debugDescription: "Unsupported custom reasoning level: \"\(rawValue)\"."
+              debugDescription:
+                "Unsupported custom reasoning level: \(String(reflecting: rawValue))."
             )
           )
         }

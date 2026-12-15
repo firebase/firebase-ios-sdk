@@ -133,15 +133,15 @@
     ///
     /// When configuring defaults with `LanguageModelSession.DynamicProfile`, the innermost
     /// `reasoningLevel(_:)` modifier wins, and passing `nil` clears an outer modifier. A non-`nil`
-    /// per-call `ContextOptions.reasoningLevel` overrides the profile's value.
+    /// per-call `ContextOptions.reasoningLevel` overrides the profile's value, while `nil` (the
+    /// default) keeps it.
     ///
     /// Keep the following backend details in mind:
     ///
-    /// - Thinking can't be disabled on Gemini 3+ or Nano Banana models; `MINIMAL` reduces thinking
-    ///   rather than turning it off.
-    /// - Nano Banana models don't support `LOW` (and some don't support `MEDIUM`); use
-    ///   `.custom("minimal")` or omit `reasoningLevel` to use the model's default.
-    /// - Gemini 4 models, `gemini-3.8-flash`, and `gemini-3.7-flash` don't support `MINIMAL`.
+    /// - Supported `thinkingLevel` values vary by model, and models that don't support
+    ///   `thinkingLevel` reject any non-`nil` `reasoningLevel`. See the [thinking
+    ///   documentation](https://firebase.google.com/docs/ai-logic/thinking#supported-thinking-level-values)
+    ///   for model-specific support.
     /// - `includeThoughts` and `thinkingBudget` aren't set automatically, so the backend keeps its
     ///   default thought-summary behavior.
     /// - If the backend rejects a level that the chosen model doesn't support, the session throws

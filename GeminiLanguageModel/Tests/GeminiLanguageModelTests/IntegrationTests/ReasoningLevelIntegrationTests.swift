@@ -41,7 +41,7 @@
       backend: IntegrationTestingBackend,
       reasoningLevel: ContextOptions.ReasoningLevel
     ) async throws {
-      let model = try await backend.makeModel()
+      let model = try await backend.makeModel(modelID: ModelResource.gemini35FlashLiteID)
       let session = LanguageModelSession(model: model)
 
       let response = try await session.respond(
@@ -76,73 +76,61 @@
       #expect(response.usage.output.reasoningTokenCount > 0)
     }
 
-    @Test(
-      .requireIntegrationTestingBackend,
-      arguments: IntegrationTestingBackend.availableBackends
-    )
+    /// A model and reasoning level combination expected to be rejected with HTTP 400.
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-    func `session.respond throws HTTP 400 apiError when model rejects custom minimal level`(
-      backend: IntegrationTestingBackend
-    ) async throws {
-      let model = try await backend.makeModel(modelID: ModelResource.gemini38FlashID)
-      let session = LanguageModelSession(model: model)
+    @available(tvOS, unavailable)
+    private struct UnsupportedReasoningLevelCase: Sendable, CustomTestStringConvertible {
+      /// The Gemini model identifier.
+      let modelID: String
 
-      do {
-        _ = try await session.respond(
-          to: "Hello",
-          contextOptions: ContextOptions(reasoningLevel: .custom("minimal"))
-        )
-        Issue.record("Expected GeminiLanguageModel.Error.apiError.")
-      } catch GeminiLanguageModel.Error.apiError(let apiError) {
-        #expect(apiError.statusCode == 400)
-      } catch {
-        Issue.record("Unexpected error thrown: \(error)")
-      }
+      /// The unsupported reasoning level to send.
+      let reasoningLevel: ContextOptions.ReasoningLevel
+
+      /// A description of the test case for test reports.
+      let testDescription: String
+
+      /// All model and reasoning level combinations expected to fail with HTTP 400.
+      static let allCases: [Self] = [
+        Self(
+          modelID: ModelResource.gemini38FlashID,
+          reasoningLevel: .custom("minimal"),
+          testDescription: "\(ModelResource.gemini38FlashID) / minimal"
+        ),
+        Self(
+          modelID: ModelResource.gemini35FlashLiteID,
+          reasoningLevel: .custom("xhigh"),
+          testDescription: "\(ModelResource.gemini35FlashLiteID) / xhigh"
+        ),
+        Self(
+          modelID: ModelResource.gemini35FlashLiteID,
+          reasoningLevel: .custom("not_a_real_level"),
+          testDescription: "\(ModelResource.gemini35FlashLiteID) / not_a_real_level"
+        ),
+      ]
     }
 
     @Test(
       .requireIntegrationTestingBackend,
-      arguments: IntegrationTestingBackend.availableBackends
+      arguments: IntegrationTestingBackend.availableBackends,
+      UnsupportedReasoningLevelCase.allCases
     )
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-    func `session.respond throws HTTP 400 apiError when model rejects custom xhigh level`(
-      backend: IntegrationTestingBackend
+    private func `session.respond throws HTTP 400 apiError for unsupported reasoning level`(
+      backend: IntegrationTestingBackend,
+      testCase: UnsupportedReasoningLevelCase
     ) async throws {
-      let model = try await backend.makeModel()
+      let model = try await backend.makeModel(modelID: testCase.modelID)
       let session = LanguageModelSession(model: model)
 
       do {
         _ = try await session.respond(
           to: "Hello",
-          contextOptions: ContextOptions(reasoningLevel: .custom("xhigh"))
+          contextOptions: ContextOptions(reasoningLevel: testCase.reasoningLevel)
         )
         Issue.record("Expected GeminiLanguageModel.Error.apiError.")
       } catch GeminiLanguageModel.Error.apiError(let apiError) {
         #expect(apiError.statusCode == 400)
-      } catch {
-        Issue.record("Unexpected error thrown: \(error)")
-      }
-    }
-
-    @Test(
-      .requireIntegrationTestingBackend,
-      arguments: IntegrationTestingBackend.availableBackends
-    )
-    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-    func `session.respond throws HTTP 400 apiError for unknown custom reasoning level`(
-      backend: IntegrationTestingBackend
-    ) async throws {
-      let model = try await backend.makeModel()
-      let session = LanguageModelSession(model: model)
-
-      do {
-        _ = try await session.respond(
-          to: "Hello",
-          contextOptions: ContextOptions(reasoningLevel: .custom("not_a_real_level"))
-        )
-        Issue.record("Expected GeminiLanguageModel.Error.apiError.")
-      } catch GeminiLanguageModel.Error.apiError(let apiError) {
-        #expect(apiError.statusCode == 400)
+        #expect(apiError.code == "INVALID_ARGUMENT")
       } catch {
         Issue.record("Unexpected error thrown: \(error)")
       }
