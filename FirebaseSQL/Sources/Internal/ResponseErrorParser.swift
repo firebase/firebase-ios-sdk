@@ -28,17 +28,21 @@ enum ResponseErrorParser {
   /// - The server strips the body of the response to a HEAD request, but names the PostgREST error
   ///   code in the `Proxy-Status` header.
   ///
-  /// When the error has no message, or a blank one, the message is `HTTP <status>: <body>`. When it
-  /// has no details, or `null` ones, its details are the standard reason phrase of the status, for
-  /// example `Not Found`, as in the other Firebase SQL SDKs, or `nil` for a status without one,
-  /// such as 520: `URLSession` doesn't give the reason phrase of the response.
+  /// When the error has no message, or a blank one, the message is `HTTP <status>`, followed by
+  /// `: ` and the body when the body isn't blank, cut to ``maxBodyCharacters`` characters and an
+  /// ellipsis when it is longer, as in the other Firebase SQL SDKs. When the error has no details,
+  /// or `null` ones, its details are the standard reason phrase of the status, for example
+  /// `Not Found`, as in the other Firebase SQL SDKs, or `nil` for a status without one, such as
+  /// 520: `URLSession` doesn't give the reason phrase of the response.
   static func error(status: Int, body: Data, proxyStatus: String?) -> FirebaseSQLError {
     let bodyText = String(data: body, encoding: .utf8) ?? ""
-    let fallbackMessage = "HTTP \(status): \(bodyText)"
+    let isBlank = bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let excerpt = bodyText.count <= maxBodyCharacters
+      ? bodyText : bodyText.prefix(maxBodyCharacters) + "\u{2026}"
+    let fallbackMessage = isBlank ? "HTTP \(status)" : "HTTP \(status): \(excerpt)"
     let fallbackDetails = standardReasonPhrases[status]
 
-    if bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-       let code = proxyStatus.flatMap(postgrestCode(inProxyStatus:)) {
+    if isBlank, let code = proxyStatus.flatMap(postgrestCode(inProxyStatus:)) {
       return FirebaseSQLError(message: fallbackMessage, category: .postgrest, code: code,
                               status: status, details: fallbackDetails)
     }
@@ -68,6 +72,11 @@ enum ResponseErrorParser {
       hint: text(json["hint"])
     )
   }
+
+  /// The most characters of the body that the message of an error without a message quotes, the
+  /// same as in the other Firebase SQL SDKs: the error page of a proxy can be long, and the
+  /// messages of errors are often logged.
+  static let maxBodyCharacters = 1000
 
   /// The standard reason phrases of the HTTP error statuses, from RFC 9110 and the RFCs that add
   /// statuses, the same as in the other Firebase SQL SDKs. An error without details gets the

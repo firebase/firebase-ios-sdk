@@ -128,9 +128,25 @@ final class ErrorParserTests: XCTestCase {
     ]
 
     for (status, body, details) in cases {
+      let message = body.isEmpty ? "HTTP \(status)" : "HTTP \(status): \(body)"
       XCTAssertEqual(error(status: status, body: body), FirebaseSQLError(
-        message: "HTTP \(status): \(body)", category: .platform, status: status, details: details
+        message: message, category: .platform, status: status, details: details
       ), body)
+    }
+  }
+
+  func testTheMessageOfAnErrorWithoutMessageQuotesAtMostAThousandCharactersOfTheBody() {
+    let longPage = "<html>" + String(repeating: "x", count: 2000) + "</html>"
+    let exactPage = String(repeating: "y", count: ResponseErrorParser.maxBodyCharacters)
+
+    XCTAssertEqual(error(status: 502, body: longPage).message,
+                   "HTTP 502: " + longPage.prefix(1000) + "\u{2026}")
+    XCTAssertEqual(error(status: 502, body: exactPage).message, "HTTP 502: " + exactPage)
+  }
+
+  func testTheMessageOfAnErrorWithABlankBodyIsTheStatusAlone() {
+    for body in ["", " ", "\n\t "] {
+      XCTAssertEqual(error(status: 500, body: body).message, "HTTP 500", body)
     }
   }
 
@@ -138,7 +154,7 @@ final class ErrorParserTests: XCTestCase {
     let error = ResponseErrorParser.error(status: 500, body: Data([0xFF, 0xFE, 0x00]),
                                           proxyStatus: nil)
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 500: ", category: .platform, status: 500,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 500", category: .platform, status: 500,
                                            details: "Internal Server Error"))
   }
 
@@ -147,7 +163,7 @@ final class ErrorParserTests: XCTestCase {
   func testTheProxyStatusHeaderGivesTheCodeOfAnErrorWithoutBody() {
     let error = error(status: 404, body: "", proxyStatus: "PostgREST; error=PGRST205")
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404: ", category: .postgrest,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404", category: .postgrest,
                                            code: "PGRST205", status: 404, details: "Not Found"))
   }
 
@@ -180,7 +196,7 @@ final class ErrorParserTests: XCTestCase {
   func testAProxyStatusWithoutPostgrestCodeGivesAPlatformError() {
     let error = error(status: 502, body: " ", proxyStatus: "Envoy; error=connection_timeout")
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 502:  ", category: .platform,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 502", category: .platform,
                                            status: 502, details: "Bad Gateway"))
   }
 

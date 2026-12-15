@@ -749,7 +749,7 @@ final class ExecutorTests: XCTestCase {
 
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503: ", category: .platform, status: 503,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503", category: .platform, status: 503,
                                            details: "Service Unavailable"))
     XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
     XCTAssertEqual(attempts.values, [0, 1, 2])
@@ -839,7 +839,7 @@ final class ExecutorTests: XCTestCase {
       try await fixture.sql.from("missing").select(head: true, count: .exact).execute()
     }
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404: ", category: .postgrest,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404", category: .postgrest,
                                            code: "PGRST205", status: 404, details: "Not Found"))
   }
 

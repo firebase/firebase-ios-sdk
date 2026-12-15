@@ -79,7 +79,8 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
   }
 
   /// The headers that the SDK reserves, in lowercase: the headers that it sets itself,
-  /// `Authorization`, which the server also reads as a credential, and the routing and heartbeat
+  /// `Authorization`, which the server also reads as a credential, `X-Firebase-Auth-Impersonate`,
+  /// with which the Admin SDKs run a request as another user, and the routing and heartbeat
   /// headers that Firebase reserves. An app can't set them, so that the tokens and the schema of a
   /// request always come from the app and the config, the server records the real versions and app
   /// ID, and a request reaches the service of its URL.
@@ -88,6 +89,9 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
     // The server rejects a request with both this header and the token of a signed-in user, and
     // reads an OAuth token in it as an administrator.
     "authorization",
+    // Only the Admin SDKs set it, to run a request as another user; the server rejects it from
+    // other callers.
+    "x-firebase-auth-impersonate",
     "x-firebase-appcheck",
     "x-goog-api-client",
     "x-client-version",
@@ -116,13 +120,9 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
   static func validationError(name: String, value: String, source: String) -> FirebaseSQLError? {
     let lowercaseName = name.lowercased()
     if reserved.contains(lowercaseName) {
-      let schemaHint = lowercaseName.hasSuffix("-profile")
-        ? " Use ServiceConfig.schemaName to choose the schema." : ""
       return .client(
         FirebaseSQLError.Code.reservedHeader,
-        "The header \"\(name)\" is reserved by Firebase SQL and cannot be set with " +
-          "\(source). The reserved headers, compared ignoring case, are " +
-          "\(reserved.sorted().joined(separator: ", ")).\(schemaHint)"
+        "The header '\(name)' is reserved by the SDK and cannot be set with \(source)."
       )
     }
     if name.isEmpty || !name.unicodeScalars.allSatisfy({ tokenCharacters.contains($0) }) {

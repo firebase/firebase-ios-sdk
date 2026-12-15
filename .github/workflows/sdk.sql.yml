@@ -9,8 +9,10 @@ on:
     paths:
     - 'FirebaseSQL**'
     - '.github/workflows/sdk.sql.yml'
+    - '.github/workflows/_build.yml'
     - '.github/workflows/_spm.yml'
     - '.github/workflows/_cocoapods.yml'
+    - 'scripts/gha-encrypted/FirebaseSQL/**'
     - 'FirebaseAuth/Interop/*.h'
     - 'FirebaseAppCheck/Interop/*.h'
     - 'Gemfile*'
@@ -29,6 +31,32 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: FirebaseSQLUnit
+
+  # Runs the integration tests against the live Firebase SQL service, with the
+  # GoogleService-Info.plist that it decrypts over the placeholder of the test target. Pull
+  # requests from forks can't read the passphrase, so they skip it.
+  # TODO: Remove `false &&` once scripts/gha-encrypted/FirebaseSQL/GoogleService-Info.plist.gpg is
+  # committed.
+  spm-integration-live:
+    if: >-
+      false && (
+      (github.repository == 'firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) ||
+      github.event_name == 'workflow_dispatch')
+    uses: ./.github/workflows/_build.yml
+    with:
+      product: FirebaseSQLIntegration
+      platform: iOS
+      method: spm
+      max_attempts: 2
+      # Fails the tests, instead of skipping them, when the plist is still the placeholder.
+      env_vars: '{"TEST_RUNNER_FIREBASE_SQL_REQUIRE_LIVE_TESTS": "1"}'
+      setup_command: |
+        scripts/setup_spm_tests.sh
+        scripts/decrypt_gha_secret.sh scripts/gha-encrypted/FirebaseSQL/GoogleService-Info.plist.gpg \
+            FirebaseSQL/Tests/Integration/Resources/GoogleService-Info.plist "$plist_secret"
+    secrets:
+      plist_secret: ${{ secrets.GHASecretsGPGPassphrase1 }}
 
   pod_lib_lint:
     uses: ./.github/workflows/_cocoapods.yml

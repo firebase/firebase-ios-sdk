@@ -323,7 +323,7 @@ final class SQLTests: XCTestCase {
       "x-firebase-auth-token", "Authorization", "X-Firebase-AppCheck", "X-GOOG-API-CLIENT",
       "x-client-version", "X-Firebase-GMPID", "accept-profile", "Content-Profile",
       "x-retry-count", "X-Firebase-SqlConnect-Affinity", "x-goog-request-params",
-      "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE",
+      "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE", "X-Firebase-Auth-Impersonate",
     ]
 
     for name in names {
@@ -331,13 +331,9 @@ final class SQLTests: XCTestCase {
 
       XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
       XCTAssertEqual(error?.category, .client)
-      XCTAssertTrue(
-        error?.message.hasPrefix(
-          "The header \"\(name)\" is reserved by Firebase SQL and cannot be set with " +
-            "setHeaders(_:). The reserved headers, compared ignoring case, are accept-profile, " +
-            "authorization, content-profile,"
-        ) ?? false,
-        error?.message ?? ""
+      XCTAssertEqual(
+        error?.message,
+        "The header '\(name)' is reserved by the SDK and cannot be set with setHeaders()."
       )
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
@@ -352,7 +348,7 @@ final class SQLTests: XCTestCase {
 
       XCTAssertEqual(
         error?.message,
-        "The header name \"\(name)\" passed to setHeaders(_:) is not a valid HTTP header name."
+        "The header name \"\(name)\" passed to setHeaders() is not a valid HTTP header name."
       )
     }
     for value in ["a\nb", "a\r\nb", "a\u{0}b"] {
@@ -360,7 +356,7 @@ final class SQLTests: XCTestCase {
 
       XCTAssertEqual(
         error?.message,
-        "The value of the header \"X-A\" passed to setHeaders(_:) contains a line break or a " +
+        "The value of the header \"X-A\" passed to setHeaders() contains a line break or a " +
           "null character."
       )
     }

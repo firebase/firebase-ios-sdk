@@ -200,12 +200,13 @@ public final class SQL: Sendable {
   /// ```
   ///
   /// - Parameter headers: The custom headers, by name. The headers that the SDK reserves are not
-  ///   allowed, in any case: `Authorization`, the tokens (`x-firebase-auth-token` and
-  ///   `X-Firebase-AppCheck`), the schema (`Accept-Profile` and `Content-Profile`; choose the
-  ///   schema with ``ServiceConfig/schemaName``), the telemetry headers (`x-goog-api-client`,
-  ///   `x-client-version`, and `x-firebase-gmpid`), `X-Retry-Count`, the routing headers
-  ///   (`x-firebase-sqlconnect-affinity` and `x-goog-request-params`), and the heartbeat headers
-  ///   (`x-firebase-client` and `x-firebase-client-log-type`).
+  ///   allowed, in any case: `Authorization`, `X-Firebase-Auth-Impersonate`, the tokens
+  ///   (`x-firebase-auth-token` and `X-Firebase-AppCheck`), the schema (`Accept-Profile` and
+  ///   `Content-Profile`; choose the schema with ``ServiceConfig/schemaName``), the telemetry
+  ///   headers (`x-goog-api-client`, `x-client-version`, and `x-firebase-gmpid`),
+  ///   `X-Retry-Count`, the routing headers (`x-firebase-sqlconnect-affinity` and
+  ///   `x-goog-request-params`), and the heartbeat headers (`x-firebase-client` and
+  ///   `x-firebase-client-log-type`).
   /// - Throws: A ``FirebaseSQLError`` with the code `TERMINATED` when this instance is
   ///   terminated, whatever the headers; with the code `RESERVED_HEADER` for a reserved header,
   ///   with the code `INVALID_ARGUMENT` for an invalid header, or with the code
@@ -221,7 +222,7 @@ public final class SQL: Sendable {
     }
     for (name, value) in headers {
       if let error = HTTPHeaders.validationError(name: name, value: value,
-                                                 source: "setHeaders(_:)") {
+                                                 source: "setHeaders()") {
         throw error
       }
     }

@@ -425,7 +425,7 @@ final class TransformBuilderTests: XCTestCase {
       "x-firebase-auth-token", "Authorization", "X-FIREBASE-APPCHECK", "x-goog-api-client",
       "X-Client-Version", "x-firebase-gmpid", "Accept-Profile", "content-profile",
       "X-Retry-Count", "x-firebase-sqlconnect-affinity", "x-goog-request-params",
-      "X-Firebase-Client", "x-firebase-client-log-type",
+      "X-Firebase-Client", "x-firebase-client-log-type", "x-firebase-auth-impersonate",
     ]
 
     for name in names {
@@ -434,27 +434,12 @@ final class TransformBuilderTests: XCTestCase {
         code: FirebaseSQLError.Code.reservedHeader
       )
 
-      XCTAssertTrue(
-        error?.message.hasPrefix(
-          "The header \"\(name)\" is reserved by Firebase SQL and cannot be set with setHeader()."
-        ) ?? false,
-        error?.message ?? ""
+      XCTAssertEqual(
+        error?.message,
+        "The header '\(name)' is reserved by the SDK and cannot be set with setHeader()."
       )
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
-  }
-
-  func testTheErrorOfAProfileHeaderNamesSchemaName() async throws {
-    let fixture = SQLFixture()
-
-    let error = await fixture.rejection(
-      fixture.sql.from("todos").select().setHeader(name: "Accept-Profile", value: "api"),
-      code: FirebaseSQLError.Code.reservedHeader
-    )
-
-    XCTAssertTrue(
-      error?.message.hasSuffix(" Use ServiceConfig.schemaName to choose the schema.") ?? false
-    )
   }
 
   func testSetHeaderRejectsInvalidNamesAndValues() async throws {
