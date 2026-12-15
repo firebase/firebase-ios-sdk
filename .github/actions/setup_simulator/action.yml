@@ -1,9 +1,13 @@
 name: Setup Simulator
-description: Creates a simulator for the specified platform using the active Xcode runtime.
+description: Creates (and optionally boots) a simulator for the specified platform using the active Xcode runtime.
 inputs:
   platform:
     description: 'Platform (iOS, tvOS, watchOS, visionOS, all)'
     required: true
+  boot:
+    description: 'Whether to pre-boot the simulator after creating it (not supported for platform "all")'
+    required: false
+    default: 'false'
 runs:
   using: 'composite'
   steps:
@@ -11,5 +15,10 @@ runs:
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
+        BOOT: ${{ inputs.boot }}
       run: |
-        bash "${GITHUB_ACTION_PATH}/../../../scripts/setup_simulator.sh" "$PLATFORM"
+        args=("$PLATFORM")
+        if [[ "$BOOT" == "true" ]]; then
+          args+=(--boot)
+        fi
+        bash "${GITHUB_ACTION_PATH}/../../../scripts/setup_simulator.sh" "${args[@]}"

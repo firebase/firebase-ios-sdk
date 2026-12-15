@@ -14,9 +14,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Dynamically creates Apple simulator devices using installed runtimes.
+# Dynamically creates (and optionally boots) Apple simulator devices using
+# installed runtimes.
 
 set -euo pipefail
+
+BOOT_SIM=false
 
 # Returns the simulator runtime ID for a given platform search string,
 # preferring the latest installed runtime matching the active Xcode's SDK
@@ -65,6 +68,32 @@ get_runtime() {
   echo "$runtime"
 }
 
+# Best-effort pre-boot of a simulator by UDID so background first-boot
+# initialization overlaps with build steps before xcodebuild tests run.
+# Arguments:
+#   $1 - Simulator device name (for logging)
+#   $2 - Simulator device UDID
+boot_sim() {
+  local sim_name="$1"
+  local udid="$2"
+
+  if [[ -z "$udid" ]]; then
+    echo "Warning: Could not determine UDID for '$sim_name'; skipping pre-boot." >&2
+    return 0
+  fi
+
+  if xcrun simctl list devices available | grep -F "$udid" | grep -Eq '\((Booted|Booting)\)'; then
+    echo "Simulator '$sim_name' ($udid) is already booted."
+    return 0
+  fi
+
+  echo "Booting simulator '$sim_name' ($udid)..."
+  if ! xcrun simctl boot "$udid"; then
+    echo "Warning: Failed to pre-boot simulator '$sim_name' ($udid);" \
+      "continuing without pre-boot." >&2
+  fi
+}
+
 # Creates a simulator with the target runtime for a given platform, trying each
 # candidate device type in order until creation succeeds.
 # Arguments:
@@ -86,23 +115,36 @@ create_sim() {
     exit 1
   fi
 
-  if xcrun simctl list devices available | grep -Fq "${sim_name} ("; then
+  local uuid_regex='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+  local existing_line
+  existing_line=$(xcrun simctl list devices available | grep -F "${sim_name} (" | head -1 || true)
+  if [[ -n "$existing_line" ]]; then
     echo "Simulator '$sim_name' already exists and is available."
+    if [[ "$BOOT_SIM" == "true" ]]; then
+      local existing_udid
+      existing_udid=$(echo "$existing_line" | grep -oE "$uuid_regex" | head -1 || true)
+      boot_sim "$sim_name" "$existing_udid"
+    fi
     return 0
   fi
 
   # Clean up any existing (but unavailable) simulators with the same name to avoid duplicates.
   if [[ -n "${sim_name:-}" ]]; then
-    xcrun simctl list devices | grep -F "${sim_name} (" | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' | while read -r uuid; do
+    xcrun simctl list devices | grep -F "${sim_name} (" | grep -oE "$uuid_regex" | while read -r uuid; do
       echo "Removing existing/unavailable simulator $uuid..."
       xcrun simctl delete "$uuid" || true
     done || true
   fi
 
   local device_type
+  local udid=""
   for device_type in "${device_types[@]}"; do
     echo "Creating simulator '$sim_name' ($device_type) with runtime '$runtime'..."
-    if xcrun simctl create "$sim_name" "$device_type" "$runtime" > /dev/null; then
+    if udid=$(xcrun simctl create "$sim_name" "$device_type" "$runtime"); then
+      udid=$(echo "$udid" | tr -d '[:space:]')
+      if [[ "$BOOT_SIM" == "true" ]]; then
+        boot_sim "$sim_name" "$udid"
+      fi
       return 0
     fi
     echo "Warning: Failed to create '$sim_name' with device type" \
@@ -130,7 +172,27 @@ get_vision_device() {
 }
 
 main() {
-  local platform="${1:-iOS}"
+  local platform=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --boot)
+        BOOT_SIM=true
+        ;;
+      -*)
+        echo "Error: Unknown option '$1'." >&2
+        exit 1
+        ;;
+      *)
+        if [[ -n "$platform" ]]; then
+          echo "Error: Unexpected argument '$1'." >&2
+          exit 1
+        fi
+        platform="$1"
+        ;;
+    esac
+    shift
+  done
+  platform="${platform:-iOS}"
 
   local platform_clean
   platform_clean=$(
@@ -165,6 +227,10 @@ main() {
       create_sim "visionOS|xrOS" "Firebase-Apple-Vision-Pro" "$vision_device"
       ;;
     all)
+      if [[ "$BOOT_SIM" == "true" ]]; then
+        echo "Error: --boot is not supported with platform 'all'." >&2
+        exit 1
+      fi
       vision_device=$(get_vision_device "$device_prefix")
       create_sim "iOS" "Firebase-iPhone-15-Pro" "${ios_devices[@]}"
       create_sim "iOS" "Firebase-iPad-Pro-11-inch" "$ipad_device"
