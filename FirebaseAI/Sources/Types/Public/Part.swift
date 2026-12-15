@@ -44,12 +44,7 @@ public struct TextPart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
-  ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
-  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   public let thoughtSignature: String?
 
   let _isThought: Bool?
@@ -141,12 +136,7 @@ public struct InlineDataPart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
-  ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
-  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   public let thoughtSignature: String?
 
   /// Creates an inline data part from data, a MIME type, and an optional thought signature.
@@ -185,12 +175,7 @@ public struct FileDataPart: Part {
   let fileData: FileData
   let _isThought: Bool?
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
-  ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
-  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   public let thoughtSignature: String?
 
   public var uri: String { fileData.fileURI }
@@ -228,13 +213,9 @@ public struct FunctionCallPart: Part {
   let functionCall: FunctionCall
   let _isThought: Bool?
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part
-  /// (passing ``functionId`` to the `id:` initializer parameter) to maintain reasoning continuity
-  /// and avoid HTTP 400 errors.
+  /// When reconstructing this part, pass ``functionId`` to the `id:` initializer parameter.
   public let thoughtSignature: String?
 
   /// The name of the function to call.
@@ -295,10 +276,10 @@ public struct FunctionResponsePart: Part {
   let functionResponse: FunctionResponse
   let _isThought: Bool?
 
-  /// Opaque signature from the model, if any.
+  /// Opaque signature from the model, if any; see ``Part/thoughtSignature``.
   ///
-  /// Models do not typically attach thought signatures to function responses, so this value is
-  /// usually `nil`.
+  /// Function responses originate from the client rather than the model, so this value is
+  /// typically `nil`.
   public let thoughtSignature: String?
 
   /// Matching ``FunctionCallPart/functionId`` for a ``FunctionCallPart``, if one was provided.
@@ -364,12 +345,7 @@ public struct ExecutableCodePart: Part {
   let executableCode: ExecutableCode
   let _isThought: Bool?
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
-  ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
-  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   public let thoughtSignature: String?
 
   /// The language of the code.
@@ -442,12 +418,7 @@ public struct CodeExecutionResultPart: Part {
   let codeExecutionResult: CodeExecutionResult
   let _isThought: Bool?
 
-  /// Opaque signature from the model. Send it back unchanged in later turns.
-  ///
-  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
-  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
-  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
-  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
   public let thoughtSignature: String?
 
   /// The outcome of the code execution.
