@@ -44,7 +44,6 @@ FirebaseAuth/Tests/SampleSwift/  # xcodeproj: AuthenticationExample.xcodeproj (s
 FirebaseAuth/Tests/Unit/FIROAuthProviderTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
 FirebaseAuth/Tests/Unit/ObjCAPITests.m  # gap: excluded from AuthUnit; needs an ObjC test target
 FirebaseAuth/Tests/Unit/ObjCGlobalTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
-FirebaseTestingSupport/Auth/Tests/  # gap: FirebaseAuthTestingSupport test spec
 
 # Combine
 FirebaseCombineSwift/Tests/Unit/Auth/  # dead: Combine Auth tests compiled by no build; pending deletion
