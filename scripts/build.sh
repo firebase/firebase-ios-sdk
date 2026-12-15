@@ -149,7 +149,7 @@ function RunXcodebuild() {
 
   local result=0
   NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$log_filename" | \
-    "${xcbeautify_cmd[@]}" \
+    NSUnbufferedIO=YES "${xcbeautify_cmd[@]}" \
     && { [[ "$has_retry_flag" == "true" ]] || CheckUnexpectedFailures "$log_filename"; } \
     || result=$?
 
@@ -162,7 +162,7 @@ function RunXcodebuild() {
     active_log="$retry_log_filename"
     result=0
     NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$retry_log_filename" | \
-      "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
+      NSUnbufferedIO=YES "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
       || result=$?
   fi
 
