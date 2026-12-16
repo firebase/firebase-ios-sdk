@@ -10,10 +10,10 @@
   populated on wrapped links. (#17201)
 - [changed] Action code and email sign-in links are now unwrapped only from
   the `link` parameter that Firebase Hosting uses for mobile apps. A link
-  wrapped in another parameter, such as the `deep_link_id` parameter of the
-  discontinued Firebase Dynamic Links, is no longer recognized. A link that
-  is not a valid URL, for example because it has a space that is not
-  percent-encoded, is no longer recognized either. This applies to
+  wrapped in another parameter, such as the `deep_link_id` parameter of a
+  Firebase Dynamic Links custom URL scheme link, is no longer recognized. A
+  link that is not a valid URL, for example because it has a space that is
+  not percent-encoded, is no longer recognized either. This applies to
   `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
   (`isSignInWithEmailLink:`), and the sign-in, reauthentication, and link
   methods that take an email link. Check a link with
