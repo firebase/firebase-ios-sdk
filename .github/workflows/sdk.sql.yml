@@ -35,14 +35,11 @@ jobs:
   # Runs the integration tests against the live Firebase SQL service, with the
   # GoogleService-Info.plist that it decrypts over the placeholder of the test target. Pull
   # requests from forks can't read the passphrase, so they skip it.
-  # TODO: Remove `false &&` once scripts/gha-encrypted/FirebaseSQL/GoogleService-Info.plist.gpg is
-  # committed.
   spm-integration-live:
     if: >-
-      false && (
       (github.repository == 'firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) ||
-      github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/_build.yml
     with:
       product: FirebaseSQLIntegration

@@ -19,8 +19,10 @@ import XCTest
 
 /// Several instances, the errors of the server, and concurrent requests against the live service.
 final class InstanceTests: LiveServiceTestCase {
-  /// The number of concurrent inserts, and then of concurrent reads.
-  private static let concurrentRequests = 50
+  /// The number of concurrent inserts, and then of concurrent reads. `URLSession` sends them
+  /// all at once over HTTP/2, and at 50 the database of the test service runs out of
+  /// connections and fails some inserts with `PGRST000` (503).
+  private static let concurrentRequests = 20
 
   /// Two apps get two instances, which read the rows that the other wrote.
   func testTwoAppsReadTheRowsThatTheOtherWrote() async throws {
