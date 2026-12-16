@@ -119,6 +119,9 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertEqual(AuthWebUtils.randomString(withLength: -1), "")
   }
 
+  /** @fn testParseURLPreventsQueryParameterSmuggling
+   @brief Tests that percent-encoded text inside a value can't add or replace a parameter.
+   */
   func testParseURLPreventsQueryParameterSmuggling() {
     let smuggledActionURL =
       "https://myapp.firebaseapp.com/__/auth/action?apiKey=REAL_KEY&mode=resetPassword&oobCode=REAL_CODE" +
@@ -143,6 +146,9 @@ class AuthWebUtilsTests: XCTestCase {
     )
   }
 
+  /** @fn testParseURLSinglePercentDecoding
+   @brief Tests that values are percent-decoded once.
+   */
   func testParseURLSinglePercentDecoding() {
     let literalPercentURL =
       "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
@@ -157,6 +163,10 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertEqual(parsedDoubleEncoded["continueUrl"], "https://app.example.com/search?q=a%26b")
   }
 
+  /** @fn testParseURLUnwrapsLinkParameterOnlyWhenTopLevelActionAbsent
+   @brief Tests that a link in the @c link parameter is read only when the URL has no @c mode or
+       @c oobCode of its own.
+   */
   func testParseURLUnwrapsLinkParameterOnlyWhenTopLevelActionAbsent() {
     let hostingLink =
       "https://test.firebaseapp.com/__/auth/links?link=https://test.firebaseapp.com/__/auth/action?" +
@@ -181,6 +191,10 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertNil(parsedWithTopLevelOobCode["mode"])
   }
 
+  /** @fn testParseURLIgnoresFragmentAndEmptyNames
+   @brief Tests that text after @c # is not parsed, and that a parameter with an empty name is
+       left out.
+   */
   func testParseURLIgnoresFragmentAndEmptyNames() {
     let fragment = "https://myapp.example.com/share?q=1#&mode=signIn&oobCode=SPOOF"
     XCTAssertEqual(AuthWebUtils.parseURL(fragment), ["q": "1"])
@@ -193,5 +207,93 @@ class AuthWebUtilsTests: XCTestCase {
     XCTAssertNil(parsedCombiningCharacter["oobCode"])
 
     XCTAssertTrue(AuthWebUtils.parseURL("https://myapp.example.com/?=value").isEmpty)
+  }
+
+  /** @fn testParseURLKeepsTopLevelParametersWhenLinkIsNotAnActionLink
+   @brief Tests that the URL's own parameters are returned when the @c link parameter holds a URL
+       that has no @c mode or @c oobCode, or no query at all.
+   */
+  func testParseURLKeepsTopLevelParametersWhenLinkIsNotAnActionLink() {
+    let linkWithUnrelatedQuery =
+      "https://myapp.firebaseapp.com/?apiKey=KEY&lang=fr&link=https%3A%2F%2Fdocs.example.com%2F%3Futm_source%3Demail"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(linkWithUnrelatedQuery),
+      ["apiKey": "KEY", "lang": "fr", "link": "https://docs.example.com/?utm_source=email"]
+    )
+
+    let linkWithoutQuery =
+      "https://myapp.firebaseapp.com/?lang=fr&link=https%3A%2F%2Fdocs.example.com%2Fpath"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(linkWithoutQuery),
+      ["lang": "fr", "link": "https://docs.example.com/path"]
+    )
+  }
+
+  /** @fn testParseURLUnwrapsOnlyOneLinkLayer
+   @brief Tests that a link wrapped in @c link twice is not read.
+   */
+  func testParseURLUnwrapsOnlyOneLinkLayer() {
+    // An action link, wrapped in `link`, and that URL wrapped in `link` again.
+    let onceWrappedLink =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3Fmode%3DsignIn%26oobCode%3DCODE"
+    let twiceWrappedLink =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Flinks" +
+      "%3Flink%3Dhttps%253A%252F%252Fmyapp.firebaseapp.com%252F__%252Fauth%252Faction" +
+      "%253Fmode%253DsignIn%2526oobCode%253DCODE"
+    XCTAssertEqual(AuthWebUtils.parseURL(onceWrappedLink), ["mode": "signIn", "oobCode": "CODE"])
+    XCTAssertEqual(AuthWebUtils.parseURL(twiceWrappedLink), ["link": onceWrappedLink])
+  }
+
+  /** @fn testParseURLRejectsLinksThatAreNotValidURLs
+   @brief Tests that a link with a character that is not valid in a URL yields no parameters,
+       instead of values that are still percent-encoded, and that a wrapped link with such a
+       character is not read.
+   */
+  func testParseURLRejectsLinksThatAreNotValidURLs() {
+    for character in [" ", "é", "%", "|", "\""] {
+      let link =
+        "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=signIn&oobCode=CODE" +
+        "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone&utm=a\(character)z"
+      XCTAssertEqual(AuthWebUtils.parseURL(link), [:], "character: \(character)")
+    }
+    XCTAssertEqual(AuthWebUtils.parseURL("not a url"), [:])
+    XCTAssertEqual(AuthWebUtils.parseURL("https://exa mple.com/?mode=signIn&oobCode=CODE"), [:])
+
+    // The URL is valid. The link that it wraps has a space once `link` is decoded.
+    let wrappedLinkWithSpace =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https://myapp.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DKEY%26mode%3DsignIn%26oobCode%3DCODE%26continueUrl%3Dhttps://app.example.com/x%20y"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(wrappedLinkWithSpace),
+      ["link": "https://myapp.firebaseapp.com/__/auth/action?" +
+        "apiKey=KEY&mode=signIn&oobCode=CODE&continueUrl=https://app.example.com/x y"]
+    )
+
+    // The same wrapped link is read when the space is encoded for both layers.
+    let wrappedLinkWithEncodedSpace =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https://myapp.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DKEY%26mode%3DsignIn%26oobCode%3DCODE%26continueUrl%3Dhttps://app.example.com/x%2520y"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(wrappedLinkWithEncodedSpace),
+      ["apiKey": "KEY", "mode": "signIn", "oobCode": "CODE",
+       "continueUrl": "https://app.example.com/x y"]
+    )
+  }
+
+  /** @fn testParseURLDuplicateNamesAndInvalidUTF8
+   @brief Tests that the last value is used when a name is repeated, and that a parameter whose
+       name or value isn't valid UTF-8 once it is decoded is left out without the others.
+   */
+  func testParseURLDuplicateNamesAndInvalidUTF8() {
+    XCTAssertEqual(
+      AuthWebUtils
+        .parseURL("https://myapp.example.com/?mode=resetPassword&oobCode=CODE&mode=signIn"),
+      ["mode": "signIn", "oobCode": "CODE"]
+    )
+    XCTAssertEqual(
+      AuthWebUtils.parseURL("https://myapp.example.com/?apiKey=%FF&%FF=1&mode=signIn&oobCode=CODE"),
+      ["mode": "signIn", "oobCode": "CODE"]
+    )
   }
 }

@@ -183,9 +183,29 @@ class AuthWebUtils {
   ///
   /// Parameters are split on `&` and the first `=` before they are percent-decoded, so encoded
   /// text inside a value such as `continueUrl` can't add or replace a parameter.
+  ///
+  /// - A parameter with an empty name or without a value is left out. So is a parameter whose
+  ///   name or value is not valid UTF-8 after it is decoded. A parameter with an empty value
+  ///   (`name=`) is kept, with an empty string.
+  /// - When a name is repeated, the last value is used.
+  /// - A link that is not a valid URL has no parameters. A space, a non-ASCII character, or a
+  ///   `%` that doesn't start an escape makes a link invalid unless it is percent-encoded.
+  /// - For mobile apps, Firebase Hosting wraps the action link in a `link` parameter. The
+  ///   parameters of the wrapped link are returned instead of the URL's own when the URL has no
+  ///   `mode` or `oobCode` and the wrapped link has one of them. The wrapped link must be a
+  ///   valid URL after `link` is decoded. Only one layer is unwrapped.
   static func parseURL(_ urlString: String) -> [String: String] {
     func queryDict(from string: String) -> [String: String] {
-      guard let items = URLComponents(string: string)?.queryItems else {
+      // On these OS versions, `URLComponents(string:)` percent-encodes characters that are not
+      // valid in a URL instead of returning `nil`. When it does, it encodes every `%` too, and
+      // the other values come back with their escapes still in place.
+      let components: URLComponents?
+      if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
+        components = URLComponents(string: string, encodingInvalidCharacters: false)
+      } else {
+        components = URLComponents(string: string)
+      }
+      guard let items = components?.queryItems else {
         return [:]
       }
       var result: [String: String] = [:]
@@ -200,11 +220,12 @@ class AuthWebUtils {
     let topLevel = queryDict(from: urlString)
     // For mobile apps, Firebase Hosting wraps the action link in a `link` parameter
     // (`https://<domain>/__/auth/links?link=<action link>`). Read the wrapped link only when
-    // the URL has no action parameters of its own. No other parameter is unwrapped.
+    // the URL has no action parameters of its own and the wrapped link has one. No other
+    // parameter is unwrapped.
     if topLevel["oobCode"] == nil, topLevel["mode"] == nil,
        let wrappedLink = topLevel["link"] {
       let nested = queryDict(from: wrappedLink)
-      if !nested.isEmpty {
+      if nested["oobCode"] != nil || nested["mode"] != nil {
         return nested
       }
     }

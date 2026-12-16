@@ -2210,16 +2210,25 @@ class AuthTests: RPCBaseTests {
       "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone%3Fnext%3D%2Fhome%26mode%3DsignIn%26oobCode%3DSPOOF_CODE"
     let smuggledBareQueryLink =
       "https://myapp.example.com/share?https%3A%2F%2Fevil.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
+    // A Firebase Dynamic Links URL that wrapped the sign-in link in `link`, as Firebase Hosting
+    // does.
+    let dynamicLinkWithLinkParameter =
+      "https://test.app.goo.gl/?link=https://test.firebaseapp.com/__/auth/action?apiKey%3DtestAPIKey" +
+      "%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com&ibi=com.test.com"
+    // A sign-in link that is not a valid URL, because of the space.
+    let signInLinkWithSpace = kFakeEmailSignInDeeplink + "&utm=a b"
 
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInLink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInDeeplink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: encodedHostingEmailSignInLink))
+    XCTAssertTrue(auth.isSignIn(withEmailLink: dynamicLinkWithLinkParameter))
     XCTAssertFalse(auth.isSignIn(withEmailLink: kBadSignInEmailLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: ""))
     XCTAssertFalse(auth.isSignIn(withEmailLink: deepLinkIDWrappedLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledRedirectLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledResetPasswordLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledBareQueryLink))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: signInLinkWithSpace))
   }
 
   /** @fn testAuthStateChanges
