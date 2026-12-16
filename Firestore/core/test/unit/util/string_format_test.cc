@@ -20,6 +20,7 @@
 #include <sstream>
 #include <string>
 
+#include "absl/strings/escaping.h"
 #include "absl/strings/string_view.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -31,7 +32,7 @@ namespace util {
 namespace {
 
 using testing::HasSubstr;
-using testing::MatchesRegex;
+using testing::StartsWith;
 
 std::string lowercase(const std::string& str) {
   std::string lower_str = str;
@@ -101,6 +102,7 @@ TEST(StringFormatTest, Bool) {
 TEST(StringFormatTest, NullPointer) {
   // pointers implicitly convert to bool. Make sure this doesn't happen here.
   EXPECT_EQ("Hello null", StringFormat("Hello %s", nullptr));
+  EXPECT_EQ("test=6e756c6c", StringFormat("test=%x", nullptr));
 }
 
 TEST(StringFormatTest, NonNullPointer) {
@@ -109,8 +111,16 @@ TEST(StringFormatTest, NonNullPointer) {
 
   const std::string formatted_string = StringFormat("Hello %s", &value);
 
-  const std::string hex_address_regex = "(0x)?[0123456789abcdefABCDEF]+";
-  EXPECT_THAT(formatted_string, MatchesRegex("Hello " + hex_address_regex));
+  // Not checked with `MatchesRegex`: on Windows, GoogleTest's simple regex
+  // engine supports neither groups nor bracket expressions.
+  const std::string prefix = "Hello ";
+  ASSERT_THAT(formatted_string, StartsWith(prefix));
+  std::string address = formatted_string.substr(prefix.size());
+  if (address.rfind("0x", 0) == 0) address = address.substr(2);
+  EXPECT_FALSE(address.empty()) << formatted_string;
+  EXPECT_EQ(address.find_first_not_of("0123456789abcdefABCDEF"),
+            std::string::npos)
+      << formatted_string;
   const std::string expected_hex_address = lowercase(hex_address(&value));
   EXPECT_THAT(lowercase(formatted_string), HasSubstr(expected_hex_address));
 }
@@ -125,6 +135,18 @@ TEST(StringFormatTest, Mixed) {
 
 TEST(StringFormatTest, Hex) {
   EXPECT_EQ("test=42", StringFormat("test=%x", "B"));
+  EXPECT_EQ("test=", StringFormat("test=%x", absl::string_view()));
+  EXPECT_EQ("test=0041", StringFormat("test=%x", absl::string_view("\0A", 2)));
+
+  char buffer[] = {'A', 'B'};  // no null terminator
+  absl::string_view slice(buffer, 2);
+  EXPECT_EQ("test=4142", StringFormat("test=%x", slice));
+}
+
+TEST(StringFormatTest, BytesToHexStringEmpty) {
+  absl::string_view empty;
+  std::string hex = absl::BytesToHexString(empty);
+  EXPECT_EQ("", hex);
 }
 
 TEST(StringFormatTest, Literal) {

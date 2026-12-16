@@ -9,6 +9,10 @@ on:
     # types: [closed] # TODO(ncooke3): Uncomment.
     paths:
     - '.github/workflows/release.spm.prerelease.yml'
+    - '.github/actions/setup_simulator/**'
+    - 'scripts/setup_simulator.sh'
+    - 'scripts/setup_quickstart.sh'
+    - 'scripts/test_quickstart.sh'
   workflow_dispatch:
   schedule:
     # Run every day at 10pm (PDT) / 1am (EDT) - cron uses UTC times
@@ -35,7 +39,7 @@ jobs:
     # runs-on: macos-12
     # steps:
     # - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-    # - uses: ruby/setup-ruby@354a1ad156761f5ee2b7b13fa8e09943a5e8d252 # v1
+    # - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
     # - name: Xcode
     #   run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
     # - name: Setup testing repo and quickstart
@@ -98,11 +102,17 @@ jobs:
     runs-on: macos-15
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
-    - uses: ruby/setup-ruby@354a1ad156761f5ee2b7b13fa8e09943a5e8d252 # v1
+      with:
+        persist-credentials: false
+    - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
     - name: Prereqs
       run: gem install xcpretty
     - name: Xcode
       run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+    - name: Setup simulator
+      uses: ./.github/actions/setup_simulator
+      with:
+        platform: iOS
     - name: Setup testing repo and quickstart
       run: scripts/setup_quickstart.sh ${{ matrix.product }} prerelease_testing
     - name: Install Secret GoogleService-Info.plist
@@ -112,7 +122,7 @@ jobs:
           quickstart-ios/${{ matrix.product }}/GoogleService-Info.plist \
           "$plist_secret"
     - name: Build Quickstart
-      uses: nick-fields/retry@ce71cc2ab81d554ebbe88c79ab5975992d79ba08 # v3
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
       with:
         timeout_minutes: ${{ matrix.timeout_minutes || 15 }}
         max_attempts: 3

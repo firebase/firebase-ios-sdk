@@ -20,7 +20,7 @@ extension Expression {
     return Helper.errorMessage(for: self)
   }
 
-  func toBridge() -> ExprBridge {
+  func toBridge() -> __ExprBridge {
     return (self as! BridgeWrapper).bridge
   }
 
@@ -1450,7 +1450,7 @@ public extension Expression {
                maxSnippetWidth: Int? = nil,
                maxSnippets: Int? = nil,
                separator: String? = nil) -> Expression {
-    var args: [Expression] = [self, Constant(rquery)]
+    let args: [Expression] = [self, Constant(rquery)]
 
     var options: [String: Sendable] = [:]
     if let maxSnippetWidth = maxSnippetWidth {

@@ -613,6 +613,35 @@ class StorageResultTests: StorageIntegrationCommon {
     waitForExpectations()
   }
 
+  func testCancelUpload() throws {
+    let expectation = self.expectation(description: #function)
+    let ref = storage.reference(withPath: "ios/public/helloworld" + #function)
+    let data = Data(count: 1024 * 1024)
+
+    let task = ref.putData(data)
+    var fulfilled = false
+
+    task.observe(StorageTaskStatus.failure) { snapshot in
+      if !fulfilled {
+        fulfilled = true
+        let expected = "User cancelled the upload/download."
+        if let error = snapshot.error {
+          let errorDescription = error.localizedDescription
+          XCTAssertEqual(errorDescription, expected)
+          let code = (error as NSError).code
+          XCTAssertEqual(code, StorageErrorCode.cancelled.rawValue)
+        }
+        expectation.fulfill()
+      }
+    }
+
+    task.observe(StorageTaskStatus.progress) { snapshot in
+      task.cancel()
+    }
+
+    waitForExpectations()
+  }
+
   private func assertMetadata(actualMetadata: StorageMetadata,
                               expectedContentType: String,
                               expectedCustomMetadata: [String: String]) {
@@ -689,7 +718,7 @@ class StorageResultTests: StorageIntegrationCommon {
     waitForExpectations()
   }
 
-  func testResumeGetFile() {
+  func testResumeGetFile() throws {
     let expectation = self.expectation(description: #function)
     let expectationPause = self.expectation(description: "pause")
     let expectationResume = self.expectation(description: "resume")
@@ -699,9 +728,14 @@ class StorageResultTests: StorageIntegrationCommon {
     let task = ref.write(toFile: fileURL)
     var downloadedBytes: Int64 = 0
     var resumeAtBytes = 256 * 1024
+    var paused = false
 
     task.observe(StorageTaskStatus.success) { snapshot in
       XCTAssertEqual(snapshot.description, "<State: Success>")
+      if !paused {
+        // The download finished before the pause took effect, so there was nothing to resume.
+        expectationResume.fulfill()
+      }
       expectation.fulfill()
     }
     task.observe(StorageTaskStatus.progress) { snapshot in
@@ -721,14 +755,19 @@ class StorageResultTests: StorageIntegrationCommon {
     }
     task.observe(StorageTaskStatus.pause) { snapshot in
       XCTAssertEqual(snapshot.description, "<State: Paused>")
+      paused = true
+      // The resumed download continues from the data saved when it paused, which can be less
+      // than it had reported.
+      downloadedBytes = 0
       task.resume()
       expectationResume.fulfill()
     }
     waitForExpectations()
     XCTAssertEqual(resumeAtBytes, Int.max)
+    try XCTSkipUnless(paused, "Download finished before pause took effect")
   }
 
-  func testResumeGetFileInBackgroundQueue() {
+  func testResumeGetFileInBackgroundQueue() throws {
     let expectation = self.expectation(description: #function)
     let expectationPause = self.expectation(description: "pause")
     let expectationResume = self.expectation(description: "resume")
@@ -738,9 +777,15 @@ class StorageResultTests: StorageIntegrationCommon {
     let task = ref.write(toFile: fileURL)
     var downloadedBytes: Int64 = 0
     var resumeAtBytes = 256 * 1024
+    var paused = false
 
     task.observe(StorageTaskStatus.success) { snapshot in
       XCTAssertEqual(snapshot.description, "<State: Success>")
+      if !paused {
+        // The download finished before the pause took effect, so there was nothing to resume.
+        // The pause runs on a background queue, so this is common.
+        expectationResume.fulfill()
+      }
       expectation.fulfill()
     }
     task.observe(StorageTaskStatus.progress) { snapshot in
@@ -762,6 +807,10 @@ class StorageResultTests: StorageIntegrationCommon {
     }
     task.observe(StorageTaskStatus.pause) { snapshot in
       XCTAssertEqual(snapshot.description, "<State: Paused>")
+      paused = true
+      // The resumed download continues from the data saved when it paused, which can be less
+      // than it had reported.
+      downloadedBytes = 0
       DispatchQueue.global(qos: .background).async {
         task.resume()
       }
@@ -769,6 +818,7 @@ class StorageResultTests: StorageIntegrationCommon {
     }
     waitForExpectations()
     XCTAssertEqual(resumeAtBytes, Int.max)
+    try XCTSkipUnless(paused, "Download finished before pause took effect")
   }
 
   func testPagedListFiles() {

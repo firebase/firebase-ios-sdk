@@ -31,18 +31,50 @@ public struct TextPart: Part {
   /// Text value.
   public let text: String
 
+  /// Optional speech metadata configuring the speaker and delivery style for speech synthesis.
+  let speechMetadata: SpeechMetadata?
+
   public var isThought: Bool { _isThought ?? false }
 
   let thoughtSignature: String?
 
   let _isThought: Bool?
 
+  /// Creates a text part with a string value.
+  ///
+  /// - Parameter text: The text string. For speech generation, this represents the verbatim
+  ///   transcript to be synthesized.
   public init(_ text: String) {
-    self.init(text, isThought: nil, thoughtSignature: nil)
+    self.init(text, speechMetadata: nil, isThought: nil, thoughtSignature: nil)
   }
 
-  init(_ text: String, isThought: Bool?, thoughtSignature: String?) {
+  /// **[Public Preview]** Creates a text part with a string value and optional speech metadata.
+  ///
+  /// > Warning: The `speechMetadata` parameter is in public preview and may be subject to change.
+  ///
+  /// When using a Gemini text-to-speech model, `speechMetadata` controls the delivery style of
+  /// this turn and, in multi-speaker requests, which speaker voices it.
+  ///
+  /// > Important: When using a multi-speaker configuration, `speechMetadata` with a matching
+  /// > `speaker` is required on every ``TextPart``. Omitting `speaker` in a multi-speaker request
+  /// > causes the request to fail.
+  ///
+  /// For more details, see the
+  /// [Text-to-speech guide](https://firebase.google.com/docs/ai-logic/generate-speech).
+  ///
+  /// - Parameters:
+  ///   - text: The text string. For speech generation, this represents the verbatim transcript
+  ///     to be synthesized.
+  ///   - speechMetadata: Optional ``SpeechMetadata`` configuring the speaker and delivery style for
+  ///     text-to-speech generation. Defaults to `nil`.
+  public init(_ text: String, speechMetadata: SpeechMetadata? = nil) {
+    self.init(text, speechMetadata: speechMetadata, isThought: nil, thoughtSignature: nil)
+  }
+
+  init(_ text: String, speechMetadata: SpeechMetadata? = nil, isThought: Bool?,
+       thoughtSignature: String?) {
     self.text = text
+    self.speechMetadata = speechMetadata
     _isThought = isThought
     self.thoughtSignature = thoughtSignature
   }
@@ -57,7 +89,7 @@ public struct TextPart: Part {
 /// > Important: Only small files can be sent as inline data because of limits on total request
 /// sizes;
 ///  see [input files and requirements
-///  ](https://firebase.google.com/docs/vertex-ai/input-file-requirements#provide-file-as-inline-data)
+///  ](https://firebase.google.com/docs/ai-logic/input-file-requirements#provide-file-as-inline-data)
 ///  for more details and size limits.
 public struct InlineDataPart: Part {
   let inlineData: InlineData
@@ -76,16 +108,16 @@ public struct InlineDataPart: Part {
   /// Creates an inline data part from data and a MIME type.
   ///
   /// > Important: Supported input types depend on the model on the model being used; see [input
-  ///  files and requirements](https://firebase.google.com/docs/vertex-ai/input-file-requirements)
+  ///  files and requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements)
   ///  for more details.
   ///
   /// - Parameters:
   ///   - data: The data representation of an image, video, audio or document; see [input files and
-  ///     requirements](https://firebase.google.com/docs/vertex-ai/input-file-requirements) for
+  ///     requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for
   ///     supported media types.
   ///   - mimeType: The IANA standard MIME type of the data, for example, `"image/jpeg"` or
   ///     `"video/mp4"`; see [input files and
-  ///     requirements](https://firebase.google.com/docs/vertex-ai/input-file-requirements) for
+  ///     requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for
   ///     supported values.
   public init(data: Data, mimeType: String) {
     self.init(InlineData(data: data, mimeType: mimeType), isThought: nil, thoughtSignature: nil)
@@ -115,7 +147,7 @@ public struct FileDataPart: Part {
   ///     `"gs://bucket-name/path/image.jpg"`.
   ///   - mimeType: The IANA standard MIME type of the uploaded file, for example, `"image/jpeg"`
   ///     or `"video/mp4"`; see [supported input files and
-  ///     requirements](https://firebase.google.com/docs/vertex-ai/input-file-requirements) for
+  ///     requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for
   ///     supported values.
   public init(uri: String, mimeType: String) {
     self.init(FileData(fileURI: uri, mimeType: mimeType), isThought: nil, thoughtSignature: nil)

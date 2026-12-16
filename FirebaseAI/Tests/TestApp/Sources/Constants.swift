@@ -27,6 +27,10 @@ public enum ModelNames {
   public static let gemini2_5_FlashLive = "gemini-live-2.5-flash-native-audio"
   public static let gemini2_5_FlashLivePreview = "gemini-2.5-flash-native-audio-preview-12-2025"
   public static let gemini2_5_Pro = "gemini-2.5-pro"
-  public static let gemini3_1_FlashLitePreview = "gemini-3.1-flash-lite-preview"
-  public static let gemma3_4B = "gemma-3-4b-it"
+  public static let gemini3_1_FlashLite = "gemini-3.1-flash-lite"
+  public static let gemini3_1_FlashImage = "gemini-3.1-flash-image"
+  public static let gemini3_8_FlashTTS = "gemini-3.8-flash-tts"
+  public static let gemini3_8_FlashLiteTTS = "gemini-3.8-flash-lite-tts"
+  public static let gemini3_8_Live = "gemini-3.8-live"
+  public static let gemma4_31B = "gemma-4-31b-it"
 }

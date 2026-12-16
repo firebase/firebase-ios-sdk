@@ -26,7 +26,6 @@ import FirebaseCoreExtension
 private let kFakeAPIKey = "kTestAPIKey"
 private let kFakeAppID = "kTestFirebaseAppID"
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 class AuthBackendTests: RPCBaseTests {
   let kFakeErrorDomain = "fakeDomain"
   let kFakeErrorCode = -1
@@ -417,6 +416,58 @@ class AuthBackendTests: RPCBaseTests {
     }
   }
 
+  /// Test Password doesn't meet requirements Function Error Response Flow.
+  func testPasswordDoesNotMeetRequirementsResponse() async throws {
+    let kErrorMessagePasswordDoesNotMeetRequirements =
+      "PASSWORD_DOES_NOT_MEET_REQUIREMENTS : Password does not meet requirements"
+    let responseError = NSError(domain: kFakeErrorDomain, code: kFakeErrorCode)
+    let request = FakeRequest(withRequestBody: [:])
+    rpcIssuer.respondBlock = {
+      try self.rpcIssuer.respond(
+        serverErrorMessage: kErrorMessagePasswordDoesNotMeetRequirements,
+        error: responseError
+      )
+    }
+    do {
+      let _ = try await authBackend.call(with: request)
+      XCTFail("Expected to throw")
+    } catch {
+      let rpcError = error as NSError
+      XCTAssertEqual(rpcError.domain, AuthErrors.domain)
+      XCTAssertEqual(rpcError.code, AuthErrorCode.passwordDoesNotMeetRequirements.rawValue)
+      XCTAssertEqual(
+        rpcError.localizedDescription,
+        "Password does not meet requirements"
+      )
+    }
+  }
+
+  /// Test Password doesn't meet requirements Function Error Response Flow with default error
+  /// message.
+  func testPasswordDoesNotMeetRequirementsResponseWithoutDetailMessage() async throws {
+    let kErrorMessagePasswordDoesNotMeetRequirements = "PASSWORD_DOES_NOT_MEET_REQUIREMENTS"
+    let responseError = NSError(domain: kFakeErrorDomain, code: kFakeErrorCode)
+    let request = FakeRequest(withRequestBody: [:])
+    rpcIssuer.respondBlock = {
+      try self.rpcIssuer.respond(
+        serverErrorMessage: kErrorMessagePasswordDoesNotMeetRequirements,
+        error: responseError
+      )
+    }
+    do {
+      let _ = try await authBackend.call(with: request)
+      XCTFail("Expected to throw")
+    } catch {
+      let rpcError = error as NSError
+      XCTAssertEqual(rpcError.domain, AuthErrors.domain)
+      XCTAssertEqual(rpcError.code, AuthErrorCode.passwordDoesNotMeetRequirements.rawValue)
+      XCTAssertEqual(
+        rpcError.localizedDescription,
+        "Missing password requirements."
+      )
+    }
+  }
+
   /** @fn testDecodableErrorResponseWithUnknownMessage
       @brief This test checks the behaviour of @c postWithRequest:response:callback: when the
           response deserialized by @c NSJSONSerialization represents a valid error response (and an
@@ -696,6 +747,40 @@ class AuthBackendTests: RPCBaseTests {
       XCTAssertNil(completeRequest.value(forHTTPHeaderField: "X-Firebase-Client"))
     }
   #endif // COCOAPODS || SWIFT_PACKAGE
+
+  /** @fn testUnderlyingErrorReasonWithMalformedSiblingFields
+      @brief Malformed entries or non-string fields in the server's `errors` array must not prevent
+          a known `reason` from being mapped to its client error.
+   */
+  func testUnderlyingErrorReasonWithMalformedSiblingFields() async throws {
+    let cases: [(reason: String, expectedCode: AuthErrorCode)] = [
+      ("keyInvalid", .invalidAPIKey),
+      ("ipRefererBlocked", .appNotAuthorized),
+    ]
+    for (reason, expectedCode) in cases {
+      let request = FakeRequest(withRequestBody: [:])
+      rpcIssuer.respondBlock = {
+        let errors: [Any] = [
+          NSNull(),
+          "garbage",
+          ["reason": 42] as [String: Any],
+          ["reason": reason, "domain": "global", "code": 400] as [String: Any],
+        ]
+        return try self.rpcIssuer.respond(
+          withJSON: ["error": ["message": "See the reason", "errors": errors] as [String: Any]],
+          error: NSError(domain: self.kFakeErrorDomain, code: self.kFakeErrorCode)
+        )
+      }
+      do {
+        _ = try await authBackend.call(with: request)
+        XCTFail("Expected to throw")
+      } catch {
+        let rpcError = error as NSError
+        XCTAssertEqual(rpcError.domain, AuthErrors.domain)
+        XCTAssertEqual(rpcError.code, expectedCode.rawValue)
+      }
+    }
+  }
 
   private class FakeRequest: AuthRPCRequest {
     typealias Response = FakeResponse

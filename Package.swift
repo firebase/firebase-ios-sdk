@@ -1,6 +1,6 @@
-// swift-tools-version:6.0
-// The swift-tools-version declares the minimum version of Swift required to
-// build this package.
+// swift-tools-version:6.2
+// The swift-tools-version declares the minimum version of the Swift toolchain required to
+// build this package. Note: Firebase requires Xcode 26.2+, which includes the Swift 6.2.3 compiler.
 
 // Copyright 2020 Google LLC
 //
@@ -16,23 +16,98 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#if compiler(<6.2.3)
+  #error("Firebase requires Swift 6.2.3 or higher. Please upgrade to Xcode 26.2 or later.")
+#endif // compiler(<6.2.3)
+
 import PackageDescription
 
-let firebaseVersion = "12.12.0"
+let firebaseVersion = "13.4.0"
+
+/// The name of the "Firestore" package trait.
+let firestoreTraitName = "Firestore"
+
+/// The "Firestore" package trait, which is on by default.
+///
+/// A package trait is an optional feature you can turn on or off when you add a package. This
+/// trait controls whether Firestore and its dependencies (gRPC and Abseil) are downloaded and
+/// built. If your app doesn't use Firestore, turn the trait off so that Swift Package Manager
+/// (SwiftPM) downloads fewer packages. See `packageTraits` for how.
+let firestoreTrait = Trait(
+  name: firestoreTraitName,
+  description: "Enables Firestore support and its underlying dependencies (gRPC, Abseil)."
+)
+
+/// The package traits that Firebase declares, with the "Firestore" trait on by default.
+///
+/// Turning off Firestore requires Xcode 26.4 or later (Swift 6.3 or later). With Xcode 26.2
+/// (Swift 6.2), the setting is accepted but has no effect: Firestore is always included, and the
+/// "trait is disabled" build error never appears. See `isFirestoreTraitConditionSupported` for why.
+///
+/// To turn off Firestore:
+///
+/// - In your own `Package.swift`, add `traits: []` (no default traits) to the Firebase dependency:
+///   ```swift
+///   .package(
+///     url: "https://github.com/firebase/firebase-ios-sdk.git",
+///     from: "13.0.0",
+///     traits: []
+///   )
+///   ```
+///   Leaving out `traits:` keeps the default traits, so Firestore is included.
+/// - In an Xcode project, select your project, open the Package Dependencies tab, and uncheck
+///   "Firestore" in the Traits menu for Firebase.
+///
+/// After turning off the trait, remove the `FirebaseFirestore` product from your targets, or the
+/// build fails with an error asking you to turn the trait back on.
+let packageTraits = Set<Trait>([
+  firestoreTrait,
+  // All traits are enabled by default.
+  .default(enabledTraits: [firestoreTraitName]),
+])
+
+/// Whether the "Firestore" trait can include or exclude Firestore with this version of Swift.
+///
+/// The problem: Xcode 26.2 has a bug. When an Xcode project (`.xcodeproj`) adds Firebase by its
+/// GitHub URL, Xcode 26.2 doesn't turn on Firebase's default traits. (Packages that depend on
+/// Firebase in their own `Package.swift` aren't affected.) Without the workaround below,
+/// everything that requires the "Firestore" trait would be skipped, so Firestore would be missing
+/// from apps that never turned it off.
+///
+/// The workaround: when this value is `false`, `firestoreTraitDependencyCondition(platforms:)` and
+/// `firestoreTraitBuildSettingCondition()` ignore the trait. Firestore and its dependencies are
+/// always built, and `FIRESTORE_TRAIT_ENABLED` is always defined, so the "trait is disabled" error
+/// can't occur. Turning off the trait has no effect, even with `swift build` on Swift 6.2.
+///
+/// The trait is still declared because SwiftPM 6.2 fails to resolve any `Package.swift` that
+/// passes `traits:` (even `traits: []`) to a dependency that declares no traits.
+///
+/// `Package.swift` can't check the Xcode version, so the compiler version stands in for it:
+/// Xcode 26.2 includes Swift 6.2; Xcode 26.4, which handles traits correctly, includes Swift 6.3.
+///
+/// Remove this constant and the two helper functions once Firebase requires Xcode 26.4 or later.
+#if compiler(>=6.3)
+  let isFirestoreTraitConditionSupported = true
+#else
+  let isFirestoreTraitConditionSupported = false
+#endif // compiler(>=6.3)
 
 let shouldUseSourceFirestore = Context.environment["FIREBASE_SOURCE_FIRESTORE"] != nil
 
 let package = Package(
   name: "Firebase",
-  platforms: [.iOS(.v15), .macCatalyst(.v15), .macOS(.v10_15), .tvOS(.v15), .watchOS(.v7)],
-  products: [
-    .library(
-      name: "FirebaseAI",
-      targets: [
-        "FirebaseAI",
-        "FirebaseAILogic",
-      ]
-    ),
+  platforms: [.iOS(.v15), .macCatalyst(.v15), .macOS(.v11), .tvOS(.v15), .watchOS(.v8)],
+  products: packageProducts(),
+  traits: packageTraits,
+  dependencies: packageDependencies(),
+  targets: packageTargets(),
+  cxxLanguageStandard: CXXLanguageStandard.gnucxx17
+)
+
+// MARK: - Package Manifest Builders
+
+func packageProducts() -> [Product] {
+  return [
     .library(
       name: "FirebaseAILogic",
       targets: [
@@ -116,10 +191,6 @@ let package = Package(
       targets: ["FirebaseMessaging"]
     ),
     .library(
-      name: "FirebaseMLModelDownloader",
-      targets: ["FirebaseMLModelDownloader"]
-    ),
-    .library(
       name: "FirebasePerformance",
       targets: ["FirebasePerformanceTarget"]
     ),
@@ -131,28 +202,27 @@ let package = Package(
       name: "FirebaseStorage",
       targets: ["FirebaseStorage"]
     ),
-  ],
-  dependencies: [
+  ]
+}
+
+func packageDependencies() -> [Package.Dependency] {
+  return [
     .package(
       url: "https://github.com/google/promises.git",
-      "2.4.0" ..< "3.0.0"
+      "2.4.1" ..< "3.0.0"
     ),
     googleAppMeasurementDependency(),
     .package(
       url: "https://github.com/google/GoogleDataTransport.git",
-      "10.1.0" ..< "11.0.0"
+      "10.1.1" ..< "11.0.0"
     ),
     .package(
       url: "https://github.com/google/GoogleUtilities.git",
-      "8.1.0" ..< "9.0.0"
-    ),
-    .package(
-      url: "https://github.com/google/gtm-session-fetcher.git",
-      "3.4.1" ..< "6.0.0"
+      "8.1.5" ..< "9.0.0"
     ),
     .package(
       url: "https://github.com/firebase/nanopb.git",
-      "2.30910.0" ..< "2.30911.0"
+      "2.30910.1" ..< "2.30911.0"
     ),
     abseilDependency(),
     grpcDependency(),
@@ -162,7 +232,7 @@ let package = Package(
     ),
     .package(
       url: "https://github.com/firebase/leveldb.git",
-      "1.22.2" ..< "1.23.0"
+      "1.22.5" ..< "1.23.0"
     ),
     .package(
       url: "https://github.com/SlaunchaMan/GCDWebServer.git",
@@ -172,10 +242,12 @@ let package = Package(
       url: "https://github.com/google/interop-ios-for-google-sdks.git",
       "101.0.0" ..< "102.0.0"
     ),
-    .package(url: "https://github.com/google/app-check.git",
-             "11.0.1" ..< "12.0.0"),
-  ],
-  targets: [
+    appCheckDependency(),
+  ]
+}
+
+func packageTargets() -> [Target] {
+  var targets: [Target] = [
     .target(
       name: "Firebase",
       path: "CoreOnly/Sources",
@@ -186,16 +258,8 @@ let package = Package(
 
     .target(
       name: "FirebaseAILogic",
-      dependencies: [
-        "FirebaseAppCheckInterop",
-        "FirebaseAuthInterop",
-        "FirebaseCore",
-        "FirebaseCoreExtension",
-      ],
-      path: "FirebaseAI/Sources",
-      swiftSettings: [
-        isFoundationModelsSupportedPlatformSwiftSetting(),
-      ]
+      dependencies: firebaseAILogicDependencies(),
+      path: "FirebaseAI/Sources"
     ),
     .testTarget(
       name: "FirebaseAILogicUnit",
@@ -204,26 +268,17 @@ let package = Package(
         "FirebaseStorage",
       ],
       path: "FirebaseAI/Tests/Unit",
+      exclude: [
+        "README.md",
+        "Snippets/README.md",
+      ],
       resources: [
         .copy("vertexai-sdk-test-data/mock-responses"),
         .process("Resources"),
       ],
       cSettings: [
         .headerSearchPath("../../../"),
-      ],
-      swiftSettings: [
-        isFoundationModelsSupportedPlatformSwiftSetting(),
       ]
-    ),
-    .target(
-      name: "FirebaseAI",
-      dependencies: ["FirebaseAILogic"],
-      path: "FirebaseAI/Wrapper/Sources"
-    ),
-    .testTarget(
-      name: "FirebaseAIUnit",
-      dependencies: ["FirebaseAI"],
-      path: "FirebaseAI/Wrapper/Tests"
     ),
 
     // MARK: - Firebase Core
@@ -293,6 +348,7 @@ let package = Package(
       name: "FirebaseCoreInternalTests",
       dependencies: [
         "FirebaseCoreInternal",
+        "FirebaseWireCompatibilityTestingSupport",
       ],
       path: "FirebaseCore/Internal/Tests"
     ),
@@ -352,8 +408,8 @@ let package = Package(
     ),
     .binaryTarget(
       name: "FirebaseAnalytics",
-      url: "https://dl.google.com/firebase/ios/swiftpm/12.11.0/FirebaseAnalytics.zip",
-      checksum: "df4ac368d1e03c62dd1fc74883ab961c7039825f6f26c54c681ebb9ff606dd0e"
+      url: "https://dl.google.com/firebase/ios/swiftpm/13.2.0/FirebaseAnalytics.zip",
+      checksum: "e916c5b1bf160b5c40a949e58261b13b5edc76c19f24b1eb2d675da1de63ad74"
     ),
     .testTarget(
       name: "AnalyticsSwiftUnit",
@@ -475,9 +531,9 @@ let package = Package(
         "FirebaseAuthInternal",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreInternal",
         .product(name: "GULAppDelegateSwizzler", package: "GoogleUtilities"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
       ],
       path: "FirebaseAuth/Sources",
       exclude: [
@@ -522,17 +578,33 @@ let package = Package(
       name: "AuthUnit",
       dependencies: [
         "FirebaseAuth",
+        "FirebaseWireCompatibilityTestingSupport",
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
-        // TODO: these tests rely on a non-zero UIApplication.shared. They run from CocoaPods.
-        "PhoneAuthProviderTests.swift",
-        "AuthNotificationManagerTests.swift",
         // TODO: The following tests run in CocoaPods only, until mixed language or separate target.
         "ObjCAPITests.m",
         "ObjCGlobalTests.m",
         "FIROAuthProviderTests.m",
       ],
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    // Fakes for testing code that uses FirebaseAuth. `PhoneAuthProviderFake` is iOS only, like
+    // `PhoneAuthProvider`.
+    .target(
+      name: "FirebaseAuthTestingSupport",
+      dependencies: ["FirebaseAuth"],
+      path: "FirebaseTestingSupport/Auth/Sources",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthTestingSupportTests",
+      dependencies: ["FirebaseAuthTestingSupport"],
+      path: "FirebaseTestingSupport/Auth/Tests",
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
@@ -548,7 +620,7 @@ let package = Package(
     .target(
       name: "FirebaseFirestoreCombineSwift",
       dependencies: [
-        "FirebaseFirestoreTarget",
+        .target(name: "FirebaseFirestoreTarget", condition: firestoreTraitDependencyCondition()),
       ],
       path: "FirebaseCombineSwift/Sources/Firestore"
     ),
@@ -563,10 +635,7 @@ let package = Package(
     .target(
       name: "FirebaseCrashlyticsSwift",
       dependencies: ["FirebaseRemoteConfigInterop"],
-      path: "Crashlytics",
-      sources: [
-        "Crashlytics/Rollouts/",
-      ]
+      path: "Crashlytics/Crashlytics/Rollouts"
     ),
     .testTarget(
       name: "FirebaseCrashlyticsSwiftUnit",
@@ -655,6 +724,26 @@ let package = Package(
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // Integration tests that run against the Realtime Database emulator. See
+    // FirebaseDatabase/Tests/Integration/Swift/README.md.
+    .testTarget(
+      name: "DatabaseIntegration",
+      dependencies: ["FirebaseDatabase", "DatabaseIntegrationSupport"],
+      path: "FirebaseDatabase/Tests/Integration/Swift",
+      exclude: ["README.md"],
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .target(
+      name: "DatabaseIntegrationSupport",
+      dependencies: ["FirebaseDatabaseInternal"],
+      path: "FirebaseDatabase/Tests/Integration/SwiftSupport",
+      publicHeadersPath: "Public",
+      cSettings: [
+        .headerSearchPath("../../../.."),
+      ]
+    ),
     .target(
       name: "FirebaseDatabase",
       dependencies: ["FirebaseDatabaseInternal", "FirebaseSharedSwift"],
@@ -666,10 +755,6 @@ let package = Package(
       exclude: [
         "third_party/FirebaseDataEncoder/LICENSE",
         "third_party/FirebaseDataEncoder/METADATA",
-      ],
-      // TODO(ncooke3): Can this be upgraded to Swift 6?
-      swiftSettings: [
-        .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
     .testTarget(
@@ -689,9 +774,9 @@ let package = Package(
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
+        "FirebaseCoreInternal",
         "FirebaseMessagingInterop",
         "FirebaseSharedSwift",
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
       ],
       path: "FirebaseFunctions/Sources"
     ),
@@ -700,7 +785,9 @@ let package = Package(
       dependencies: ["FirebaseFunctions",
                      "FirebaseAppCheckInterop",
                      "FirebaseAuthInterop",
+                     "FirebaseCoreInternal",
                      "FirebaseMessagingInterop",
+                     "FirebaseWireCompatibilityTestingSupport",
                      "SharedTestUtilities"],
       path: "FirebaseFunctions/Tests/Unit",
       cSettings: [
@@ -739,7 +826,8 @@ let package = Package(
     ),
     .testTarget(
       name: "FunctionsCombineUnit",
-      dependencies: ["FirebaseFunctionsCombineSwift",
+      dependencies: ["FirebaseCoreInternal",
+                     "FirebaseFunctionsCombineSwift",
                      "SharedTestUtilities"],
       path: "FirebaseFunctions/Tests/CombineUnit"
     ),
@@ -793,6 +881,34 @@ let package = Package(
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // In-App Messaging supports only iOS and tvOS, so CI builds and runs these test targets only on
+    // those platforms.
+    .testTarget(
+      name: "FirebaseInAppMessagingUnit",
+      dependencies: [
+        "FirebaseInAppMessagingInternal",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
+      path: "FirebaseInAppMessaging/Tests/Unit",
+      exclude: ["Info.plist"],
+      resources: [
+        .process("JsonDataWithInvalidMessagesFromFetch.txt"),
+        .process("JsonDataWithMalformedMessagesFromFetch.txt"),
+        .process("TestJsonDataFromFetch.txt"),
+        .process("TestJsonDataWithTestMessageFromFetch.txt"),
+      ],
+      cSettings: [
+        .headerSearchPath("../../.."),
+      ]
+    ),
+    .testTarget(
+      name: "FirebaseInAppMessagingUnitSwift",
+      dependencies: ["FirebaseInAppMessaging"],
+      path: "FirebaseInAppMessaging/Swift/Tests/Unit",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
 
     .target(
       name: "FirebaseInstallations",
@@ -812,24 +928,30 @@ let package = Package(
         .linkedFramework("Security"),
       ]
     ),
-
-    .target(
-      name: "FirebaseMLModelDownloader",
+    .testTarget(
+      name: "InstallationsUnit",
       dependencies: [
-        "FirebaseCore",
-        "FirebaseCoreExtension",
         "FirebaseInstallations",
-        .product(name: "GULUserDefaults", package: "GoogleUtilities"),
+        .product(name: "OCMock", package: "ocmock"),
       ],
-      path: "FirebaseMLModelDownloader/Sources",
-      swiftSettings: [
-        .swiftLanguageMode(SwiftLanguageMode.v5),
+      path: "FirebaseInstallations/Source/Tests",
+      exclude: [
+        // Requires a GoogleService-Info.plist and network access; run by the CocoaPods
+        // `integration` test spec.
+        "Integration",
+        // Swift tests are in the target `InstallationsSwiftUnit` since mixed language targets
+        // are not supported.
+        "Unit/Swift",
+      ],
+      resources: [.process("Fixture")],
+      cSettings: [
+        .headerSearchPath("../../.."),
       ]
     ),
     .testTarget(
-      name: "FirebaseMLModelDownloaderUnit",
-      dependencies: ["FirebaseMLModelDownloader"],
-      path: "FirebaseMLModelDownloader/Tests/Unit"
+      name: "InstallationsSwiftUnit",
+      dependencies: ["FirebaseInstallations"],
+      path: "FirebaseInstallations/Source/Tests/Unit/Swift"
     ),
 
     .target(
@@ -874,12 +996,14 @@ let package = Package(
         .product(name: "OCMock", package: "ocmock"),
       ],
       path: "FirebaseMessaging/Tests/UnitTests",
-      exclude: [
-        "FIRMessagingContextManagerServiceTest.m", // TODO: Adapt its NSBundle usage to SPM.
-      ],
       cSettings: [
         .headerSearchPath("../../.."),
       ]
+    ),
+    .testTarget(
+      name: "MessagingUnitSwift",
+      dependencies: ["FirebaseMessaging"],
+      path: "FirebaseMessaging/Tests/UnitTestsSwift"
     ),
 
     .target(
@@ -943,6 +1067,7 @@ let package = Package(
     .target(
       name: "SharedTestUtilities",
       dependencies: ["FirebaseCore",
+                     "FirebaseCoreExtension",
                      "FirebaseAppCheckInterop",
                      "FirebaseAuthInterop",
                      "FirebaseMessagingInterop",
@@ -1069,7 +1194,6 @@ let package = Package(
         // - https://github.com/firebase/firebase-ios-sdk/issues/15276
         // - https://github.com/firebase/firebase-ios-sdk/pull/15287
         .product(name: "nanopb", package: "nanopb"),
-        .product(name: "Promises", package: "Promises"),
         .product(name: "GoogleDataTransport", package: "GoogleDataTransport"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
         .product(name: "GULUserDefaults", package: "GoogleUtilities"),
@@ -1143,7 +1267,7 @@ let package = Package(
         "FirebaseAuthInterop",
         "FirebaseCore",
         "FirebaseCoreExtension",
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
+        "FirebaseCoreInternal",
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
       path: "FirebaseStorage/Sources",
@@ -1154,6 +1278,7 @@ let package = Package(
     .testTarget(
       name: "FirebaseStorageUnit",
       dependencies: ["FirebaseStorage",
+                     "FirebaseWireCompatibilityTestingSupport",
                      "SharedTestUtilities"],
       path: "FirebaseStorage/Tests/Unit",
       cSettings: [
@@ -1188,13 +1313,15 @@ let package = Package(
         .target(name: "FirebaseAppDistribution",
                 condition: .when(platforms: [.iOS])),
         "FirebaseAuthCombineSwift",
-        "FirebaseFirestoreCombineSwift",
+        .target(name: "FirebaseFirestoreCombineSwift",
+                condition: firestoreTraitDependencyCondition()),
         "FirebaseFunctionsCombineSwift",
         "FirebaseStorageCombineSwift",
         "FirebaseCrashlytics",
         "FirebaseCore",
         "FirebaseDatabase",
-        "FirebaseFirestoreTarget",
+        .target(name: "FirebaseFirestoreTarget",
+                condition: firestoreTraitDependencyCondition()),
         "FirebaseFunctions",
         .target(name: "FirebaseInAppMessaging",
                 condition: .when(platforms: [.iOS, .tvOS])),
@@ -1235,7 +1362,8 @@ let package = Package(
         "FirebaseCrashlytics",
         "FirebaseCore",
         "FirebaseDatabase",
-        "FirebaseFirestoreTarget",
+        .target(name: "FirebaseFirestoreTarget",
+                condition: firestoreTraitDependencyCondition()),
         "FirebaseFunctions",
         .target(name: "FirebaseInAppMessaging",
                 condition: .when(platforms: [.iOS, .tvOS])),
@@ -1246,7 +1374,8 @@ let package = Package(
         "FirebaseRemoteConfig",
         "FirebaseStorage",
       ],
-      path: "SwiftPMTests/objc-import-test"
+      path: "SwiftPMTests/objc-import-test",
+      cSettings: [.define("FIRESTORE_TRAIT_ENABLED", firestoreTraitBuildSettingCondition())]
     ),
     .testTarget(
       name: "version-test",
@@ -1266,6 +1395,7 @@ let package = Package(
               "FirebaseAppCheckInterop",
               "FirebaseCore",
               .product(name: "AppCheckCore", package: "app-check"),
+              .product(name: "AppCheckRecaptchaProvider", package: "app-check"),
               .product(name: "GULEnvironment", package: "GoogleUtilities"),
               .product(name: "GULUserDefaults", package: "GoogleUtilities"),
             ],
@@ -1311,8 +1441,16 @@ let package = Package(
     ),
     .testTarget(
       name: "FirebaseAppCheckUnitSwift",
-      dependencies: ["FirebaseAppCheck"],
+      dependencies: [
+        "FirebaseAppCheck",
+        "FirebaseCoreExtension",
+        "SharedTestUtilities",
+        .product(name: "AppCheckCore", package: "app-check"),
+      ],
       path: "FirebaseAppCheck/Tests/Unit/Swift",
+      cSettings: [
+        .headerSearchPath("../../../"),
+      ],
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
@@ -1338,6 +1476,12 @@ let package = Package(
         .headerSearchPath("../../.."),
       ]
     ),
+    // `HTTPWireRecorder` for the SDKs' wire compatibility unit tests. It imports XCTest, so only
+    // test targets can depend on it.
+    .target(
+      name: "FirebaseWireCompatibilityTestingSupport",
+      path: "FirebaseTestingSupport/WireCompatibility/Sources"
+    ),
     .testTarget(
       name: "FirebaseFirestoreTests",
       dependencies: [
@@ -1350,9 +1494,15 @@ let package = Package(
         .headerSearchPath("../../../"),
       ]
     ),
-  ] + firestoreTargets(),
-  cxxLanguageStandard: CXXLanguageStandard.gnucxx14
-)
+  ]
+  targets.append(contentsOf: firestoreTargets())
+
+  #if compiler(>=6.4) && canImport(FoundationModels)
+    targets.append(contentsOf: geminiLanguageModelTargets())
+  #endif
+
+  return targets
+}
 
 // MARK: - Helper Functions
 
@@ -1395,18 +1545,18 @@ func firebaseCrashlyticsTarget() -> Target {
       "CHANGELOG.md",
       "LICENSE",
       "README.md",
-      "ProtoSupport/",
-      "UnitTests/",
+      "ProtoSupport",
+      "UnitTests",
       "generate_project.sh",
       "upload-symbols",
       "CrashlyticsInputFiles.xcfilelist",
       "third_party/libunwind/LICENSE",
-      "Crashlytics/Rollouts/",
+      "Crashlytics/Rollouts",
     ],
     sources: [
-      "Crashlytics/",
-      "Protogen/",
-      "Shared/",
+      "Crashlytics",
+      "Protogen",
+      "Shared",
       "third_party/libunwind/dwarf.h",
     ],
     resources: [.process("Resources/PrivacyInfo.xcprivacy")],
@@ -1428,7 +1578,7 @@ func googleAppMeasurementDependency() -> Package.Dependency {
     return .package(url: appMeasurementURL, branch: "main")
   }
 
-  return .package(url: appMeasurementURL, exact: "12.11.0")
+  return .package(url: appMeasurementURL, "13.2.0" ..< "13.3.0")
 }
 
 func abseilDependency() -> Package.Dependency {
@@ -1439,12 +1589,12 @@ func abseilDependency() -> Package.Dependency {
   if shouldUseSourceFirestore {
     packageInfo = (
       "https://github.com/firebase/abseil-cpp-SwiftPM.git",
-      "0.20240722.0" ..< "0.20240723.0"
+      "0.20250512.1" ..< "0.20250513.0"
     )
   } else {
     packageInfo = (
       "https://github.com/google/abseil-cpp-binary.git",
-      "1.2024072200.0" ..< "1.2024072300.0"
+      "1.2025051202.0" ..< "1.2025051300.0"
     )
   }
 
@@ -1457,9 +1607,9 @@ func grpcDependency() -> Package.Dependency {
   // If building Firestore from source, abseil will need to be built as source
   // as the headers in the binary version of abseil are unusable.
   if shouldUseSourceFirestore {
-    packageInfo = ("https://github.com/grpc/grpc-ios.git", "1.69.0" ..< "1.70.0")
+    packageInfo = ("https://github.com/grpc/grpc-ios.git", "1.83.1" ..< "1.84.0")
   } else {
-    packageInfo = ("https://github.com/google/grpc-binary.git", "1.69.0" ..< "1.70.0")
+    packageInfo = ("https://github.com/google/grpc-binary.git", "1.83.1" ..< "1.84.0")
   }
 
   return .package(url: packageInfo.url, packageInfo.range)
@@ -1469,24 +1619,30 @@ func firestoreWrapperTarget() -> Target {
   if shouldUseSourceFirestore {
     return .target(
       name: "FirebaseFirestoreTarget",
-      dependencies: [.target(name: "FirebaseFirestore",
-                             condition: .when(platforms: [
-                               .iOS,
-                               .tvOS,
-                               .macOS,
-                               .visionOS,
-                               .macCatalyst,
-                             ]))],
-      path: "SwiftPM-PlatformExclude/FirebaseFirestoreWrap"
+      dependencies: [
+        .target(
+          name: "FirebaseFirestore",
+          condition: firestoreTraitDependencyCondition(
+            platforms: [.iOS, .tvOS, .macOS, .visionOS, .macCatalyst]
+          )
+        ),
+      ],
+      path: "SwiftPM-PlatformExclude/FirebaseFirestoreWrap",
+      cSettings: [.define("FIRESTORE_TRAIT_ENABLED", firestoreTraitBuildSettingCondition())]
     )
   }
 
   return .target(
     name: "FirebaseFirestoreTarget",
-    dependencies: [.target(name: "FirebaseFirestore",
-                           condition: .when(platforms: [.iOS, .tvOS, .macOS, .macCatalyst]))],
+    dependencies: [.target(
+      name: "FirebaseFirestore",
+      condition: firestoreTraitDependencyCondition(platforms: [.iOS, .tvOS, .macOS, .macCatalyst])
+    )],
     path: "SwiftPM-PlatformExclude/FirebaseFirestoreWrap",
-    cSettings: [.define("FIREBASE_BINARY_FIRESTORE", to: "1")]
+    cSettings: [
+      .define("FIREBASE_BINARY_FIRESTORE", to: "1"),
+      .define("FIRESTORE_TRAIT_ENABLED", firestoreTraitBuildSettingCondition()),
+    ]
   )
 }
 
@@ -1500,8 +1656,10 @@ func firestoreTargets() -> [Target] {
           "FirebaseCore",
           "leveldb",
           .product(name: "nanopb", package: "nanopb"),
-          .product(name: "abseil", package: "abseil-cpp-SwiftPM"),
-          .product(name: "gRPC-cpp", package: "grpc-ios"),
+          .product(name: "abseil", package: "abseil-cpp-SwiftPM",
+                   condition: firestoreTraitDependencyCondition()),
+          .product(name: "gRPC-cpp", package: "grpc-ios",
+                   condition: firestoreTraitDependencyCondition()),
         ],
         path: "Firestore",
         exclude: [
@@ -1532,6 +1690,8 @@ func firestoreTargets() -> [Target] {
 
           // Exclude alternate implementations for other platforms
           "core/src/remote/connectivity_monitor_noop.cc",
+          "core/src/remote/grpc_tls_credentials_provider_linux.cc",
+          "core/src/remote/grpc_tls_credentials_provider_windows.cc",
           "core/src/util/filesystem_win.cc",
           "core/src/util/log_stdio.cc",
           "core/src/util/secure_random_openssl.cc",
@@ -1559,6 +1719,8 @@ func firestoreTargets() -> [Target] {
             .when(platforms: [.iOS, .macOS, .tvOS, .visionOS])
           ),
           .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
+          .linkedFramework("Network"),
+          .linkedFramework("Security"),
           .linkedLibrary("c++"),
         ]
       ),
@@ -1581,7 +1743,10 @@ func firestoreTargets() -> [Target] {
           "Source/",
           "Swift/Source/Resources/",
           "core/",
+          "firestore_collection_group_index_config.tf",
+          "firestore_composite_index_config.tf",
           "fuzzing/",
+          "main.tf",
           "test.sh",
           "Swift/CHANGELOG.md",
           "Swift/Tests/",
@@ -1609,8 +1774,8 @@ func firestoreTargets() -> [Target] {
     } else {
       return .binaryTarget(
         name: "FirebaseFirestoreInternal",
-        url: "https://dl.google.com/firebase/ios/bin/firestore/12.12.0/rc2/FirebaseFirestoreInternal.zip",
-        checksum: "67b8d3aadfc35a325dc642d36e32fe4ef3c2d7da8a233ac8cc706a8a1148f239"
+        url: "https://dl.google.com/firebase/ios/bin/firestore/13.3.0/rc0/FirebaseFirestoreInternal.zip",
+        checksum: "f3f840caf1d0493e5be4d1c56571b3ec73f195fd216fb3b73a656c6efba469ae"
       )
     }
   }()
@@ -1621,17 +1786,23 @@ func firestoreTargets() -> [Target] {
       dependencies: [
         .target(
           name: "FirebaseFirestoreInternalWrapper",
-          condition: .when(platforms: [.iOS, .macCatalyst, .tvOS, .macOS])
+          condition: firestoreTraitDependencyCondition(platforms: [
+            .iOS, .macCatalyst, .tvOS, .macOS,
+          ])
         ),
         .product(
           name: "abseil",
           package: "abseil-cpp-binary",
-          condition: .when(platforms: [.iOS, .macCatalyst, .tvOS, .macOS])
+          condition: firestoreTraitDependencyCondition(platforms: [
+            .iOS, .macCatalyst, .tvOS, .macOS,
+          ])
         ),
         .product(
           name: "gRPC-C++",
           package: "grpc-binary",
-          condition: .when(platforms: [.iOS, .macCatalyst, .tvOS, .macOS])
+          condition: firestoreTraitDependencyCondition(platforms: [
+            .iOS, .macCatalyst, .tvOS, .macOS,
+          ])
         ),
         .product(name: "nanopb", package: "nanopb"),
         "FirebaseAppCheckInterop",
@@ -1648,6 +1819,8 @@ func firestoreTargets() -> [Target] {
       linkerSettings: [
         .linkedFramework("SystemConfiguration", .when(platforms: [.iOS, .macOS, .tvOS])),
         .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS])),
+        .linkedFramework("Network"),
+        .linkedFramework("Security"),
         .linkedLibrary("c++"),
       ]
     ),
@@ -1655,7 +1828,9 @@ func firestoreTargets() -> [Target] {
       name: "FirebaseFirestoreInternalWrapper",
       dependencies: [.target(
         name: "FirebaseFirestoreInternal",
-        condition: .when(platforms: [.iOS, .macCatalyst, .tvOS, .macOS])
+        condition: firestoreTraitDependencyCondition(platforms: [
+          .iOS, .macCatalyst, .tvOS, .macOS,
+        ])
       )],
       path: "FirebaseFirestoreInternal",
       publicHeadersPath: "."
@@ -1664,9 +1839,138 @@ func firestoreTargets() -> [Target] {
   ]
 }
 
-func isFoundationModelsSupportedPlatformSwiftSetting() -> SwiftSetting {
-  return SwiftSetting.define(
-    "IS_FOUNDATION_MODELS_SUPPORTED_PLATFORM",
-    .when(platforms: [.iOS, .macCatalyst, .macOS, .visionOS])
-  )
+/// Returns the condition for a dependency to link only when the "Firestore" trait is on.
+///
+/// When `isFirestoreTraitConditionSupported` is `false` (Xcode 26.2), the trait is ignored and
+/// only `platforms` is checked.
+///
+/// - Parameter platforms: The platforms the dependency applies to, or `nil` for all platforms.
+/// - Returns: The dependency condition, or `nil`, which means the dependency is always linked.
+func firestoreTraitDependencyCondition(platforms: [Platform]? = nil)
+  -> TargetDependencyCondition? {
+  guard isFirestoreTraitConditionSupported else {
+    guard let platforms else { return nil }
+    return .when(platforms: platforms)
+  }
+  guard let platforms else {
+    return .when(traits: [firestoreTraitName])
+  }
+  return .when(platforms: platforms, traits: [firestoreTraitName])
+}
+
+/// Returns the condition for a build setting to apply only when the "Firestore" trait is on.
+///
+/// - Returns: `.when(traits: ["Firestore"])`, or `nil` if `isFirestoreTraitConditionSupported` is
+///   `false` (Xcode 26.2). A `nil` condition means the setting always applies.
+func firestoreTraitBuildSettingCondition() -> BuildSettingCondition? {
+  guard isFirestoreTraitConditionSupported else { return nil }
+  return .when(traits: [firestoreTraitName])
+}
+
+func firebaseAILogicDependencies() -> [Target.Dependency] {
+  var dependencies: [Target.Dependency] = [
+    // Direct dependency on AppCheck for automatic token acquisition and
+    // management.
+    "FirebaseAppCheck",
+    // Despite the direct dependency on App Check, the AI Logic SDK still
+    // uses AppCheck through the interop.
+    "FirebaseAppCheckInterop",
+    "FirebaseAuthInterop",
+    "FirebaseCore",
+    "FirebaseCoreExtension",
+  ]
+
+  #if compiler(>=6.4) && canImport(FoundationModels)
+    dependencies.append("GeminiLanguageModel")
+  #endif // compiler(>=6.4) && canImport(FoundationModels)
+
+  return dependencies
+}
+
+#if compiler(>=6.4) && canImport(FoundationModels)
+  func geminiLanguageModelTargets() -> [Target] {
+    let swiftSettings: [SwiftSetting] = [
+      .enableUpcomingFeature("ExistentialAny"),
+      .enableUpcomingFeature("InternalImportsByDefault"),
+      .enableUpcomingFeature("MemberImportVisibility"),
+      .swiftLanguageMode(.v6),
+    ]
+
+    return [
+      .target(
+        name: "GeminiLanguageModel",
+        dependencies: [
+          "GeminiAPIClient",
+          "_GeminiGenerateContentWire",
+        ],
+        path: "GeminiLanguageModel/Sources/GeminiLanguageModel",
+        swiftSettings: swiftSettings
+      ),
+      .testTarget(
+        name: "GeminiLanguageModelTests",
+        dependencies: [
+          "GeminiLanguageModel",
+          "GeminiTestUtilities",
+        ],
+        path: "GeminiLanguageModel/Tests/GeminiLanguageModelTests",
+        exclude: [
+          "IntegrationTests/README.md",
+          "README.md",
+        ],
+        swiftSettings: swiftSettings
+      ),
+      .target(
+        name: "GeminiAPIClient",
+        dependencies: [
+          "_GeminiGenerateContentWire",
+        ],
+        path: "GeminiLanguageModel/Sources/GeminiAPIClient",
+        swiftSettings: swiftSettings
+      ),
+      .testTarget(
+        name: "GeminiAPIClientTests",
+        dependencies: [
+          "GeminiAPIClient",
+          "GeminiTestUtilities",
+        ],
+        path: "GeminiLanguageModel/Tests/GeminiAPIClientTests",
+        swiftSettings: swiftSettings
+      ),
+      .target(
+        name: "_GeminiGenerateContentWire",
+        path: "GeminiLanguageModel/Sources/_GeminiGenerateContentWire",
+        swiftSettings: [
+          .enableUpcomingFeature("ExistentialAny"),
+          .enableUpcomingFeature("MemberImportVisibility"),
+          .swiftLanguageMode(.v6),
+        ]
+      ),
+      .target(
+        name: "GeminiTestUtilities",
+        path: "GeminiLanguageModel/Tests/GeminiTestUtilities",
+        exclude: ["README.md"],
+        swiftSettings: swiftSettings,
+      ),
+    ]
+  }
+#endif // compiler(>=6.4) && canImport(FoundationModels)
+
+func appCheckDependency() -> Package.Dependency {
+  let appCheckURL = "https://github.com/google/app-check.git"
+
+  if let localPath = Context.environment["FIREBASE_APP_CHECK_LOCAL_PATH"] {
+    // Pin the package name so a checkout in a directory not named `app-check` still resolves.
+    return .package(name: "app-check", path: localPath)
+  }
+
+  if let branch = Context.environment["FIREBASE_APP_CHECK_BRANCH"] {
+    return .package(url: appCheckURL, branch: branch)
+  }
+
+  // Point SPM CI to the tip of main of https://github.com/google/app-check until 12.1.0 is tagged.
+  if Context.environment["FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT"] != nil {
+    return .package(url: appCheckURL, branch: "main")
+  }
+
+  return .package(url: appCheckURL, "12.1.0" ..< "13.0.0")
 }

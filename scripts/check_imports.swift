@@ -40,6 +40,9 @@ let skipDirPatterns = ["/Sample/", "/Pods/",
     "SwiftPMTests", // The SwiftPM tests test module imports.
     "IntegrationTesting/ClientApp", // The ClientApp tests module imports.
     "FirebaseSessions/Protogen/", // Generated nanopb code with imports
+    // The zip builder's test package imports headers the way a SwiftPM package does, through its
+    // targets' include directories, because that's what the tests check.
+    "scripts/zip_builder/Fixtures/",
   ] +
 
   // The following are temporary skips pending working through a first pass of the repo:
@@ -52,6 +55,7 @@ let skipDirPatterns = ["/Sample/", "/Pods/",
 
 // Skip existence test for patterns that start with the following:
 let skipImportPatterns = [
+  "AppCheckCore-Swift.h",
   "FBLPromise",
   "OCMock",
   "OCMStubRecorder",
@@ -135,8 +139,12 @@ private func checkFile(_ file: String, logger: ErrorLogger, inRepo repoURL: URL,
       let importFile = line.components(separatedBy: " ")[1]
       if inSwiftPackageElse {
         if importFile.first != "<" {
-          logger
-            .importLog("Import in SWIFT_PACKAGE #else should start with \"<\".", file, lineNum)
+          // SharedTestUtilities files are included directly in test targets and
+          // use repo-relative imports.
+          if !file.contains("SharedTestUtilities/") {
+            logger
+              .importLog("Import in SWIFT_PACKAGE #else should start with \"<\".", file, lineNum)
+          }
         }
         continue
       }
@@ -155,6 +163,9 @@ private func checkFile(_ file: String, logger: ErrorLogger, inRepo repoURL: URL,
           // Non-public header imports should be repo-relative paths. Unqualified imports are
           // allowed in private headers.
           if !isPrivate || importFile.contains("/") {
+            if importFileRaw.hasSuffix("-Swift.h") {
+              continue nextLine
+            }
             for skip in skipImportPatterns {
               if importFileRaw.starts(with: skip) {
                 continue nextLine

@@ -19,9 +19,11 @@
 #import <GoogleUtilities/GULUserDefaults.h>
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 #import "FirebaseInstallations/Source/Library/Private/FirebaseInstallationsInternal.h"
+#import "FirebaseMessaging/Sources/FIRMessagingPendingTopicsList.h"
 #import "FirebaseMessaging/Sources/FIRMessagingPubSub.h"
 #import "FirebaseMessaging/Sources/FIRMessagingRmqManager.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingTokenManager.h"
+#import "FirebaseMessaging/Tests/UnitTests/FIRMessagingFakeKeychain.h"
 #import "FirebaseMessaging/Tests/UnitTests/FIRMessagingTestUtilities.h"
 #import "FirebaseMessaging/Tests/UnitTests/XCTestCase+FIRMessagingRmqManagerTests.h"
 #import "Interop/Analytics/Public/FIRAnalyticsInterop.h"
@@ -47,6 +49,12 @@ static NSString *const kFakeSenderID = @"123456789123";
 /// Kicks off required calls for some messaging tests.
 - (void)start;
 - (void)setupRmqManager;
+
+@end
+
+@interface FIRMessagingPubSub (ExposedForTest)
+
+@property(nonatomic, readonly, strong) NSOperationQueue *topicOperations;
 
 @end
 
@@ -96,6 +104,7 @@ static NSString *const kFakeSenderID = @"123456789123";
     _messaging = [[FIRMessaging alloc] initWithAnalytics:nil
                                             userDefaults:userDefaults
                                          heartbeatLogger:nil];
+
     if (withRMQManager) {
       [_messaging start];
     }
@@ -104,16 +113,42 @@ static NSString *const kFakeSenderID = @"123456789123";
       OCMStub([_mockMessaging setupRmqManager]).andDo(nil);
       [(FIRMessaging *)_mockMessaging start];
     }
+    // Detach any pending-topics list created/restored during start before replacing it with a fresh
+    // instance on a user-initiated queue to isolate tests and avoid
+    // DISPATCH_QUEUE_PRIORITY_BACKGROUND starvation on heavily loaded CI runners.
+    FIRMessagingPendingTopicsList *previousPendingTopics = _messaging.pubsub.pendingTopicUpdates;
+    @synchronized(previousPendingTopics) {
+      previousPendingTopics.delegate = nil;
+    }
+    _messaging.pubsub.pendingTopicUpdates = [[FIRMessagingPendingTopicsList alloc]
+        initWithCommandQueue:dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)];
+    _messaging.pubsub.pendingTopicUpdates.delegate = _messaging.pubsub;
     _mockPubsub = OCMPartialMock(_messaging.pubsub);
     _mockTokenManager = OCMPartialMock(_messaging.tokenManager);
     _mockMessagingClass = OCMClassMock([FIRMessaging class]);
     OCMStub([_mockMessagingClass messaging]).andReturn(_mockMessaging);
     OCMStub([_mockTokenManager fcmSenderID]).andReturn(kFakeSenderID);
+
+    // Inject fake keychain to prevent Keychain operations hitting the real system keychain,
+    // which fails on headless CI environments (e.g. error -34018).
+    FIRMessagingFakeKeychain *fakeKeychain = [[FIRMessagingFakeKeychain alloc] init];
+    id tokenStore = [_messaging.tokenManager valueForKey:@"_tokenStore"];
+    [tokenStore setValue:fakeKeychain forKey:@"keychain"];
+    id checkinStore = [_messaging.tokenManager valueForKey:@"checkinStore"];
+    [checkinStore setValue:fakeKeychain forKey:@"keychain"];
   }
   return self;
 }
 
 - (void)cleanupAfterTest:(XCTestCase *)testCase {
+  FIRMessagingPendingTopicsList *pendingTopicUpdates = _messaging.pubsub.pendingTopicUpdates;
+  @synchronized(pendingTopicUpdates) {
+    pendingTopicUpdates.delegate = nil;
+  }
+  [_messaging.tokenManager stopAllTokenOperations];
+  [_messaging.pubsub.topicOperations cancelAllOperations];
+  [_messaging.pubsub.topicOperations waitUntilAllOperationsAreFinished];
+
   [_messaging.rmq2Manager removeDatabase];
   [testCase waitForDrainDatabaseQueueForRmqManager:_messaging.rmq2Manager];
   [_messaging.messagingUserDefaults removePersistentDomainForName:kFIRMessagingDefaultsTestDomain];

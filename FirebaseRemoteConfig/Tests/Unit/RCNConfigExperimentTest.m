@@ -134,6 +134,24 @@
   }
 }
 
+- (void)testUpdateExperimentWithMalformedResponse {
+  // A non-array experimentDescriptions field is ignored.
+  NSArray *malformedResponses = @[ @"experiments", @1, [NSNull null], @{@"experimentId" : @"e"} ];
+  for (id response in malformedResponses) {
+    XCTAssertNoThrow([_configExperiment updateExperimentsWithResponse:response]);
+    XCTAssertEqual(_configExperiment.experimentPayloads.count, 0);
+  }
+
+  // Non-dictionary entries are skipped and valid ones are kept.
+  NSDictionary<NSString *, id> *validPayload = @{@"experimentId" : @"exp1"};
+  NSArray *response = @[ @"experiment", @1, [NSNull null], @[ @"exp" ], validPayload ];
+  XCTAssertNoThrow([_configExperiment updateExperimentsWithResponse:response]);
+  XCTAssertEqual(_configExperiment.experimentPayloads.count, 1);
+  ABTExperimentPayload *experimentPayload =
+      [self deserializeABTData:_configExperiment.experimentPayloads[0]];
+  XCTAssertEqualObjects(experimentPayload.experimentId, @"exp1");
+}
+
 - (void)testUpdateLastExperimentStartTime {
   [_configExperiment updateExperimentStartTime];
   XCTAssertEqualObjects(_configExperiment.experimentMetadata[@"last_experiment_start_time"], @(0));
@@ -237,6 +255,26 @@
     OCMVerify([experiment updateActiveExperimentsInDB]);
     XCTAssertEqualObjects(experiment.activeExperimentPayloads, @[ payloadData ]);
   }];
+}
+
+- (void)testUpdateExperimentsWithNilExperimentController {
+  RCNConfigExperiment *experiment = [[RCNConfigExperiment alloc] initWithDBManager:_DBManagerMock
+                                                              experimentController:nil];
+
+  NSData *payloadData = [[self class] payloadDataFromTestFile];
+  experiment.experimentPayloads = [@[ payloadData ] mutableCopy];
+
+  XCTestExpectation *expectation = [self
+      expectationWithDescription:@"Completion handler is called when experimentController is nil"];
+
+  [experiment updateExperimentsWithHandler:^(NSError *_Nullable error) {
+    XCTAssertNil(error);
+    XCTAssertEqualObjects(experiment.experimentMetadata[@"last_experiment_start_time"], @(0));
+    XCTAssertEqualObjects(experiment.activeExperimentPayloads, @[ payloadData ]);
+    [expectation fulfill];
+  }];
+
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
 }
 
 #pragma mark Helpers.

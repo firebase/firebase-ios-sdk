@@ -68,13 +68,17 @@ class ConnectivityMonitor {
   // The status may be retrieved asynchronously.
   void SetInitialStatus(NetworkStatus new_status);
 
+  absl::optional<NetworkStatus> current_status() const {
+    return status_;
+  }
+
   // Invokes callbacks only if the status changed.
   void MaybeInvokeCallbacks(NetworkStatus new_status);
 
   // Invokes callbacks and sets net status to `new_status`.
   void InvokeCallbacks(NetworkStatus new_status);
 
-  const std::shared_ptr<util::AsyncQueue>& queue() {
+  const std::shared_ptr<util::AsyncQueue>& queue() const {
     return worker_queue_;
   }
 

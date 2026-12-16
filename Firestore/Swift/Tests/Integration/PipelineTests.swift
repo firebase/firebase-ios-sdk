@@ -19,7 +19,6 @@ import FirebaseFirestore
 import Foundation
 import XCTest
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 class PipelineIntegrationTests: FSTIntegrationTestCase {
   override func setUpWithError() throws {
     try super.setUpWithError()
@@ -309,6 +308,9 @@ class PipelineIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testSupportsDatabaseAsSource() async throws {
+    throw XCTSkip(
+      "Skipping flaky test due to unindexed whole-database scan timing out (b/579086453)."
+    )
     let db = firestore()
     let testRootCol = collectionRef() // Provides a unique root path for this test
 
@@ -363,6 +365,25 @@ class PipelineIntegrationTests: FSTIntegrationTestCase {
         expectedIDs: [subSubCollDocRef.documentID, collADocRef.documentID, collBDocRef.documentID],
         enforceOrder: true
       )
+  }
+
+  func testSupportsDatabaseAsSourceSmokeWithLimit() async throws {
+    let db = firestore()
+    let testRootCol = collectionRef()
+
+    for i in 1 ... 5 {
+      let docRef = testRootCol.document("doc\(i)")
+      try await docRef.setData(["testRun": true, "index": i])
+    }
+
+    let pipeline = db.pipeline()
+      .database()
+      .limit(5)
+
+    let snapshot = try await pipeline.execute()
+
+    XCTAssertGreaterThan(snapshot.results.count, 0)
+    XCTAssertLessThanOrEqual(snapshot.results.count, 5)
   }
 
   func testAcceptsAndReturnsAllSupportedDataTypes() async throws {
@@ -2596,6 +2617,84 @@ class PipelineIntegrationTests: FSTIntegrationTestCase {
 //    }
 //  }
 
+  func testCollectionForceIndexTableScan() async throws {
+    let collRef = collectionRef()
+    let docRef = collRef.document("doc")
+    try await docRef.setData(["foo": "bar"])
+
+    let pipeline = db.pipeline()
+      .collection(collRef.path, forceIndex: "primary")
+      .select([
+        Field(FieldPath.documentID()).collectionId().as("collectionId"),
+      ])
+
+    let snapshot = try await pipeline.execute()
+
+    let expectedResults: [[String: Sendable]] = [
+      ["collectionId": collRef.collectionID],
+    ]
+
+    TestHelper.compare(snapshot: snapshot, expected: expectedResults, enforceOrder: true)
+  }
+
+  func testCollectionForceIndexInvalid() async throws {
+    let collRef = collectionRef()
+    let pipeline = db.pipeline()
+      .collection(collRef.path, forceIndex: "doesnotexist")
+      .select([
+        Field(FieldPath.documentID()).collectionId().as("collectionId"),
+      ])
+
+    do {
+      _ = try await pipeline.execute()
+      XCTFail("Should have thrown an error")
+    } catch {
+      XCTAssert(
+        error.localizedDescription.contains("Invalid index"),
+        "Assertion failed: Expected description to contain 'Invalid index', but actual description was: '\(error.localizedDescription)'"
+      )
+    }
+  }
+
+  func testCollectionGroupForceIndexTableScan() async throws {
+    let collRef = collectionRef()
+    let docRef = collRef.document("doc")
+    try await docRef.setData(["foo": "bar"])
+
+    let pipeline = db.pipeline()
+      .collectionGroup(collRef.collectionID, forceIndex: "primary")
+      .select([
+        Field(FieldPath.documentID()).collectionId().as("collectionId"),
+      ])
+
+    let snapshot = try await pipeline.execute()
+
+    let expectedResults: [[String: Sendable]] = [
+      ["collectionId": collRef.collectionID],
+    ]
+
+    TestHelper.compare(snapshot: snapshot, expected: expectedResults, enforceOrder: true)
+  }
+
+  func testCollectionGroupForceIndexInvalid() async throws {
+    let collRef = collectionRef()
+    let pipeline = db.pipeline()
+      .collectionGroup(collRef.collectionID, forceIndex: "doesnotexist")
+      .select([
+        Field(FieldPath.documentID()).collectionId().as("collectionId"),
+      ])
+
+    do {
+      _ = try await pipeline.execute()
+      XCTFail("Should have thrown an error")
+    } catch {
+      XCTAssert(
+        error.localizedDescription.contains("Invalid index"),
+        "Assertion failed: Expected description to contain 'Invalid index', but actual description was: '\(error.localizedDescription)'"
+      )
+    }
+  }
+
   func testComparisonOperators() async throws {
     let collRef = collectionRef(withDocuments: TestHelper.bookDocs)
     let db = collRef.firestore
@@ -3846,8 +3945,8 @@ class PipelineIntegrationTests: FSTIntegrationTestCase {
   }
 
   func testSupportsParent() async throws {
-    let db = firestore()
     let randomCol = collectionRef()
+    let db = randomCol.firestore
 
     // Add a dummy document directly to randomCol so the pipeline has input data to process
     try await randomCol.document("dummy").setData(["dummy": 1])

@@ -89,6 +89,9 @@ class EvaluableStage : public Stage {
 class CollectionSource : public EvaluableStage {
  public:
   explicit CollectionSource(std::string path);
+  explicit CollectionSource(std::string path,
+                            absl::optional<std::string> force_index);
+
   ~CollectionSource() override = default;
 
   google_firestore_v1_Pipeline_Stage to_proto() const override;
@@ -108,6 +111,7 @@ class CollectionSource : public EvaluableStage {
 
  private:
   model::ResourcePath path_;
+  absl::optional<std::string> force_index_;
 };
 
 class SubcollectionSource : public Stage {
@@ -152,6 +156,11 @@ class CollectionGroupSource : public EvaluableStage {
   explicit CollectionGroupSource(std::string collection_id)
       : collection_id_(std::move(collection_id)) {
   }
+  explicit CollectionGroupSource(std::string collection_id,
+                                 absl::optional<std::string> force_index)
+      : collection_id_(std::move(collection_id)),
+        force_index_(std::move(force_index)) {
+  }
   ~CollectionGroupSource() override = default;
 
   google_firestore_v1_Pipeline_Stage to_proto() const override;
@@ -171,6 +180,7 @@ class CollectionGroupSource : public EvaluableStage {
 
  private:
   std::string collection_id_;
+  absl::optional<std::string> force_index_;
 };
 
 class DocumentsSource : public EvaluableStage {
@@ -197,6 +207,25 @@ class DocumentsSource : public EvaluableStage {
 
  private:
   std::set<std::string> documents_;
+};
+
+class LiteralsSource : public Stage {
+ public:
+  explicit LiteralsSource(
+      std::vector<std::unordered_map<std::string, std::shared_ptr<Expr>>>
+          documents);
+  ~LiteralsSource() override = default;
+
+  google_firestore_v1_Pipeline_Stage to_proto() const override;
+
+  const std::string& name() const override {
+    static const std::string kName = "literals";
+    return kName;
+  }
+
+ private:
+  std::vector<std::unordered_map<std::string, std::shared_ptr<Expr>>>
+      documents_;
 };
 
 class AddFields : public Stage {
@@ -595,6 +624,74 @@ class RawStage : public Stage {
   std::string name_;
   std::vector<google_firestore_v1_Value> params_;
   std::unordered_map<std::string, std::shared_ptr<Expr>> options_;
+};
+
+class DeleteStage : public Stage {
+ public:
+  DeleteStage() = default;
+  ~DeleteStage() override = default;
+
+  google_firestore_v1_Pipeline_Stage to_proto() const override;
+
+  const std::string& name() const override {
+    static const std::string kName = "delete";
+    return kName;
+  }
+};
+
+class UpdateStage : public Stage {
+ public:
+  explicit UpdateStage(
+      std::unordered_map<std::string, std::shared_ptr<Expr>> fields);
+  ~UpdateStage() override = default;
+
+  google_firestore_v1_Pipeline_Stage to_proto() const override;
+
+  const std::string& name() const override {
+    static const std::string kName = "update";
+    return kName;
+  }
+
+ private:
+  std::unordered_map<std::string, std::shared_ptr<Expr>> fields_;
+};
+
+class InsertStage : public Stage {
+ public:
+  InsertStage(std::string collection_path,
+              std::shared_ptr<Expr> document_id_expr);
+  ~InsertStage() override = default;
+
+  google_firestore_v1_Pipeline_Stage to_proto() const override;
+
+  const std::string& name() const override {
+    static const std::string kName = "insert";
+    return kName;
+  }
+
+ private:
+  std::string collection_path_;
+  std::shared_ptr<Expr> document_id_expr_;
+};
+
+class UpsertStage : public Stage {
+ public:
+  UpsertStage(std::unordered_map<std::string, std::shared_ptr<Expr>> fields,
+              std::string collection_path,
+              std::shared_ptr<Expr> document_id_expr);
+  ~UpsertStage() override = default;
+
+  google_firestore_v1_Pipeline_Stage to_proto() const override;
+
+  const std::string& name() const override {
+    static const std::string kName = "upsert";
+    return kName;
+  }
+
+ private:
+  std::unordered_map<std::string, std::shared_ptr<Expr>> fields_;
+  std::string collection_path_;
+  std::shared_ptr<Expr> document_id_expr_;
 };
 
 }  // namespace api

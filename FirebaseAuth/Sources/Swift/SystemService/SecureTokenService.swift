@@ -17,7 +17,6 @@ import Foundation
 
 private let kFiveMinutes = 5 * 60.0
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 actor SecureTokenServiceInternal {
   /// Coalescer to deduplicate concurrent token refresh requests.
   /// When multiple requests arrive at the same time, only one network call is made.
@@ -130,7 +129,6 @@ actor SecureTokenServiceInternal {
 }
 
 /// A class represents a credential that proves the identity of the app.
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 @objc(FIRSecureTokenService) // objc Needed for decoding old versions
 final class SecureTokenService: NSObject, NSSecureCoding, Sendable {
   /// Internal actor to enforce serialization
@@ -222,9 +220,21 @@ final class SecureTokenService: NSObject, NSSecureCoding, Sendable {
                                            forKey: Self.kAccessTokenKey) as? String else {
       return nil
     }
-    let accessTokenExpirationDate = coder.decodeObject(
+    var accessTokenExpirationDate = coder.decodeObject(
       of: [NSDate.self], forKey: Self.kAccessTokenExpirationDateKey
     ) as? Date
+    // Earlier versions saved an expiration date for any token lifetime from the backend. Drop a
+    // date that isn't finite or is too far in the future, so that the token gets refreshed and
+    // the new expiration date gets saved.
+    if let expirationDate = accessTokenExpirationDate,
+       !AuthTokenLifetime.isInRange(expirationDate: expirationDate) {
+      AuthLog.logWarning(
+        code: "I-AUT000034",
+        message: "Ignoring an invalid saved access token expiration date. " +
+          "The access token will be refreshed."
+      )
+      accessTokenExpirationDate = nil
+    }
     // requestConfiguration is filled in after User is set by Auth.protectedDataInitialization.
     self.init(withRequestConfiguration: nil,
               accessToken: accessToken,

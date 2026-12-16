@@ -14,14 +14,7 @@
 
 import Foundation
 
-#if COCOAPODS
-  import GTMSessionFetcher
-#else
-  import GTMSessionFetcherCore
-#endif
-
 /// Task which provides the ability to delete an object in Firebase Storage.
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 enum StorageDeleteTask {
   static func deleteTask(reference: StorageReference,
                          queue: DispatchQueue,
@@ -29,7 +22,6 @@ enum StorageDeleteTask {
     StorageInternalTask(reference: reference,
                         queue: queue,
                         httpMethod: "DELETE",
-                        fetcherComment: "DeleteTask",
                         completion: completion)
   }
 }

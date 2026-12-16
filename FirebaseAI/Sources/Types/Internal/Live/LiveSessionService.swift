@@ -15,12 +15,6 @@
 import Foundation
 import os.log
 
-// TODO: remove @preconcurrency when we update to Swift 6
-// for context, see
-// https://forums.swift.org/t/why-does-sending-a-sendable-value-risk-causing-data-races/73074
-@preconcurrency import FirebaseAppCheckInterop
-@preconcurrency import FirebaseAuthInterop
-
 /// Facilitates communication with the backend for a ``LiveSession``.
 ///
 /// Using an actor will make it easier to adopt session resumption, as we have an isolated place for
@@ -36,8 +30,8 @@ actor LiveSessionService {
     .Continuation
 
   // to ensure messages are sent in order, since swift actors are reentrant
-  private let messageQueue: AsyncStream<BidiGenerateContentClientMessage>
-  private let messageQueueContinuation: AsyncStream<BidiGenerateContentClientMessage>.Continuation
+  private var messageQueue: AsyncStream<BidiGenerateContentClientMessage>
+  private var messageQueueContinuation: AsyncStream<BidiGenerateContentClientMessage>.Continuation
 
   let modelResourceName: String
   let generationConfig: LiveGenerationConfig?
@@ -45,7 +39,7 @@ actor LiveSessionService {
   let apiConfig: APIConfig
   let firebaseInfo: FirebaseInfo
   let requestOptions: RequestOptions
-  let tools: [Tool]?
+  let tools: [GenerativeModel.Tool]?
   let toolConfig: ToolConfig?
   let systemInstruction: ModelContent?
 
@@ -67,7 +61,7 @@ actor LiveSessionService {
        urlSession: URLSession,
        apiConfig: APIConfig,
        firebaseInfo: FirebaseInfo,
-       tools: [Tool]?,
+       tools: [GenerativeModel.Tool]?,
        toolConfig: ToolConfig?,
        systemInstruction: ModelContent?,
        requestOptions: RequestOptions) {
@@ -89,6 +83,11 @@ actor LiveSessionService {
     messageQueueTask?.cancel()
     webSocket?.disconnect()
 
+    // we only finish the streams when the actor deinits; while the actor is still in scope, the
+    // user could continue using the streams via resumeSession (even after calling close)
+    messageQueueContinuation.finish()
+    responseContinuation.finish()
+
     webSocket = nil
     responsesTask = nil
     messageQueueTask = nil
@@ -109,11 +108,11 @@ actor LiveSessionService {
   /// resuming the same session.
   ///
   /// This function will yield until the websocket is ready to communicate with the client.
-  func connect() async throws {
+  func connect(sessionResumption: SessionResumptionConfig? = nil) async throws {
     close()
 
     let stream = try await setupWebsocket()
-    try await waitForSetupComplete(stream: stream)
+    try await waitForSetupComplete(stream: stream, sessionResumption: sessionResumption)
     spawnMessageTasks(stream: stream)
   }
 
@@ -138,10 +137,8 @@ actor LiveSessionService {
   /// - Server sends back `BidiGenerateContentSetupComplete` when it's ready
   ///
   /// This function will yield until the setup is complete.
-  private func waitForSetupComplete(stream: MappedStream<
-    URLSessionWebSocketTask.Message,
-    Data
-  >) async throws {
+  private func waitForSetupComplete(stream: MappedStream<URLSessionWebSocketTask.Message, Data>,
+                                    sessionResumption: SessionResumptionConfig?) async throws {
     guard let webSocket else { return }
 
     do {
@@ -152,7 +149,10 @@ actor LiveSessionService {
         tools: tools,
         toolConfig: toolConfig,
         inputAudioTranscription: generationConfig?.inputAudioTranscription,
-        outputAudioTranscription: generationConfig?.outputAudioTranscription
+        outputAudioTranscription: generationConfig?.outputAudioTranscription,
+        sessionResumption: sessionResumption?.bidiSessionResumptionConfig,
+        contextWindowCompression: generationConfig?.contextWindowCompression,
+        realtimeInputConfig: generationConfig?.realtimeInputConfig
       )
       let data = try jsonEncoder.encode(BidiGenerateContentClientMessage.setup(setup))
       try await webSocket.send(.data(data))
@@ -164,7 +164,10 @@ actor LiveSessionService {
 
     do {
       for try await message in stream {
-        let response = try decodeServerMessage(message)
+        guard let response = try decodeServerMessage(message) else {
+          // Unsupported message types are logged by `decodeServerMessage` and ignored.
+          continue
+        }
         if case .setupComplete = response.messageType {
           break
         } else {
@@ -229,6 +232,9 @@ actor LiveSessionService {
   ///  - `messageQueueTask`: Listen to messages from the client and send them through the websocket.
   private func spawnMessageTasks(stream: MappedStream<URLSessionWebSocketTask.Message, Data>) {
     guard let webSocket else { return }
+    // we create a new messageQueue since the iterator below will cancel the old one when the
+    // task is cancelled. this will cause issues when trying to restart a session via resumeSession
+    (messageQueue, messageQueueContinuation) = AsyncStream.makeStream()
 
     responsesTask = Task {
       do {
@@ -238,7 +244,11 @@ actor LiveSessionService {
               logServerMessage(message)
             }
           #endif
-          let response = try decodeServerMessage(message)
+          guard let response = try decodeServerMessage(message) else {
+            // Unsupported message types are logged by `decodeServerMessage` and ignored, rather
+            // than finishing the `responses` stream with an error.
+            continue
+          }
 
           if case .setupComplete = response.messageType {
             AILog.debug(
@@ -322,26 +332,36 @@ actor LiveSessionService {
 
   /// Decodes a message from the server's websocket into a valid `BidiGenerateContentServerMessage`.
   ///
-  /// Will throw an error if decoding fails.
-  private func decodeServerMessage(_ message: Data) throws -> BidiGenerateContentServerMessage {
+  /// Returns `nil` if the server sent a message type that this version of the SDK doesn't support.
+  /// Such messages are logged and should be ignored, rather than terminating the session, so that
+  /// new server message types don't break existing apps.
+  ///
+  /// Will throw an error if decoding fails for any other reason (e.g., a malformed message).
+  ///
+  /// > Note: This method is `internal`, instead of `private`, to allow for unit testing.
+  func decodeServerMessage(_ message: Data) throws -> BidiGenerateContentServerMessage? {
     do {
       return try jsonDecoder.decode(
         BidiGenerateContentServerMessage.self,
         from: message
       )
-    } catch {
+    } catch is InvalidMessageTypeError {
       // only log the json if it wasn't a decoding error, but an unsupported message type
-      if error is InvalidMessageTypeError {
-        AILog.error(
-          code: .liveSessionUnsupportedMessage,
-          "The server sent a message that we don't currently have a mapping for."
-        )
-        AILog.debug(
-          code: .liveSessionUnsupportedMessagePayload,
-          message.encodeToJsonString() ?? "\(message)"
-        )
-      }
-
+      AILog.warning(
+        code: .liveSessionUnsupportedMessage,
+        """
+        Ignoring a message from the server with an unsupported type; top-level keys: \
+        \(message.topLevelJSONKeys). Check for updates to the SDK as support for this message \
+        type may have been added; see release notes at \
+        https://firebase.google.com/support/release-notes/ios
+        """
+      )
+      AILog.debug(
+        code: .liveSessionUnsupportedMessagePayload,
+        message.encodeToJsonString() ?? "\(message)"
+      )
+      return nil
+    } catch {
       throw LiveSessionUnsupportedMessageError(underlyingError: error)
     }
   }
@@ -369,7 +389,7 @@ actor LiveSessionService {
   private nonisolated func createWebsocket() async throws -> AsyncWebSocket {
     let host = apiConfig.service.endpoint.rawValue.withoutPrefix("https://")
     let urlString = switch apiConfig.service {
-    case let .vertexAI(_, location: location):
+    case let .agentPlatform(_, location: location):
       "wss://\(host)/ws/google.firebase.vertexai.\(apiConfig.version.rawValue).LlmBidiService/BidiGenerateContent/locations/\(location)"
     case .googleAI:
       "wss://\(host)/ws/google.firebase.vertexai.\(apiConfig.version.rawValue).GenerativeService/BidiGenerateContent"
@@ -385,42 +405,7 @@ actor LiveSessionService {
     }
     var urlRequest = URLRequest(url: url)
     urlRequest.timeoutInterval = requestOptions.timeout
-    urlRequest.setValue(firebaseInfo.apiKey, forHTTPHeaderField: "x-goog-api-key")
-    if let bundleID = Bundle.main.bundleIdentifier {
-      urlRequest.setValue(bundleID, forHTTPHeaderField: "x-ios-bundle-identifier")
-    }
-    urlRequest.setValue(
-      "\(GenerativeAIService.languageTag) \(GenerativeAIService.firebaseVersionTag)",
-      forHTTPHeaderField: "x-goog-api-client"
-    )
-    urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-    if let appCheck = firebaseInfo.appCheck {
-      let tokenResult = try await appCheck.fetchAppCheckToken(
-        limitedUse: firebaseInfo.useLimitedUseAppCheckTokens,
-        domain: "LiveSessionService"
-      )
-      urlRequest.setValue(tokenResult.token, forHTTPHeaderField: "X-Firebase-AppCheck")
-      if let error = tokenResult.error {
-        AILog.error(
-          code: .appCheckTokenFetchFailed,
-          "Failed to fetch AppCheck token. Error: \(error)"
-        )
-      }
-    }
-
-    if let auth = firebaseInfo.auth, let authToken = try await auth.getToken(
-      forcingRefresh: false
-    ) {
-      urlRequest.setValue("Firebase \(authToken)", forHTTPHeaderField: "Authorization")
-    }
-
-    if firebaseInfo.app.isDataCollectionDefaultEnabled {
-      urlRequest.setValue(firebaseInfo.firebaseAppID, forHTTPHeaderField: "X-Firebase-AppId")
-      if let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-        urlRequest.setValue(appVersion, forHTTPHeaderField: "X-Firebase-AppVersion")
-      }
-    }
+    try await firebaseInfo.applyHeaders(to: &urlRequest)
 
     return AsyncWebSocket(urlSession: urlSession, urlRequest: urlRequest)
   }
@@ -439,6 +424,16 @@ private extension Data {
     } catch {
       return nil
     }
+  }
+
+  /// The keys of the top-level json object that this data represents, sorted alphabetically.
+  ///
+  /// Will return an empty array if this data doesn't represent a valid json object.
+  var topLevelJSONKeys: [String] {
+    guard let object = try? JSONSerialization.jsonObject(with: self) as? [String: Any] else {
+      return []
+    }
+    return object.keys.sorted()
   }
 }
 

@@ -25,6 +25,14 @@
 
 #pragma mark - Invalid App Delegate or UNNotificationCenter
 
+// On watchOS, `GULApplication` and `GULApplicationDelegate` are `WKExtension`
+// and `WKExtensionDelegate`, which are deprecated in watchOS 9.2. These fakes
+// must use the same types as the app delegate swizzler.
+#if TARGET_OS_WATCH
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif  // TARGET_OS_WATCH
+
 @interface RandomObject : NSObject
 @property(nonatomic, weak) id delegate;
 @end
@@ -36,15 +44,13 @@
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:
-             (void (^)(UNNotificationPresentationOptions options))completionHandler
-    API_AVAILABLE(ios(10.0), macos(10.14), tvos(10.0)) {
+             (void (^)(UNNotificationPresentationOptions options))completionHandler {
 }
 
 #if !TARGET_OS_TV
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
     didReceiveNotificationResponse:(UNNotificationResponse *)response
-             withCompletionHandler:(void (^)(void))completionHandler
-    API_AVAILABLE(macos(10.14), ios(10.0)) {
+             withCompletionHandler:(void (^)(void))completionHandler {
 }
 #endif  // !TARGET_OS_TV
 
@@ -86,6 +92,33 @@
 
 @end
 
+#pragma mark - Forwarding AppDelegate
+
+// Shaped like the App Delegate that SwiftUI installs for `UIApplicationDelegateAdaptor`: it doesn't
+// implement the remote notification methods itself and forwards them to the app's own delegate
+// with `forwardingTargetForSelector:`.
+@interface ForwardingAppDelegate : NSObject <GULApplicationDelegate>
+@property(nonatomic, strong) id<GULApplicationDelegate> fallbackDelegate;
+@end
+@implementation ForwardingAppDelegate
+
+- (BOOL)respondsToSelector:(SEL)selector {
+  return [super respondsToSelector:selector] || [self.fallbackDelegate respondsToSelector:selector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector {
+  if ([self.fallbackDelegate respondsToSelector:selector]) {
+    return self.fallbackDelegate;
+  }
+  return [super forwardingTargetForSelector:selector];
+}
+
+@end
+
+#if TARGET_OS_WATCH
+#pragma clang diagnostic pop
+#endif  // TARGET_OS_WATCH
+
 #pragma mark - Incomplete UNUserNotificationCenterDelegate
 @interface IncompleteUserNotificationCenterDelegate : NSObject <UNUserNotificationCenterDelegate>
 @end
@@ -102,15 +135,13 @@
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:
-             (void (^)(UNNotificationPresentationOptions options))completionHandler
-    API_AVAILABLE(ios(10.0), macos(10.14), tvos(10.0)) {
+             (void (^)(UNNotificationPresentationOptions options))completionHandler {
   self.willPresentWasCalled = YES;
 }
 #if !TARGET_OS_TV
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
     didReceiveNotificationResponse:(UNNotificationResponse *)response
-             withCompletionHandler:(void (^)(void))completionHandler
-    API_AVAILABLE(ios(10.0), macos(10.14)) {
+             withCompletionHandler:(void (^)(void))completionHandler {
   self.didReceiveResponseWasCalled = YES;
 }
 #endif  // !TARGET_OS_TV
@@ -146,16 +177,14 @@
   _mockProxyClass = OCMClassMock([FIRMessagingRemoteNotificationsProxy class]);
   // Update +sharedProxy to always return our test instance
   OCMStub([_mockProxyClass sharedProxy]).andReturn(self.proxy);
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    _mockUserNotificationCenter = OCMClassMock([UNUserNotificationCenter class]);
-    _currentNotificationCenter = _mockUserNotificationCenter;
-    OCMStub([_mockUserNotificationCenter currentNotificationCenter])
-        .andDo(^(NSInvocation *invocation) {
-          __autoreleasing UNUserNotificationCenter *currentNotificationCenter =
-              self->_currentNotificationCenter;
-          [invocation setReturnValue:&currentNotificationCenter];
-        });
-  }
+  _mockUserNotificationCenter = OCMClassMock([UNUserNotificationCenter class]);
+  _currentNotificationCenter = _mockUserNotificationCenter;
+  OCMStub([_mockUserNotificationCenter currentNotificationCenter])
+      .andDo(^(NSInvocation *invocation) {
+        __autoreleasing UNUserNotificationCenter *currentNotificationCenter =
+            self->_currentNotificationCenter;
+        [invocation setReturnValue:&currentNotificationCenter];
+      });
 }
 
 - (void)tearDown {
@@ -165,10 +194,8 @@
   [_mockMessaging stopMocking];
   _mockMessaging = nil;
 
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    [_mockUserNotificationCenter stopMocking];
-    _mockUserNotificationCenter = nil;
-  }
+  [_mockUserNotificationCenter stopMocking];
+  _mockUserNotificationCenter = nil;
 
   _proxy = nil;
   [super tearDown];
@@ -190,7 +217,7 @@
 #endif  // !TARGET_OS_WATCH
 
 #if !SWIFT_PACKAGE
-// The next 3 tests depend on a sharedApplication which is not available in the Swift PM test env.
+// The tests below depend on a sharedApplication, which isn't available in the Swift PM test env.
 
 #if !TARGET_OS_OSX
 - (void)testSwizzledIncompleteAppDelegateRemoteNotificationMethod {
@@ -272,60 +299,102 @@
 
   XCTAssertEqual(appDelegate.registerForRemoteNotificationsError, error);
 }
+
+// Regression test for https://github.com/firebase/firebase-ios-sdk/issues/13566: with a SwiftUI
+// `UIApplicationDelegateAdaptor`, the app's own delegate stopped receiving the remote notification
+// callbacks once Messaging swizzled the App Delegate.
+- (void)testSwizzledForwardingAppDelegateRemoteNotificationMethods {
+  FakeAppDelegate *fallbackDelegate = [[FakeAppDelegate alloc] init];
+  ForwardingAppDelegate *appDelegate = [[ForwardingAppDelegate alloc] init];
+  appDelegate.fallbackDelegate = fallbackDelegate;
+  [[GULAppDelegateSwizzler sharedApplication] setDelegate:appDelegate];
+  [self.proxy swizzleMethodsIfPossible];
+
+  // Test application:didReceiveRemoteNotification:fetchCompletionHandler:
+#if TARGET_OS_IOS || TARGET_OS_TV
+  NSDictionary *notification = @{@"test" : @""};
+  OCMExpect([self.mockMessaging appDidReceiveMessage:notification]);
+  XCTestExpectation *fetchCompletion = [self expectationWithDescription:@"fetch completion"];
+
+  [appDelegate application:[GULAppDelegateSwizzler sharedApplication]
+      didReceiveRemoteNotification:notification
+            fetchCompletionHandler:^(UIBackgroundFetchResult result) {
+              // The app's delegate reports new data and Messaging reports none.
+              XCTAssertEqual(result, UIBackgroundFetchResultNewData);
+              [fetchCompletion fulfill];
+            }];
+
+  XCTAssertTrue(fallbackDelegate.remoteNotificationWithFetchHandlerWasCalled);
+  [self.mockMessaging verify];
+  [self waitForExpectations:@[ fetchCompletion ] timeout:1];
+#endif  // TARGET_OS_IOS || TARGET_OS_TV
+
+  // Test application:didRegisterForRemoteNotificationsWithDeviceToken:
+  NSData *deviceToken = [@"token" dataUsingEncoding:NSUTF8StringEncoding];
+  OCMExpect([self.mockMessaging setAPNSToken:deviceToken]);
+
+  [appDelegate application:[GULAppDelegateSwizzler sharedApplication]
+      didRegisterForRemoteNotificationsWithDeviceToken:deviceToken];
+
+  XCTAssertEqual(fallbackDelegate.deviceToken, deviceToken);
+  [self.mockMessaging verify];
+
+  // Test application:didFailToRegisterForRemoteNotificationsWithError:
+  NSError *error = [NSError errorWithDomain:@"tests" code:-1 userInfo:nil];
+
+  [appDelegate application:[GULAppDelegateSwizzler sharedApplication]
+      didFailToRegisterForRemoteNotificationsWithError:error];
+
+  XCTAssertEqual(fallbackDelegate.registerForRemoteNotificationsError, error);
+}
 #endif  // !SWIFT_PACKAGE
 
 - (void)testListeningForDelegateChangesOnInvalidUserNotificationCenter {
   XCTSkip(@"https://github.com/firebase/firebase-ios-sdk/issues/14922");
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    RandomObject *invalidNotificationCenter = [[RandomObject alloc] init];
-    OCMStub([self.mockUserNotificationCenter currentNotificationCenter])
-        .andReturn(invalidNotificationCenter);
-    [self.proxy swizzleMethodsIfPossible];
+  RandomObject *invalidNotificationCenter = [[RandomObject alloc] init];
+  OCMStub([self.mockUserNotificationCenter currentNotificationCenter])
+      .andReturn(invalidNotificationCenter);
+  [self.proxy swizzleMethodsIfPossible];
 
-    OCMReject([self.mockMessaging appDidReceiveMessage:[OCMArg any]]);
+  OCMReject([self.mockMessaging appDidReceiveMessage:[OCMArg any]]);
 
-    [(id<UNUserNotificationCenterDelegate>)invalidNotificationCenter.delegate
-         userNotificationCenter:self.mockUserNotificationCenter
-        willPresentNotification:[UNNotification alloc]
-          withCompletionHandler:^(UNNotificationPresentationOptions options){
-          }];
-  }
+  [(id<UNUserNotificationCenterDelegate>)invalidNotificationCenter.delegate
+       userNotificationCenter:self.mockUserNotificationCenter
+      willPresentNotification:[UNNotification alloc]
+        withCompletionHandler:^(UNNotificationPresentationOptions options){
+        }];
 }
 
 - (void)testSwizzlingInvalidUserNotificationCenterDelegate {
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    RandomObject *invalidDelegate = [[RandomObject alloc] init];
-    OCMStub([self.mockUserNotificationCenter delegate]).andReturn(invalidDelegate);
-    [self.proxy swizzleMethodsIfPossible];
+  RandomObject *invalidDelegate = [[RandomObject alloc] init];
+  OCMStub([self.mockUserNotificationCenter delegate]).andReturn(invalidDelegate);
+  [self.proxy swizzleMethodsIfPossible];
 
-    OCMReject([self.mockMessaging appDidReceiveMessage:[OCMArg any]]);
+  OCMReject([self.mockMessaging appDidReceiveMessage:[OCMArg any]]);
 
-    [invalidDelegate userNotificationCenter:self.mockUserNotificationCenter
-                    willPresentNotification:[UNNotification alloc]
-                      withCompletionHandler:^(UNNotificationPresentationOptions options){
-                      }];
-  }
+  [invalidDelegate userNotificationCenter:self.mockUserNotificationCenter
+                  willPresentNotification:[UNNotification alloc]
+                    withCompletionHandler:^(UNNotificationPresentationOptions options){
+                    }];
 }
 
 // Use a fake delegate that doesn't actually implement the needed delegate method.
 // Our swizzled method should not be called.
 
 - (void)testIncompleteUserNotificationCenterDelegateMethod {
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    IncompleteUserNotificationCenterDelegate *delegate =
-        [[IncompleteUserNotificationCenterDelegate alloc] init];
-    OCMStub([self.mockUserNotificationCenter delegate]).andReturn(delegate);
-    [self.proxy swizzleMethodsIfPossible];
-    // Because the incomplete delete does not implement either of the optional delegate methods, we
-    // should swizzle nothing. If we had swizzled them, then respondsToSelector: would return YES
-    // even though the delegate does not implement the methods.
-    SEL willPresentSelector =
-        @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
-    XCTAssertFalse([delegate respondsToSelector:willPresentSelector]);
-    SEL didReceiveResponseSelector =
-        @selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:);
-    XCTAssertFalse([delegate respondsToSelector:didReceiveResponseSelector]);
-  }
+  IncompleteUserNotificationCenterDelegate *delegate =
+      [[IncompleteUserNotificationCenterDelegate alloc] init];
+  OCMStub([self.mockUserNotificationCenter delegate]).andReturn(delegate);
+  [self.proxy swizzleMethodsIfPossible];
+  // Because the incomplete delete does not implement either of the optional delegate methods, we
+  // should swizzle nothing. If we had swizzled them, then respondsToSelector: would return YES
+  // even though the delegate does not implement the methods.
+  SEL willPresentSelector =
+      @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
+  XCTAssertFalse([delegate respondsToSelector:willPresentSelector]);
+  SEL didReceiveResponseSelector =
+      @selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:);
+  XCTAssertFalse([delegate respondsToSelector:didReceiveResponseSelector]);
 }
 
 // Use an object that does actually implement the optional methods. Both should be called.
@@ -339,55 +408,48 @@
 
   // Verify userNotificationCenter:willPresentNotification:withCompletionHandler:
   OCMExpect([self.mockMessaging appDidReceiveMessage:message]);
-  if (@available(macOS 10.14, iOS 10.0, tvOS 10.0, *)) {
-    // Invoking delegate method should also invoke our swizzled method
-    // The swizzled method uses the +sharedProxy, which should be
-    // returning our proxy.
-    // Use non-nil, proper classes, otherwise our SDK bails out.
-    [delegate userNotificationCenter:self.mockUserNotificationCenter
-             willPresentNotification:[self userNotificationWithMessage:message]
-               withCompletionHandler:^(NSUInteger options){
+  // Invoking delegate method should also invoke our swizzled method
+  // The swizzled method uses the +sharedProxy, which should be
+  // returning our proxy.
+  // Use non-nil, proper classes, otherwise our SDK bails out.
+  [delegate userNotificationCenter:self.mockUserNotificationCenter
+           willPresentNotification:[self userNotificationWithMessage:message]
+             withCompletionHandler:^(UNNotificationPresentationOptions options){
+             }];
+
+  // Verify our original method was called
+  XCTAssertTrue(delegate.willPresentWasCalled);
+
+  // Verify our swizzled method was called
+  [self.mockMessaging verify];
+
+  // Verify userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:
+  OCMExpect([self.mockMessaging appDidReceiveMessage:message]);
+  [delegate userNotificationCenter:self.mockUserNotificationCenter
+      didReceiveNotificationResponse:[self userNotificationResponseWithMessage:message]
+               withCompletionHandler:^{
                }];
 
-    // Verify our original method was called
-    XCTAssertTrue(delegate.willPresentWasCalled);
+  // Verify our original method was called
+  XCTAssertTrue(delegate.didReceiveResponseWasCalled);
 
-    // Verify our swizzled method was called
-    [self.mockMessaging verify];
-  }
-
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    // Verify userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:
-    OCMExpect([self.mockMessaging appDidReceiveMessage:message]);
-    [delegate userNotificationCenter:self.mockUserNotificationCenter
-        didReceiveNotificationResponse:[self userNotificationResponseWithMessage:message]
-                 withCompletionHandler:^{
-                 }];
-
-    // Verify our original method was called
-    XCTAssertTrue(delegate.didReceiveResponseWasCalled);
-
-    // Verify our swizzled method was called
-    [self.mockMessaging verify];
-  }
+  // Verify our swizzled method was called
+  [self.mockMessaging verify];
 #endif  // !TARGET_OS_TV
 }
 
 - (id)userNotificationResponseWithMessage:(NSDictionary *)message {
 #if !TARGET_OS_TV
-  if (@available(macOS 10.14, iOS 10.0, *)) {
-    // Stub out: response.[mock notification above]
-    id mockNotificationResponse = OCMClassMock([UNNotificationResponse class]);
-    id mockNotification = [self userNotificationWithMessage:message];
-    OCMStub([mockNotificationResponse notification]).andReturn(mockNotification);
-    return mockNotificationResponse;
-  }
+  // Stub out: response.[mock notification above]
+  id mockNotificationResponse = OCMClassMock([UNNotificationResponse class]);
+  id mockNotification = [self userNotificationWithMessage:message];
+  OCMStub([mockNotificationResponse notification]).andReturn(mockNotification);
+  return mockNotificationResponse;
 #endif  // !TARGET_OS_TV
   return nil;
 }
 
-- (UNNotification *)userNotificationWithMessage:(NSDictionary *)message
-    API_AVAILABLE(macos(10.14), ios(10.0)) {
+- (UNNotification *)userNotificationWithMessage:(NSDictionary *)message {
   UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
 #if !TARGET_OS_TV
   content.userInfo = message;

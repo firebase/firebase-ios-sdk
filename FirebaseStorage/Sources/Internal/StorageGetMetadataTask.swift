@@ -15,15 +15,13 @@
 import Foundation
 
 /// Task which provides the ability to delete an object in Firebase Storage.
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 enum StorageGetMetadataTask {
   static func getMetadataTask(reference: StorageReference,
                               queue: DispatchQueue,
                               completion: ((_: StorageMetadata?, _: Error?) -> Void)?) {
     StorageInternalTask(reference: reference,
                         queue: queue,
-                        httpMethod: "GET",
-                        fetcherComment: "GetMetadataTask") { (data: Data?, error: Error?) in
+                        httpMethod: "GET") { (data: Data?, error: Error?) in
       if let error {
         completion?(nil, error)
       } else {

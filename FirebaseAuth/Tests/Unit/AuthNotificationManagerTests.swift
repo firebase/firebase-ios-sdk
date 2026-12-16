@@ -18,7 +18,6 @@
 
   @testable import FirebaseAuth
 
-  @available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
   class AuthNotificationManagerTests: XCTestCase {
     /** @var kReceipt
         @brief A fake receipt used for testing.
@@ -51,7 +50,7 @@
         storage: FakeAuthKeychainStorage()
       )
       appCredentialManager = AuthAppCredentialManager(withKeychain: fakeKeychain)
-      let application = UIApplication.shared
+      let application = FakeApplication()
       notificationManager = AuthNotificationManager(withApplication: application,
                                                     appCredentialManager: appCredentialManager!)
       modernDelegate = FakeForwardingDelegate(notificationManager!)
@@ -74,15 +73,25 @@
 
     private func verify(forwarding: Bool, delegate: FakeForwardingDelegate) throws {
       delegate.forwardsNotification = forwarding
+      let probingTimeout = try XCTUnwrap(notificationManager?.timeout)
       let expectation = self.expectation(description: "callback")
+      let start = DispatchTime.now()
       Task {
         let forwarded = await notificationManager.checkNotificationForwarding()
+        // A forwarded result means the delegate passed the probe notification to the manager
+        // before the probing timeout ended the check.
         XCTAssertEqual(forwarded, forwarding)
+        if !forwarding {
+          // Without forwarding, the manager waits for the probing timeout before it gives up.
+          let elapsedNanoseconds = DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds
+          XCTAssertGreaterThanOrEqual(TimeInterval(elapsedNanoseconds) / 1e9, probingTimeout)
+        }
         expectation.fulfill()
       }
       XCTAssertFalse(delegate.notificationReceived)
-      let timeout = try XCTUnwrap(notificationManager?.timeout) * (forwarding ? 0.5 : 1.5)
-      waitForExpectations(timeout: timeout)
+      // Leave plenty of time beyond the probing timeout. On a busy CI machine, 1.5 times the
+      // timeout wasn't always enough without forwarding.
+      waitForExpectations(timeout: probingTimeout + 5)
       XCTAssertTrue(delegate.notificationReceived)
       XCTAssertEqual(delegate.notificationHandled, forwarding)
     }
@@ -141,7 +150,14 @@
         .canHandle(notification: ["com.google.firebase.auth": ["error": "asdf"]]))
     }
 
-    private class FakeApplication: UIApplication {}
+    private class FakeApplication: AuthNotificationApplication, @unchecked Sendable {
+      weak var delegate: UIApplicationDelegate?
+      var applicationState: UIApplication.State = .active
+      // `FakeForwardingDelegate` ignores this argument, but the delegate signature
+      // requires a concrete `UIApplication`. Test targets are not built for app
+      // extensions, so `shared` is available here where it is not in the SDK.
+      var applicationForDelegate: UIApplication { .shared }
+    }
 
     private class FakeForwardingDelegate: NSObject, UIApplicationDelegate {
       let notificationManager: AuthNotificationManager

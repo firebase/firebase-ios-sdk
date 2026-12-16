@@ -34,8 +34,14 @@ struct BidiGenerateContentServerMessage: Sendable {
     /// and should be cancelled.
     case toolCallCancellation(BidiGenerateContentToolCallCancellation)
 
+    /// Update with the state needed to resume the session.
+    case sessionResumptionUpdate(BidiSessionResumptionUpdate)
+
     /// Server will disconnect soon.
     case goAway(GoAway)
+
+    /// Voice activity was detected in the input audio stream.
+    case voiceActivity(BidiVoiceActivity)
   }
 
   /// The message type.
@@ -54,7 +60,9 @@ extension BidiGenerateContentServerMessage: Decodable {
     case serverContent
     case toolCall
     case toolCallCancellation
+    case sessionResumptionUpdate
     case goAway
+    case voiceActivity
     case usageMetadata
   }
 
@@ -81,8 +89,18 @@ extension BidiGenerateContentServerMessage: Decodable {
       forKey: .toolCallCancellation
     ) {
       messageType = .toolCallCancellation(toolCallCancellation)
+    } else if let sessionResumptionUpdate = try container.decodeIfPresent(
+      BidiSessionResumptionUpdate.self,
+      forKey: .sessionResumptionUpdate
+    ) {
+      messageType = .sessionResumptionUpdate(sessionResumptionUpdate)
     } else if let goAway = try container.decodeIfPresent(GoAway.self, forKey: .goAway) {
       messageType = .goAway(goAway)
+    } else if let voiceActivity = try container.decodeIfPresent(
+      BidiVoiceActivity.self,
+      forKey: .voiceActivity
+    ) {
+      messageType = .voiceActivity(voiceActivity)
     } else {
       throw InvalidMessageTypeError()
     }

@@ -83,7 +83,9 @@ void FIRCLSUserLoggingWriteInternalKeyValue(NSString* key, NSString* value);
 
 void FIRCLSUserLoggingRecordError(NSError* error,
                                   NSDictionary<NSString*, id>* additionalUserInfo,
-                                  NSString* rolloutsInfoJSON);
+                                  NSString* rolloutsInfoJSON,
+                                  NSArray* addresses,
+                                  uint64_t timestamp);
 
 NSDictionary* FIRCLSUserLoggingGetCompactedKVEntries(FIRCLSUserLoggingKVStorage* storage,
                                                      bool decodeHex);
@@ -105,6 +107,7 @@ void FIRCLSUserLoggingWriteAndCheckABFiles(FIRCLSUserLoggingABStorage* storage,
 NSArray* FIRCLSUserLoggingStoredKeyValues(const char* path);
 
 OBJC_EXTERN void FIRCLSLog(NSString* format, ...) NS_FORMAT_FUNCTION(1, 2);
+OBJC_EXTERN void FIRCLSLogString(NSString* message);
 OBJC_EXTERN void FIRCLSLogToStorage(FIRCLSUserLoggingABStorage* storage,
                                     const char** activePath,
                                     NSString* format,

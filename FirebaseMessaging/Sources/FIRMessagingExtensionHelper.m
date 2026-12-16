@@ -103,6 +103,10 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
 
 @end
 
+static BOOL FIRMessagingIsStringOrNumber(id value) {
+  return [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]];
+}
+
 @implementation FIRMessagingExtensionHelper
 
 - (void)populateNotificationContent:(UNMutableNotificationContent *)content
@@ -112,8 +116,15 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
 
   // The `userInfo` property isn't available on newer versions of tvOS.
 #if !TARGET_OS_TV
-  NSObject *currentImageURL = content.userInfo[kPayloadOptionsName][kPayloadOptionsImageURLName];
-  if (!currentImageURL || currentImageURL == [NSNull null]) {
+  // `userInfo` is the raw remote push payload, so `fcm_options` and its `image`
+  // entry can be any JSON type. Reach the URL only when both are the expected
+  // types, otherwise subscripting a non-dictionary or handing a non-string to
+  // URLWithString: raises an exception in the notification service extension.
+  NSObject *fcmOptions = content.userInfo[kPayloadOptionsName];
+  NSObject *currentImageURL = [fcmOptions isKindOfClass:[NSDictionary class]]
+                                  ? ((NSDictionary *)fcmOptions)[kPayloadOptionsImageURLName]
+                                  : nil;
+  if (![currentImageURL isKindOfClass:[NSString class]]) {
     [self deliverNotification];
     return;
   }
@@ -143,8 +154,14 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
     return [NSString stringWithFormat:@".%@", suggestedPathExtension];
   }
   if ([response.MIMEType containsString:kImagePathPrefix]) {
-    return [response.MIMEType stringByReplacingOccurrencesOfString:kImagePathPrefix
-                                                        withString:@"."];
+    NSString *fileExtension =
+        [response.MIMEType stringByReplacingOccurrencesOfString:kImagePathPrefix withString:@"."];
+    // A MIME subtype does not contain a path separator. A server can set an arbitrary
+    // Content-Type on the downloaded image, so reject a value that carries one before it
+    // is appended to the temporary file path.
+    if (![fileExtension containsString:@"/"]) {
+      return fileExtension;
+    }
   }
   return kNoExtension;
 }
@@ -206,16 +223,24 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   GDTCORTransport *transport = [[GDTCORTransport alloc] initWithMappingID:@"1249"
                                                              transformers:nil
                                                                    target:kGDTCORTargetCCT];
+  [self exportDeliveryMetricsToBigQueryWithMessageInfo:info transport:transport];
+}
 
+- (void)exportDeliveryMetricsToBigQueryWithMessageInfo:(NSDictionary *)info
+                                             transport:(GDTCORTransport *)transport {
   fm_MessagingClientEventExtension eventExtension = fm_MessagingClientEventExtension_init_default;
 
   fm_MessagingClientEvent clientEvent = fm_MessagingClientEvent_init_default;
-  if (!info[kFIRMessagingSenderID]) {
+  // `info` is the raw remote push payload, so its values can be any JSON type.
+  // Verify each field's type before invoking type-specific selectors on it.
+  id senderID = info[kFIRMessagingSenderID];
+  int64_t projectNumber = FIRMessagingIsStringOrNumber(senderID) ? [senderID longLongValue] : 0;
+  if (projectNumber <= 0) {
     FIRMessagingLoggerError(kFIRMessagingServiceExtensionInvalidProjectID,
                             @"Delivery logging failed: Invalid project ID");
     return;
   }
-  clientEvent.project_number = (int64_t)[info[kFIRMessagingSenderID] longLongValue];
+  clientEvent.project_number = projectNumber;
 
   if (!info[kFIRMessagingMessageIDKey] ||
       ![info[kFIRMessagingMessageIDKey] isKindOfClass:NSString.class]) {
@@ -232,7 +257,11 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   }
   clientEvent.instance_id = FIRMessagingEncodeString(info[kFIRMessagingFID]);
 
-  if ([info[@"aps"][kFIRMessagingMessageAPNSContentAvailableKey] intValue] == 1 &&
+  id aps = info[@"aps"];
+  id contentAvailable = [aps isKindOfClass:[NSDictionary class]]
+                            ? ((NSDictionary *)aps)[kFIRMessagingMessageAPNSContentAvailableKey]
+                            : nil;
+  if (FIRMessagingIsStringOrNumber(contentAvailable) && [contentAvailable intValue] == 1 &&
       ![GULAppEnvironmentUtil isAppExtension]) {
     clientEvent.message_type = fm_MessagingClientEvent_MessageType_DATA_MESSAGE;
   } else {
@@ -249,17 +278,17 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
   }
   clientEvent.event = fm_MessagingClientEvent_Event_MESSAGE_DELIVERED;
 
-  if (info[kFIRMessagingAnalyticsMessageLabel]) {
-    clientEvent.analytics_label =
-        FIRMessagingEncodeString(info[kFIRMessagingAnalyticsMessageLabel]);
+  id messageLabel = info[kFIRMessagingAnalyticsMessageLabel];
+  if ([messageLabel isKindOfClass:[NSString class]]) {
+    clientEvent.analytics_label = FIRMessagingEncodeString(messageLabel);
   }
-  if (info[kFIRMessagingAnalyticsComposerIdentifier]) {
-    clientEvent.campaign_id =
-        (int64_t)[info[kFIRMessagingAnalyticsComposerIdentifier] longLongValue];
+  id composerIdentifier = info[kFIRMessagingAnalyticsComposerIdentifier];
+  if (FIRMessagingIsStringOrNumber(composerIdentifier)) {
+    clientEvent.campaign_id = (int64_t)[composerIdentifier longLongValue];
   }
-  if (info[kFIRMessagingAnalyticsComposerLabel]) {
-    clientEvent.composer_label =
-        FIRMessagingEncodeString(info[kFIRMessagingAnalyticsComposerLabel]);
+  id composerLabel = info[kFIRMessagingAnalyticsComposerLabel];
+  if ([composerLabel isKindOfClass:[NSString class]]) {
+    clientEvent.composer_label = FIRMessagingEncodeString(composerLabel);
   }
 
   eventExtension.messaging_client_event = &clientEvent;
@@ -267,8 +296,9 @@ pb_bytes_array_t *FIRMessagingEncodeString(NSString *string) {
       [[FIRMessagingMetricsLog alloc] initWithEventExtension:eventExtension];
 
   GDTCOREvent *event;
-  if (info[kFIRMessagingProductID]) {
-    int32_t productID = [info[kFIRMessagingProductID] intValue];
+  id productIDValue = info[kFIRMessagingProductID];
+  if (FIRMessagingIsStringOrNumber(productIDValue)) {
+    int32_t productID = [productIDValue intValue];
     GDTCORProductData *productData = [[GDTCORProductData alloc] initWithProductID:productID];
     event = [transport eventForTransportWithProductData:productData];
   } else {

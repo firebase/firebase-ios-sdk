@@ -14,22 +14,16 @@
 
 import FirebaseCore
 import FirebaseCoreExtension
+import FirebaseCoreInternal
 import Foundation
-#if COCOAPODS
-  import GTMSessionFetcher
-#else
-  import GTMSessionFetcherCore
-#endif
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 protocol AuthBackendProtocol: Sendable {
   func call<T: AuthRPCRequest>(with request: T) async throws -> T.Response
 }
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 final class AuthBackend: AuthBackendProtocol {
   static func authUserAgent() -> String {
-    return "FirebaseAuth.iOS/\(FirebaseVersion()) \(GTMFetcherStandardUserAgentString(nil))"
+    return "FirebaseAuth.iOS/\(FirebaseVersion()) \(HTTPUserAgent.standard)"
   }
 
   private let rpcIssuer: any AuthBackendRPCIssuerProtocol
@@ -49,7 +43,20 @@ final class AuthBackend: AuthBackendProtocol {
   /// - Parameter request: The request.
   /// - Returns: The response.
   func call<T: AuthRPCRequest>(with request: T) async throws -> T.Response {
-    let response = try await callInternal(with: request)
+    let verifyAssertionRequest = request as? VerifyAssertionRequest
+    if let warning = verifyAssertionRequest?.emptyPostBodyParametersWarning {
+      AuthLog.logWarning(code: "I-AUT000036", message: warning)
+    }
+    let response: T.Response
+    do {
+      response = try await callInternal(with: request)
+    } catch {
+      if let verifyAssertionRequest {
+        AuthLog.logDebug(code: "I-AUT000037",
+                         message: verifyAssertionRequest.failureSummary(for: error))
+      }
+      throw error
+    }
     if let auth = request.requestConfiguration().auth,
        let mfaError = Self.generateMFAError(response: response, auth: auth) {
       throw mfaError
@@ -72,7 +79,7 @@ final class AuthBackend: AuthBackendProtocol {
       await requestConfiguration.heartbeatLogger?.asyncHeaderValue()
     }
     let appCheckTokenHeaderValue = Task {
-      await requestConfiguration.appCheck?.getToken(forcingRefresh: false)
+      await requestConfiguration.appCheck?.getTokenResult(forcingRefresh: false)
     }
 
     return await withTaskCancellationHandler {
@@ -118,15 +125,15 @@ final class AuthBackend: AuthBackendProtocol {
       if let mfaResponse = response as? AuthMFAResponse,
          mfaResponse.idToken == nil,
          let enrollments = mfaResponse.mfaInfo {
-        var info: [MultiFactorInfo] = []
-        for enrollment in enrollments {
+        let info: [MultiFactorInfo] = enrollments.compactMap { enrollment in
           // check which MFA factors are enabled.
-          if let _ = enrollment.phoneInfo {
-            info.append(PhoneMultiFactorInfo(proto: enrollment))
-          } else if let _ = enrollment.totpInfo {
-            info.append(TOTPMultiFactorInfo(proto: enrollment))
+          if enrollment.phoneInfo != nil {
+            return PhoneMultiFactorInfo(proto: enrollment)
+          } else if enrollment.totpInfo != nil {
+            return TOTPMultiFactorInfo(proto: enrollment)
           } else {
             AuthLog.logError(code: "I-AUT000021", message: "Multifactor type is not supported")
+            return nil
           }
         }
         return AuthErrorUtils.secondFactorRequiredError(
@@ -428,6 +435,8 @@ final class AuthBackend: AuthBackendProtocol {
       .error(code: AuthErrorCode.missingMultiFactorSession, message: serverDetailErrorMessage)
     case "MISSING_OR_INVALID_NONCE": return AuthErrorUtils
       .missingOrInvalidNonceError(message: serverDetailErrorMessage)
+    case "PASSWORD_DOES_NOT_MEET_REQUIREMENTS": return AuthErrorUtils
+      .passwordDoesNotMeetRequirementsError(message: serverDetailErrorMessage)
     case "SECOND_FACTOR_EXISTS": return AuthErrorUtils
       .error(code: AuthErrorCode.secondFactorAlreadyEnrolled, message: serverDetailErrorMessage)
     case "SECOND_FACTOR_LIMIT_EXCEEDED": return AuthErrorUtils
@@ -456,13 +465,13 @@ final class AuthBackend: AuthBackendProtocol {
         message: serverDetailErrorMessage, credential: credential, email: email
       )
     default:
-      if let underlyingErrors = errorDictionary["errors"] as? [[String: String]] {
-        for underlyingError in underlyingErrors {
-          if let reason = underlyingError["reason"] {
-            if reason.starts(with: "keyInvalid") {
+      if let underlyingErrors = errorDictionary["errors"] as? [Any] {
+        for case let underlyingError as [String: Any] in underlyingErrors {
+          if let reason = underlyingError["reason"] as? String {
+            if reason.hasPrefix("keyInvalid") {
               return AuthErrorUtils.invalidAPIKeyError()
             }
-            if underlyingError["reason"] == "ipRefererBlocked" {
+            if reason == "ipRefererBlocked" {
               return AuthErrorUtils.appNotAuthorizedError()
             }
           }

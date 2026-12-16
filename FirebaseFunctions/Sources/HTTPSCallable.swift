@@ -158,14 +158,15 @@ public final class HTTPSCallable: NSObject, Sendable {
   /// resumes with a new FCM Token the next time you call this method.
   ///
   /// - Parameter data: Parameters to pass to the trigger.
-  /// - Throws: An error if the Cloud Functions invocation failed.
+  /// - Throws: An error if the Cloud Functions invocation failed, or `CancellationError` if the
+  ///   calling task is cancelled.
   /// - Returns: The result of the call.
   public func call(_ data: Any? = nil) async throws -> sending HTTPSCallableResult {
     try await functions
       .callFunction(at: url, withObject: data, options: options, timeout: timeoutInterval)
   }
 
-  @available(macOS 12.0, iOS 15.0, watchOS 8.0, tvOS 15.0, *)
+  @available(macOS 12.0, watchOS 8.0, *)
   func stream(_ data: SendableWrapper? = nil) -> AsyncThrowingStream<JSONStreamResponse, Error> {
     functions.stream(at: url, data: data, options: options, timeout: timeoutInterval)
   }

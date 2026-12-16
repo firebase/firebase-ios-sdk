@@ -19,7 +19,6 @@
 #endif // SWIFT_PACKAGE
 import Foundation
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 struct PipelineListenOptions: Sendable, Equatable, Hashable {
   /// Defines how to handle server-generated timestamps that are not yet known locally
   /// during latency compensation.
@@ -90,17 +89,16 @@ struct PipelineListenOptions: Sendable, Equatable, Hashable {
   }
 }
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 struct RealtimePipeline: @unchecked Sendable {
   private var stages: [Stage]
 
-  let bridge: RealtimePipelineBridge
+  let bridge: __RealtimePipelineBridge
   let db: Firestore
 
   init(stages: [Stage], db: Firestore) {
     self.stages = stages
     self.db = db
-    bridge = RealtimePipelineBridge(stages: stages.map { $0.bridge }, db: db)
+    bridge = __RealtimePipelineBridge(stages: stages.map { $0.bridge }, db: db)
   }
 
   struct Snapshot: Sendable {

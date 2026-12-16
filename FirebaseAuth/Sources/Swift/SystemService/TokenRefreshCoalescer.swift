@@ -33,7 +33,6 @@ import Foundation
 ///
 /// // Only ONE network call is made. All three tasks receive the same refreshed token.
 /// ```
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 actor TokenRefreshCoalescer {
   /// The in-flight token refresh task, if any.
   /// When this is set, all concurrent calls wait for this task instead of starting their own.
@@ -42,6 +41,13 @@ actor TokenRefreshCoalescer {
   /// The token string of the pending refresh.
   /// Used to ensure we only coalesce requests for the same token.
   private var pendingRefreshToken: String?
+
+  /// Exposes the pending slot for deterministic actor-reentrancy regression coverage.
+  var pendingTokenForTesting: String? { pendingRefreshToken }
+
+  /// Identifies the pending slot so an older refresh cannot clear a newer one after actor
+  /// reentrancy while awaiting its task.
+  private var pendingRefreshGeneration: UUID?
 
   /// Performs a coalesced token refresh.
   ///
@@ -79,24 +85,23 @@ actor TokenRefreshCoalescer {
     let task = Task {
       try await refreshFunction()
     }
+    let generation = UUID()
 
     // Store the task so other concurrent callers can wait for it
     pendingRefreshTask = task
     pendingRefreshToken = currentToken
+    pendingRefreshGeneration = generation
 
     defer {
-      // Clean up the pending task after it completes
-      pendingRefreshTask = nil
-      pendingRefreshToken = nil
+      // A different-token request may have replaced this task while this call was suspended.
+      // Only the current task may clear its pending slot.
+      if pendingRefreshGeneration == generation {
+        pendingRefreshTask = nil
+        pendingRefreshToken = nil
+        pendingRefreshGeneration = nil
+      }
     }
 
-    do {
-      return try await task.value
-    } catch {
-      // On error, clear the pending task so the next call will retry
-      pendingRefreshTask = nil
-      pendingRefreshToken = nil
-      throw error
-    }
+    return try await task.value
   }
 }

@@ -118,7 +118,19 @@ static NSString *const kMethodNameLatestStartTime =
   [_experimentPayloads removeAllObjects];
   [_DBManager deleteExperimentTableForKey:@RCNExperimentTableKeyPayload];
 
+  if (response && ![response isKindOfClass:[NSArray class]]) {
+    FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000030",
+                @"Invalid experiment descriptions in fetch response.");
+    return;
+  }
+
   for (NSDictionary<NSString *, id> *experiment in response) {
+    if (![experiment isKindOfClass:[NSDictionary class]] ||
+        ![NSJSONSerialization isValidJSONObject:experiment]) {
+      FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000030",
+                  @"Invalid experiment payload to be serialized.");
+      continue;
+    }
     NSError *error;
     NSData *JSONPayload = [NSJSONSerialization dataWithJSONObject:experiment
                                                           options:kNilOptions
@@ -144,16 +156,23 @@ static NSString *const kMethodNameLatestStartTime =
 
   // Update the last experiment start time with the latest payload.
   [self updateExperimentStartTime];
-  [self.experimentController
-      updateExperimentsWithServiceOrigin:kServiceOrigin
-                                  events:lifecycleEvent
-                                  policy:ABTExperimentPayloadExperimentOverflowPolicyDiscardOldest
-                           lastStartTime:lastStartTime
-                                payloads:_experimentPayloads
-                       completionHandler:handler];
 
   /// Update activated experiments payload and metadata in DB.
   [self updateActiveExperimentsInDB];
+
+  if (self.experimentController) {
+    [self.experimentController
+        updateExperimentsWithServiceOrigin:kServiceOrigin
+                                    events:lifecycleEvent
+                                    policy:ABTExperimentPayloadExperimentOverflowPolicyDiscardOldest
+                             lastStartTime:lastStartTime
+                                  payloads:_experimentPayloads
+                         completionHandler:handler];
+  } else {
+    if (handler) {
+      handler(nil);
+    }
+  }
 }
 
 - (void)updateExperimentStartTime {
@@ -193,8 +212,12 @@ static NSString *const kMethodNameLatestStartTime =
 }
 
 - (NSTimeInterval)latestStartTimeWithExistingLastStartTime:(NSTimeInterval)existingLastStartTime {
-  return [self.experimentController
-      latestExperimentStartTimestampBetweenTimestamp:existingLastStartTime
-                                         andPayloads:_experimentPayloads];
+  if (self.experimentController) {
+    return [self.experimentController
+        latestExperimentStartTimestampBetweenTimestamp:existingLastStartTime
+                                           andPayloads:_experimentPayloads];
+  } else {
+    return existingLastStartTime;
+  }
 }
 @end

@@ -1,3 +1,82 @@
+# 13.3.0
+- [fixed] Fixed a potential crash when
+  `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`
+  (`exportDeliveryMetricsToBigQueryWithMessageInfo:`) receives a push payload
+  containing fields of an unexpected type. (#17170)
+- [fixed] Fixed a potential crash caused by concurrent access to the in-memory
+  cache of FCM tokens and checkin data. (#17160)
+- [fixed] In SwiftUI apps that use `UIApplicationDelegateAdaptor`, the app's
+  delegate now receives
+  `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)` and the
+  other remote notification callbacks when Messaging's method swizzling is
+  enabled. Firebase now requires GoogleUtilities 8.1.5 or later, which includes
+  this fix. (#13566)
+- [fixed] Fixed potential crashes when `nil` completion handlers are passed to
+  token APIs or when `FirebaseMessaging` is torn down while topic updates or
+  token deletions are in flight. (#17122)
+- [fixed] Serialized RMQ SQLite database operations across instances to prevent
+  `database is locked` assertions when `FirebaseApp` is deleted and
+  reconfigured rapidly. (#17126)
+- [fixed] Fixed a potential crash when an incoming push payload contains a
+  non-string `gcm.message_id`. Non-string message IDs are now ignored when
+  handling messages, and local-time notifications fall back to a generated UUID
+  identifier when `gcm.message_id` is empty or not a string. (#17095)
+- [fixed] Fixed a potential crash when a contextual (local time) message
+  payload contains fields of an unexpected type. Messages whose local start
+  or end time can't be parsed are now dropped instead of being scheduled.
+  (#16520)
+- [fixed] Fixed a crash when a message's link (`gcm.app_link`) is not an `http`
+  or `https` URL. `NSUserActivity.webpageURL` only accepts web URLs, so such
+  links are now ignored and a warning is logged. (#17061)
+
+# 13.1.0
+- [fixed] Reduced main-thread work when setting the APNs token: the APNs
+  environment check no longer queries the App Store receipt, and the keychain is
+  read once instead of up to twice. (#16726)
+- [fixed] Fixed a potential main-thread hang during `FirebaseApp.configure()`
+  caused by unused synchronous SQLite queries for outgoing RMQ IDs. (#16736)
+- [fixed] Stopped writing the ID of each received message to an unused database
+  table that grew without bound. (#16870)
+- [fixed] Fixed a crash in token fetches and topic subscriptions, for up to
+  seven days, after a malformed device checkin response. Checkin responses are
+  now validated before they're saved, and saved values of an unexpected type
+  are ignored. (#16867)
+
+# 13.0.0
+- [fixed] Fixed an issue where deep links were not correctly routed in apps utilizing scene
+  delegates. (#15987)
+- [changed] **Breaking Change**: Scene delegates take priority over app delegates for
+  automatic deep link routing. (#15987)
+- [fixed] Fixed an issue where `NSSecureCoding` was not enforced when
+  archiving and unarchiving registration tokens in the keychain. (#16511)
+
+# 12.19.0
+- [fixed] Fix an issue where `messaging:didReceiveRegistrationToken:` was no
+  longer called at app launch when a token was cached. (#16581)
+- [fixed] Fix an issue where cached FCM registration tokens were falsely
+  invalidated due to locale changes when
+  `FirebaseMessagingInstallationIdEnabled` was set to `YES`. (#16572)
+- [fixed] Fix a potential crash when parsing malformed FCM payloads with
+  unexpected non-numeric fields. (#16533)
+
+# 12.18.0
+- [fixed] Fix an issue where new FCM registration processing was not invoked
+  when `FirebaseMessagingInstallationIdEnabled` was set to `YES` and a legacy token
+  existed in cache. (#16429)
+- [changed] Deprecate token-related APIs (`tokenWithCompletion:`,
+  `deleteTokenWithCompletion:`, `retrieveFCMTokenForSenderID:completion:`,
+  `deleteFCMTokenForSenderID:completion:`, `FCMToken`,
+  `messaging:didReceiveRegistrationToken:`, and
+  `FIRMessagingRegistrationTokenRefreshedNotification`) in favor of the new
+  FID-based registration APIs. (#16466)
+
+# 12.17.0
+- [fixed] Reject path separators in file extensions for downloaded image
+  attachments. (#16387)
+
+# 12.16.0
+- [added] Add support for the new FCM registration API. (#16133)
+
 # 12.8.0
 - [fixed] Fix missing database crash on launch. (#14880)
 

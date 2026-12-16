@@ -15,7 +15,6 @@
 import Foundation
 
 /// A Task that lists the entries under a StorageReference
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 enum StorageUpdateMetadataTask {
   static func updateMetadataTask(reference: StorageReference,
                                  queue: DispatchQueue,
@@ -32,8 +31,7 @@ enum StorageUpdateMetadataTask {
     StorageInternalTask(reference: reference,
                         queue: queue,
                         request: request,
-                        httpMethod: "PATCH",
-                        fetcherComment: "GetMetadataTask") { (data: Data?, error: Error?) in
+                        httpMethod: "PATCH") { (data: Data?, error: Error?) in
       if let error {
         completion?(nil, error)
       } else {

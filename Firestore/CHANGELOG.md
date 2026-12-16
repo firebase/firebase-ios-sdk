@@ -1,5 +1,103 @@
-# Unreleased
+# 13.3.0
+
+- [changed] Window functions in Pipelines are now Generally Available (GA).
+- [fixed] Fixed a Clang linker error (`undefined symbol: ...
+  AppendBytes<false>`) when building Firestore's C++ core on Linux. (#17105)
+- [changed] On Linux, Firestore now verifies gRPC TLS server certificates
+  against the system CA store and honors distro distrust lists instead of an
+  embedded root certificate bundle. `SSL_CERT_FILE`/`SSL_CERT_DIR` override
+  the system store, and if no CA certificates are found, RPCs fail with
+  `UNAVAILABLE` rather than falling back to an embedded bundle.
+- [changed] On Apple platforms, Firestore now verifies gRPC TLS server
+  certificates using `Security.framework` (`SecTrust`) instead of an embedded
+  root certificate bundle, enabling automatic OS root store, enterprise MDM,
+  and Over-The-Air (`trustd`) CA revocation updates while reducing binary size.
+  Certificates are evaluated asynchronously so verification never blocks gRPC
+  threads, and missing intermediate certificates are never fetched over the
+  network on behalf of the server.
+- [changed] On Windows, Firestore now verifies gRPC TLS server certificates
+  with CryptoAPI, honoring the Windows certificate stores (including enterprise
+  roots and the `Disallowed` store), instead of an embedded root certificate
+  bundle. Missing intermediate certificates are never fetched over the network
+  on behalf of the server.
+- [removed] Removed the embedded gRPC root certificate bundle (`roots.pem`)
+  from all platforms, reducing binary size.
+- [fixed] Fixed MSVC build errors when building Firestore with CMake on
+  Windows.
+- [changed] On all platforms, a custom `host` that is an IP address must be
+  written in canonical form (for IPv6, as RFC 5952 and `inet_ntop` print it),
+  and internationalized host names must be Punycode-encoded.
+- [fixed] Security Update: Removed untrusted eMudhra root certificate
+  (`emSign Root CA - G1`) from embedded trust store.
+- [fixed] Fixed an assertion crash (`GetToken cannot be called after listener
+  removed.`) when an in-flight Firebase Auth token callback arrives after an
+  auth state change and `Firestore.terminate()`. (#17091)
+
+# 13.2.0
+- [feature] Pipeline Search is now Generally Available (GA). (#16945)
+- [feature] Added support for window functions in Pipelines, with the `addWindowFields`
+  stage for computing aggregates such as running totals and moving averages over
+  partitioned and sorted frames of documents, and `over()` for framing individual
+  aggregates. Window functions are in preview until the backend launch is announced
+  in the [Firestore release notes](https://docs.cloud.google.com/firestore/docs/release-notes). (#16715)
+- [fixed] Fixed `Firestore.Decoder` reusing the `DocumentReference` from a previous
+  `decode(_:from:in:)` call to populate `@DocumentID` properties when a later call on the same
+  decoder has no reference. (#16789)
+- [fixed] Fixed pipelines created from a query with an inclusive cursor, such as
+  `start(atDocument:)` or `end(at:)`, returning the wrong documents at the
+  cursor boundary. (#16795)
+- [fixed] Fixed a memory leak where `@FirestoreQuery` kept its snapshot listener
+  active after the view that owned it went away.
+
+# 13.1.1
+- [fixed] Security Update: Removed compromised eMudhra intermediate CA root certificates from embedded trust store. (#16930)
+- [fixed] Fixed a "'Firestore' SwiftPM package trait is disabled" build error
+  with Xcode 26.2 when Firebase is added to an Xcode project by URL. With Xcode
+  26.2, Firestore is now always included; opting out of the `Firestore` trait
+  requires Xcode 26.4 or later. (#16944)
+
+# 13.1.0
+- [feature] Added support for Pipeline DML stages (`delete`, `update`, `insert`, `upsert`), `literals` source stage, and `Pipeline.ExecuteOptions(isAtomic:)`. (#16859)
+
+# 13.0.0
+- [changed] Dropped C++14 support; Firestore now requires C++17.
+- [changed] Update gRPC dependency to 1.83.1.
+- [changed] Update Abseil dependency to 1.20250512.2.
+- [changed] Prefixed internal Pipeline Objective-C bridge classes and `NS_SWIFT_NAME` annotations
+  with `__` to hide them from IDE autocomplete and prevent them from appearing alongside public
+  APIs.
+- [feature] Adds support for the following new types: `MinKey`, `MaxKey`, `RegexValue`,
+  `Int32Value`, `Decimal128Value`, `BSONObjectId`, `BSONTimestamp`, and `BSONBinaryData`. (#16265)
+- [changed] Added the `Firestore` package trait to `Package.swift`.
+  Cloud Firestore support now requires the trait to be enabled (it is enabled
+  by default). Developers can opt out of the trait to avoid downloading
+  Firestore's underlying dependencies (such as gRPC and Abseil). (#16684)
+
+# 12.19.3
+- [fixed] Security Update: Removed compromised eMudhra intermediate CA root
+  certificates from embedded trust store. (#16930)
+
+# 12.19.0
+- [feature] Added support for `minimum` and `maximum` FieldValue operations [#16159].
+
+# 12.17.0
+- [fixed] Fixed a potential crash when parsing malformed bundle payloads.
+  (#16221)
+- [feature] Added support for 16 MB documents by increasing gRPC message size
+  limit to 17MB (#16206).
+
+# 12.16.0
+- [changed] Migrates the network connectivity monitoring implementation for
+  Apple platforms from the legacy SCNetworkReachability API to the modern
+  NWPathMonitor API.
+# 12.15.0
+- [fix] Remove use of designated initializers for `forceIndex` [#16229].
+
+# 12.13.0
+- [feature] Added search stage support for `languageCode`, `offset`, `limit`, and `retrievalDepth`.
 - [feature] Added support for Pipeline expressions `arraySlice`, `arrayFilter`, `arrayTransform` and `arrayTransformWithIndex`. (#16001)
+- [feature] Added support for the `forceIndex` option on Pipeline `collection` and `collectionGroup` stages.
+- [fixed] Add missing `noexcept` specifiers to move, hash, swap operations [#16117].
 
 # 12.12.0
 - [feature] Added support for the `parent` Pipeline expression. (#16010)
@@ -35,7 +133,6 @@
 
 # 12.1.0
 - [fixed] Fixed accidental removal of `pod "Firebase/Firestore"` for tvOS in 12.0.0.
-
 # 11.12.0
 - [fixed] Fixed the `null` value handling in `isNotEqualTo` and `notIn` filters.
 

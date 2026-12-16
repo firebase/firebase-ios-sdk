@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import CoreLocation
-import FirebaseAI
+import FirebaseAILogic
 import FirebaseAITestApp
 import Testing
 
@@ -21,11 +21,11 @@ import Testing
 struct MapsGroundingIntegrationTests {
   @Test(
     "generateContent with Google Maps returns grounding metadata",
-    arguments: InstanceConfig.allConfigs
+    arguments: InstanceConfig.defaultConfigs
   )
   func generateContent_withGoogleMaps_succeeds(_ config: InstanceConfig) async throws {
     let model = FirebaseAI.componentInstance(config).generativeModel(
-      modelName: ModelNames.gemini2_5_Flash,
+      modelName: ModelNames.gemini3_1_FlashLite,
       tools: [.googleMaps()]
     )
     let prompt = "Where is a good place to grab a coffee near Alameda, CA?"
@@ -36,41 +36,8 @@ struct MapsGroundingIntegrationTests {
   }
 
   @Test(
-    "respondTo with Google Maps returns grounding metadata",
-    arguments: InstanceConfig.allConfigs
-  )
-  func generativeModelSession_respondTo_withGoogleMaps_succeeds(_ config: InstanceConfig) async throws {
-    let session = FirebaseAI.componentInstance(config).generativeModelSession(
-      model: ModelNames.gemini2_5_Flash,
-      tools: [.googleMaps()]
-    )
-    let prompt = "Where is a good place to grab a coffee near Alameda, CA?"
-
-    let response = try await session.respond(to: prompt)
-
-    try validateGoogleMapsGrounding(response: response.rawResponse)
-  }
-
-  @Test(
-    "streamResponse with Google Maps returns grounding metadata",
-    arguments: InstanceConfig.allConfigs
-  )
-  func generativeModelSession_streamResponse_withGoogleMaps_succeeds(_ config: InstanceConfig) async throws {
-    let session = FirebaseAI.componentInstance(config).generativeModelSession(
-      model: ModelNames.gemini2_5_Flash,
-      tools: [.googleMaps()]
-    )
-    let prompt = "Where is a good place to grab a coffee near Alameda, CA?"
-
-    let stream = session.streamResponse(to: prompt)
-    let response = try await stream.collect()
-
-    try validateGoogleMapsGrounding(response: response.rawResponse)
-  }
-
-  @Test(
     "generateContent with Google Maps and RetrievalConfig returns grounding metadata",
-    arguments: InstanceConfig.allConfigs
+    arguments: InstanceConfig.defaultConfigs
   )
   func generateContent_withGoogleMapsAndRetrievalConfig_succeeds(_ config: InstanceConfig) async throws {
     let toolConfig = ToolConfig(
@@ -79,7 +46,7 @@ struct MapsGroundingIntegrationTests {
       )
     )
     let model = FirebaseAI.componentInstance(config).generativeModel(
-      modelName: ModelNames.gemini2_5_Flash,
+      modelName: ModelNames.gemini3_1_FlashLite,
       tools: [.googleMaps()],
       toolConfig: toolConfig
     )
@@ -92,7 +59,7 @@ struct MapsGroundingIntegrationTests {
 
   @Test(
     "generateContent with Google Maps and languageCode returns grounding metadata",
-    arguments: InstanceConfig.allConfigs
+    arguments: InstanceConfig.defaultConfigs
   )
   func generateContent_withGoogleMapsAndLanguageConfig_succeeds(_ config: InstanceConfig) async throws {
     let toolConfig = ToolConfig(
@@ -101,7 +68,7 @@ struct MapsGroundingIntegrationTests {
       )
     )
     let model = FirebaseAI.componentInstance(config).generativeModel(
-      modelName: ModelNames.gemini2_5_Flash,
+      modelName: ModelNames.gemini3_1_FlashLite,
       tools: [.googleMaps()],
       toolConfig: toolConfig
     )

@@ -507,13 +507,14 @@
   FIRDatabaseReference *reader = [FTestHelpers getRandomNode];
   FIRDatabaseConfig *writerCfg = [FTestHelpers configForName:@"writer"];
   FIRDatabaseReference *writer =
-      [[[FTestHelpers databaseForConfig:writerCfg] reference] childByAutoId];
+      [[[FTestHelpers databaseForConfig:writerCfg] reference] child:reader.key];
 
   __block BOOL done = NO;
   NSDictionary *toSet =
       @{@"a" : @1, @"b" : @{@"c" : @YES, @"d" : @"scalar", @"e" : @{@"f" : @"hooray"}}};
   [writer setValue:toSet];
   [[writer child:@"a"] onDisconnectSetValue:@2];
+  // The server acknowledges the writes in order, so the set is done when this completes.
   [[writer child:@"b/d"]
       onDisconnectRemoveValueWithCompletionBlock:^(NSError *error, FIRDatabaseReference *ref) {
         done = YES;
@@ -521,7 +522,7 @@
 
   WAIT_FOR(done);
 
-  __block int count = 2;
+  __block int count = 0;
   [[reader queryLimitedToLast:3]
       observeEventType:FIRDataEventTypeValue
              withBlock:^(FIRDataSnapshot *snapshot) {

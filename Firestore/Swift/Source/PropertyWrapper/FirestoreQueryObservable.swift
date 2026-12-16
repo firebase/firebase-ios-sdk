@@ -22,7 +22,7 @@ import SwiftUI
   @_exported import FirebaseFirestoreInternal
 #endif // SWIFT_PACKAGE
 
-@available(iOS 14.0, macOS 11.0, macCatalyst 14.0, tvOS 14.0, watchOS 7.0, *)
+@available(macOS 11.0, *)
 class FirestoreQueryObservable<T>: ObservableObject {
   @Published var items: T
 
@@ -162,7 +162,8 @@ class FirestoreQueryObservable<T>: ObservableObject {
 
   private func createListener(with handler: @escaping (QuerySnapshot?, Error?) -> Void)
     -> () -> Void {
-    return {
+    return { [weak self] in
+      guard let self else { return }
       var query: Query = self.firestore.collection(self.configuration.path)
 
       for predicate in self.configuration.predicates {

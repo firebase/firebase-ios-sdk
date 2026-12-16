@@ -25,6 +25,8 @@
 
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 
+static NSString *const kAffectedParameterKeys = @"affectedParameterKeys";
+
 @implementation RCNConfigContent {
   /// Active config data that is currently used.
   NSMutableDictionary *_activeConfig;
@@ -125,13 +127,15 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
                          completionHandler:^(
                              BOOL success, NSDictionary *fetchedConfig, NSDictionary *activeConfig,
                              NSDictionary *defaultConfig, NSDictionary *rolloutMetadata) {
-                           self->_fetchedConfig = [fetchedConfig mutableCopy];
-                           self->_activeConfig = [activeConfig mutableCopy];
-                           self->_defaultConfig = [defaultConfig mutableCopy];
-                           self->_fetchedRolloutMetadata =
-                               [rolloutMetadata[@RCNRolloutTableKeyFetchedMetadata] copy];
-                           self->_activeRolloutMetadata =
-                               [rolloutMetadata[@RCNRolloutTableKeyActiveMetadata] copy];
+                           @synchronized(self) {
+                             self->_fetchedConfig = [fetchedConfig mutableCopy];
+                             self->_activeConfig = [activeConfig mutableCopy];
+                             self->_defaultConfig = [defaultConfig mutableCopy];
+                             self->_fetchedRolloutMetadata =
+                                 [rolloutMetadata[@RCNRolloutTableKeyFetchedMetadata] copy];
+                             self->_activeRolloutMetadata =
+                                 [rolloutMetadata[@RCNRolloutTableKeyActiveMetadata] copy];
+                           }
                            dispatch_group_leave(self->_dispatch_group);
                          }];
 
@@ -141,8 +145,10 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
       loadPersonalizationWithCompletionHandler:^(
           BOOL success, NSDictionary *fetchedPersonalization, NSDictionary *activePersonalization,
           NSDictionary *defaultConfig, NSDictionary *rolloutMetadata) {
-        self->_fetchedPersonalization = [fetchedPersonalization copy];
-        self->_activePersonalization = [activePersonalization copy];
+        @synchronized(self) {
+          self->_fetchedPersonalization = [fetchedPersonalization copy];
+          self->_activePersonalization = [activePersonalization copy];
+        }
         dispatch_group_leave(self->_dispatch_group);
       }];
 }
@@ -214,20 +220,26 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
         NSString *strValue = [dateFormatter stringFromDate:(NSDate *)value];
         valueData = [(NSString *)strValue dataUsingEncoding:NSUTF8StringEncoding];
       } else if ([value isKindOfClass:[NSArray class]]) {
-        NSError *error;
-        valueData = [NSJSONSerialization dataWithJSONObject:value options:0 error:&error];
-        if (error) {
+        if ([NSJSONSerialization isValidJSONObject:value]) {
+          valueData = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+        }
+        if (!valueData) {
           FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000076", @"Invalid array value for key '%@'",
                       key);
         }
       } else if ([value isKindOfClass:[NSDictionary class]]) {
-        NSError *error;
-        valueData = [NSJSONSerialization dataWithJSONObject:value options:0 error:&error];
-        if (error) {
+        if ([NSJSONSerialization isValidJSONObject:value]) {
+          valueData = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+        }
+        if (!valueData) {
           FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000077",
                       @"Invalid dictionary value for key '%@'", key);
         }
       } else {
+        continue;
+      }
+      // Skip values that couldn't be converted to data, such as containers that aren't valid JSON.
+      if (!valueData) {
         continue;
       }
       toDict[FIRNamespace][key] = [[FIRRemoteConfigValue alloc] initWithData:valueData
@@ -250,8 +262,9 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   [self checkAndWaitForInitialDatabaseLoad];
   NSString *state = response[RCNFetchResponseKeyState];
 
-  if (!state) {
-    FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000049", @"State field in fetch response is nil.");
+  if (![state isKindOfClass:[NSString class]]) {
+    FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000049",
+                @"State field in fetch response is missing or not a string.");
     return;
   }
   FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000059",
@@ -286,13 +299,17 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
 }
 
 - (void)activatePersonalization {
-  _activePersonalization = _fetchedPersonalization;
+  @synchronized(self) {
+    _activePersonalization = _fetchedPersonalization;
+  }
   [_DBManager insertOrUpdatePersonalizationConfig:_activePersonalization
                                        fromSource:RCNDBSourceActive];
 }
 
 - (void)activateRolloutMetadata:(void (^)(BOOL success))completionHandler {
-  _activeRolloutMetadata = _fetchedRolloutMetadata;
+  @synchronized(self) {
+    _activeRolloutMetadata = _fetchedRolloutMetadata;
+  }
   [_DBManager insertOrUpdateRolloutTableWithKey:@RCNRolloutTableKeyActiveMetadata
                                           value:_activeRolloutMetadata
                               completionHandler:^(BOOL success, NSDictionary *result) {
@@ -332,26 +349,42 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
                                 withEntries:(NSDictionary *)entries {
   FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000058", @"Update config in DB for namespace:%@",
               currentNamespace);
+  // A missing `entries` is a valid empty config; only a present value with the wrong type is
+  // malformed.
+  if (entries && ![entries isKindOfClass:[NSDictionary class]]) {
+    FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000079",
+                @"Entries field in fetch response is not a dictionary. Update dropped.");
+    return;
+  }
   // Clear before updating
   [_DBManager deleteRecordFromMainTableWithNamespace:currentNamespace
                                     bundleIdentifier:_bundleIdentifier
                                           fromSource:RCNDBSourceFetched];
-  if ([_fetchedConfig objectForKey:currentNamespace]) {
-    [_fetchedConfig[currentNamespace] removeAllObjects];
-  } else {
-    _fetchedConfig[currentNamespace] = [[NSMutableDictionary alloc] init];
-  }
 
-  // Store the fetched config values.
-  for (NSString *key in entries) {
-    NSData *valueData = [entries[key] dataUsingEncoding:NSUTF8StringEncoding];
-    if (!valueData) {
-      continue;
+  @synchronized(self) {
+    if ([_fetchedConfig objectForKey:currentNamespace]) {
+      [_fetchedConfig[currentNamespace] removeAllObjects];
+    } else {
+      _fetchedConfig[currentNamespace] = [[NSMutableDictionary alloc] init];
     }
-    _fetchedConfig[currentNamespace][key] =
-        [[FIRRemoteConfigValue alloc] initWithData:valueData source:FIRRemoteConfigSourceRemote];
-    NSArray *values = @[ _bundleIdentifier, currentNamespace, key, valueData ];
-    [self updateMainTableWithValues:values fromSource:RCNDBSourceFetched];
+
+    // Store the fetched config values.
+    for (NSString *key in entries) {
+      NSString *value = entries[key];
+      if (![key isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSString class]]) {
+        FIRLogWarning(kFIRLoggerRemoteConfig, @"I-RCN000082",
+                      @"Ignoring invalid value in fetch response for key: %@", key);
+        continue;
+      }
+      NSData *valueData = [value dataUsingEncoding:NSUTF8StringEncoding];
+      if (!valueData) {
+        continue;
+      }
+      _fetchedConfig[currentNamespace][key] =
+          [[FIRRemoteConfigValue alloc] initWithData:valueData source:FIRRemoteConfigSourceRemote];
+      NSArray *values = @[ _bundleIdentifier, currentNamespace, key, valueData ];
+      [self updateMainTableWithValues:values fromSource:RCNDBSourceFetched];
+    }
   }
 }
 
@@ -359,15 +392,29 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   if (!metadata) {
     return;
   }
-  _fetchedPersonalization = metadata;
+  if (![metadata isKindOfClass:[NSDictionary class]]) {
+    FIRLogWarning(kFIRLoggerRemoteConfig, @"I-RCN000080",
+                  @"Ignoring invalid personalization metadata in fetch response.");
+    return;
+  }
+  @synchronized(self) {
+    _fetchedPersonalization = metadata;
+  }
   [_DBManager insertOrUpdatePersonalizationConfig:metadata fromSource:RCNDBSourceFetched];
 }
 
 - (void)handleUpdateRolloutFetchedMetadata:(NSArray<NSDictionary *> *)metadata {
+  if (metadata && ![metadata isKindOfClass:[NSArray class]]) {
+    FIRLogWarning(kFIRLoggerRemoteConfig, @"I-RCN000081",
+                  @"Ignoring invalid rollout metadata in fetch response.");
+    metadata = nil;
+  }
   if (!metadata) {
     metadata = [[NSArray alloc] init];
   }
-  _fetchedRolloutMetadata = metadata;
+  @synchronized(self) {
+    _fetchedRolloutMetadata = metadata;
+  }
   [_DBManager insertOrUpdateRolloutTableWithKey:@RCNRolloutTableKeyFetchedMetadata
                                           value:metadata
                               completionHandler:nil];
@@ -410,8 +457,8 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   /// database.
   [self checkAndWaitForInitialDatabaseLoad];
   return @{
-    RCNFetchResponseKeyEntries : _activeConfig[FIRNamespace],
-    RCNFetchResponseKeyPersonalizationMetadata : _activePersonalization
+    RCNFetchResponseKeyEntries : _activeConfig[FIRNamespace] ?: @{},
+    RCNFetchResponseKeyPersonalizationMetadata : _activePersonalization ?: @{}
   };
 }
 
@@ -434,82 +481,229 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   return true;
 }
 
+/// Load active and fetched experiment payloads asynchronously.
+- (void)loadExperimentsPayloadsWithCompletion:
+    (void (^)(NSDictionary<NSString *, NSMutableArray<NSData *> *> *payloads))completion {
+  if (!_DBManager) {
+    if (completion) {
+      completion(@{
+        @RCNExperimentTableKeyPayload : [[NSMutableArray alloc] init],
+        @RCNExperimentTableKeyActivePayload : [[NSMutableArray alloc] init]
+      });
+    }
+    return;
+  }
+
+  __weak RCNConfigContent *weakSelf = self;
+  [_DBManager loadExperimentWithCompletionHandler:^(BOOL success, NSDictionary *result) {
+    RCNConfigContent *strongSelf = weakSelf;
+    if (!strongSelf) {
+      if (completion) {
+        completion(@{
+          @RCNExperimentTableKeyPayload : [[NSMutableArray alloc] init],
+          @RCNExperimentTableKeyActivePayload : [[NSMutableArray alloc] init]
+        });
+      }
+      return;
+    }
+
+    NSMutableArray *activeExperimentPayloads = [[NSMutableArray alloc] init];
+    NSMutableArray *experimentPayloads = [[NSMutableArray alloc] init];
+
+    if (success && result) {
+      experimentPayloads =
+          [result[@RCNExperimentTableKeyPayload] mutableCopy] ?: experimentPayloads;
+      activeExperimentPayloads =
+          [result[@RCNExperimentTableKeyActivePayload] mutableCopy] ?: activeExperimentPayloads;
+    }
+
+    NSDictionary *payloads = @{
+      @RCNExperimentTableKeyPayload : experimentPayloads,
+      @RCNExperimentTableKeyActivePayload : activeExperimentPayloads
+    };
+
+    if (completion) {
+      completion(payloads);
+    }
+  }];
+}
+
+/// Creates a map where the key is the config key and the value is the experiment description.
+- (NSMutableDictionary *)createExperimentsMap:(NSMutableArray<NSData *> *)experiments {
+  NSMutableDictionary<NSString *, NSMutableDictionary *> *experimentsMap =
+      [[NSMutableDictionary alloc] init];
+
+  /// Iterate through all the experiments and check if they contain `affectedParameterKeys`.
+  for (NSData *experiment in experiments) {
+    NSError *error;
+    NSDictionary *experimentJSON =
+        [NSJSONSerialization JSONObjectWithData:experiment
+                                        options:NSJSONReadingMutableContainers
+                                          error:&error];
+    if (!error && [experimentJSON isKindOfClass:[NSDictionary class]]) {
+      NSArray *configKeys = experimentJSON[kAffectedParameterKeys];
+      if ([configKeys isKindOfClass:[NSArray class]]) {
+        NSMutableDictionary *experimentCopy = [experimentJSON mutableCopy];
+        /// Remove `affectedParameterKeys` because the values come out of order and could affect the
+        /// diffing.
+        [experimentCopy removeObjectForKey:kAffectedParameterKeys];
+
+        /// Map experiments to config keys.
+        for (NSString *key in configKeys) {
+          if ([key isKindOfClass:[NSString class]]) {
+            [experimentsMap setObject:experimentCopy forKey:key];
+          }
+        }
+      }
+    }
+  }
+
+  return experimentsMap;
+}
+
+- (NSMutableSet<NSString *> *)getKeysAffectedByChangedExperiments:(NSMutableArray *)activePayloads
+                                        fetchedExperimentPayloads:
+                                            (NSMutableArray *)fetchedPayloads {
+  NSMutableSet<NSString *> *changedKeys = [[NSMutableSet alloc] init];
+
+  /// Create config keys to experiments map.
+  NSDictionary *activeMap = [self createExperimentsMap:activePayloads];
+  NSDictionary *fetchedMap = [self createExperimentsMap:fetchedPayloads];
+
+  /// Combine all unique keys from both maps to iterate exactly once per key
+  NSMutableSet *allKeys = [NSMutableSet setWithArray:[activeMap allKeys]];
+  [allKeys addObjectsFromArray:[fetchedMap allKeys]];
+
+  for (NSString *key in allKeys) {
+    NSDictionary *activeExp = activeMap[key];
+    NSDictionary *fetchedExp = fetchedMap[key];
+
+    // If one exists and the other doesn't, or if they both exist but differ
+    if (![activeExp isEqual:fetchedExp]) {
+      [changedKeys addObject:key];
+    }
+  }
+
+  return changedKeys;
+}
+
 // Compare fetched config with active config and output what has changed
-- (FIRRemoteConfigUpdate *)getConfigUpdateForNamespace:(NSString *)FIRNamespace {
-  // TODO: handle diff in experiment metadata
+- (void)getConfigUpdateForNamespace:(NSString *)FIRNamespace
+                  completionHandler:(void (^)(FIRRemoteConfigUpdate *update))completionHandler {
+  NSDictionary *fetchedConfig;
+  NSDictionary *activeConfig;
+  NSDictionary *fetchedP13n;
+  NSDictionary *activeP13n;
+  NSArray<NSDictionary *> *fetchedRolloutMetadata;
+  NSArray<NSDictionary *> *activeRolloutMetadata;
 
-  FIRRemoteConfigUpdate *configUpdate;
-  NSMutableSet<NSString *> *updatedKeys = [[NSMutableSet alloc] init];
-
-  NSDictionary *fetchedConfig =
-      _fetchedConfig[FIRNamespace] ? _fetchedConfig[FIRNamespace] : [[NSDictionary alloc] init];
-  NSDictionary *activeConfig =
-      _activeConfig[FIRNamespace] ? _activeConfig[FIRNamespace] : [[NSDictionary alloc] init];
-  NSDictionary *fetchedP13n = _fetchedPersonalization;
-  NSDictionary *activeP13n = _activePersonalization;
-  NSArray<NSDictionary *> *fetchedRolloutMetadata = _fetchedRolloutMetadata;
-  NSArray<NSDictionary *> *activeRolloutMetadata = _activeRolloutMetadata;
-
-  // add new/updated params
-  for (NSString *key in [fetchedConfig allKeys]) {
-    if (activeConfig[key] == nil ||
-        ![[activeConfig[key] stringValue] isEqualToString:[fetchedConfig[key] stringValue]]) {
-      [updatedKeys addObject:key];
-    }
-  }
-  // add deleted params
-  for (NSString *key in [activeConfig allKeys]) {
-    if (fetchedConfig[key] == nil) {
-      [updatedKeys addObject:key];
-    }
+  // Fully synchronize direct reads of shared state to prevent data races.
+  @synchronized(self) {
+    fetchedConfig = [self->_fetchedConfig[FIRNamespace] copy] ?: @{};
+    activeConfig = [self->_activeConfig[FIRNamespace] copy] ?: @{};
+    fetchedP13n = [self->_fetchedPersonalization copy] ?: @{};
+    activeP13n = [self->_activePersonalization copy] ?: @{};
+    fetchedRolloutMetadata = [self->_fetchedRolloutMetadata copy] ?: @[];
+    activeRolloutMetadata = [self->_activeRolloutMetadata copy] ?: @[];
   }
 
-  // add params with new/updated p13n metadata
-  for (NSString *key in [fetchedP13n allKeys]) {
-    if (activeP13n[key] == nil || ![activeP13n[key] isEqualToDictionary:fetchedP13n[key]]) {
-      [updatedKeys addObject:key];
+  __weak RCNConfigContent *weakSelf = self;
+  [self loadExperimentsPayloadsWithCompletion:^(NSDictionary *experiments) {
+    RCNConfigContent *strongSelf = weakSelf;
+    if (!strongSelf) {
+      if (completionHandler) {
+        completionHandler(nil);
+      }
+      return;
     }
-  }
-  // add params with deleted p13n metadata
-  for (NSString *key in [activeP13n allKeys]) {
-    if (fetchedP13n[key] == nil) {
-      [updatedKeys addObject:key];
-    }
-  }
 
-  NSDictionary<NSString *, NSDictionary *> *fetchedRollouts =
-      [self getParameterKeyToRolloutMetadata:fetchedRolloutMetadata];
-  NSDictionary<NSString *, NSDictionary *> *activeRollouts =
-      [self getParameterKeyToRolloutMetadata:activeRolloutMetadata];
+    NSMutableSet<NSString *> *updatedKeys = [[NSMutableSet alloc] init];
 
-  // add params with new/updated rollout metadata
-  for (NSString *key in [fetchedRollouts allKeys]) {
-    if (activeRollouts[key] == nil ||
-        ![activeRollouts[key] isEqualToDictionary:fetchedRollouts[key]]) {
-      [updatedKeys addObject:key];
+    // add new/updated params
+    // Note: We use the captured immutable snapshots here safely.
+    for (NSString *key in [fetchedConfig allKeys]) {
+      if (activeConfig[key] == nil ||
+          ![[activeConfig[key] stringValue] isEqualToString:[fetchedConfig[key] stringValue]]) {
+        [updatedKeys addObject:key];
+      }
     }
-  }
-  // add params with deleted rollout metadata
-  for (NSString *key in [activeRollouts allKeys]) {
-    if (fetchedRollouts[key] == nil) {
-      [updatedKeys addObject:key];
+    // add deleted params
+    for (NSString *key in [activeConfig allKeys]) {
+      if (fetchedConfig[key] == nil) {
+        [updatedKeys addObject:key];
+      }
     }
-  }
 
-  configUpdate = [[FIRRemoteConfigUpdate alloc] initWithUpdatedKeys:updatedKeys];
-  return configUpdate;
+    // add params with new/updated p13n metadata
+    for (NSString *key in [fetchedP13n allKeys]) {
+      if (activeP13n[key] == nil || ![activeP13n[key] isEqual:fetchedP13n[key]]) {
+        [updatedKeys addObject:key];
+      }
+    }
+    // add params with deleted p13n metadata
+    for (NSString *key in [activeP13n allKeys]) {
+      if (fetchedP13n[key] == nil) {
+        [updatedKeys addObject:key];
+      }
+    }
+
+    NSDictionary<NSString *, NSDictionary *> *fetchedRollouts =
+        [strongSelf getParameterKeyToRolloutMetadata:fetchedRolloutMetadata];
+    NSDictionary<NSString *, NSDictionary *> *activeRollouts =
+        [strongSelf getParameterKeyToRolloutMetadata:activeRolloutMetadata];
+
+    // add params with new/updated rollout metadata
+    for (NSString *key in [fetchedRollouts allKeys]) {
+      if (activeRollouts[key] == nil ||
+          ![activeRollouts[key] isEqualToDictionary:fetchedRollouts[key]]) {
+        [updatedKeys addObject:key];
+      }
+    }
+    // add params with deleted rollout metadata
+    for (NSString *key in [activeRollouts allKeys]) {
+      if (fetchedRollouts[key] == nil) {
+        [updatedKeys addObject:key];
+      }
+    }
+
+    // add params with updated experiment metadata
+    if (experiments) {
+      NSMutableSet *experimentKeys = [strongSelf
+          getKeysAffectedByChangedExperiments:[experiments
+                                                  objectForKey:@RCNExperimentTableKeyActivePayload]
+                    fetchedExperimentPayloads:[experiments
+                                                  objectForKey:@RCNExperimentTableKeyPayload]];
+      [updatedKeys unionSet:experimentKeys];
+    }
+
+    FIRRemoteConfigUpdate *configUpdate =
+        [[FIRRemoteConfigUpdate alloc] initWithUpdatedKeys:updatedKeys];
+    if (completionHandler) {
+      completionHandler(configUpdate);
+    }
+  }];
 }
 
 - (NSDictionary<NSString *, NSDictionary *> *)getParameterKeyToRolloutMetadata:
     (NSArray<NSDictionary *> *)rolloutMetadata {
   NSMutableDictionary<NSString *, NSMutableDictionary *> *result =
       [[NSMutableDictionary alloc] init];
+  if (![rolloutMetadata isKindOfClass:[NSArray class]]) {
+    return @{};
+  }
   for (NSDictionary *metadata in rolloutMetadata) {
+    if (![metadata isKindOfClass:[NSDictionary class]]) {
+      continue;
+    }
     NSString *rolloutId = metadata[RCNFetchResponseKeyRolloutID];
     NSString *variantId = metadata[RCNFetchResponseKeyVariantID];
     NSArray<NSString *> *affectedKeys = metadata[RCNFetchResponseKeyAffectedParameterKeys];
-    if (rolloutId && variantId && affectedKeys) {
+    if ([rolloutId isKindOfClass:[NSString class]] && [variantId isKindOfClass:[NSString class]] &&
+        [affectedKeys isKindOfClass:[NSArray class]]) {
       for (NSString *key in affectedKeys) {
+        if (![key isKindOfClass:[NSString class]]) {
+          continue;
+        }
         if (result[key]) {
           NSMutableDictionary *rolloutIdToVariantId = result[key];
           [rolloutIdToVariantId setValue:variantId forKey:rolloutId];

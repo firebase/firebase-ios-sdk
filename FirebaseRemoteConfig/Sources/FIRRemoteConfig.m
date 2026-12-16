@@ -436,20 +436,21 @@ typedef void (^FIRRemoteConfigActivateChangeCompletion)(BOOL changed, NSError *_
       }
       return;
     }
-    [strongSelf->_configContent copyFromDictionary:self->_configContent.fetchedConfig
+    [strongSelf->_configContent copyFromDictionary:strongSelf->_configContent.fetchedConfig
                                           toSource:RCNDBSourceActive
-                                      forNamespace:self->_FIRNamespace];
+                                      forNamespace:strongSelf->_FIRNamespace];
     strongSelf->_settings.lastApplyTimeInterval = [[NSDate date] timeIntervalSince1970];
     // New config has been activated at this point
     FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000069", @"Config activated.");
     [strongSelf->_configContent activatePersonalization];
     // Update last active template version number in setting and userDefaults.
     [strongSelf->_settings updateLastActiveTemplateVersion];
-    // Update activeRolloutMetadata
     [strongSelf->_configContent activateRolloutMetadata:^(BOOL success) {
-      if (success) {
-        [self notifyRolloutsStateChange:strongSelf->_configContent.activeRolloutMetadata
-                          versionNumber:strongSelf->_settings.lastActiveTemplateVersion];
+      FIRRemoteConfig *strongSelfForRollout = weakSelf;
+      if (strongSelfForRollout && success) {
+        [strongSelfForRollout
+            notifyRolloutsStateChange:strongSelfForRollout->_configContent.activeRolloutMetadata
+                        versionNumber:strongSelfForRollout->_settings.lastActiveTemplateVersion];
       }
     }];
 
@@ -458,7 +459,7 @@ typedef void (^FIRRemoteConfigActivateChangeCompletion)(BOOL changed, NSError *_
         substringToIndex:[strongSelf->_FIRNamespace rangeOfString:@":"].location];
     if ([namespace isEqualToString:FIRRemoteConfigConstants.FIRNamespaceGoogleMobilePlatform]) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        [self notifyConfigHasActivated];
+        [strongSelf notifyConfigHasActivated];
       });
       [strongSelf->_configExperiment updateExperimentsWithHandler:^(NSError *_Nullable error) {
         if (completion) {
@@ -783,12 +784,22 @@ typedef void (^FIRRemoteConfigActivateChangeCompletion)(BOOL changed, NSError *_
                                                versionNumber:(NSString *)versionNumber {
   NSMutableArray<FIRRolloutAssignment *> *rolloutsAssignments = [[NSMutableArray alloc] init];
   NSString *FQNamespace = [self fullyQualifiedNamespace:_FIRNamespace];
+  if (![rolloutMetadata isKindOfClass:[NSArray class]]) {
+    return rolloutsAssignments;
+  }
   for (NSDictionary *metadata in rolloutMetadata) {
+    if (![metadata isKindOfClass:[NSDictionary class]]) {
+      continue;
+    }
     NSString *rolloutId = metadata[RCNFetchResponseKeyRolloutID];
     NSString *variantID = metadata[RCNFetchResponseKeyVariantID];
     NSArray<NSString *> *affectedParameterKeys = metadata[RCNFetchResponseKeyAffectedParameterKeys];
-    if (rolloutId && variantID && affectedParameterKeys) {
+    if ([rolloutId isKindOfClass:[NSString class]] && [variantID isKindOfClass:[NSString class]] &&
+        [affectedParameterKeys isKindOfClass:[NSArray class]]) {
       for (NSString *key in affectedParameterKeys) {
+        if (![key isKindOfClass:[NSString class]]) {
+          continue;
+        }
         FIRRemoteConfigValue *value = self->_configContent.activeConfig[FQNamespace][key];
         if (!value) {
           value = [self defaultValueForFullyQualifiedNamespace:FQNamespace key:key];

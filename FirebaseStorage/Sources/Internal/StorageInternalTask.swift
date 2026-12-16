@@ -14,42 +14,36 @@
 
 import Foundation
 
-#if COCOAPODS
-  import GTMSessionFetcher
-#else
-  import GTMSessionFetcherCore
-#endif
-
 /// Implement StorageTasks that are not directly exposed via the public API.
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 @preconcurrency
-class StorageInternalTask: StorageTask {
-  private var fetcher: GTMSessionFetcher?
-
+class StorageInternalTask: StorageTask, @unchecked Sendable {
   @discardableResult
   init(reference: StorageReference,
        queue: DispatchQueue,
        request: URLRequest? = nil,
        httpMethod: String,
-       fetcherComment: String,
        completion: ((_: Data?, _: Error?) -> Void)?) {
     super.init(reference: reference, queue: queue)
 
     // Prepare a task and begins execution.
     dispatchQueue.async { [self] in
-      self.state = .queueing
+      stateLock.withLock {
+        self.state = .queueing
+      }
       Task {
-        let fetcherService = await StorageFetcherService.shared.service(reference.storage)
+        let storage = self.reference.storage
+        let maxRetryTime = storage.maxOperationRetryTime
         var request = request ?? self.baseRequest
         request.httpMethod = httpMethod
-        request.timeoutInterval = self.reference.storage.maxOperationRetryTime
+        request.timeoutInterval = maxRetryTime
 
-        let fetcher = fetcherService.fetcher(with: request)
-        fetcher.comment = fetcherComment
-        self.fetcher = fetcher
-        let callbackQueue = reference.storage.callbackQueue
+        let callbackQueue = storage.callbackQueue
         do {
-          let data = try await self.fetcher?.beginFetch()
+          let data = try await StorageHTTPService.shared.data(
+            for: request,
+            storage: storage,
+            maxRetryTime: maxRetryTime
+          )
           callbackQueue.async {
             completion?(data, nil)
           }
@@ -61,9 +55,5 @@ class StorageInternalTask: StorageTask {
         }
       }
     }
-  }
-
-  deinit {
-    self.fetcher?.stopFetching()
   }
 }

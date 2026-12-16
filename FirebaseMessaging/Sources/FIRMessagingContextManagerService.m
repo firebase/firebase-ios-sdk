@@ -61,11 +61,19 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
   FIRMessagingContextManagerMessageTypeLocalTime,
 };
 
+@interface FIRMessagingContextManagerService ()
+
++ (void)scheduleLocalNotificationForMessage:(NSDictionary *)message atDate:(NSDate *)date;
+
+@end
+
 @implementation FIRMessagingContextManagerService
 
 + (BOOL)isContextManagerMessage:(NSDictionary *)message {
-  // For now we only support local time in ContextManager.
-  if (![message[kFIRMessagingContextManagerLocalTimeStart] length]) {
+  // For now we only support local time in ContextManager. The start time comes
+  // straight from the untrusted push payload, so it is not necessarily a string.
+  id startTime = message[kFIRMessagingContextManagerLocalTimeStart];
+  if (![startTime isKindOfClass:[NSString class]] || ![(NSString *)startTime length]) {
     FIRMessagingLoggerDebug(
         kFIRMessagingMessageCodeContextManagerService000,
         @"Received message missing local start time, not a contextual message.");
@@ -76,7 +84,13 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
 }
 
 + (BOOL)handleContextManagerMessage:(NSDictionary *)message {
-  NSString *startTimeString = message[kFIRMessagingContextManagerLocalTimeStart];
+  // The start time comes straight from the untrusted push payload, so it is not
+  // necessarily a string.
+  id startTime = message[kFIRMessagingContextManagerLocalTimeStart];
+  if (![startTime isKindOfClass:[NSString class]]) {
+    return NO;
+  }
+  NSString *startTimeString = startTime;
   if (startTimeString.length) {
     FIRMessagingLoggerDebug(kFIRMessagingMessageCodeContextManagerService001,
                             @"%@ Received context manager message with local time %@", kLogTag,
@@ -88,33 +102,43 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
 }
 
 + (BOOL)handleContextManagerLocalTimeMessage:(NSDictionary *)message {
+  // The start time was already validated as a non-empty NSString by the caller.
   NSString *startTimeString = message[kFIRMessagingContextManagerLocalTimeStart];
-  if (!startTimeString) {
+  // Parse in the default time zone, which +[NSCalendar currentCalendar] also uses when
+  // scheduleLocalNotificationForMessage:atDate: builds the trigger, so the trigger keeps the
+  // payload's wall-clock time even if the app overrides the default time zone.
+  NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
+  dateFormatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  [dateFormatter setDateFormat:kLocalTimeFormatString];
+  NSDate *startDate = [dateFormatter dateFromString:startTimeString];
+  if (!startDate) {
     FIRMessagingLoggerError(kFIRMessagingMessageCodeContextManagerService002,
                             @"Invalid local start date format %@. Message dropped",
                             startTimeString);
     return NO;
   }
-  NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-  dateFormatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-  [dateFormatter setDateFormat:kLocalTimeFormatString];
-  NSDate *startDate = [dateFormatter dateFromString:startTimeString];
   NSDate *currentDate = [NSDate date];
 
   if ([currentDate compare:startDate] == NSOrderedAscending) {
     [self scheduleLocalNotificationForMessage:message atDate:startDate];
   } else {
     // check end time has not passed
-    NSString *endTimeString = message[kFIRMessagingContextManagerLocalTimeEnd];
-    if (!endTimeString) {
+    id endTime = message[kFIRMessagingContextManagerLocalTimeEnd];
+    if (!endTime) {
       FIRMessagingLoggerInfo(
           kFIRMessagingMessageCodeContextManagerService003,
           @"No end date specified for message, start date elapsed. Message dropped.");
       return YES;
     }
+    if (![endTime isKindOfClass:[NSString class]]) {
+      FIRMessagingLoggerError(kFIRMessagingMessageCodeContextManagerService004,
+                              @"Invalid local end date format %@. Message dropped", endTime);
+      return NO;
+    }
+    NSString *endTimeString = endTime;
 
     NSDate *endDate = [dateFormatter dateFromString:endTimeString];
-    if (!endTimeString) {
+    if (!endDate) {
       FIRMessagingLoggerError(kFIRMessagingMessageCodeContextManagerService004,
                               @"Invalid local end date format %@. Message dropped", endTimeString);
       return NO;
@@ -134,9 +158,13 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
   return YES;
 }
 
-+ (void)scheduleiOS10LocalNotificationForMessage:(NSDictionary *)message
-                                          atDate:(NSDate *)date
-    API_AVAILABLE(macosx(10.14), ios(10.0), watchos(3.0), tvos(10.0)) {
++ (void)scheduleLocalNotificationForMessage:(NSDictionary *)message atDate:(NSDate *)date {
+  if (!date) {
+    FIRMessagingLoggerError(kFIRMessagingMessageCodeContextManagerServiceFailedLocalSchedule,
+                            @"Cannot schedule local timezone notification with a nil date.");
+    return;
+  }
+
   NSCalendar *calendar = [NSCalendar currentCalendar];
   NSCalendarUnit unit = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
                         NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
@@ -145,10 +173,13 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
       [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:dateComponents repeats:NO];
 
   UNMutableNotificationContent *content = [self contentFromContextualMessage:message];
-  NSString *identifier = message[kFIRMessagingID];
-  if (!identifier) {
-    identifier = [NSUUID UUID].UUIDString;
-  }
+  // gcm.message_id comes from the untrusted push payload, so it is not guaranteed to be a
+  // non-empty string.
+  id rawIdentifier = message[kFIRMessagingID];
+  NSString *identifier =
+      ([rawIdentifier isKindOfClass:[NSString class]] && [(NSString *)rawIdentifier length])
+          ? rawIdentifier
+          : [NSUUID UUID].UUIDString;
 
   UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                         content:content
@@ -164,37 +195,49 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
        }];
 }
 
-+ (UNMutableNotificationContent *)contentFromContextualMessage:(NSDictionary *)message
-    API_AVAILABLE(macosx(10.14), ios(10.0), watchos(3.0), tvos(10.0)) {
++ (UNMutableNotificationContent *)contentFromContextualMessage:(NSDictionary *)message {
   UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
   NSDictionary *apsDictionary = message;
 
+  // Every field below comes from the untrusted push payload, so its type is not
+  // guaranteed. Verify each before invoking type-specific selectors on it.
   // Badge is universal
-  if (apsDictionary[kFIRMessagingContextManagerBadgeKey]) {
-    content.badge = apsDictionary[kFIRMessagingContextManagerBadgeKey];
+  id badge = apsDictionary[kFIRMessagingContextManagerBadgeKey];
+  if ([badge isKindOfClass:[NSNumber class]]) {
+    content.badge = badge;
+  } else if ([badge isKindOfClass:[NSString class]]) {
+    // The badge can also arrive as a numeric string.
+    NSScanner *scanner = [NSScanner scannerWithString:badge];
+    NSInteger badgeValue;
+    if ([scanner scanInteger:&badgeValue] && scanner.isAtEnd) {
+      content.badge = @(badgeValue);
+    }
   }
 #if !TARGET_OS_TV
   // The following fields are not available on tvOS
-  if ([apsDictionary[kFIRMessagingContextManagerBodyKey] length]) {
-    content.body = apsDictionary[kFIRMessagingContextManagerBodyKey];
+  id body = apsDictionary[kFIRMessagingContextManagerBodyKey];
+  if ([body isKindOfClass:[NSString class]] && [body length]) {
+    content.body = body;
   }
 
-  if ([apsDictionary[kFIRMessagingContextManagerTitleKey] length]) {
-    content.title = apsDictionary[kFIRMessagingContextManagerTitleKey];
+  id title = apsDictionary[kFIRMessagingContextManagerTitleKey];
+  if ([title isKindOfClass:[NSString class]] && [title length]) {
+    content.title = title;
   }
 
-  if (apsDictionary[kFIRMessagingContextManagerSoundKey]) {
+  id soundName = apsDictionary[kFIRMessagingContextManagerSoundKey];
+  if ([soundName isKindOfClass:[NSString class]]) {
 #if !TARGET_OS_WATCH
     // UNNotificationSound soundNamded: is not available in watchOS
-    content.sound =
-        [UNNotificationSound soundNamed:apsDictionary[kFIRMessagingContextManagerSoundKey]];
+    content.sound = [UNNotificationSound soundNamed:soundName];
 #else   // !TARGET_OS_WATCH
     content.sound = [UNNotificationSound defaultSound];
 #endif  // !TARGET_OS_WATCH
   }
 
-  if (apsDictionary[kFIRMessagingContextManagerCategoryKey]) {
-    content.categoryIdentifier = apsDictionary[kFIRMessagingContextManagerCategoryKey];
+  id category = apsDictionary[kFIRMessagingContextManagerCategoryKey];
+  if ([category isKindOfClass:[NSString class]]) {
+    content.categoryIdentifier = category;
   }
 
   NSDictionary *userInfo = [self parseDataFromMessage:message];
@@ -203,13 +246,6 @@ typedef NS_ENUM(NSUInteger, FIRMessagingContextManagerMessageType) {
   }
 #endif  // !TARGET_OS_TV
   return content;
-}
-
-+ (void)scheduleLocalNotificationForMessage:(NSDictionary *)message atDate:(NSDate *)date {
-  if (@available(macOS 10.14, *)) {
-    [self scheduleiOS10LocalNotificationForMessage:message atDate:date];
-    return;
-  }
 }
 
 + (NSDictionary *)parseDataFromMessage:(NSDictionary *)message {

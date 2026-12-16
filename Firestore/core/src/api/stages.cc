@@ -47,6 +47,12 @@ CollectionSource::CollectionSource(std::string path)
     : path_(model::ResourcePath::FromStringView(path)) {
 }
 
+CollectionSource::CollectionSource(std::string path,
+                                   absl::optional<std::string> force_index)
+    : path_(model::ResourcePath::FromStringView(path)),
+      force_index_(force_index) {
+}
+
 google_firestore_v1_Pipeline_Stage CollectionSource::to_proto() const {
   google_firestore_v1_Pipeline_Stage result;
 
@@ -59,8 +65,21 @@ google_firestore_v1_Pipeline_Stage CollectionSource::to_proto() const {
   result.args[0].reference_value = nanopb::MakeBytesArray(
       util::StringFormat("/%s", this->path_.CanonicalString()));
 
-  result.options_count = 0;
-  result.options = nullptr;
+  if (force_index_.has_value()) {
+    result.options_count = 1;
+    result.options =
+        nanopb::MakeArray<google_firestore_v1_Pipeline_Stage_OptionsEntry>(1);
+
+    result.options[0].key = nanopb::MakeBytesArray("force_index");
+
+    google_firestore_v1_Value value = {};
+    value.which_value_type = google_firestore_v1_Value_string_value_tag;
+    value.string_value = nanopb::MakeBytesArray(force_index_.value());
+    result.options[0].value = value;
+  } else {
+    result.options_count = 0;
+    result.options = nullptr;
+  }
 
   return result;
 }
@@ -113,8 +132,21 @@ google_firestore_v1_Pipeline_Stage CollectionGroupSource::to_proto() const {
   result.args[1].which_value_type = google_firestore_v1_Value_string_value_tag;
   result.args[1].string_value = nanopb::MakeBytesArray(collection_id_);
 
-  result.options_count = 0;
-  result.options = nullptr;
+  if (force_index_.has_value()) {
+    result.options_count = 1;
+    result.options =
+        nanopb::MakeArray<google_firestore_v1_Pipeline_Stage_OptionsEntry>(1);
+
+    result.options[0].key = nanopb::MakeBytesArray("force_index");
+
+    google_firestore_v1_Value value = {};
+    value.which_value_type = google_firestore_v1_Value_string_value_tag;
+    value.string_value = nanopb::MakeBytesArray(force_index_.value());
+    result.options[0].value = value;
+  } else {
+    result.options_count = 0;
+    result.options = nullptr;
+  }
 
   return result;
 }
@@ -138,6 +170,36 @@ google_firestore_v1_Pipeline_Stage DocumentsSource::to_proto() const {
   result.options_count = 0;
   result.options = nullptr;
 
+  return result;
+}
+
+LiteralsSource::LiteralsSource(
+    std::vector<std::unordered_map<std::string, std::shared_ptr<Expr>>>
+        documents)
+    : documents_(std::move(documents)) {
+}
+
+google_firestore_v1_Pipeline_Stage LiteralsSource::to_proto() const {
+  google_firestore_v1_Pipeline_Stage result;
+  result.name = nanopb::MakeBytesArray(name());
+
+  nanopb::SetRepeatedField(
+      &result.args, &result.args_count, documents_,
+      [](const std::unordered_map<std::string, std::shared_ptr<Expr>>& doc) {
+        google_firestore_v1_Value map_val{};
+        map_val.which_value_type = google_firestore_v1_Value_map_value_tag;
+        nanopb::SetRepeatedField(
+            &map_val.map_value.fields, &map_val.map_value.fields_count, doc,
+            [](const std::pair<std::string, std::shared_ptr<Expr>>& entry) {
+              return _google_firestore_v1_MapValue_FieldsEntry{
+                  nanopb::MakeBytesArray(entry.first),
+                  entry.second->to_proto()};
+            });
+        return map_val;
+      });
+
+  result.options_count = 0;
+  result.options = nullptr;
   return result;
 }
 
@@ -691,10 +753,11 @@ model::PipelineInputOutputVector SortStage::Evaluate(
           const auto right_result =
               ordering.expr()->ToEvaluable()->Evaluate(context, right);
 
-          auto left_val = left_result.IsErrorOrUnset() ? model::MinValue()
-                                                       : *left_result.value();
+          auto left_val = left_result.IsErrorOrUnset()
+                              ? model::InternalMinValue()
+                              : *left_result.value();
           auto right_val = right_result.IsErrorOrUnset()
-                               ? model::MinValue()
+                               ? model::InternalMinValue()
                                : *right_result.value();
           const auto compare_result = model::Compare(left_val, right_val);
           if (compare_result != util::ComparisonResult::Same) {
@@ -708,6 +771,121 @@ model::PipelineInputOutputVector SortStage::Evaluate(
       });
 
   return input_copy;
+}
+
+google_firestore_v1_Pipeline_Stage DeleteStage::to_proto() const {
+  google_firestore_v1_Pipeline_Stage result;
+  result.name = nanopb::MakeBytesArray(name());
+  result.args_count = 0;
+  result.args = nullptr;
+  result.options_count = 0;
+  result.options = nullptr;
+  return result;
+}
+
+UpdateStage::UpdateStage(
+    std::unordered_map<std::string, std::shared_ptr<Expr>> fields)
+    : fields_(std::move(fields)) {
+}
+
+google_firestore_v1_Pipeline_Stage UpdateStage::to_proto() const {
+  google_firestore_v1_Pipeline_Stage result;
+  result.name = nanopb::MakeBytesArray(name());
+
+  result.args_count = 1;
+  result.args = nanopb::MakeArray<google_firestore_v1_Value>(1);
+  result.args[0].which_value_type = google_firestore_v1_Value_map_value_tag;
+  nanopb::SetRepeatedField(
+      &result.args[0].map_value.fields, &result.args[0].map_value.fields_count,
+      fields_, [](const std::pair<std::string, std::shared_ptr<Expr>>& entry) {
+        return _google_firestore_v1_MapValue_FieldsEntry{
+            nanopb::MakeBytesArray(entry.first), entry.second->to_proto()};
+      });
+
+  result.options_count = 0;
+  result.options = nullptr;
+  return result;
+}
+
+InsertStage::InsertStage(std::string collection_path,
+                         std::shared_ptr<Expr> document_id_expr)
+    : collection_path_(std::move(collection_path)),
+      document_id_expr_(std::move(document_id_expr)) {
+}
+
+google_firestore_v1_Pipeline_Stage InsertStage::to_proto() const {
+  google_firestore_v1_Pipeline_Stage result;
+  result.name = nanopb::MakeBytesArray(name());
+  result.args_count = 0;
+  result.args = nullptr;
+
+  std::vector<std::pair<std::string, google_firestore_v1_Value>> opts;
+  if (!collection_path_.empty()) {
+    std::string ref =
+        collection_path_[0] == '/' ? collection_path_ : "/" + collection_path_;
+    google_firestore_v1_Value val;
+    val.which_value_type = google_firestore_v1_Value_reference_value_tag;
+    val.reference_value = nanopb::MakeBytesArray(ref);
+    opts.emplace_back("collection", val);
+  }
+  if (document_id_expr_) {
+    opts.emplace_back("document_id", document_id_expr_->to_proto());
+  }
+
+  result.options_count = static_cast<pb_size_t>(opts.size());
+  nanopb::SetRepeatedField(
+      &result.options, &result.options_count, opts,
+      [](const std::pair<std::string, google_firestore_v1_Value>& entry) {
+        return _google_firestore_v1_Pipeline_Stage_OptionsEntry{
+            nanopb::MakeBytesArray(entry.first), entry.second};
+      });
+  return result;
+}
+
+UpsertStage::UpsertStage(
+    std::unordered_map<std::string, std::shared_ptr<Expr>> fields,
+    std::string collection_path,
+    std::shared_ptr<Expr> document_id_expr)
+    : fields_(std::move(fields)),
+      collection_path_(std::move(collection_path)),
+      document_id_expr_(std::move(document_id_expr)) {
+}
+
+google_firestore_v1_Pipeline_Stage UpsertStage::to_proto() const {
+  google_firestore_v1_Pipeline_Stage result;
+  result.name = nanopb::MakeBytesArray(name());
+
+  result.args_count = 1;
+  result.args = nanopb::MakeArray<google_firestore_v1_Value>(1);
+  result.args[0].which_value_type = google_firestore_v1_Value_map_value_tag;
+  nanopb::SetRepeatedField(
+      &result.args[0].map_value.fields, &result.args[0].map_value.fields_count,
+      fields_, [](const std::pair<std::string, std::shared_ptr<Expr>>& entry) {
+        return _google_firestore_v1_MapValue_FieldsEntry{
+            nanopb::MakeBytesArray(entry.first), entry.second->to_proto()};
+      });
+
+  std::vector<std::pair<std::string, google_firestore_v1_Value>> opts;
+  if (!collection_path_.empty()) {
+    std::string ref =
+        collection_path_[0] == '/' ? collection_path_ : "/" + collection_path_;
+    google_firestore_v1_Value val;
+    val.which_value_type = google_firestore_v1_Value_reference_value_tag;
+    val.reference_value = nanopb::MakeBytesArray(ref);
+    opts.emplace_back("collection", val);
+  }
+  if (document_id_expr_) {
+    opts.emplace_back("document_id", document_id_expr_->to_proto());
+  }
+
+  result.options_count = static_cast<pb_size_t>(opts.size());
+  nanopb::SetRepeatedField(
+      &result.options, &result.options_count, opts,
+      [](const std::pair<std::string, google_firestore_v1_Value>& entry) {
+        return _google_firestore_v1_Pipeline_Stage_OptionsEntry{
+            nanopb::MakeBytesArray(entry.first), entry.second};
+      });
+  return result;
 }
 
 }  // namespace api

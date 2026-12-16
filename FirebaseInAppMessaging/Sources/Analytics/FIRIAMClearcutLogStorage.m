@@ -95,12 +95,10 @@ static NSString *const kEventExtensionJson = @"extension_js";
                                              selector:@selector(appWillBecomeInactive:)
                                                  name:UIApplicationWillResignActiveNotification
                                                object:nil];
-    if (@available(iOS 13.0, tvOS 13.0, *)) {
-      [[NSNotificationCenter defaultCenter] addObserver:self
-                                               selector:@selector(appWillBecomeInactive:)
-                                                   name:UISceneWillDeactivateNotification
-                                                 object:nil];
-    }
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appWillBecomeInactive:)
+                                                 name:UISceneWillDeactivateNotification
+                                               object:nil];
 
     @try {
       [self loadFromCachePath:cachePath];
@@ -158,6 +156,19 @@ static NSString *const kEventExtensionJson = @"extension_js";
               @"Returning %d clearcut retry records from popStillValidRecords",
               (int)resultArray.count);
   return resultArray;
+}
+
+- (BOOL)hasStillValidRecords {
+  NSInteger nowInSeconds = (NSInteger)[self.timeFetcher currentTimestampInSeconds];
+
+  @synchronized(self) {
+    for (FIRIAMClearcutLogRecord *record in self.records) {
+      if (record.eventTimestampInSeconds > nowInSeconds - self.recordExpiresInSeconds) {
+        return YES;
+      }
+    }
+  }
+  return NO;
 }
 
 - (void)loadFromCachePath:(NSString *)cacheFilePath {

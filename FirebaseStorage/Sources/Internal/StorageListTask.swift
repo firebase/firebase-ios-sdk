@@ -15,7 +15,6 @@
 import Foundation
 
 /// A Task that lists the entries under a StorageReference
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 enum StorageListTask {
   static func listTask(reference: StorageReference,
                        queue: DispatchQueue,
@@ -55,8 +54,7 @@ enum StorageListTask {
     StorageInternalTask(reference: reference,
                         queue: queue,
                         request: request,
-                        httpMethod: "GET",
-                        fetcherComment: "ListTask") { (data: Data?, error: Error?) in
+                        httpMethod: "GET") { (data: Data?, error: Error?) in
       if let error {
         completion?(nil, error)
       } else {

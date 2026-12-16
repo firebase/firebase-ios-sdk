@@ -49,7 +49,7 @@
           }];
 }
 
-- (void)testWRiteLeafNodeThenExpectValueEvent {
+- (void)testWriteLeafNodeThenExpectValueEvent {
   FIRDatabaseReference* writeNode = [FTestHelpers getRandomNode];
   [writeNode setValue:@42];
 
@@ -89,7 +89,9 @@
   FIRDatabaseReference* writeNode = tuple.one;
   FIRDatabaseReference* readNode = tuple.two;
 
-  [writeNode setValue:@42];
+  // Wait for the server to acknowledge the write, so the read node's first value is final and its
+  // testers don't see a second event.
+  [self waitForCompletionOf:writeNode setValue:@42];
 
   // two write nodes
   FEventTester* et = [[FEventTester alloc] initFrom:self];
@@ -148,6 +150,10 @@
   [self waitUntil:^BOOL {
     return numValueCB == 3;
   }];
+  // Give any late event time to arrive and be raised, so that it's caught below.
+  [self waitForRoundTrip:node];
+  [self waitForEvents:node];
+  XCTAssertEqual(numValueCB, 3, @"No events after the observer is removed");
 }
 
 - (void)testCanWriteACompoundObjectAndGetMoreGranularEventsForIndividualChanges {
@@ -174,39 +180,43 @@
                                          withString:nil],
   ];
 
-  NSArray* lookingForR = @[
-    [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"a"]
-                                          withEvent:FIRDataEventTypeValue
-                                         withString:nil],
-    [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"b"]
-                                          withEvent:FIRDataEventTypeValue
-                                         withString:nil],
-  ];
-
   FEventTester* etW = [[FEventTester alloc] initFrom:self];
   [etW addLookingFor:lookingForW];
   [etW wait];
 
-  FEventTester* etR = [[FEventTester alloc] initFrom:self];
-  [etR addLookingFor:lookingForR];
-  [etR wait];
+  // The read node listens at each child separately, and the server can answer the two listens in
+  // either order, so check each child's events with a tester of its own.
+  FEventTester* etRA = [[FEventTester alloc] initFrom:self];
+  [etRA addLookingFor:@[ [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"a"]
+                                                               withEvent:FIRDataEventTypeValue
+                                                              withString:nil] ]];
+  FEventTester* etRB = [[FEventTester alloc] initFrom:self];
+  [etRB addLookingFor:@[ [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"b"]
+                                                               withEvent:FIRDataEventTypeValue
+                                                              withString:nil] ]];
+  [etRA wait];
+  [etRB wait];
 
   // Modify compound but just change one of them
 
   lookingForW = @[ [[FTupleEventTypeString alloc] initWithFirebase:[writeNode child:@"b"]
                                                          withEvent:FIRDataEventTypeValue
                                                         withString:nil] ];
-  lookingForR = @[ [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"b"]
-                                                         withEvent:FIRDataEventTypeValue
-                                                        withString:nil] ];
+  NSArray* lookingForRB = @[ [[FTupleEventTypeString alloc] initWithFirebase:[readNode child:@"b"]
+                                                                   withEvent:FIRDataEventTypeValue
+                                                                  withString:nil] ];
 
   [etW addLookingFor:lookingForW];
-  [etR addLookingFor:lookingForR];
+  [etRB addLookingFor:lookingForRB];
 
   [writeNode setValue:@{@"a" : @10, @"b" : @30}];
 
   [etW wait];
-  [etR wait];
+  [etRB wait];
+  // Check that "a" got no event, after the server has sent the read node everything about the
+  // write.
+  [self waitForRoundTrip:readNode];
+  [etRA wait];
 }
 
 - (void)testValueEventIsFiredForEmptyNode {
@@ -375,9 +385,6 @@
                            XCTAssertEqualObjects(@42, [snapshot value], @"Properly saw node value");
                            XCTAssertEqualObjects(@"foo", [snapshot key],
                                                  @"Properly saw the first node");
-                           if (![[snapshot value] isEqual:@42]) {
-                             exit(-1);
-                           }
 
                            done = YES;
                          }];

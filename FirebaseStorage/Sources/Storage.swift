@@ -31,7 +31,6 @@ internal import FirebaseCoreExtension
 ///
 /// If you provide a custom instance of `FirebaseApp`,
 /// the storage location will be specified via the `FirebaseOptions.storageBucket` property.
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 @objc(FIRStorage) open class Storage: NSObject {
   // MARK: - Public APIs
 
@@ -81,28 +80,16 @@ internal import FirebaseCoreExtension
 
   /// The maximum time in seconds to retry an upload if a failure occurs.
   /// Defaults to 10 minutes (600 seconds).
-  @objc public var maxUploadRetryTime: TimeInterval {
-    didSet {
-      maxUploadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxUploadRetryTime)
-    }
-  }
+  @objc public var maxUploadRetryTime: TimeInterval
 
   /// The maximum time in seconds to retry a download if a failure occurs.
   /// Defaults to 10 minutes (600 seconds).
-  @objc public var maxDownloadRetryTime: TimeInterval {
-    didSet {
-      maxDownloadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxDownloadRetryTime)
-    }
-  }
+  @objc public var maxDownloadRetryTime: TimeInterval
 
   /// The maximum time in seconds to retry operations other than upload and download if a failure
   /// occurs.
   /// Defaults to 2 minutes (120 seconds).
-  @objc public var maxOperationRetryTime: TimeInterval {
-    didSet {
-      maxOperationRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxOperationRetryTime)
-    }
-  }
+  @objc public var maxOperationRetryTime: TimeInterval
 
   /// Specify the maximum upload chunk size. Values less than 256K (262144) will be rounded up to
   /// 256K. Values
@@ -112,9 +99,16 @@ internal import FirebaseCoreExtension
   /// A `DispatchQueue` that all developer callbacks are fired on. Defaults to the main queue.
   @objc public var callbackQueue: DispatchQueue = .main
 
+  #if DEBUG
+    /// Allows authentication and AppCheck tokens to be attached to requests over insecure HTTP
+    /// connections.
+    /// This should only be used for local testing and debugging on physical devices.
+    /// To prevent accidental credential leaks, this property is only available in DEBUG builds.
+    @nonobjc public var allowInsecureTokenAttachment: Bool = false
+  #endif
+
   /// Creates a `StorageReference` initialized at the root Firebase Storage location.
   /// - Returns: An instance of `StorageReference` referencing the root of the storage bucket.
-  @available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
   @objc open func reference() -> StorageReference {
     configured = true
     let path = StoragePath(with: storageBucket)
@@ -131,7 +125,6 @@ internal import FirebaseCoreExtension
   /// - Returns: An instance of StorageReference at the given child path.
   /// - Throws: Throws a fatal error if `url` is not associated with the `FirebaseApp` used to
   /// initialize this Storage instance.
-  @available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
   @objc open func reference(forURL url: String) -> StorageReference {
     configured = true
     do {
@@ -236,7 +229,11 @@ internal import FirebaseCoreExtension
   }
 
   @objc override public var hash: Int {
-    return app.hash ^ callbackQueue.hashValue
+    // Only hash properties compared in `isEqual(_:)`, so that equal instances have equal hashes.
+    var hasher = Hasher()
+    hasher.combine(app)
+    hasher.combine(storageBucket)
+    return hasher.finalize()
   }
 
   // MARK: - Internal and Private APIs
@@ -270,12 +267,21 @@ internal import FirebaseCoreExtension
 
   let dispatchQueue: DispatchQueue
 
-  init(app: FirebaseApp, bucket: String) {
+  convenience init(app: FirebaseApp, bucket: String) {
+    self.init(
+      app: app,
+      bucket: bucket,
+      auth: ComponentType<AuthInterop>.instance(for: AuthInterop.self, in: app.container),
+      appCheck: ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self,
+                                                        in: app.container)
+    )
+  }
+
+  /// Creates an instance that gets tokens from `auth` and `appCheck`.
+  init(app: FirebaseApp, bucket: String, auth: AuthInterop?, appCheck: AppCheckInterop?) {
     self.app = app
-    auth = ComponentType<AuthInterop>.instance(for: AuthInterop.self,
-                                               in: app.container)
-    appCheck = ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self,
-                                                       in: app.container)
+    self.auth = auth
+    self.appCheck = appCheck
     storageBucket = bucket
     host = "firebasestorage.googleapis.com"
     scheme = "https"
@@ -283,11 +289,8 @@ internal import FirebaseCoreExtension
     // Must be a serial queue.
     dispatchQueue = DispatchQueue(label: "com.google.firebase.storage")
     maxDownloadRetryTime = 600.0
-    maxDownloadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxDownloadRetryTime)
     maxOperationRetryTime = 120.0
-    maxOperationRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxOperationRetryTime)
     maxUploadRetryTime = 600.0
-    maxUploadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxUploadRetryTime)
   }
 
   let auth: AuthInterop?
@@ -301,21 +304,14 @@ internal import FirebaseCoreExtension
   var host: String
   var scheme: String
   var port: Int
-  var maxDownloadRetryInterval: TimeInterval
-  var maxOperationRetryInterval: TimeInterval
-  var maxUploadRetryInterval: TimeInterval
 
-  /// Performs a crude translation of the user provided timeouts to the retry intervals that
-  /// GTMSessionFetcher accepts. GTMSessionFetcher times out operations if the time between
-  /// individual retry attempts exceed a certain threshold, while our API contract looks at the
-  /// total
-  /// observed time of the operation (i.e. the sum of all retries).
+  /// Returns the longest wait between two retries for a retry time limit of `retryTime` seconds.
+  ///
+  /// Retries wait about 1 second at first, and then twice as long each time. The longest wait is
+  /// the first one at which the sum of the waits reaches `retryTime`.
   /// @param retryTime A timeout that caps the sum of all retry attempts
   /// @return A timeout that caps the timeout of the last retry attempt
   static func computeRetryInterval(fromRetryTime retryTime: TimeInterval) -> TimeInterval {
-    // GTMSessionFetcher's retry starts at 1 second and then doubles every time. We use this
-    // information to compute a best-effort estimate of what to translate the user provided retry
-    // time into.
     // Note that this is the same as 2 << (log2(retryTime) - 1), but deemed more readable.
     var lastInterval = 1.0
     var sumOfAllIntervals = 1.0

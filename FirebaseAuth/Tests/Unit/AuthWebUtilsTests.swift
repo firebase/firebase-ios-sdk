@@ -17,7 +17,6 @@ import XCTest
 
 @testable import FirebaseAuth
 
-@available(iOS 13, tvOS 13, macOS 10.15, macCatalyst 13, watchOS 7, *)
 class AuthWebUtilsTests: XCTestCase {
   /** @fn testExtractDomainWithHTTP
    @brief Test case for extracting the domain from a URL with "http://" scheme.
@@ -62,5 +61,61 @@ class AuthWebUtilsTests: XCTestCase {
     let urlString = "example.com"
     let domain = AuthWebUtils.extractDomain(urlString: urlString)
     XCTAssertEqual(domain, "example.com")
+  }
+
+  /** @fn testExtractDomainWithWhitespace
+   @brief Test case for extracting the domain from a URL with leading/trailing whitespace.
+   */
+  func testExtractDomainWithWhitespace() {
+    let urlString = "   https://www.example.com/path   "
+    let domain = AuthWebUtils.extractDomain(urlString: urlString)
+    XCTAssertEqual(domain, "www.example.com")
+  }
+
+  /** @fn testExtractDomainWithPathTraversal
+   @brief Test case for extracting the domain from a URL attempting path traversal.
+   */
+  func testExtractDomainWithPathTraversal() {
+    let urlString = "https://evil.com/../trusted.com"
+    let domain = AuthWebUtils.extractDomain(urlString: urlString)
+    XCTAssertEqual(domain, "evil.com")
+  }
+
+  /** @fn testRandomStringLength
+   @brief Test case for verifying the length of random strings.
+   */
+  func testRandomStringLength() {
+    let first = AuthWebUtils.randomString(withLength: 43)
+    let second = AuthWebUtils.randomString(withLength: 43)
+    XCTAssertEqual(first.count, 43)
+    XCTAssertEqual(second.count, 43)
+  }
+
+  /** @fn testRandomStringRandomness
+   @brief Test case for verifying that consecutive calls produce different strings.
+   */
+  func testRandomStringRandomness() {
+    let first = AuthWebUtils.randomString(withLength: 43)
+    let second = AuthWebUtils.randomString(withLength: 43)
+    XCTAssertNotEqual(first, second)
+  }
+
+  /** @fn testRandomStringCharacterSet
+   @brief Test case for verifying the allowed character set of random strings.
+   */
+  func testRandomStringCharacterSet() {
+    let allowed = CharacterSet(
+      charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    )
+    let first = AuthWebUtils.randomString(withLength: 43)
+    XCTAssertTrue(first.unicodeScalars.allSatisfy { allowed.contains($0) })
+  }
+
+  /** @fn testRandomStringEdgeCaseLengths
+   @brief Test case for verifying behavior with edge case lengths (e.g., zero or negative).
+   */
+  func testRandomStringEdgeCaseLengths() {
+    XCTAssertEqual(AuthWebUtils.randomString(withLength: 0), "")
+    XCTAssertEqual(AuthWebUtils.randomString(withLength: -1), "")
   }
 }

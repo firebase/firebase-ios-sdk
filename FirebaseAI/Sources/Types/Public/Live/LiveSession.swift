@@ -28,11 +28,25 @@ public final class LiveSession: Sendable {
 
   /// An asynchronous stream of messages from the server.
   ///
-  /// These messages from the incremental updates from the model, for the current conversation.
+  /// These messages are the incremental updates from the model for the current conversation.
+  ///
+  /// The stream throws if the connection closes unexpectedly, and finishes, at the latest, shortly
+  /// after the session is deinitialized, so keep a reference to the ``LiveSession`` for as long as
+  /// you're consuming this stream.
   public var responses: AsyncThrowingStream<LiveServerMessage, Error> { service.responses }
 
   init(service: LiveSessionService) {
     self.service = service
+  }
+
+  deinit {
+    // `LiveSessionService`'s tasks keep it alive until they're cancelled, so it can't close itself
+    // once it's no longer referenced. Close it here to cancel those tasks and disconnect the
+    // WebSocket; once the tasks end, the service deinitializes, which finishes `responses`. A
+    // `Task` is needed because `deinit` can't `await`, and it must capture `service`, not `self`.
+    Task { [service] in
+      await service.close()
+    }
   }
 
   /// Response to a ``LiveServerToolCall`` received from the server.
@@ -53,13 +67,13 @@ public final class LiveSession: Sendable {
   ///
   /// To learn more about audio formats, and the required state they should be provided in, see the
   /// docs on
-  /// [Supported audio formats](https://cloud.google.com/vertex-ai/generative-ai/docs/live-api#supported-audio-formats).
+  /// [Supported media
+  /// formats](https://firebase.google.com/docs/ai-logic/live-api/limits-and-specs#media-formats).
   ///
   /// - Parameters:
   ///   - audio: Raw 16-bit PCM audio at 16Hz, used to update the model on the client's
   ///     conversation.
   public func sendAudioRealtime(_ audio: Data) async {
-    // TODO: (b/443984790) address when we add RealtimeInputConfig support
     let message = BidiGenerateContentRealtimeInput(
       audio: InlineData(data: audio, mimeType: "audio/pcm")
     )
@@ -94,6 +108,37 @@ public final class LiveSession: Sendable {
   ///   - text: Text content to append to the current client's conversation.
   public func sendTextRealtime(_ text: String) async {
     let message = BidiGenerateContentRealtimeInput(text: text)
+    await service.send(.realtimeInput(message))
+  }
+
+  /// Manually marks the start of user activity, using the realtime API.
+  ///
+  /// The start of user activity is effectively the start of a user's turn, but depending on the
+  /// configuration defined in ``RealtimeInputConfig``, it may not be interpreted as an
+  /// interruption. An example of the start of user activity could be the user speaking
+  /// (not silence).
+  ///
+  /// Should be followed with a call to ``LiveSession/sendStopActivityRealtime()``, after all the
+  /// data has been sent for the user's turn.
+  ///
+  /// Only required when automatic activity detection is disabled via
+  /// ``ActivityDetectionConfig/disabled()``.
+  public func sendStartActivityRealtime() async {
+    let message = BidiGenerateContentRealtimeInput(activityStart: .init())
+    await service.send(.realtimeInput(message))
+  }
+
+  /// Manually marks the end of user activity, using the realtime API.
+  ///
+  /// The end of user activity is effectively the end of a user's turn, and signals that the model
+  /// can start sending responses.
+  ///
+  /// Should follow after a previous call to ``LiveSession/sendStartActivityRealtime()``.
+  ///
+  /// Only required when automatic activity detection is disabled via
+  /// ``ActivityDetectionConfig/disabled()``.
+  public func sendStopActivityRealtime() async {
+    let message = BidiGenerateContentRealtimeInput(activityEnd: .init())
     await service.send(.realtimeInput(message))
   }
 
@@ -134,16 +179,34 @@ public final class LiveSession: Sendable {
     await sendContent([ModelContent(parts: parts)], turnComplete: turnComplete)
   }
 
-  /// Permanently stop the conversation with the model, and close the connection to the server
+  /// Stops the conversation with the model and closes the connection to the server.
   ///
-  /// This method will be called automatically when the ``LiveSession`` is deinitialized, but this
-  /// method can be called manually to explicitly end the session.
+  /// The session is closed automatically when the ``LiveSession`` is deinitialized; call this
+  /// method to end the session explicitly, without waiting for it to be released.
   ///
-  /// Attempting to receive content from a closed session will cause a
-  /// ``LiveSessionUnexpectedClosureError`` error to be thrown.
+  /// After the session is closed, ``LiveSession/responses`` doesn't receive any new messages from
+  /// the server unless the session is resumed with
+  /// ``LiveSession/resumeSession(sessionResumption:)``. The stream finishes shortly after the
+  /// session is deinitialized.
   public func close() async {
     await service.close()
   }
 
-  // TODO: b(445716402) Add a start method when we support session resumption
+  /// Resumes an existing live session with the server.
+  ///
+  /// This closes the current WebSocket connection and establishes a new one using
+  /// the same configuration (URI, headers, model, system instruction, tools, etc.)
+  /// as the original session.
+  ///
+  /// To obtain a valid handle, ensure you pass an instance of
+  /// ``SessionResumptionConfig`` to ``LiveGenerativeModel/connect(sessionResumption:)``,
+  /// and then listen for the hande provided from a ``LiveSessionResumptionUpdate``
+  /// server message.
+  ///
+  /// - Parameters:
+  ///   - sessionResumption: The configuration for session resumption,
+  ///   such as the handle to the previous session state to restore.
+  public func resumeSession(sessionResumption: SessionResumptionConfig? = nil) async throws {
+    try await service.connect(sessionResumption: sessionResumption)
+  }
 }
