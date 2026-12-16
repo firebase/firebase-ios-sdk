@@ -434,9 +434,9 @@ public struct FilterBuilder: Sendable {
   }
 
   /// Sets the header `name` of this request. It wins over a header with the same name, in any
-  /// case, of ``SQL/setHeaders(_:)`` or of the SDK, except `Prefer`, whose preferences are added
-  /// before those of the SDK, after the preferences of ``maxAffected(_:)``, which it can't
-  /// override.
+  /// case, of the ``SQLSettings`` of the instance or of the SDK, except `Prefer`, whose preferences
+  /// are added before those of the SDK, after the preferences of ``maxAffected(_:)``, which it
+  /// can't override.
   ///
   /// The headers that the SDK reserves, such as `Authorization`, `Accept-Profile`, and
   /// `x-firebase-auth-token`, are rejected: `execute()` throws a ``FirebaseSQLError`` with the code

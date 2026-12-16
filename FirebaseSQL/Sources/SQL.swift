@@ -26,8 +26,8 @@ private import FirebaseCoreInternal
 /// database of a Firebase SQL service.
 ///
 /// Get an instance with ``sql(app:config:)``: `SQL.sql(config:)` for the default `FirebaseApp`, or
-/// `SQL.sql(app:config:)` for another app. To send custom headers with every request, call
-/// ``setHeaders(_:)`` before the first request.
+/// `SQL.sql(app:config:)` for another app. To send custom headers with every request, create the
+/// instance with ``initialize(app:config:settings:)`` first, once, when the app starts.
 ///
 /// Start each request with ``from(_:)`` for a table or a view, or with
 /// ``rpc(_:params:head:get:count:encoder:)``
@@ -80,9 +80,13 @@ public final class SQL: Sendable {
   /// it's the instance of the default `FirebaseApp`.
   ///
   /// The instances are cached by app, by ``restURL``, and by ``schemaName``: a call with a config
-  /// that gives the same URL and the same schema returns the same instance, with the headers that
-  /// ``setHeaders(_:)`` set on it. The host of the config is compared ignoring case. To use another
-  /// schema, get another instance with a config that names it.
+  /// that gives the same URL and the same schema returns the same instance, with the settings that
+  /// it was created with. The host of the config is compared ignoring case. To use another schema,
+  /// get another instance with a config that names it.
+  ///
+  /// A new instance has the default settings, `SQLSettings()`, without custom headers. To create it
+  /// with other settings, call ``initialize(app:config:settings:)`` first, for example when the app
+  /// starts.
   ///
   /// Each app has its own instances. The project ID of the service is the one in the options of
   /// the app, which come from the `GoogleService-Info.plist` file for the default app, and the
@@ -108,37 +112,95 @@ public final class SQL: Sendable {
   ///   - config: The service, and how to reach it.
   /// - Returns: The cached instance for `app` and `config`, or a new instance.
   public static func sql(app: FirebaseApp? = nil, config: ServiceConfig) -> SQL {
-    guard let app = app ?? FirebaseApp.app() else {
-      fatalError("`FirebaseApp.configure()` needs to be called before using Firebase SQL.")
-    }
-    if let message = deletedAppMessage(app) {
-      fatalError(message)
-    }
-    guard let projectID = app.options.projectID, !projectID.isEmpty else {
-      fatalError("The Firebase app named \"\(app.name)\" has no project ID in its options.")
-    }
-    let serviceURL: URL
-    switch config.serviceURL(projectID: projectID) {
-    case let .success(url): serviceURL = url
-    case let .failure(error): fatalError(error.message)
-    }
-    InstanceRegistry.shared.observeAppDeletions()
-    let key = InstanceRegistry.Key(app: app, restURL: serviceURL, schemaName: config.schemaName)
-    if let existing = InstanceRegistry.shared.existing(key, app: app) {
+    let target = InstanceTarget(app: app, config: config)
+    let registry = InstanceRegistry.shared
+    if let existing = registry.existing(target.key, app: target.app) {
       return existing
     }
-    let auth = ComponentType<AuthInterop>.instance(for: AuthInterop.self, in: app.container)
-    let appCheck = ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self,
-                                                           in: app.container)
-    return InstanceRegistry.shared.instance(key, app: app) {
-      SQL(
-        app: app,
-        config: config,
-        serviceURL: serviceURL,
-        auth: auth,
-        appCheck: appCheck,
-        transport: URLSessionTransport.shared
-      )
+    let interop = target.interop()
+    return registry.instance(target.key, app: target.app) {
+      target.makeInstance(settings: SQLSettings(), interop: interop)
+    }
+  }
+
+  /// Creates the instance of `app` for `config` with `settings`, and returns it. Without `app`,
+  /// it's the instance of the default `FirebaseApp`.
+  ///
+  /// Call it once, when the app starts, after `FirebaseApp.configure()`: for example in the
+  /// `init()` of the `App` of a SwiftUI app, or in `application(_:didFinishLaunchingWithOptions:)`.
+  /// Then get the instance with ``sql(app:config:)`` everywhere else: it returns this instance,
+  /// with these settings, and doesn't throw.
+  ///
+  /// The instances are cached as ``sql(app:config:)`` describes, and their settings never change.
+  /// When the instance already exists, this method returns it if its settings are equal to
+  /// `settings`, so that it can run again safely, and throws otherwise. An instance that
+  /// ``sql(app:config:)`` created has the settings `SQLSettings()`. To change the settings of an
+  /// instance, call ``terminate()`` on it, and then this method again.
+  ///
+  /// ```swift
+  /// let config = ServiceConfig(serviceID: "my-service", location: "us-central1")
+  /// let settings = SQLSettings(headers: ["X-App-Client": "ios"])
+  ///
+  /// @main
+  /// struct TodoApp: App {
+  ///   init() {
+  ///     FirebaseApp.configure()
+  ///     do {
+  ///       try SQL.initialize(config: config, settings: settings)
+  ///     } catch {
+  ///       // For example, another part of the app created the instance first. Debug builds stop
+  ///       // here; release builds go on with the instance as it is.
+  ///       assertionFailure("Firebase SQL: \(error)")
+  ///     }
+  ///   }
+  ///
+  ///   var body: some Scene {
+  ///     WindowGroup { TodoList() }
+  ///   }
+  /// }
+  ///
+  /// // Anywhere else, for example in a view: the instance with the header X-App-Client: ios.
+  /// let sql = SQL.sql(config: config)
+  /// ```
+  ///
+  /// - Important: Like ``sql(app:config:)``, a missing default app, a deleted app, an app without a
+  ///   project ID in its options, and an invalid config are programming errors that stop the app.
+  ///
+  /// - Parameters:
+  ///   - app: The app whose project ID and tokens the instance uses, or `nil`, the default, for the
+  ///     default app.
+  ///   - config: The service, and how to reach it.
+  ///   - settings: The settings of the instance: its custom headers.
+  /// - Returns: The new instance, or the cached instance when its settings are equal to `settings`.
+  /// - Throws: A ``FirebaseSQLError`` in the ``FirebaseSQLErrorCategory/client`` category, which is
+  ///   also logged: with the code `ALREADY_INITIALIZED` when the instance already exists with
+  ///   other settings, with the code `RESERVED_HEADER` for a header that the SDK reserves, or with
+  ///   the code `INVALID_ARGUMENT` for a header name that HTTP doesn't allow, or a value with a
+  ///   line break or a null character. It then creates no instance.
+  @discardableResult
+  public static func initialize(app: FirebaseApp? = nil, config: ServiceConfig,
+                                settings: SQLSettings) throws -> SQL {
+    let target = InstanceTarget(app: app, config: config)
+    do {
+      // In the order of the names, so that the same headers always give the same error.
+      for (name, value) in settings.headers.sorted(by: { $0.key < $1.key }) {
+        if let error = HTTPHeaders.validationError(name: name, value: value,
+                                                   source: "SQLSettings.headers") {
+          throw error
+        }
+      }
+      let registry = InstanceRegistry.shared
+      if let existing = registry.existing(target.key, app: target.app) {
+        try existing.checkSettings(settings)
+        return existing
+      }
+      let interop = target.interop()
+      return try registry.instance(target.key, app: target.app, settings: settings) {
+        target.makeInstance(settings: settings, interop: interop)
+      }
+    } catch let error as FirebaseSQLError {
+      SQLLog.warning(.initializeFailed, "SQL.initialize(app:config:settings:) threw \(error)")
+      throw error
     }
   }
 
@@ -159,87 +221,8 @@ public final class SQL: Sendable {
   /// ``ServiceConfig/schemaName`` of the config.
   public let schemaName: String?
 
-  // MARK: - Settings
-
-  /// Sets the custom headers that every request of this instance sends.
-  ///
-  /// Call it before the first request: the first call of ``from(_:)``, of
-  /// ``rpc(_:params:head:get:count:encoder:)``, or of ``terminate()`` freezes the headers. Each
-  /// call replaces the headers of the earlier calls, and an empty dictionary removes them. Header
-  /// names are compared ignoring case.
-  ///
-  /// A header of a request wins over the header with the same name here: a header set with
-  /// `setHeader(name:value:)`, and the `Accept` header that the SDK computes, for example for
-  /// `single()`. `Prefer` is merged instead: its preferences here come after those of the request,
-  /// so that the preferences of the request win.
-  ///
-  /// Once the headers are frozen, a call with the same headers has no effect, so that code that
-  /// runs again, such as the `task` of a SwiftUI view, can set them safely. Headers are the same
-  /// when they have the same names, ignoring case, and the same values, ignoring the whitespace at
-  /// their start and end.
-  ///
-  /// It can be called from any task or thread. It checks whether the headers are frozen and
-  /// changes them in one step: when another task calls ``from(_:)`` at the same time, the headers
-  /// change either before the instance uses them, or not at all, and the call then throws for
-  /// other headers. When another part of the app can already use this instance with other headers,
-  /// catch the `ALREADY_INITIALIZED` error, as the second example shows.
-  ///
-  /// ```swift
-  /// let sql = SQL.sql(config: config)
-  /// try sql.setHeaders(["X-Request-Source": "sync"])
-  ///
-  /// // GET /todos?select=* with the header X-Request-Source: sync
-  /// let todos: [Todo] = try await sql.from("todos").select().execute().value
-  ///
-  /// // Sets the headers, unless another part of the app uses the instance with other headers.
-  /// do {
-  ///   try sql.setHeaders(["X-Request-Source": "sync"])
-  /// } catch let error as FirebaseSQLError where error.code == "ALREADY_INITIALIZED" {
-  ///   print("The instance is already in use with other headers.")
-  /// }
-  /// ```
-  ///
-  /// - Parameter headers: The custom headers, by name. The headers that the SDK reserves are not
-  ///   allowed, in any case: `Authorization`, `X-Firebase-Auth-Impersonate`, the tokens
-  ///   (`x-firebase-auth-token` and `X-Firebase-AppCheck`), the schema (`Accept-Profile` and
-  ///   `Content-Profile`; choose the schema with ``ServiceConfig/schemaName``), the telemetry
-  ///   headers (`x-goog-api-client`, `x-client-version`, and `x-firebase-gmpid`),
-  ///   `X-Retry-Count`, the routing headers (`x-firebase-sqlconnect-affinity` and
-  ///   `x-goog-request-params`), and the heartbeat headers (`x-firebase-client` and
-  ///   `x-firebase-client-log-type`).
-  /// - Throws: A ``FirebaseSQLError`` with the code `TERMINATED` when this instance is
-  ///   terminated, whatever the headers; with the code `RESERVED_HEADER` for a reserved header,
-  ///   with the code `INVALID_ARGUMENT` for an invalid header, or with the code
-  ///   `ALREADY_INITIALIZED` when the headers are frozen and `headers` differ from them. To send
-  ///   other headers then, set a header for one request with `setHeader(name:value:)`, or call
-  ///   ``terminate()`` and set the headers of the new instance that ``sql(app:config:)`` returns.
-  public func setHeaders(_ headers: [String: String]) throws {
-    // A terminated instance refuses every call, even with the same headers.
-    if executor.isTerminated {
-      throw FirebaseSQLError.client(
-        FirebaseSQLError.Code.terminated, SQLConstants.terminatedMessage
-      )
-    }
-    for (name, value) in headers {
-      if let error = HTTPHeaders.validationError(name: name, value: value,
-                                                 source: "setHeaders()") {
-        throw error
-      }
-    }
-    let newHeaders = HTTPHeaders(headers)
-    try settings.withLock { settings in
-      if !settings.isFrozen {
-        settings.headers = newHeaders
-      } else if newHeaders.normalized != settings.headers.normalized {
-        throw FirebaseSQLError.client(
-          FirebaseSQLError.Code.alreadyInitialized,
-          "The headers of this SQL instance can no longer change, because the instance was " +
-            "already used by from() or rpc(). Call setHeaders(_:) before the first call of " +
-            "from() or rpc(), or set a header for one request with setHeader(name:value:)."
-        )
-      }
-    }
-  }
+  /// The settings that this instance was created with, which never change.
+  let settings: SQLSettings
 
   // MARK: - Requests
 
@@ -262,8 +245,7 @@ public final class SQL: Sendable {
   ///   `execute()` throws a ``FirebaseSQLError`` with the code `INVALID_ARGUMENT`.
   /// - Returns: A ``QueryBuilder`` for `table`.
   public func from(_ table: String) -> QueryBuilder {
-    freezeSettings()
-    return QueryBuilder(sql: self, table: table)
+    QueryBuilder(sql: self, table: table)
   }
 
   /// Calls the PostgreSQL function named `function` with the arguments in `params`, encoded to a
@@ -326,7 +308,6 @@ public final class SQL: Sendable {
     let body = try SQLJSONCoding.encode(params, encoder: encoder)
     let state = try Self.functionCall(function, arguments: body, head: head, get: get,
                                       count: count)
-    freezeSettings()
     return FilterBuilder(sql: self, state: state)
   }
 
@@ -357,7 +338,6 @@ public final class SQL: Sendable {
                   get: Bool = false,
                   count: CountOption? = nil) -> FilterBuilder {
     let state = Self.functionCall(function, head: head, get: get, count: count)
-    freezeSettings()
     return FilterBuilder(sql: self, state: state)
   }
 
@@ -368,20 +348,22 @@ public final class SQL: Sendable {
   ///
   /// After this call, `execute()` throws a ``FirebaseSQLError`` with the code `TERMINATED` on
   /// every builder of this instance, including the builders created earlier, and so does a request
-  /// in flight that the call stops. ``setHeaders(_:)`` throws it too, whatever the headers.
-  /// ``sql(app:config:)`` with the same config creates another instance, which works normally, and
-  /// whose headers can be set again. Calling `terminate()` again has no effect. Deleting the
-  /// ``app`` terminates its instances at once, without waiting for their requests in flight to end.
+  /// in flight that the call stops. ``sql(app:config:)`` and ``initialize(app:config:settings:)``
+  /// with the same config then create another instance, which works normally, with the settings of
+  /// that call. Calling `terminate()` again has no effect. Deleting the ``app`` terminates its
+  /// instances at once, without waiting for their requests in flight to end.
   ///
   /// ```swift
   /// // Change the headers of an instance that is in use.
   /// await sql.terminate()
-  /// let newSQL = SQL.sql(app: sql.app, config: config)
-  /// try newSQL.setHeaders(["X-Request-Source": "sync"])
+  /// let newSQL = try SQL.initialize(
+  ///   app: sql.app,
+  ///   config: config,
+  ///   settings: SQLSettings(headers: ["X-Request-Source": "sync"])
+  /// )
   /// ```
   public func terminate() async {
     InstanceRegistry.shared.remove(self)
-    freezeSettings()
     await executor.terminate()
   }
 
@@ -395,19 +377,12 @@ public final class SQL: Sendable {
     }
   }
 
-  /// The headers of the instance, and whether they are frozen.
-  private struct Settings {
-    var headers = HTTPHeaders()
-    var isFrozen = false
-  }
-
-  private let settings: UnfairLock<Settings>
-
   let executor: RequestExecutor
 
   init(app: FirebaseApp,
        config: ServiceConfig,
        serviceURL: URL,
+       settings: SQLSettings = SQLSettings(),
        auth: AuthInterop?,
        appCheck: AppCheckInterop?,
        transport: any HTTPTransport,
@@ -415,7 +390,6 @@ public final class SQL: Sendable {
     self.app = app
     restURL = serviceURL
     schemaName = config.schemaName
-    let settings = UnfairLock(Settings())
     self.settings = settings
     executor = RequestExecutor(
       serviceURL: serviceURL,
@@ -423,20 +397,31 @@ public final class SQL: Sendable {
       appID: app.options.googleAppID,
       tokenProvider: TokenProvider(auth: auth, appCheck: appCheck),
       transport: transport,
-      instanceHeaders: { settings.withLock { $0.headers } },
+      instanceHeaders: HTTPHeaders(settings.headers),
       retryDelay: retryDelay
     )
   }
 
-  /// Freezes the headers, so that ``setHeaders(_:)`` can no longer change them.
-  private func freezeSettings() {
-    settings.withLock { $0.isFrozen = true }
+  /// Throws an `ALREADY_INITIALIZED` error when `settings` differ from the settings of this
+  /// instance. The message names the headers that differ, but not their values, which can be
+  /// secrets.
+  func checkSettings(_ settings: SQLSettings) throws {
+    guard settings != self.settings else { return }
+    let names = Set(settings.headers.keys).union(self.settings.headers.keys)
+      .filter { settings.headers[$0] != self.settings.headers[$0] }
+      .sorted()
+    throw FirebaseSQLError.client(
+      FirebaseSQLError.Code.alreadyInitialized,
+      "An SQL instance for this app and config already exists with other settings; these " +
+        "headers differ: \(names.joined(separator: ", ")). Pass the same settings, call " +
+        "SQL.sql(app:config:) to get the instance as it is, or call terminate() on the " +
+        "instance first to create it again with these settings."
+    )
   }
 
   /// Terminates this instance like ``terminate()``, but at once, without waiting for its requests
   /// in flight to end, when its app is deleted. The caller removes it from the cache.
   func terminateWithoutWaiting() {
-    freezeSettings()
     executor.terminateWithoutWaiting()
   }
 
@@ -524,6 +509,59 @@ public final class SQL: Sendable {
   }
 }
 
+/// The app and the config of a call that gets an instance, once checked: the app exists and has a
+/// project ID, and the config names a valid service. Anything else is a programming error that
+/// stops the app.
+private struct InstanceTarget {
+  let app: FirebaseApp
+  let config: ServiceConfig
+  let serviceURL: URL
+  let key: InstanceRegistry.Key
+
+  init(app: FirebaseApp?, config: ServiceConfig) {
+    guard let app = app ?? FirebaseApp.app() else {
+      fatalError("`FirebaseApp.configure()` needs to be called before using Firebase SQL.")
+    }
+    if let message = SQL.deletedAppMessage(app) {
+      fatalError(message)
+    }
+    guard let projectID = app.options.projectID, !projectID.isEmpty else {
+      fatalError("The Firebase app named \"\(app.name)\" has no project ID in its options.")
+    }
+    switch config.serviceURL(projectID: projectID) {
+    case let .success(url): serviceURL = url
+    case let .failure(error): fatalError(error.message)
+    }
+    self.app = app
+    self.config = config
+    key = InstanceRegistry.Key(app: app, restURL: serviceURL, schemaName: config.schemaName)
+    InstanceRegistry.shared.observeAppDeletions()
+  }
+
+  /// The Firebase Authentication and Firebase App Check of the app, which a new instance uses.
+  /// They are looked up before the lock of the cache is taken.
+  func interop() -> (auth: AuthInterop?, appCheck: AppCheckInterop?) {
+    (
+      ComponentType<AuthInterop>.instance(for: AuthInterop.self, in: app.container),
+      ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self, in: app.container)
+    )
+  }
+
+  /// Returns a new instance with `settings`, which sends its requests with `URLSession`.
+  func makeInstance(settings: SQLSettings,
+                    interop: (auth: AuthInterop?, appCheck: AppCheckInterop?)) -> SQL {
+    SQL(
+      app: app,
+      config: config,
+      serviceURL: serviceURL,
+      settings: settings,
+      auth: interop.auth,
+      appCheck: interop.appCheck,
+      transport: URLSessionTransport.shared
+    )
+  }
+}
+
 /// The instances of every app, by their URL and their schema.
 final class InstanceRegistry: Sendable {
   static let shared = InstanceRegistry()
@@ -564,6 +602,24 @@ final class InstanceRegistry: Sendable {
     state.withLock { state in
       // An app that was deleted and configured again with the same name gets new instances.
       if let instance = state.instances[key], instance.app === app {
+        return instance
+      }
+      let instance = create()
+      state.instances[key] = instance
+      return instance
+    }
+  }
+
+  /// Returns the instance of `app` for `key` when its settings are equal to `settings`, or the
+  /// instance that `create` returns, which it caches. It checks and creates in one step, so that
+  /// two calls with different settings at the same time get one instance and one error.
+  ///
+  /// - Throws: An `ALREADY_INITIALIZED` error when the cached instance has other settings.
+  func instance(_ key: Key, app: FirebaseApp, settings: SQLSettings,
+                create: () -> SQL) throws -> SQL {
+    try state.withLock { state in
+      if let instance = state.instances[key], instance.app === app {
+        try instance.checkSettings(settings)
         return instance
       }
       let instance = create()

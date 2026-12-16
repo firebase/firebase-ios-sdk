@@ -158,8 +158,9 @@ final class ExecutorTests: XCTestCase {
   // MARK: - Headers of the instance
 
   func testTheHeadersOfTheInstanceAreSentWithEveryRequest() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["X-Request-Source": "sync", "X-Tenant": "acme"])
+    let fixture = SQLFixture(settings: SQLSettings(headers: [
+      "X-Request-Source": "sync", "X-Tenant": "acme",
+    ]))
 
     let read = try await fixture.send(fixture.sql.from("todos").select())
     let write = try await fixture.send(fixture.sql.from("todos").delete())
@@ -172,8 +173,9 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testTheHeadersOfTheRequestWinOverThoseOfTheInstanceInAnyCase() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["x-source": "instance", "X-Other": "kept"])
+    let fixture = SQLFixture(settings: SQLSettings(headers: [
+      "x-source": "instance", "X-Other": "kept",
+    ]))
 
     let request = try await fixture.send(
       fixture.sql.from("todos").select().setHeader(name: "X-SOURCE", value: "request")
@@ -185,8 +187,7 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testThePreferencesOfTheInstanceComeAfterThoseOfTheRequest() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["Prefer": "timezone=UTC"])
+    let fixture = SQLFixture(settings: SQLSettings(headers: ["Prefer": "timezone=UTC"]))
     let insert = try fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
 
     let computed = try await fixture.send(insert.select())
@@ -201,8 +202,9 @@ final class ExecutorTests: XCTestCase {
   }
 
   func testTheAcceptHeaderOfTheSDKWinsOverThatOfTheInstance() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["Accept": "text/plain", "Content-Type": "text/csv"])
+    let fixture = SQLFixture(settings: SQLSettings(headers: [
+      "Accept": "text/plain", "Content-Type": "text/csv",
+    ]))
 
     let single = try await fixture.send(fixture.sql.from("todos").select().single())
     let plain = try await fixture.send(fixture.sql.from("todos").select())
@@ -1208,8 +1210,6 @@ final class ExecutorTests: XCTestCase {
     fixture.sql.terminateWithoutWaiting()
 
     XCTAssertTrue(fixture.sql.executor.isTerminated)
-    let headersError = syncSQLError { try fixture.sql.setHeaders([:]) }
-    XCTAssertEqual(headersError?.code, FirebaseSQLError.Code.terminated)
     let later = await sqlError { try await fixture.sql.from("todos").select().execute() }
     XCTAssertEqual(later?.code, FirebaseSQLError.Code.terminated)
     let error = await sqlError { try await task.value }

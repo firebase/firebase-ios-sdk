@@ -69,6 +69,7 @@ enum SQLLog {
     case insecureTokenAttachment = 2
     case request = 3
     case response = 4
+    case initializeFailed = 5
   }
 
   static func warning(_ code: MessageCode, _ message: String) {

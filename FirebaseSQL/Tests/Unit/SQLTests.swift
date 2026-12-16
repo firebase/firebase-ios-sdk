@@ -18,8 +18,8 @@ import XCTest
 
 @testable import FirebaseSQL
 
-/// Tests the instances of `SQL`: the cache, the headers of `setHeaders(_:)`, the termination, and
-/// the config.
+/// Tests the instances of `SQL`: the cache, the settings of `initialize(app:config:settings:)`, the
+/// termination, and the config.
 final class SQLTests: XCTestCase {
   private static let productionURL = "https://firebasedataconnect.googleapis.com/v1/projects/p/" +
     "locations/l/services/s/postgrest"
@@ -184,7 +184,6 @@ final class SQLTests: XCTestCase {
     XCTAssertFalse(first === second)
     XCTAssertTrue(first.executor.isTerminated)
     XCTAssertFalse(second.executor.isTerminated)
-    XCTAssertNoThrow(try second.setHeaders(["X-Request-Source": "sync"]))
   }
 
   func testTerminatingAnOldInstanceAgainKeepsItsReplacement() async {
@@ -207,7 +206,6 @@ final class SQLTests: XCTestCase {
     await first.terminate()
 
     XCTAssertFalse(second.executor.isTerminated)
-    assertHeadersNotFrozen(second)
     XCTAssertTrue(SQL.sql(app: app, config: ServiceConfig(serviceID: "b", location: "l")) ===
       second)
   }
@@ -227,8 +225,6 @@ final class SQLTests: XCTestCase {
     // The instances are terminated by the time the deletion returns.
     XCTAssertTrue(first.executor.isTerminated)
     XCTAssertTrue(second.executor.isTerminated)
-    let headersError = syncSQLError { try first.setHeaders(["X-A": "1"]) }
-    XCTAssertEqual(headersError?.code, FirebaseSQLError.Code.terminated)
     XCTAssertFalse(otherApp.executor.isTerminated)
     let error = await sqlError { try await first.from("todos").select().execute() }
     XCTAssertEqual(error?.code, FirebaseSQLError.Code.terminated)
@@ -260,21 +256,259 @@ final class SQLTests: XCTestCase {
     XCTAssertNotNil(SQL.deletedAppMessage(SQLTestValues.makeApp()))
   }
 
-  // MARK: - setHeaders(_:)
+  // MARK: - initialize(app:config:settings:)
 
-  /// Asserts that `sql` refuses other headers, because its headers are frozen.
-  private func assertHeadersFrozen(_ sql: SQL, file: StaticString = #filePath,
-                                   line: UInt = #line) {
-    let error = syncSQLError({ try sql.setHeaders(["X-Frozen-Check": "1"]) }, file: file,
-                             line: line)
-    XCTAssertEqual(error?.code, FirebaseSQLError.Code.alreadyInitialized, file: file, line: line)
+  /// Returns the headers that a read of `sql` sends, without the tokens and the telemetry headers,
+  /// which the executor adds after `prepare(_:)`.
+  private func headersOfARead(_ sql: SQL) throws -> [String: String] {
+    try sql.executor.prepare(RequestState(pathSegments: ["todos"], isFunctionCall: false))
+      .urlRequest.allHTTPHeaderFields ?? [:]
   }
 
-  /// Asserts that `sql` accepts other headers, because its headers aren't frozen yet.
-  private func assertHeadersNotFrozen(_ sql: SQL, file: StaticString = #filePath,
-                                      line: UInt = #line) {
-    XCTAssertNoThrow(try sql.setHeaders(["X-Frozen-Check": "1"]), file: file, line: line)
+  func testInitializeCreatesTheInstanceWithTheSettings() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let settings = SQLSettings(headers: ["X-App-Client": "ios", "X-Tenant": "acme"])
+
+    let sql = try SQL.initialize(app: app, config: SQLTestValues.config, settings: settings)
+
+    XCTAssertEqual(sql.settings, settings)
+    XCTAssertTrue(SQL.sql(app: app, config: SQLTestValues.config) === sql)
+    XCTAssertEqual(try headersOfARead(sql), ["X-App-Client": "ios", "X-Tenant": "acme"])
   }
+
+  func testSqlCreatesTheInstanceWithTheDefaultSettings() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+
+    let sql = SQL.sql(app: app, config: SQLTestValues.config)
+
+    XCTAssertEqual(sql.settings, SQLSettings())
+    XCTAssertEqual(try headersOfARead(sql), [:])
+    // Empty settings are equal to the default settings, so initialize() returns the instance.
+    XCTAssertTrue(try SQL.initialize(app: app, config: SQLTestValues.config,
+                                     settings: SQLSettings()) === sql)
+    XCTAssertTrue(try SQL.initialize(app: app, config: SQLTestValues.config,
+                                     settings: SQLSettings(headers: [:])) === sql)
+  }
+
+  func testInitializeWithEqualSettingsReturnsTheInstance() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let first = try SQL.initialize(app: app, config: SQLTestValues.config,
+                                   settings: SQLSettings(headers: ["X-A": "1", "X-B": "2"]))
+
+    let second = try SQL.initialize(
+      app: app,
+      config: ServiceConfig(serviceID: "my-service", location: "us-central1"),
+      settings: SQLSettings(headers: ["X-B": "2", "X-A": "1"])
+    )
+
+    XCTAssertTrue(first === second)
+  }
+
+  func testInitializeWithOtherSettingsThrowsAndKeepsTheInstance() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let settings = SQLSettings(headers: ["X-A": "1", "X-B": "2"])
+    let sql = try SQL.initialize(app: app, config: SQLTestValues.config, settings: settings)
+
+    let error = syncSQLError {
+      try SQL.initialize(
+        app: app,
+        config: SQLTestValues.config,
+        settings: SQLSettings(headers: ["X-A": "secret", "X-B": "2", "X-C": "3"])
+      )
+    }
+
+    XCTAssertEqual(error, FirebaseSQLError(
+      message: "An SQL instance for this app and config already exists with other settings; " +
+        "these headers differ: X-A, X-C. Pass the same settings, call SQL.sql(app:config:) to " +
+        "get the instance as it is, or call terminate() on the instance first to create it " +
+        "again with these settings.",
+      category: .client,
+      code: FirebaseSQLError.Code.alreadyInitialized
+    ))
+    XCTAssertTrue(SQL.sql(app: app, config: SQLTestValues.config) === sql)
+    XCTAssertEqual(sql.settings, settings)
+  }
+
+  func testEmptySettingsDifferFromSettingsWithHeaders() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    try SQL.initialize(app: app, config: SQLTestValues.config,
+                       settings: SQLSettings(headers: ["X-A": "1"]))
+
+    let error = syncSQLError {
+      try SQL.initialize(app: app, config: SQLTestValues.config, settings: SQLSettings())
+    }
+
+    XCTAssertEqual(error?.code, FirebaseSQLError.Code.alreadyInitialized)
+    XCTAssertTrue(error?.message.contains("these headers differ: X-A.") ?? false)
+  }
+
+  func testInitializeThrowsWhenSqlCreatedTheInstanceFirst() {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let sql = SQL.sql(app: app, config: SQLTestValues.config)
+
+    let error = syncSQLError {
+      try SQL.initialize(app: app, config: SQLTestValues.config,
+                         settings: SQLSettings(headers: ["X-A": "1"]))
+    }
+
+    XCTAssertEqual(error?.code, FirebaseSQLError.Code.alreadyInitialized)
+    XCTAssertEqual(sql.settings, SQLSettings())
+  }
+
+  func testSettingsAreComparedExactly() throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    try SQL.initialize(app: app, config: SQLTestValues.config,
+                       settings: SQLSettings(headers: ["X-Tenant": "acme"]))
+
+    for headers in [["x-tenant": "acme"], ["X-Tenant": " acme"], ["X-Tenant": "ACME"]] {
+      let error = syncSQLError {
+        try SQL.initialize(app: app, config: SQLTestValues.config,
+                           settings: SQLSettings(headers: headers))
+      }
+
+      XCTAssertEqual(error?.code, FirebaseSQLError.Code.alreadyInitialized, "\(headers)")
+    }
+    XCTAssertEqual(SQLSettings(headers: ["A": "1"]), SQLSettings(headers: ["A": "1"]))
+    XCTAssertNotEqual(SQLSettings(headers: ["A": "1"]), SQLSettings(headers: ["a": "1"]))
+    XCTAssertEqual(SQLSettings(), SQLSettings(headers: [:]))
+    XCTAssertEqual(Set([SQLSettings(headers: ["A": "1"]), SQLSettings(headers: ["A": "1"])]).count,
+                   1)
+  }
+
+  func testInitializeRejectsTheReservedHeadersInAnyCase() {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let names = [
+      "x-firebase-auth-token", "Authorization", "X-Firebase-AppCheck", "X-GOOG-API-CLIENT",
+      "x-client-version", "X-Firebase-GMPID", "accept-profile", "Content-Profile",
+      "x-retry-count", "X-Firebase-SqlConnect-Affinity", "x-goog-request-params",
+      "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE", "X-Firebase-Auth-Impersonate",
+    ]
+
+    for name in names {
+      let error = syncSQLError {
+        try SQL.initialize(app: app, config: SQLTestValues.config,
+                           settings: SQLSettings(headers: ["X-Allowed": "1", name: "value"]))
+      }
+
+      XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
+      XCTAssertEqual(error?.category, .client)
+      XCTAssertEqual(
+        error?.message,
+        "The header '\(name)' is reserved by the SDK and cannot be set with SQLSettings.headers."
+      )
+    }
+    XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
+    // No call created the instance.
+    XCTAssertEqual(SQL.sql(app: app, config: SQLTestValues.config).settings, SQLSettings())
+  }
+
+  func testInitializeRejectsInvalidNamesAndValues() {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    func initialize(_ headers: [String: String]) -> FirebaseSQLError? {
+      syncSQLError {
+        try SQL.initialize(app: app, config: SQLTestValues.config,
+                           settings: SQLSettings(headers: headers))
+      }
+    }
+
+    for name in ["", "Bad Name", "X:Y", "X-é", "X\nY", " Authorization", "Authorization\t"] {
+      let error = initialize([name: "value"])
+
+      XCTAssertEqual(error?.code, FirebaseSQLError.Code.invalidArgument)
+      XCTAssertEqual(
+        error?.message,
+        "The header name \"\(name)\" passed to SQLSettings.headers is not a valid HTTP header name."
+      )
+    }
+    for value in ["a\nb", "a\r\nb", "a\u{0}b"] {
+      XCTAssertEqual(
+        initialize(["X-A": value])?.message,
+        "The value of the header \"X-A\" passed to SQLSettings.headers contains a line break or " +
+          "a null character."
+      )
+    }
+    // No call created the instance.
+    XCTAssertEqual(SQL.sql(app: app, config: SQLTestValues.config).settings, SQLSettings())
+  }
+
+  func testTheFirstInvalidHeaderInTheOrderOfTheNamesIsReported() {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+
+    let error = syncSQLError {
+      try SQL.initialize(app: app, config: SQLTestValues.config,
+                         settings: SQLSettings(headers: ["X-Bad Name": "1", "Authorization": "x"]))
+    }
+
+    XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
+  }
+
+  func testTerminateLetsInitializeCreateTheInstanceAgainWithOtherSettings() async throws {
+    let app = SQLTestValues.configureApp(deletedAfter: self)
+    let first = try SQL.initialize(app: app, config: SQLTestValues.config,
+                                   settings: SQLSettings(headers: ["X-A": "1"]))
+
+    await first.terminate()
+    let second = try SQL.initialize(app: app, config: SQLTestValues.config,
+                                    settings: SQLSettings(headers: ["X-A": "2"]))
+
+    XCTAssertFalse(first === second)
+    XCTAssertEqual(second.settings, SQLSettings(headers: ["X-A": "2"]))
+    XCTAssertTrue(SQL.sql(app: app, config: SQLTestValues.config) === second)
+  }
+
+  func testConcurrentCallsWithOtherSettingsGetOneInstanceAndErrors() {
+    let app = UncheckedSendable(value: SQLTestValues.configureApp(deletedAfter: self))
+    let instances = Recorder<ObjectIdentifier>()
+    let codes = Recorder<String>()
+
+    DispatchQueue.concurrentPerform(iterations: 64) { index in
+      let settings = SQLSettings(headers: ["X-Parity": "\(index % 2)"])
+      do {
+        let sql = try SQL.initialize(app: app.value, config: SQLTestValues.config,
+                                     settings: settings)
+        instances.append(ObjectIdentifier(sql))
+      } catch {
+        codes.append((error as? FirebaseSQLError)?.code ?? "\(error)")
+      }
+    }
+
+    // The settings of the call that creates the instance win: the 32 calls with the same settings
+    // get the instance, and the 32 others throw.
+    XCTAssertEqual(instances.values.count, 32)
+    XCTAssertEqual(Set(instances.values).count, 1)
+    XCTAssertEqual(codes.values,
+                   Array(repeating: FirebaseSQLError.Code.alreadyInitialized, count: 32))
+  }
+
+  func testInitializeWithoutAnAppUsesTheDefaultApp() throws {
+    SQLTestValues.configureDefaultApp()
+    let app = try XCTUnwrap(FirebaseApp.app())
+    let config = ServiceConfig(serviceID: "default-app-initialize-service", location: "l")
+
+    let sql = try SQL.initialize(config: config, settings: SQLSettings(headers: ["X-A": "1"]))
+
+    XCTAssertTrue(sql.app === app)
+    XCTAssertTrue(SQL.sql(config: config) === sql)
+  }
+
+  func testEachAppAndConfigHasItsOwnSettings() throws {
+    let firstApp = SQLTestValues.configureApp(deletedAfter: self)
+    let secondApp = SQLTestValues.configureApp(deletedAfter: self)
+
+    let first = try SQL.initialize(app: firstApp, config: SQLTestValues.config,
+                                   settings: SQLSettings(headers: ["X-A": "1"]))
+    let second = try SQL.initialize(app: secondApp, config: SQLTestValues.config,
+                                    settings: SQLSettings(headers: ["X-A": "2"]))
+    let third = try SQL.initialize(app: firstApp,
+                                   config: ServiceConfig(serviceID: "other", location: "l"),
+                                   settings: SQLSettings(headers: ["X-A": "3"]))
+
+    XCTAssertEqual(first.settings.headers, ["X-A": "1"])
+    XCTAssertEqual(second.settings.headers, ["X-A": "2"])
+    XCTAssertEqual(third.settings.headers, ["X-A": "3"])
+  }
+
+  // MARK: - The headers of the settings
 
   func testANewInstanceSendsNoCustomHeader() async throws {
     let fixture = SQLFixture()
@@ -285,178 +519,13 @@ final class SQLTests: XCTestCase {
                    ["x-client-version", "x-firebase-gmpid", "x-goog-api-client"])
   }
 
-  func testSetHeadersReplacesTheHeadersOfTheEarlierCalls() async throws {
-    let fixture = SQLFixture()
-
-    try fixture.sql.setHeaders(["X-A": "1", "X-B": "2"])
-    try fixture.sql.setHeaders(["X-C": "3"])
-    let request = try await fixture.send(fixture.sql.from("todos").select())
-
-    XCTAssertNil(request.header("X-A"))
-    XCTAssertNil(request.header("X-B"))
-    XCTAssertEqual(request.header("X-C"), "3")
-  }
-
-  func testSetHeadersWithAnEmptyDictionaryRemovesTheHeaders() async throws {
-    let fixture = SQLFixture()
-
-    try fixture.sql.setHeaders(["X-A": "1"])
-    try fixture.sql.setHeaders([:])
-    let request = try await fixture.send(fixture.sql.from("todos").select())
-
-    XCTAssertNil(request.header("X-A"))
-  }
-
   func testNamesThatDifferOnlyInCaseAreOneHeader() async throws {
-    let fixture = SQLFixture()
+    let fixture = SQLFixture(settings: SQLSettings(headers: ["X-A": "1", "x-a": "2"]))
 
-    try fixture.sql.setHeaders(["X-A": "1", "x-a": "2"])
     let request = try await fixture.send(fixture.sql.from("todos").select())
 
     XCTAssertEqual(request.headerNames.filter { $0 == "x-a" }.count, 1)
     XCTAssertEqual(request.header("X-A"), "2")
-  }
-
-  func testSetHeadersRejectsTheReservedHeadersInAnyCase() {
-    let sql = SQLFixture().sql
-    let names = [
-      "x-firebase-auth-token", "Authorization", "X-Firebase-AppCheck", "X-GOOG-API-CLIENT",
-      "x-client-version", "X-Firebase-GMPID", "accept-profile", "Content-Profile",
-      "x-retry-count", "X-Firebase-SqlConnect-Affinity", "x-goog-request-params",
-      "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE", "X-Firebase-Auth-Impersonate",
-    ]
-
-    for name in names {
-      let error = syncSQLError { try sql.setHeaders(["X-Allowed": "1", name: "value"]) }
-
-      XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
-      XCTAssertEqual(error?.category, .client)
-      XCTAssertEqual(
-        error?.message,
-        "The header '\(name)' is reserved by the SDK and cannot be set with setHeaders()."
-      )
-    }
-    XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
-    assertHeadersNotFrozen(sql)
-  }
-
-  func testSetHeadersRejectsInvalidNamesAndValues() {
-    let sql = SQLFixture().sql
-
-    for name in ["", "Bad Name", "X:Y", "X-é", "X\nY", " Authorization", "Authorization\t"] {
-      let error = syncSQLError { try sql.setHeaders([name: "value"]) }
-
-      XCTAssertEqual(
-        error?.message,
-        "The header name \"\(name)\" passed to setHeaders() is not a valid HTTP header name."
-      )
-    }
-    for value in ["a\nb", "a\r\nb", "a\u{0}b"] {
-      let error = syncSQLError { try sql.setHeaders(["X-A": value]) }
-
-      XCTAssertEqual(
-        error?.message,
-        "The value of the header \"X-A\" passed to setHeaders() contains a line break or a " +
-          "null character."
-      )
-    }
-  }
-
-  func testARejectedCallOfSetHeadersKeepsTheHeaders() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["X-A": "1"])
-
-    XCTAssertThrowsError(try fixture.sql.setHeaders(["X-A": "2", "Authorization": "Bearer x"]))
-    let request = try await fixture.send(fixture.sql.from("todos").select())
-
-    XCTAssertEqual(request.header("X-A"), "1")
-    XCTAssertNil(request.header("Authorization"))
-  }
-
-  func testFromAndRpcFreezeTheHeaders() throws {
-    let fromSQL = SQLFixture().sql
-    let rpcSQL = SQLFixture().sql
-    let rpcWithParamsSQL = SQLFixture().sql
-    let invalidTableSQL = SQLFixture().sql
-
-    _ = fromSQL.from("todos")
-    _ = rpcSQL.rpc("f")
-    _ = try rpcWithParamsSQL.rpc("f", params: ["a": 1])
-    _ = invalidTableSQL.from("")
-
-    assertHeadersFrozen(fromSQL)
-    assertHeadersFrozen(rpcSQL)
-    assertHeadersFrozen(rpcWithParamsSQL)
-    assertHeadersFrozen(invalidTableSQL)
-  }
-
-  func testAFunctionCallWithInvalidArgumentsDoesNotFreezeTheHeaders() {
-    let sql = SQLFixture().sql
-
-    XCTAssertThrowsError(try sql.rpc("f", params: [1, 2]))
-    XCTAssertThrowsError(try sql.rpc("f", params: ["x": Double.nan]))
-
-    assertHeadersNotFrozen(sql)
-  }
-
-  func testSetHeadersOnATerminatedInstanceThrowsTerminated() async {
-    let sql = SQLFixture().sql
-
-    await sql.terminate()
-
-    // Whatever the headers: other headers, the headers of the instance, which are empty, a
-    // reserved header, and a header that HTTP does not allow.
-    let allHeaders: [[String: String]] = [
-      ["X-A": "1"], [:], ["Authorization": "Bearer x"], ["Bad Name": "value"],
-    ]
-    for headers in allHeaders {
-      let error = syncSQLError { try sql.setHeaders(headers) }
-      XCTAssertEqual(error?.code, FirebaseSQLError.Code.terminated, "\(headers)")
-      XCTAssertEqual(error?.category, .client, "\(headers)")
-      XCTAssertNil(error?.status, "\(headers)")
-    }
-  }
-
-  func testOtherHeadersThrowOnceTheInstanceIsInUse() async throws {
-    let fixture = SQLFixture()
-    try fixture.sql.setHeaders(["X-A": "1"])
-    _ = fixture.sql.from("todos")
-
-    let error = syncSQLError { try fixture.sql.setHeaders(["X-A": "2"]) }
-    let removal = syncSQLError { try fixture.sql.setHeaders([:]) }
-    let request = try await fixture.send(fixture.sql.from("todos").select())
-
-    XCTAssertEqual(error, FirebaseSQLError(
-      message: "The headers of this SQL instance can no longer change, because the instance was " +
-        "already used by from() or rpc(). Call setHeaders(_:) before the first call of " +
-        "from() or rpc(), or set a header for one request with setHeader(name:value:).",
-      category: .client,
-      code: FirebaseSQLError.Code.alreadyInitialized
-    ))
-    XCTAssertEqual(removal?.code, FirebaseSQLError.Code.alreadyInitialized)
-    XCTAssertEqual(request.header("X-A"), "1")
-  }
-
-  func testEqualHeadersHaveNoEffectOnceTheInstanceIsInUse() throws {
-    let sql = SQLFixture().sql
-    try sql.setHeaders(["X-Request-Source": "sync", "X-Tenant": "acme"])
-    _ = sql.from("todos")
-
-    XCTAssertNoThrow(try sql.setHeaders(["x-request-source": " sync ", "X-TENANT": "acme"]))
-    assertHeadersFrozen(sql)
-
-    let empty = SQLFixture().sql
-    _ = empty.rpc("f")
-    XCTAssertNoThrow(try empty.setHeaders([:]))
-  }
-
-  func testAReservedHeaderIsRejectedAlsoOnceTheInstanceIsInUse() {
-    let sql = SQLFixture().sql
-    _ = sql.from("todos")
-
-    let error = syncSQLError { try sql.setHeaders(["Authorization": "Bearer x"]) }
-
-    XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
   }
 
   func testTheHeadersAreCaseInsensitiveAndKeepTheOrderOfTheirFirstSet() {
@@ -471,7 +540,6 @@ final class SQLTests: XCTestCase {
     headers["x-b"] = nil
     XCTAssertEqual(headers.map(\.name), ["content-type"])
     XCTAssertFalse(headers.isEmpty)
-    XCTAssertEqual(HTTPHeaders(["X-A": " 1 ", "x-b": "2"]).normalized, ["x-a": "1", "x-b": "2"])
     XCTAssertTrue(HTTPHeaders.isPrefer("PREFER"))
     XCTAssertFalse(HTTPHeaders.isPrefer("Preference-Applied"))
   }

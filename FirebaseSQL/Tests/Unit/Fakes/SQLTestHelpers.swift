@@ -79,6 +79,7 @@ struct SQLFixture: Sendable {
 
   init(transport: TransportFake = TransportFake(),
        config: ServiceConfig = SQLTestValues.config,
+       settings: SQLSettings = SQLSettings(),
        app: FirebaseApp? = nil,
        auth: AuthInteropFake? = nil,
        appCheck: AppCheckInteropFake? = nil,
@@ -86,8 +87,8 @@ struct SQLFixture: Sendable {
     let app = app ?? SQLTestValues.makeApp()
     let serviceURL = try! config.serviceURL(projectID: app.options.projectID ?? "").get()
     self.transport = transport
-    sql = SQL(app: app, config: config, serviceURL: serviceURL, auth: auth, appCheck: appCheck,
-              transport: transport, retryDelay: retryDelay)
+    sql = SQL(app: app, config: config, serviceURL: serviceURL, settings: settings, auth: auth,
+              appCheck: appCheck, transport: transport, retryDelay: retryDelay)
   }
 
   /// Creates a fixture whose transport answers with `responses`, in order.

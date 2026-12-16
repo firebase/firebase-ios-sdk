@@ -30,10 +30,10 @@ struct ExecutedResponse: Sendable {
 
 /// Sends the requests of one ``SQL`` instance.
 ///
-/// Every request gets the headers that the SDK owns: the headers of the instance, which
-/// ``SQL/setHeaders(_:)`` sets, the `Content-Type` of a write, the header of the schema, the
-/// tokens, and the telemetry headers. A header of the request wins over a header of the instance,
-/// except `Prefer`, whose preferences are merged, the request's first.
+/// Every request gets the headers that the SDK owns: the headers of the ``SQLSettings`` of the
+/// instance, the `Content-Type` of a write, the header of the schema, the tokens, and the
+/// telemetry headers. A header of the request wins over a header of the instance, except
+/// `Prefer`, whose preferences are merged, the request's first.
 ///
 /// - The Firebase Authentication token of the signed-in user is sent in the `x-firebase-auth-token`
 ///   header. Without a signed-in user, the request is sent without a token, and the server decides
@@ -65,7 +65,7 @@ final class RequestExecutor: Sendable {
   private let appID: String?
   private let tokenProvider: TokenProvider
   private let transport: any HTTPTransport
-  private let instanceHeaders: @Sendable () -> HTTPHeaders
+  private let instanceHeaders: HTTPHeaders
   private let retryDelay: RetryDelay
   /// Whether the tokens can be sent to the service: over HTTPS, or to a loopback host.
   private let canSendTokens: Bool
@@ -105,14 +105,14 @@ final class RequestExecutor: Sendable {
   ///   - appID: The Firebase app ID, sent in `x-firebase-gmpid`.
   ///   - tokenProvider: Gets the tokens of the requests.
   ///   - transport: Sends the requests.
-  ///   - instanceHeaders: Returns the headers of the instance, when a request is prepared.
+  ///   - instanceHeaders: The headers of the settings of the instance, which every request sends.
   ///   - retryDelay: Returns the wait before each retry.
   init(serviceURL: URL,
        schemaName: String?,
        appID: String?,
        tokenProvider: TokenProvider,
        transport: any HTTPTransport,
-       instanceHeaders: @escaping @Sendable () -> HTTPHeaders,
+       instanceHeaders: HTTPHeaders,
        retryDelay: @escaping RetryDelay = RequestExecutor.defaultRetryDelay) {
     self.serviceURL = serviceURL
     self.schemaName = schemaName
@@ -183,7 +183,7 @@ final class RequestExecutor: Sendable {
 
   func prepare(_ requestState: RequestState) throws -> PreparedRequest {
     var headers = requestState.requestHeaders()
-    for header in instanceHeaders() {
+    for header in instanceHeaders {
       if let requestValue = headers[header.name] {
         if HTTPHeaders.isPrefer(header.name) {
           // PostgREST uses the first value of each preference, so the request's preferences win.

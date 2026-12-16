@@ -93,7 +93,8 @@ extension FirebaseSQLError {
     /// A custom header that Firebase SQL reserves for itself.
     static let reservedHeader = "RESERVED_HEADER"
 
-    /// A call of ``SQL/setHeaders(_:)`` with other headers after the first use of the instance.
+    /// A call of ``SQL/initialize(app:config:settings:)`` with other settings than those of the
+    /// instance that already exists.
     static let alreadyInitialized = "ALREADY_INITIALIZED"
 
     /// A request of a terminated ``SQL`` instance.

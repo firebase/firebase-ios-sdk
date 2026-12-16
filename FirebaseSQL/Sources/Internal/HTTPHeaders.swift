@@ -61,16 +61,6 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
     headers.makeIterator()
   }
 
-  /// The headers with the names in lowercase and the values without the whitespace at their start
-  /// and end, which HTTP ignores, to compare two sets of headers.
-  var normalized: [String: String] {
-    var normalized: [String: String] = [:]
-    for header in headers {
-      normalized[header.name.lowercased()] = header.value.trimmingCharacters(in: .whitespaces)
-    }
-    return normalized
-  }
-
   // MARK: - Names
 
   /// Whether `name` is `Prefer`, ignoring case.
