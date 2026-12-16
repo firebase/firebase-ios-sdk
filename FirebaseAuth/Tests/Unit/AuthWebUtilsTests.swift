@@ -296,4 +296,54 @@ class AuthWebUtilsTests: XCTestCase {
       ["mode": "signIn", "oobCode": "CODE"]
     )
   }
+
+  /** @fn testParseURLUnwrapsOnlyHTTPLinksWithAHost
+   @brief Tests that the @c link parameter is read only when it holds an HTTP or HTTPS URL that
+       has a host.
+   */
+  func testParseURLUnwrapsOnlyHTTPLinksWithAHost() {
+    let notUnwrapped = [
+      // A relative path, a query alone, and a URL without a scheme.
+      "%2Fitem%3Fmode%3DsignIn%26oobCode%3Dfake",
+      "%3Fmode%3DsignIn%26oobCode%3Dfake",
+      "%2F%2Fother.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake",
+      // Other schemes.
+      "javascript:?mode%3DsignIn%26oobCode%3Dfake",
+      "com.example.app%3A%2F%2Fhost%2F%3Fmode%3DsignIn%26oobCode%3Dfake",
+      // HTTPS without a host.
+      "https:?mode%3DsignIn%26oobCode%3Dfake",
+      "https:///?mode%3DsignIn%26oobCode%3Dfake",
+    ]
+    for wrappedLink in notUnwrapped {
+      let parsed = AuthWebUtils.parseURL("https://myapp.example.com/share?link=\(wrappedLink)")
+      XCTAssertEqual(Array(parsed.keys), ["link"], "link: \(wrappedLink)")
+    }
+
+    let unwrapped = [
+      "HTTPS%3A%2F%2FMyApp.firebaseapp.com%2F__%2Fauth%2Faction%3Fmode%3DsignIn%26oobCode%3DCODE",
+      "http%3A%2F%2Flocalhost%3A9099%2Faction%3Fmode%3DsignIn%26oobCode%3DCODE",
+    ]
+    for wrappedLink in unwrapped {
+      let parsed = AuthWebUtils
+        .parseURL("https://myapp.firebaseapp.com/__/auth/links?link=\(wrappedLink)")
+      XCTAssertEqual(parsed, ["mode": "signIn", "oobCode": "CODE"], "link: \(wrappedLink)")
+    }
+  }
+
+  /** @fn testParseURLDoesNotUnwrapLinkWhenActionParameterHasNoValue
+   @brief Tests that the @c link parameter is not read when the URL has a @c mode or @c oobCode
+       parameter of its own, even one without a value or with a value that can't be decoded.
+   */
+  func testParseURLDoesNotUnwrapLinkWhenActionParameterHasNoValue() {
+    let wrappedLink = "https%3A%2F%2Fother.example.com%2F%3Fmode%3DsignIn%26oobCode%3DSPOOF"
+    for parameter in ["mode", "oobCode", "mode=%FF", "oobCode=%FF"] {
+      let parsed = AuthWebUtils
+        .parseURL("https://myapp.example.com/share?\(parameter)&link=\(wrappedLink)")
+      XCTAssertEqual(
+        parsed,
+        ["link": "https://other.example.com/?mode=signIn&oobCode=SPOOF"],
+        "parameter: \(parameter)"
+      )
+    }
+  }
 }

@@ -2217,6 +2217,12 @@ class AuthTests: RPCBaseTests {
       "%26mode%3DsignIn%26oobCode%3Dtestoobcode%26continueUrl%3Dhttps://test.apps.com&ibi=com.test.com"
     // A sign-in link that is not a valid URL, because of the space.
     let signInLinkWithSpace = kFakeEmailSignInDeeplink + "&utm=a b"
+    // The `link` parameter holds a relative URL, not an HTTP or HTTPS link.
+    let relativeWrappedLink =
+      "https://myapp.example.com/share?link=%2Fitem%3Fmode%3DsignIn%26oobCode%3Dfake"
+    // The URL has a `mode` parameter of its own, without a value, so `link` is not read.
+    let valuelessModeWithLink =
+      "https://myapp.example.com/share?mode&link=https%3A%2F%2Fother.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
 
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInLink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInDeeplink))
@@ -2229,6 +2235,8 @@ class AuthTests: RPCBaseTests {
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledResetPasswordLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: smuggledBareQueryLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: signInLinkWithSpace))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: relativeWrappedLink))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: valuelessModeWithLink))
   }
 
   /** @fn testAuthStateChanges
