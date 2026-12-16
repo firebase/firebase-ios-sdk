@@ -76,7 +76,9 @@ final class ErrorParserTests: XCTestCase {
       body: #"{"code":42,"message":"m","details":{"b":1,"a":[true,null,"x/y"]},"hint":false}"#
     )
 
-    XCTAssertEqual(error.code, "42")
+    // A number is not a PostgREST code, so the error gets the code of its status.
+    XCTAssertEqual(error.category, .platform)
+    XCTAssertEqual(error.code, "INVALID_ARGUMENT")
     XCTAssertEqual(error.details, #"{"a":[true,null,"x/y"],"b":1}"#)
     XCTAssertEqual(error.hint, "false")
   }
@@ -120,18 +122,109 @@ final class ErrorParserTests: XCTestCase {
     ))
   }
 
-  func testABodyThatIsNotAJSONObjectIsAPlatformErrorWithoutCode() {
-    let cases: [(Int, String, String)] = [
-      (502, "<html>Bad Gateway</html>", "Bad Gateway"), (404, "", "Not Found"),
-      (404, "[]", "Not Found"), (500, "\"text\"", "Internal Server Error"),
-      (500, #"{"foo":"bar"}"#, "Internal Server Error"),
+  func testABodyThatIsNotAJSONObjectGetsTheCodeOfItsStatus() {
+    let cases: [(Int, String, String, String)] = [
+      (502, "<html>Bad Gateway</html>", "OTHER", "Bad Gateway"),
+      (404, "", "NOT_FOUND", "Not Found"),
+      (404, "\"\"", "NOT_FOUND", "Not Found"),
+      (404, "[]", "NOT_FOUND", "Not Found"),
+      (502, "[1,2]", "OTHER", "Bad Gateway"),
+      (500, "\"text\"", "INTERNAL", "Internal Server Error"),
+      (500, "null", "INTERNAL", "Internal Server Error"),
     ]
 
-    for (status, body, details) in cases {
+    for (status, body, code, details) in cases {
       let message = body.isEmpty ? "HTTP \(status)" : "HTTP \(status): \(body)"
       XCTAssertEqual(error(status: status, body: body), FirebaseSQLError(
-        message: message, category: .platform, status: status, details: details
+        message: message, category: .platform, code: code, status: status, details: details
       ), body)
+    }
+  }
+
+  func testAnErrorOfTheGoogleAPILayerInAnArrayOfOneElementIsAPlatformError() {
+    let error = error(
+      status: 500,
+      body: #"[{"error":{"code":500,"message":"M","status":"UNIMPLEMENTED"}}]"#
+    )
+
+    XCTAssertEqual(error, FirebaseSQLError(message: "M", category: .platform,
+                                           code: "UNIMPLEMENTED", status: 500,
+                                           details: "Internal Server Error"))
+  }
+
+  func testAnErrorOfTheGoogleAPILayerWithoutStatusGetsTheCodeOfItsHTTPStatus() {
+    let cases: [(String, String)] = [
+      (#"{"error":{"code":403,"message":"M"}}"#, "no status"),
+      (#"{"error":{"code":403,"message":"M","status":" "}}"#, "a blank status"),
+      (#"{"error":{"code":403,"message":"M","status":403}}"#, "a number"),
+    ]
+
+    for (body, label) in cases {
+      XCTAssertEqual(error(status: 403, body: body), FirebaseSQLError(
+        message: "M", category: .platform, code: "PERMISSION_DENIED", status: 403,
+        details: "Forbidden"
+      ), label)
+    }
+  }
+
+  func testTheStatusOfAnErrorOfTheGoogleAPILayerIsTrimmed() {
+    let error = error(status: 503, body: #"{"error":{"message":"M","status":" UNAVAILABLE "}}"#)
+
+    XCTAssertEqual(error.code, "UNAVAILABLE")
+  }
+
+  /// Only a body with a string `code` is a PostgREST error. The other JSON objects come from
+  /// another server, and get the `status` string of the body, or the code of their HTTP status.
+  func testAJSONObjectWithoutAStringCodeIsAPlatformError() {
+    let cases: [(Int, String, String)] = [
+      (503, #"{"reason":"overloaded"}"#, "UNAVAILABLE"),
+      (401, #"{"error":"invalid_token","code":"oauth_401"}"#, "UNAUTHENTICATED"),
+      (422, #"{"error":"invalid_request","status":"INVALID_ARGUMENT"}"#, "INVALID_ARGUMENT"),
+      (500, #"{"code":"UNIMPLEMENTED","status":"UNIMPLEMENTED"}"#, "UNIMPLEMENTED"),
+      (500, #"{"message":"M"}"#, "INTERNAL"),
+      (400, #"{"code":42,"message":"M"}"#, "INVALID_ARGUMENT"),
+      (400, #"{"code":" ","message":"M"}"#, "INVALID_ARGUMENT"),
+      (500, #"{"foo":"bar"}"#, "INTERNAL"),
+    ]
+
+    for (status, body, code) in cases {
+      let error = error(status: status, body: body)
+
+      XCTAssertEqual(error.category, .platform, body)
+      XCTAssertEqual(error.code, code, body)
+      XCTAssertEqual(error.status, status, body)
+    }
+  }
+
+  func testAPostgrestErrorStaysAPostgrestErrorNextToABlankOrNonStringErrorField() {
+    let cases = [
+      #"{"code":"PGRST116","message":"M"}"#,
+      #"{"code":"PGRST116","message":"M","error":""}"#,
+      #"{"code":"PGRST116","message":"M","error":null}"#,
+      #"{"code":"PGRST116","message":"M","status":406}"#,
+    ]
+
+    for body in cases {
+      let error = error(status: 406, body: body)
+
+      XCTAssertEqual(error.category, .postgrest, body)
+      XCTAssertEqual(error.code, "PGRST116", body)
+      XCTAssertEqual(error.message, "M", body)
+    }
+  }
+
+  func testTheCodesOfTheHTTPStatusesAreThoseOfTheOtherSDKs() {
+    let codes = [
+      400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED",
+      404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 501: "UNIMPLEMENTED",
+      503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED",
+    ]
+
+    for (status, code) in codes {
+      XCTAssertEqual(ResponseErrorParser.code(forHTTPStatus: status), code, "\(status)")
+    }
+    for status in [402, 405, 406, 409, 418, 422, 502, 505, 520, 599] {
+      XCTAssertEqual(ResponseErrorParser.code(forHTTPStatus: status), "OTHER", "\(status)")
     }
   }
 
@@ -154,7 +247,8 @@ final class ErrorParserTests: XCTestCase {
     let error = ResponseErrorParser.error(status: 500, body: Data([0xFF, 0xFE, 0x00]),
                                           proxyStatus: nil)
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 500", category: .platform, status: 500,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 500", category: .platform,
+                                           code: "INTERNAL", status: 500,
                                            details: "Internal Server Error"))
   }
 
@@ -197,7 +291,7 @@ final class ErrorParserTests: XCTestCase {
     let error = error(status: 502, body: " ", proxyStatus: "Envoy; error=connection_timeout")
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 502", category: .platform,
-                                           status: 502, details: "Bad Gateway"))
+                                           code: "OTHER", status: 502, details: "Bad Gateway"))
   }
 
   // MARK: - Details

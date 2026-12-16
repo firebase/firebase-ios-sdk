@@ -18,15 +18,21 @@ import Foundation
 enum ResponseErrorParser {
   /// Returns the error of an HTTP error response.
   ///
-  /// - A PostgREST error, `{"code", "message", "details", "hint"}`, is in the
+  /// - A PostgREST error, `{"code", "message", "details", "hint"}` with a string `code`, is in the
   ///   ``FirebaseSQLErrorCategory/postgrest`` category, with its fields.
   /// - An error of the Google API layer in front of PostgREST, which checks the tokens and the
-  ///   quotas for example, `{"error": {"code", "message", "status", "details"}}`, is in the
-  ///   ``FirebaseSQLErrorCategory/platform`` category, with its `status` as the code.
-  /// - A body that is not a JSON object, for example the error page of a proxy, is in the platform
-  ///   category too.
+  ///   quotas for example, `{"error": {"code", "message", "status", "details"}}`, alone or in an
+  ///   array of one element, is in the ``FirebaseSQLErrorCategory/platform`` category, with its
+  ///   `status` as the code.
+  /// - Any other body is in the platform category too, with its `status` string, when it has one,
+  ///   as the code: a body that is not a JSON object, for example the error page of a proxy or an
+  ///   empty body, an OAuth-style error, `{"error": "<text>"}`, a body with a string `status`, and
+  ///   a body without a string `code`.
   /// - The server strips the body of the response to a HEAD request, but names the PostgREST error
   ///   code in the `Proxy-Status` header.
+  ///
+  /// So every error has a code: an error whose response gives none gets the code of its HTTP
+  /// status, as ``code(forHTTPStatus:)`` maps it, as in the other Firebase SQL SDKs.
   ///
   /// When the error has no message, or a blank one, the message is `HTTP <status>`, followed by
   /// `: ` and the body when the body isn't blank, cut to ``maxBodyCharacters`` characters and an
@@ -41,36 +47,68 @@ enum ResponseErrorParser {
       ? bodyText : bodyText.prefix(maxBodyCharacters) + "\u{2026}"
     let fallbackMessage = isBlank ? "HTTP \(status)" : "HTTP \(status): \(excerpt)"
     let fallbackDetails = standardReasonPhrases[status]
+    let statusCode = code(forHTTPStatus: status)
 
     if isBlank, let code = proxyStatus.flatMap(postgrestCode(inProxyStatus:)) {
       return FirebaseSQLError(message: fallbackMessage, category: .postgrest, code: code,
                               status: status, details: fallbackDetails)
     }
 
-    guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-      return FirebaseSQLError(message: fallbackMessage, category: .platform, status: status,
-                              details: fallbackDetails)
-    }
-
-    if let googleError = json["error"] as? [String: Any] {
+    // Without `.fragmentsAllowed`, a body that is `null` or a JSON string fails to parse, like
+    // text: neither is a JSON object.
+    let parsed = try? JSONSerialization.jsonObject(with: body)
+    // The Google API layer sometimes sends its error in an array of one element.
+    let envelope = (parsed as? [Any]).flatMap { $0.count == 1 ? $0[0] : nil } ?? parsed
+    if let googleError = (envelope as? [String: Any])?["error"] as? [String: Any] {
       return FirebaseSQLError(
         message: message(of: googleError) ?? fallbackMessage,
         category: .platform,
-        code: text(googleError["status"]),
+        code: statusText(of: googleError) ?? statusCode,
         status: status,
         details: text(googleError["details"]) ?? fallbackDetails
       )
     }
 
-    let isPostgrestError = json["message"] != nil || json["code"] != nil
+    // A body that is not a JSON object doesn't come from PostgREST, which always answers an error
+    // with a JSON object.
+    guard let json = parsed as? [String: Any] else {
+      return FirebaseSQLError(message: fallbackMessage, category: .platform, code: statusCode,
+                              status: status, details: fallbackDetails)
+    }
+
+    // A PostgREST error always has a string code. An OAuth error, `{"error": "<text>"}`, and a body
+    // with a string status come from another server.
+    let postgrestCode = nonBlankString(json["code"])
+    let isPostgrestError = postgrestCode != nil && nonBlankString(json["error"]) == nil &&
+      !(json["status"] is String)
     return FirebaseSQLError(
       message: message(of: json) ?? fallbackMessage,
       category: isPostgrestError ? .postgrest : .platform,
-      code: text(json["code"]),
+      code: isPostgrestError ? postgrestCode : statusText(of: json) ?? statusCode,
       status: status,
       details: text(json["details"]) ?? fallbackDetails,
       hint: text(json["hint"])
     )
+  }
+
+  /// Returns the code of an error response that gives none, from its HTTP `status`, the same as
+  /// in the other Firebase SQL SDKs: `INVALID_ARGUMENT` for 400, `UNAUTHENTICATED` for 401,
+  /// `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404, `RESOURCE_EXHAUSTED` for 429, `INTERNAL`
+  /// for 500, `UNIMPLEMENTED` for 501, `UNAVAILABLE` for 503, `DEADLINE_EXCEEDED` for 504, and
+  /// `OTHER` for the other statuses.
+  static func code(forHTTPStatus status: Int) -> String {
+    switch status {
+    case 400: "INVALID_ARGUMENT"
+    case 401: "UNAUTHENTICATED"
+    case 403: "PERMISSION_DENIED"
+    case 404: "NOT_FOUND"
+    case 429: "RESOURCE_EXHAUSTED"
+    case 500: "INTERNAL"
+    case 501: "UNIMPLEMENTED"
+    case 503: "UNAVAILABLE"
+    case 504: "DEADLINE_EXCEEDED"
+    default: "OTHER"
+    }
   }
 
   /// The most characters of the body that the message of an error without a message quotes, the
@@ -153,5 +191,21 @@ enum ResponseErrorParser {
   private static func text(_ value: Any?) -> String? {
     guard let value, !(value is NSNull) else { return nil }
     return PostgrestSyntax.jsonText(value)
+  }
+
+  /// The `status` of an error body, such as `PERMISSION_DENIED`, without the whitespace around it,
+  /// or `nil` when it is not a string, or is blank.
+  private static func statusText(of json: [String: Any]) -> String? {
+    nonBlankString(json["status"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// `value` when it is a string that isn't blank, or `nil`. A number is not a string:
+  /// `JSONSerialization` gives an `NSNumber`, which doesn't cast to `String`.
+  private static func nonBlankString(_ value: Any?) -> String? {
+    guard let string = value as? String,
+          !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return nil
+    }
+    return string
   }
 }

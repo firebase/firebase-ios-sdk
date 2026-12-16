@@ -42,10 +42,14 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
   /// Where the error comes from: PostgREST, the Firebase SQL service, or the SDK.
   public let category: FirebaseSQLErrorCategory
 
-  /// The code of the error, or `nil`: a PostgREST code (`PGRST116`), a PostgreSQL SQLSTATE
-  /// (`23505`), a status of the Firebase SQL service (`PERMISSION_DENIED`), or, for the
+  /// The code of the error: a PostgREST code (`PGRST116`), a PostgreSQL SQLSTATE (`23505`), a
+  /// status of the Firebase SQL service (`PERMISSION_DENIED`), or, for the
   /// ``FirebaseSQLErrorCategory/client`` category, a client code such as `INVALID_ARGUMENT` or
-  /// `RESERVED_HEADER`.
+  /// `RESERVED_HEADER`. An HTTP error response that gives no code, for example the error page of a
+  /// proxy, gets the code of its HTTP status, as in the other Firebase SQL SDKs: `INVALID_ARGUMENT`
+  /// for 400, `UNAUTHENTICATED` for 401, `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404,
+  /// `RESOURCE_EXHAUSTED` for 429, `INTERNAL` for 500, `UNIMPLEMENTED` for 501, `UNAVAILABLE` for
+  /// 503, `DEADLINE_EXCEEDED` for 504, and `OTHER` for the other statuses.
   public let code: String?
 
   /// The HTTP status of the response, or `nil` for an error that the SDK found before it sent the
@@ -134,7 +138,9 @@ public struct FirebaseSQLErrorCategory: Sendable, Hashable, CustomStringConverti
   public static let postgrest = FirebaseSQLErrorCategory(rawValue: "sql-postgrest")
 
   /// The Firebase SQL service rejected the request, for example because of a token, App Check, or a
-  /// quota. ``FirebaseSQLError/code`` is a status such as `PERMISSION_DENIED`, or `nil`.
+  /// quota, or an HTTP error response didn't come from PostgREST, for example the error page of a
+  /// proxy. ``FirebaseSQLError/code`` is the status of the service, such as `PERMISSION_DENIED`,
+  /// or the code of the HTTP status when the response gives none, such as `UNAVAILABLE` for 503.
   public static let platform = FirebaseSQLErrorCategory(rawValue: "sql-platform")
 
   /// The SDK found the error itself. ``FirebaseSQLError/code`` is one of the codes in

@@ -420,6 +420,30 @@ final class ExecutorTests: XCTestCase {
     XCTAssertEqual(appCheck.calls, [false, true, false])
   }
 
+  func testA401WhoseBodyIsNotAPostgrestErrorRefreshesBothTokens() async throws {
+    // Without a string code, or with an OAuth-style error or a string status, the body doesn't
+    // come from PostgREST, so the rejected token can be either of them.
+    let bodies = [
+      #"{"error":"invalid_token","code":"oauth_401"}"#,
+      #"{"code":"oauth_401","status":"UNAUTHENTICATED"}"#,
+      #"{"message":"Unauthorized"}"#,
+    ]
+    for body in bodies {
+      let auth = AuthInteropFake(token: "old-token", refreshes: [.success("new-token")])
+      let appCheck = AppCheckInteropFake(token: "app-check-1", refreshedTokens: ["app-check-2"])
+      let transport = TransportFake(responses: [.json(body, status: 401)])
+      let fixture = SQLFixture(transport: transport, auth: auth, appCheck: appCheck)
+
+      let result = try await fixture.sql.from("todos").select().execute()
+
+      XCTAssertEqual(result.status, 200, body)
+      XCTAssertEqual(transport.requests.map { $0.header("x-firebase-auth-token") },
+                     ["old-token", "new-token"], body)
+      XCTAssertEqual(transport.requests.map { $0.header("X-Firebase-AppCheck") },
+                     ["app-check-1", "app-check-2"], body)
+    }
+  }
+
   func testARequestWithOnlyAnAppCheckTokenIsSentAgainWithARefreshedOne() async throws {
     let appCheck = AppCheckInteropFake(token: "app-check-1", refreshedTokens: ["app-check-2"])
     let transport = TransportFake(responses: [.unauthenticated])
@@ -749,7 +773,8 @@ final class ExecutorTests: XCTestCase {
 
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503", category: .platform, status: 503,
+    XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503", category: .platform,
+                                           code: "UNAVAILABLE", status: 503,
                                            details: "Service Unavailable"))
     XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
     XCTAssertEqual(attempts.values, [0, 1, 2])
