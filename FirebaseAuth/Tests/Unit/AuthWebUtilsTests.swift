@@ -346,4 +346,52 @@ class AuthWebUtilsTests: XCTestCase {
       )
     }
   }
+
+  /** @fn testParseURLHostingWrappedLinkEscapedContinueURL
+   @brief Tests wrapped links that are escaped the way the backend escapes the continue URL and
+       the wrapped link: the continue URL comes back as it was sent.
+   */
+  func testParseURLHostingWrappedLinkEscapedContinueURL() {
+    // The continue URL has escapes, a "%", and a fragment.
+    let continueURL = "https://example.com/a%20b?q=caf%C3%A9&p=100%25#frag"
+    let link =
+      "https://proj.firebaseapp.com/__/auth/links?link=https://proj.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DAPI_KEY%26mode%3DsignIn%26oobCode%3DOOB_CODE%26continueUrl%3Dhttps://example.com/" +
+      "a%252520b?q%253Dcaf%2525C3%2525A9%2526p%253D100%252525%2523frag%26lang%3Den"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(link),
+      ["apiKey": "API_KEY", "mode": "signIn", "oobCode": "OOB_CODE", "continueUrl": continueURL,
+       "lang": "en"]
+    )
+
+    // The continue URL was sent with non-ASCII characters and a space, which is not a valid URL.
+    // The backend escapes the characters and writes the space as "+".
+    let linkForInvalidContinueURL =
+      "https://proj.firebaseapp.com/__/auth/links?link=https://proj.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DAPI_KEY%26mode%3DsignIn%26oobCode%3DOOB_CODE%26continueUrl%3Dhttps://example.com/" +
+      "%25C3%25A9t%25C3%25A9?q%253Da%2Bb%26lang%3Den"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(linkForInvalidContinueURL),
+      ["apiKey": "API_KEY", "mode": "signIn", "oobCode": "OOB_CODE",
+       "continueUrl": "https://example.com/\u{E9}t\u{E9}?q=a+b", "lang": "en"]
+    )
+  }
+
+  /** @fn testParseURLDynamicLinksDomainWrappedLink
+   @brief Tests a link that wraps the action link in @c link on a Firebase Dynamic Links domain,
+       with no path and with the other Dynamic Links parameters after it.
+   */
+  func testParseURLDynamicLinksDomainWrappedLink() {
+    let link =
+      "https://example.page.link?link=https://proj.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DAPI_KEY%26mode%3DsignIn%26oobCode%3DOOB_CODE%26continueUrl%3Dhttps://example.com/finish" +
+      "%26lang%3Den&ibi=com.example.app&ifl=https://proj.firebaseapp.com/__/auth/action?" +
+      "apiKey%3DAPI_KEY%26mode%3DsignIn%26oobCode%3DOOB_CODE%26continueUrl%3Dhttps://example.com/finish" +
+      "%26lang%3Den"
+    XCTAssertEqual(
+      AuthWebUtils.parseURL(link),
+      ["apiKey": "API_KEY", "mode": "signIn", "oobCode": "OOB_CODE",
+       "continueUrl": "https://example.com/finish", "lang": "en"]
+    )
+  }
 }
