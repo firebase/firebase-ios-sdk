@@ -204,7 +204,7 @@ case "$product-$platform-$method" in
     trap '"${firestore_emulator}" stop' ERR EXIT
 
     (
-      test -d build || mkdir build
+      mkdir -p build
       cd build
 
       echo "Preparing cmake build ..."

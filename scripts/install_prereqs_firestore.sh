@@ -31,7 +31,7 @@ set -euo pipefail
 function apt_install() {
   local program="$1"
   local package="$2"
-  which "$program" >& /dev/null || sudo apt-get install "$package"
+  command -v "$program" > /dev/null 2>&1 || sudo apt-get install "$package"
 }
 
 function install_xcpretty() {
