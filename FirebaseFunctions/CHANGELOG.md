@@ -18,6 +18,14 @@
   same network session as other callable requests. Streams send the standard
   Firebase User-Agent and keep cookies in Firebase's own cookie storage rather
   than `HTTPCookieStorage.shared`. (#17064)
+- [changed] Callable calls (`HTTPSCallable` / `FIRHTTPSCallable`) now report
+  transport `NSURLErrorDomain` failures other than timeouts and cancellations as
+  `FunctionsErrorDomain` errors with code `FunctionsErrorCode.unavailable`
+  (`FIRFunctionsErrorCodeUnavailable`) and the original error under
+  `NSUnderlyingErrorKey`, matching streaming calls. Timeouts continue to report
+  `FunctionsErrorCode.deadlineExceeded`
+  (`FIRFunctionsErrorCodeDeadlineExceeded`), and `NSURLErrorCancelled` is still
+  thrown unchanged. (#17262)
 
 # 13.1.0
 - [fixed] Fixed callable streams failing with "Unexpected format for streamed
