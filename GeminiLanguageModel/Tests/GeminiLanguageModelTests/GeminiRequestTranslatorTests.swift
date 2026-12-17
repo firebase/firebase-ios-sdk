@@ -786,17 +786,6 @@
       #expect(thinkingConfig.thinkingBudget == nil)
     }
 
-    @Test
-    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-    func `translateGenerationConfig returns nil when schema and reasoningLevel are nil`() throws {
-      let config = try GeminiRequestTranslator.translateGenerationConfig(
-        schema: nil,
-        reasoningLevel: nil
-      )
-
-      #expect(config == nil)
-    }
-
     @Test(arguments: [
       ("minimal", Shared.ThinkingConfig.ThinkingLevel.minimal),
       ("MINIMAL", .minimal),

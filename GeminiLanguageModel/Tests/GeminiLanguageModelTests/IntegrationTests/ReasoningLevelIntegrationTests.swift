@@ -54,6 +54,10 @@
       #expect(response.usage.output.totalTokenCount > 0)
     }
 
+    /// Verifies reasoning token count reporting under `.deep`.
+    ///
+    /// Forwarding of `thinkingLevel` itself is validated by the HTTP 400 cases below and by
+    /// unit/mock-HTTP tests.
     @Test(
       .requireIntegrationTestingBackend,
       arguments: IntegrationTestingBackend.availableBackends
@@ -79,7 +83,7 @@
     /// A model and reasoning level combination expected to be rejected with HTTP 400.
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     @available(tvOS, unavailable)
-    private struct UnsupportedReasoningLevelCase: Sendable, CustomTestStringConvertible {
+    struct UnsupportedReasoningLevelCase: Sendable, CustomTestStringConvertible {
       /// The Gemini model identifier.
       let modelID: String
 
@@ -90,7 +94,11 @@
       let testDescription: String
 
       /// All model and reasoning level combinations expected to fail with HTTP 400.
-      static let allCases: [Self] = [
+      ///
+      /// `minimal` on `gemini-3.8-flash` and `xhigh` on `gemini-3.5-flash-lite` depend on those
+      /// pinned model IDs' supported `thinkingLevel` sets and should be updated if the pinned
+      /// models change or add support. `not_a_real_level` is model-independent.
+      static let all: [Self] = [
         Self(
           modelID: ModelResource.gemini38FlashID,
           reasoningLevel: .custom("minimal"),
@@ -112,10 +120,10 @@
     @Test(
       .requireIntegrationTestingBackend,
       arguments: IntegrationTestingBackend.availableBackends,
-      UnsupportedReasoningLevelCase.allCases
+      UnsupportedReasoningLevelCase.all
     )
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
-    private func `session.respond throws HTTP 400 apiError for unsupported reasoning level`(
+    func `session.respond throws HTTP 400 apiError for unsupported reasoning level`(
       backend: IntegrationTestingBackend,
       testCase: UnsupportedReasoningLevelCase
     ) async throws {

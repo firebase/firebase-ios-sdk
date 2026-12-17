@@ -142,10 +142,10 @@
     ///   `thinkingLevel` reject any non-`nil` `reasoningLevel`. See the [thinking
     ///   documentation](https://firebase.google.com/docs/ai-logic/thinking#supported-thinking-level-values)
     ///   for model-specific support.
-    /// - `includeThoughts` and `thinkingBudget` aren't set automatically, so the backend keeps its
-    ///   default thought-summary behavior.
-    /// - If the backend rejects a level that the chosen model doesn't support, the session throws
-    ///   ``GeminiLanguageModel/Error/apiError(_:)``.
+    /// - `includeThoughts` and `thinkingBudget` are left unset, so thought summaries aren't
+    ///   requested and reasoning entries contain no summary text.
+    /// - If the backend rejects a reasoning level (such as an unrecognized value or one the chosen
+    ///   model doesn't support), the session throws ``GeminiLanguageModel/Error/apiError(_:)``.
     ///
     /// ### Tool calling
     ///

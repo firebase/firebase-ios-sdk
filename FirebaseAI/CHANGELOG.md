@@ -1,7 +1,8 @@
 # Unreleased
 - [feature] `GeminiLanguageModel` now forwards `ContextOptions.reasoningLevel`
   (previously ignored) to Gemini's `thinkingLevel`, mapping both built-in and
-  custom levels. (#17246)
+  custom levels. Previously ignored levels unsupported by the selected model now
+  fail with `GeminiLanguageModel.Error.apiError`. (#17246)
 
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
