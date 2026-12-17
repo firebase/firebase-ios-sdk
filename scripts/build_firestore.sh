@@ -95,27 +95,29 @@ if [[ "$method" == "cmake" && "$system" == "Darwin" && -z "${OPENSSL_ROOT_DIR:-}
 fi
 
 # scripts/build_common.sh has already rejected unknown sanitizers.
-for sanitizer in ${SANITIZERS:-}; do
-  case "$sanitizer" in
-    asan)
-      cmake_options+=(
-        -DWITH_ASAN=ON
-      )
-      ;;
+if [[ -n "${SANITIZERS:-}" ]]; then
+  for sanitizer in $SANITIZERS; do
+    case "$sanitizer" in
+      asan)
+        cmake_options+=(
+          -DWITH_ASAN=ON
+        )
+        ;;
 
-    tsan)
-      cmake_options+=(
-        -DWITH_TSAN=ON
-      )
-      ;;
+      tsan)
+        cmake_options+=(
+          -DWITH_TSAN=ON
+        )
+        ;;
 
-    ubsan)
-      cmake_options+=(
-        -DWITH_UBSAN=ON
-      )
-      ;;
-  esac
-done
+      ubsan)
+        cmake_options+=(
+          -DWITH_UBSAN=ON
+        )
+        ;;
+    esac
+  done
+fi
 
 case "$product-$platform-$method" in
   Firestore-*-xcodebuild | FirestoreEnterprise-*-xcodebuild)

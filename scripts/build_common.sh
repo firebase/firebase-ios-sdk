@@ -45,8 +45,8 @@ case "$system" in
 esac
 
 # Source function to check if CI secrets are available.
-# shellcheck disable=SC1091
-source scripts/check_secrets.sh
+# shellcheck source=scripts/check_secrets.sh
+source "${scripts_dir}/check_secrets.sh"
 
 # Runs xcodebuild with the given flags, piping output to xcbeautify
 # If xcodebuild fails with known error codes, retries once.
