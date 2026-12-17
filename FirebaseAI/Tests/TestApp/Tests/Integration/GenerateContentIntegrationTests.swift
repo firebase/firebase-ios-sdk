@@ -340,6 +340,80 @@ struct GenerateContentIntegrationTests {
     #expect(finalText.contains("25"))
   }
 
+  @Test(arguments: InstanceConfig.defaultConfigs)
+  func generateContent_functionCallThoughtSignatureReplay(_ config: InstanceConfig) async throws {
+    let getTemperatureDeclaration = FunctionDeclaration(
+      name: "getTemperature",
+      description: "Returns the current temperature in Celsius for the specified location",
+      parameters: [
+        "city": .string(),
+        "region": .string(description: "The province or state"),
+        "country": .string(),
+      ]
+    )
+    let model = FirebaseAI.componentInstance(config).generativeModel(
+      modelName: ModelNames.gemini3_1_FlashLite,
+      generationConfig: GenerationConfig(thinkingConfig: ThinkingConfig(thinkingLevel: .low)),
+      safetySettings: safetySettings,
+      tools: [.functionDeclarations([getTemperatureDeclaration])],
+      systemInstruction: ModelContent(parts: """
+      You are a weather bot that specializes in reporting outdoor temperatures in Celsius.
+
+      Always use the `getTemperature` function to determine the current temperature in a location.
+
+      Always respond in the format:
+      - Location: City, Province/State, Country
+      - Temperature: #C
+      """)
+    )
+    let prompt = "What is the current temperature in Waterloo, Ontario, Canada?"
+
+    let response = try await model.generateContent(prompt)
+
+    #expect(response.functionCalls.count == 1)
+    let call = try #require(response.functionCalls.first)
+    try #require(call.name == getTemperatureDeclaration.name)
+    let thoughtSignature = try #require(call.thoughtSignature)
+    #expect(!thoughtSignature.isEmpty)
+
+    let history = [
+      ModelContent(role: "user", parts: prompt),
+      ModelContent(
+        role: "model",
+        parts: [
+          FunctionCallPart(
+            name: call.name,
+            args: call.args,
+            id: call.functionId,
+            thoughtSignature: call.thoughtSignature
+          ),
+        ]
+      ),
+      ModelContent(
+        role: "function",
+        parts: [
+          FunctionResponsePart(
+            name: call.name,
+            response: [
+              "temperature": .number(25),
+              "units": .string("Celsius"),
+            ],
+            functionId: call.functionId
+          ),
+        ]
+      ),
+    ]
+
+    let response2 = try await model.generateContent(history)
+
+    let candidate = try #require(response2.candidates.first)
+    #expect(candidate.finishReason == .stop)
+    #expect(response2.functionCalls.isEmpty)
+    let finalText = try #require(response2.text).trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(finalText.contains("Waterloo"))
+    #expect(finalText.contains("25"))
+  }
+
   @Test(arguments: [
     (InstanceConfig.agentPlatform_v1beta, ModelNames.gemini2_5_FlashImage),
     (InstanceConfig.agentPlatform_v1beta_global, ModelNames.gemini2_5_FlashImage),

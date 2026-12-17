@@ -185,6 +185,94 @@ final class APITests: XCTestCase {
     let _: [FunctionCallPart] = response.functionCalls
   }
 
+  // Public API compile checks for `thoughtSignature` on `Part` types.
+  func partThoughtSignatureAPI() {
+    let data = Data([0x01, 0x02])
+    let text = TextPart("a", thoughtSignature: "sig")
+    let textNil = TextPart("a", thoughtSignature: nil)
+    let textSpeech = TextPart(
+      "a",
+      speechMetadata: SpeechMetadata(speaker: "Joe"),
+      thoughtSignature: "sig-speech"
+    )
+    let textNilSpeech = TextPart("a", speechMetadata: nil)
+    let textNilSpeechSig = TextPart("a", speechMetadata: nil, thoughtSignature: "sig-nil-speech")
+    let inline = InlineDataPart(data: data, mimeType: "image/png", thoughtSignature: "sig")
+    let inlineNil = InlineDataPart(data: data, mimeType: "image/png", thoughtSignature: nil)
+    let file = FileDataPart(
+      uri: "gs://bucket/file",
+      mimeType: "image/jpeg",
+      thoughtSignature: "sig"
+    )
+    let fileNil = FileDataPart(
+      uri: "gs://bucket/file",
+      mimeType: "image/jpeg",
+      thoughtSignature: nil
+    )
+    let call = FunctionCallPart(name: "f", args: [:], thoughtSignature: "sig")
+    let callWithID = FunctionCallPart(name: "f", args: [:], id: "1", thoughtSignature: "sig")
+    let callNil = FunctionCallPart(name: "f", args: [:], id: "1", thoughtSignature: nil)
+    let code = ExecutableCodePart(language: .python, code: "print(1)", thoughtSignature: "sig")
+    let codeNil = ExecutableCodePart(language: .python, code: "print(1)", thoughtSignature: nil)
+    let result = CodeExecutionResultPart(outcome: .ok, output: "out", thoughtSignature: "sig")
+    let resultNilOutput = CodeExecutionResultPart(
+      outcome: .ok,
+      output: nil,
+      thoughtSignature: "sig"
+    )
+    let resultNilOutputDefaultSig = CodeExecutionResultPart(outcome: .ok, output: nil)
+    let resultNilSig = CodeExecutionResultPart(outcome: .ok, output: "out", thoughtSignature: nil)
+    let functionResponse = FunctionResponsePart(name: "f", response: [:])
+    let existingText = TextPart("a")
+    let existingTextSpeech = TextPart("a", speechMetadata: SpeechMetadata(speaker: "Joe"))
+    let existingInline = InlineDataPart(data: data, mimeType: "image/png")
+    let existingFile = FileDataPart(uri: "gs://bucket/file", mimeType: "image/jpeg")
+    let existingCall = FunctionCallPart(name: "f", args: [:])
+    let existingCallWithID = FunctionCallPart(name: "f", args: [:], id: "1")
+    let existingCode = ExecutableCodePart(language: .python, code: "print(1)")
+    let existingResult = CodeExecutionResultPart(outcome: .ok, output: "out")
+    let anyParts: [any Part] = [
+      text,
+      textNil,
+      textSpeech,
+      textNilSpeech,
+      textNilSpeechSig,
+      inline,
+      inlineNil,
+      file,
+      fileNil,
+      call,
+      callWithID,
+      callNil,
+      code,
+      codeNil,
+      result,
+      resultNilOutput,
+      resultNilOutputDefaultSig,
+      resultNilSig,
+      functionResponse,
+      existingText,
+      existingTextSpeech,
+      existingInline,
+      existingFile,
+      existingCall,
+      existingCallWithID,
+      existingCode,
+      existingResult,
+    ]
+
+    let _: String? = text.thoughtSignature
+    let _: String? = inline.thoughtSignature
+    let _: String? = file.thoughtSignature
+    let _: String? = call.thoughtSignature
+    let _: String? = callWithID.functionId
+    let _: String? = code.thoughtSignature
+    let _: String? = result.thoughtSignature
+    let _: String? = resultNilOutput.output
+    let _: String? = functionResponse.thoughtSignature
+    let _: [String?] = anyParts.map(\.thoughtSignature)
+  }
+
   func testGenerateContentResponseWithCacheMetadata() throws {
     let json = """
     {

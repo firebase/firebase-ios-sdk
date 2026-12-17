@@ -1,3 +1,10 @@
+# Unreleased
+- [feature] Added `thoughtSignature` to `Part` and a `thoughtSignature`
+  parameter to the initializers of `TextPart`, `InlineDataPart`, `FileDataPart`,
+  `FunctionCallPart`, `ExecutableCodePart`, and `CodeExecutionResultPart` so
+  opaque model thought signatures can be preserved and replayed verbatim in
+  custom multi-turn `ModelContent` and `Chat` histories.
+
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
   model, so tools that take an `ImageReference`, such as Vision's
