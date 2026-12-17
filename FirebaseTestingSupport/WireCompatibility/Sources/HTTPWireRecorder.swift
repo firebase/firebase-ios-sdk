@@ -19,8 +19,7 @@ import XCTest
 /// scripted reply.
 ///
 /// The wire compatibility tests use it to pin what the SDKs send and how they interpret responses,
-/// independently of the HTTP client that produces the requests (GTMSessionFetcher today, a native
-/// `URLSession` client after the GTMSessionFetcher migration). Install it with `install(in:)` on
+/// independently of the HTTP client that produces the requests. Install it with `install(in:)` on
 /// the configuration of the session under test instead of registering it globally, so that it
 /// only sees that session's traffic.
 ///

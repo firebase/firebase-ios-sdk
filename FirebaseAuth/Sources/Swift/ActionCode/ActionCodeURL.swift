@@ -41,7 +41,8 @@ import Foundation
   /// - Parameter link: The oob link string used to construct the action code URL.
   /// - Returns: The ActionCodeURL object constructed based on the oob link provided.
   @objc(actionCodeURLWithLink:) public init?(link: String) {
-    let queryItems = AuthWebUtils.parseURL(link)
+    // A parameter with an empty value is treated as not provided.
+    let queryItems = AuthWebUtils.parseURL(link).filter { !$0.value.isEmpty }
     guard !queryItems.isEmpty else {
       return nil
     }

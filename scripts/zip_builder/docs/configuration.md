@@ -154,9 +154,9 @@ these keys in order: `aggregate`, `merge`, `rename`, `publicHeaders`, `privateHe
 `hiddenHeaders`, `platforms`, `dynamic` and `static`.
 
 > **Gotcha:** `aggregate`, `merge` and the keys of `rename` use names from before renaming. Every
-> key applied after `rename`, here and in `build`, `layout` and `products`, uses the **new** name.
-> That's why Firebase's `layout.privacyBundle` names `GTMSessionFetcher`, not
-> `GTMSessionFetcherCore`.
+> key applied after `rename`, here and in `build`, `layout`, `products`, `zip` and `verify`, uses
+> the **new** name. For example, after renaming `abseil` to `absl`, `verify.skipImports` and
+> `zip.notices` name `absl`, not `abseil`.
 
 - **`aggregate`** (list of package names, default `[]`). Combines every framework from a dependency
   package into one framework named after the package. Only the parts the release uses are
@@ -175,8 +175,7 @@ these keys in order: `aggregate`, `merge`, `rename`, `publicHeaders`, `privateHe
   with a warning. A rename whose old name isn't in the plan while its new name already is (a
   framework or a binary) is already done: it's skipped quietly (logged with `-v`), so one config
   serves a package that ships a target either from source or as a prebuilt binary. If neither
-  name is in the plan, it warns. Firebase: `"GTMSessionFetcherCore": "GTMSessionFetcher"`, the
-  module name CocoaPods used; and, with source Firestore (`FIREBASE_SOURCE_FIRESTORE=1`),
+  name is in the plan, it warns. Firebase: with source Firestore (`FIREBASE_SOURCE_FIRESTORE=1`),
   `FirebaseFirestoreInternalWrapper` → `FirebaseFirestoreInternal`, `abseil` → `absl`,
   `gRPC-Core` → `grpc` and `gRPC-cpp` → `grpcpp`, the names the prebuilt binaries already have.
 - **`publicHeaders`** (framework → directories, default `{}`). Every header under these
@@ -267,8 +266,7 @@ the framework is built and cached, so changing them never recompiles anything (s
   `PrivacyInfo.xcprivacy` into `<bundle>.bundle`; `{target}` in the name is replaced with the
   framework name, and a framework's own entry beats `"*"`. Only frameworks that have a privacy
   manifest get a bundle; without an entry, the manifest stays at the framework's root. Firebase:
-  `{ "*": "{target}_Privacy", "GTMSessionFetcher": "GTMSessionFetcher_Core_Privacy" }`, the
-  bundle names CocoaPods used.
+  `{ "*": "{target}_Privacy" }`, the bundle names CocoaPods used.
 - **`resourceBundles`** (framework → bundle name, default `{}`). Moves a framework's other
   resources into `<bundle>.bundle`. Firebase: `"FirebaseInAppMessaging":
   "InAppMessagingDisplayResources"`, the bundle its code loads its UI from.
@@ -465,8 +463,8 @@ zip root.
 `products.base.frameworks`, …).
 
 ```jsonc
-"frameworks": { "rename": { "GTMSessionFetcherCore": "GTMSessionFetcher" } },
-"layout": { "privacyBundle": { "GTMSessionFetcher": "GTMSessionFetcher_Core_Privacy" } }
+"frameworks": { "rename": { "abseil": "absl" } },
+"verify": { "skipImports": ["absl"] }
 ```
 
 **Add an external artifact.** For example, a vendor's prebuilt `.xcframework` from a zip, placed

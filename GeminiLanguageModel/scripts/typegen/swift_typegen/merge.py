@@ -332,8 +332,22 @@ def merge_properties(
   if parent_name in divergences and prop_name in divergences[parent_name]:
     override = divergences[parent_name][prop_name]
     merged = dict(prop1)
+    if "$ref" in override:
+      for key in (
+          "type",
+          "properties",
+          "required",
+          "additionalProperties",
+          "format",
+          "const",
+          "items",
+          "enum",
+          "enumDescriptions",
+          "enumDeprecated",
+      ):
+        merged.pop(key, None)
     merged.update(override)
-    _merge_descriptions(merged, prop1, prop2)
+    _merge_provenance(merged, prop1, prop2)
     print(
         "Info: Applied registry resolution override for property"
         f" '{prop_name}' in '{parent_name}' -> {override}"

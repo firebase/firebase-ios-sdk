@@ -35,7 +35,11 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
+      # True when a pull request changes files that all of the jobs depend on.
       changed: ${{ steps.firestore_src_changes.outputs.sources == 'true' || steps.related_changes.outputs.other_changes == 'true' }}
+      # True when a pull request changes `Package.swift`, which only the `spm-*` jobs depend on.
+      # The other jobs build with CMake or CocoaPods.
+      spm_changed: ${{ steps.related_changes.outputs.spm_changes == 'true' }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -65,9 +69,6 @@ jobs:
               - 'FirebaseFirestoreInternal.podspec'
               - 'FirebaseFirestore.podspec'
 
-              # Package.swift
-              - 'Package.swift'
-
               # CMake
               - '**CMakeLists.txt'
               - 'cmake/**'
@@ -96,12 +97,18 @@ jobs:
               # Rebuild on Ruby infrastructure changes.
               - 'Gemfile*'
 
+            spm_changes:
+              # Package.swift
+              - 'Package.swift'
+
   check:
     needs: changes
-    # Either a scheduled run from public repo, or a pull request with firestore changes.
+    # Either a scheduled run from public repo, or a pull request with firestore or
+    # Package.swift changes. The `spm-*` jobs run whenever this job does.
     if: |
       (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
-      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
+      (github.event_name == 'pull_request' &&
+        (needs.changes.outputs.changed == 'true' || needs.changes.outputs.spm_changed == 'true'))
     runs-on: ubuntu-24.04
     env:
       MINT_PATH: ${{ github.workspace }}/mint
@@ -540,10 +547,11 @@ jobs:
         run_distro_smoke opensuse-leap "$opensuse_img"
 
   build_xcodetest:
-    needs: check
+    needs: [changes, check]
+    # Either a scheduled run from public repo, or a pull request with firestore changes.
     if: |
       (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
-      (github.event_name == 'pull_request')
+      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
     runs-on: macos-26
     timeout-minutes: 60
 
@@ -855,7 +863,11 @@ jobs:
 
 
   pod_lib_lint:
-    needs: check
+    needs: [changes, check]
+    # Either a scheduled run from public repo, or a pull request with firestore changes.
+    if: |
+      (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.changed == 'true')
     strategy:
       matrix:
         product: ['FirebaseFirestoreInternal', 'FirebaseFirestore']

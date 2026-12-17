@@ -22,8 +22,6 @@ import dataclasses
 import os
 from typing import Any
 
-import yaml
-
 from swift_typegen import config as config_lib
 from swift_typegen import graph
 from swift_typegen import merge
@@ -31,6 +29,7 @@ from swift_typegen import models
 from swift_typegen import output
 from swift_typegen import processor
 from swift_typegen import render
+import yaml
 
 # Roots resolved when neither --roots nor generatorConfig.output is configured.
 DEFAULT_ROOTS: tuple[str, ...] = (
@@ -39,6 +38,8 @@ DEFAULT_ROOTS: tuple[str, ...] = (
     "TemplateGenerateContentRequest",
     "CountTokensRequest",
     "CountTokensResponse",
+    "BidiGenerateContentClientMessage",
+    "BidiGenerateContentServerMessage",
 )
 
 
@@ -56,9 +57,9 @@ class PipelineOptions:
         generatorConfig.output surface roots (or DEFAULT_ROOTS when no output
         layout is configured).
       access_level: Access level keyword for generated types.
-      strip_prefixes: Backend prefixes to strip and merge, each of which
-          must be configured in generatorConfig.backends. None uses every
-          configured backend; an empty tuple disables prefix stripping.
+      strip_prefixes: Backend prefixes to strip and merge, each of which must be
+        configured in generatorConfig.backends. None uses every configured
+        backend; an empty tuple disables prefix stripping.
       namespace: Root Swift namespace.
       shared_models_target: Target name for shared models.
       overrides_file: Path to the overrides YAML file.
@@ -109,7 +110,7 @@ def select_backends(
 
   Args:
       strip_prefixes: Prefixes requested on the command line, or None to use
-          every configured backend.
+        every configured backend.
       config: Generator configuration.
 
   Returns:

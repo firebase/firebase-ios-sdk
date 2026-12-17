@@ -160,6 +160,19 @@ class ActionCodeURLTests: XCTestCase {
       "https://app.example.com/search?q=a%26b"
     )
 
+    // A "%" in the continue URL is `%25` there, and `%2525` in the link.
+    let encodedPercent =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2F100%2525+off"
+    let parsedEncodedPercent = ActionCodeURL(link: encodedPercent)
+    XCTAssertEqual(
+      parsedEncodedPercent?.continueURL?.absoluteString,
+      "https://app.example.com/100%25+off"
+    )
+
+    // With `%25` in the link, the decoded continue URL has a bare "%" and is not a valid URL.
+    // `URL(string:)` percent-encodes the "%" on these OS versions. Earlier versions are expected
+    // to return `nil`. No test run covers them.
     if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
       let literalPercent =
         "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
@@ -223,5 +236,42 @@ class ActionCodeURLTests: XCTestCase {
     XCTAssertNil(ActionCodeURL(link: bareEncodedQuery))
 
     XCTAssertNil(ActionCodeURL(link: "https://myapp.example.com/?=value"))
+  }
+
+  /// Tests that a parameter with an empty value is treated as not provided.
+  func testParseURLEmptyValues() {
+    XCTAssertNil(ActionCodeURL(link: "https://example.com/?foo="))
+
+    let emptyValues =
+      "https://example.com/?apiKey=&mode=resetPassword&oobCode=&continueUrl=&lang="
+    let actionCodeURL = ActionCodeURL(link: emptyValues)
+    XCTAssertNotNil(actionCodeURL)
+    XCTAssertNil(actionCodeURL?.apiKey)
+    XCTAssertEqual(actionCodeURL?.operation, .passwordReset)
+    XCTAssertNil(actionCodeURL?.code)
+    XCTAssertNil(actionCodeURL?.continueURL)
+    XCTAssertNil(actionCodeURL?.languageCode)
+  }
+
+  /// Tests that a link wrapped in `deep_link_id`, as Firebase Dynamic Links wrapped it for a
+  /// custom URL scheme, is not unwrapped.
+  func testParseURLDeepLinkIDWrappedLink() {
+    let deepLinkIDWrappedLink =
+      "com.example.app://google/link/?deep_link_id=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3FapiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3Dtestoobcode"
+    let actionCodeURL = ActionCodeURL(link: deepLinkIDWrappedLink)
+    XCTAssertNotNil(actionCodeURL)
+    XCTAssertNil(actionCodeURL?.apiKey)
+    XCTAssertEqual(actionCodeURL?.operation, .unknown)
+    XCTAssertNil(actionCodeURL?.code)
+  }
+
+  /// Tests that a link with a character that is not valid in a URL is rejected, instead of
+  /// returning a continue URL that is still percent-encoded.
+  func testParseURLLinkThatIsNotAValidURL() {
+    let linkWithSpace =
+      "https://myapp.firebaseapp.com/__/auth/action?apiKey=KEY&mode=verifyEmail&oobCode=CODE123" +
+      "&continueUrl=https%3A%2F%2Fapp.example.com%2Fdone&utm=a b"
+    XCTAssertNil(ActionCodeURL(link: linkWithSpace))
   }
 }

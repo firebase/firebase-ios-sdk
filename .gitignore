@@ -16,8 +16,6 @@ FirebaseSessions/**/GoogleService-Info.plist
 # FirebaseStorage integration tests GoogleService-Info.plist
 FirebaseStorage/Tests/Integration/Resources/GoogleService-Info.plist
 
-# FirebaseInstallations integration tests GoogleService-Info.plist
-FirebaseInstallations/Source/Tests/Resources/GoogleService-Info.plist
 
 # FirebaseMessaging integration tests GoogleService-Info.plist
 FirebaseMessaging/Tests/IntegrationTests/Resources/GoogleService-Info.plist
@@ -33,6 +31,11 @@ FirebaseStorage/Tests/Integration/Credentials.swift
 
 # FirebasePerformance dev test App and integration tests GoogleService-Info.plist
 FirebasePerformance/**/GoogleService-Info.plist
+
+# Hosted tests GoogleService-Info.plist files, decrypted by CI. HostSmokeTests's
+# has fake values and is checked in.
+IntegrationTesting/HostedTests/TestConfig/*/GoogleService-Info.plist
+!IntegrationTesting/HostedTests/TestConfig/HostSmokeTests/GoogleService-Info.plist
 
 Secrets.tar
 
