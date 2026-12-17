@@ -321,8 +321,15 @@ class AuthTests: RPCBaseTests {
       "https://www.example.com/?apiKey=testAPIKey",
       // A code for another operation.
       "https://www.example.com/?apiKey=testAPIKey&mode=resetPassword&oobCode=testoobcode",
+      // An empty code.
+      "https://www.example.com/?apiKey=testAPIKey&mode=signIn&oobCode=",
     ]
     try auth?.signOut()
+    // No request is expected. If one is sent, fail, and answer it so that the test can finish.
+    rpcIssuer.respondBlock = {
+      XCTFail("A request was sent for a link that is not a sign-in link.")
+      return try self.rpcIssuer.respond(serverErrorMessage: "INVALID_OOB_CODE")
+    }
     for link in links {
       let expectation = self.expectation(description: link)
       auth?.signIn(withEmail: kEmail, link: link) { authResult, error in
@@ -2271,6 +2278,11 @@ class AuthTests: RPCBaseTests {
     // The URL has a `mode` parameter of its own, without a value, so `link` is not read.
     let valuelessModeWithLink =
       "https://myapp.example.com/share?mode&link=https%3A%2F%2Fother.example.com%2F%3Fmode%3DsignIn%26oobCode%3Dfake"
+    // Sign-in links with an empty code, direct and wrapped in `link`.
+    let signInLinkWithEmptyCode = "https://www.example.com/?apiKey=testAPIKey&mode=signIn&oobCode="
+    let wrappedSignInLinkWithEmptyCode =
+      "https://myapp.firebaseapp.com/__/auth/links?link=https%3A%2F%2Fmyapp.firebaseapp.com%2F__%2Fauth%2Faction" +
+      "%3FapiKey%3DtestAPIKey%26mode%3DsignIn%26oobCode%3D"
 
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInLink))
     XCTAssertTrue(auth.isSignIn(withEmailLink: kFakeEmailSignInDeeplink))
@@ -2285,6 +2297,8 @@ class AuthTests: RPCBaseTests {
     XCTAssertFalse(auth.isSignIn(withEmailLink: signInLinkWithSpace))
     XCTAssertFalse(auth.isSignIn(withEmailLink: relativeWrappedLink))
     XCTAssertFalse(auth.isSignIn(withEmailLink: valuelessModeWithLink))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: signInLinkWithEmptyCode))
+    XCTAssertFalse(auth.isSignIn(withEmailLink: wrappedSignInLinkWithEmptyCode))
   }
 
   /** @fn testAuthStateChanges

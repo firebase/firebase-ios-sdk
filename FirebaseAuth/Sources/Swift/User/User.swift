@@ -1556,7 +1556,7 @@ extension User: NSSecureCoding {}
       let result = AuthDataResult(withUser: self, additionalUserInfo: nil)
       link(withEmail: emailCredential.email, password: password, authResult: result, completion)
     case let .link(link):
-      guard let actionCode = AuthWebUtils.parseURL(link)["oobCode"] else {
+      guard let actionCode = AuthWebUtils.parseURL(link)["oobCode"], !actionCode.isEmpty else {
         User.callInMainThreadWithAuthDataResultAndError(
           callback: completion,
           result: nil,
