@@ -28,12 +28,16 @@
 
     /// Translates a transcript into content turns and an optional system instruction.
     ///
-    /// - Parameter transcript: The conversation history transcript.
+    /// - Parameters:
+    ///   - transcript: The conversation history transcript.
+    ///   - modelResourceName: The target model's canonical `payloadResourceName`, used to validate
+    ///     `ServerToolContext` entries for verbatim replay. Pass `nil` to skip replay.
     /// - Returns: A tuple containing the list of content turns and an optional system instruction.
     /// - Throws: `LanguageModelError.unsupportedTranscriptContent` if unsupported entries or
     ///   segments are present.
     static func translate(
-      _ transcript: Transcript
+      _ transcript: Transcript,
+      modelResourceName: String? = nil
     ) throws -> (
       contents: [Shared.Content], systemInstruction: Shared.Content?
     ) {
@@ -85,7 +89,27 @@
         }
       }
 
-      for entry in transcript {
+      #if compiler(>=6.4.2)
+        let replay = ServerToolContextReplay(
+          entries: Array(transcript),
+          modelResourceName: modelResourceName
+        )
+      #endif  // compiler(>=6.4.2)
+
+      for (index, entry) in transcript.enumerated() {
+        #if compiler(>=6.4.2)
+          if let replayParts = replay.replacementParts[index] {
+            flushPendingReasoningIfNeeded()
+            for part in replayParts {
+              appendPart(part, role: "model")
+            }
+            continue
+          }
+          if replay.replacedIndices.contains(index) {
+            continue
+          }
+        #endif  // compiler(>=6.4.2)
+
         switch entry {
         case .instructions(let instructions):
           flushPendingReasoningIfNeeded()
@@ -158,7 +182,14 @@
 
         // `Transcript.Entry.data` was added in Xcode 27.2 (Swift 6.4.2+).
         #if compiler(>=6.4.2)
-          case .data:
+          case .data(let dataEntry):
+            if #available(iOS 27.2, macOS 27.2, watchOS 27.2, visionOS 27.2, *),
+              GeminiDataEntryKind(contentType: dataEntry.contentType) != nil
+            {
+              // Ignore un-replayed Gemini data entries without flushing pending reasoning so a
+              // `.data` entry between `.reasoning` and `.response` never detaches a signature.
+              break
+            }
             throw makeUnsupportedError(
               entry,
               description: "Data transcript entries are not supported."

@@ -46,7 +46,7 @@ package struct ModelResource: Sendable, Hashable, Equatable {
   /// ### Formats
   /// - **Gemini Developer API:** `models/{modelID}`
   /// - **Gemini Enterprise Agent Platform:** `publishers/google/models/{modelID}`
-  let payloadResourceName: String
+  package let payloadResourceName: String
 
   /// Creates a new model resource configuration.
   ///

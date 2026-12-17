@@ -32,27 +32,43 @@
     ///   - isAtToolCallingTurnLimit: Whether the session has reached the maximum number of
     ///     tool-calling turns for the current prompt. If `true`, the request tells Gemini not to
     ///     call functions.
+    ///   - builtInTools: Built-in Gemini tools enabled on the model. Always empty on OS 27.0 and
+    ///     27.1 because the public setter requires OS 27.2+.
+    ///   - modelResourceName: The target model's canonical `payloadResourceName`, forwarded to
+    ///     transcript translation for `ServerToolContext` replay matching.
     /// - Returns: A `GenerateContent.Request` configured for the Gemini API.
     /// - Throws: An error if transcript or schema translation fails, or if the request specifies an
     ///   unrecognized tool calling mode.
     static func translate(
       _ request: LanguageModelExecutorGenerationRequest,
-      isAtToolCallingTurnLimit: Bool
+      isAtToolCallingTurnLimit: Bool,
+      builtInTools: [GeminiBuiltInToolStorage] = [],
+      modelResourceName: String? = nil
     ) throws -> GenerateContent.Request {
       let (contents, systemInstruction) = try GeminiTranscriptTranslator.translate(
-        request.transcript
+        request.transcript,
+        modelResourceName: modelResourceName
       )
-      let tools: [Shared.Tool]?
+      var combinedTools: [Shared.Tool]
       if request.enabledToolDefinitions.isEmpty {
         // Declaring the tools in this case is best effort: function calling is disabled, so skip
         // any tool whose schema can't be translated instead of failing the request. If no tool
         // can be translated, the request is sent without declarations.
-        tools = translateToolsBestEffort(toolDefinitionsForRequestWithoutEnabledTools(in: request))
+        combinedTools =
+          translateToolsBestEffort(toolDefinitionsForRequestWithoutEnabledTools(in: request)) ?? []
       } else {
-        tools = try translateTools(request.enabledToolDefinitions)
+        combinedTools = try translateTools(request.enabledToolDefinitions) ?? []
       }
-      let hasFunctionDeclarations =
-        tools?.contains { $0.functionDeclarations?.isEmpty == false } ?? false
+      let hasFunctionDeclarations = combinedTools.contains {
+        $0.functionDeclarations?.isEmpty == false
+      }
+      let canonicalBuiltInTools = GeminiBuiltInToolStorage.canonicalized(builtInTools)
+      for tool in canonicalBuiltInTools {
+        combinedTools.append(tool.wireTool)
+      }
+      let tools: [Shared.Tool]? = combinedTools.isEmpty ? nil : combinedTools
+      let hasServerSideBuiltInTools = canonicalBuiltInTools.contains(where: \.isServerSide)
+      let includeServerSideToolInvocations = hasServerSideBuiltInTools && hasFunctionDeclarations
 
       return try GenerateContent.Request {
         $0.systemInstruction = systemInstruction
@@ -64,7 +80,8 @@
           isFunctionCallingDisabled: isFunctionCallingDisabled(
             for: request,
             isAtToolCallingTurnLimit: isAtToolCallingTurnLimit
-          )
+          ),
+          includeServerSideToolInvocations: includeServerSideToolInvocations
         )
         $0.generationConfig = try translateGenerationConfig(schema: request.schema)
       }
@@ -227,17 +244,21 @@
     ///   - isFunctionCallingDisabled: Whether the request must not call functions (see
     ///     `isFunctionCallingDisabled(for:isAtToolCallingTurnLimit:)`). If `true`, function calling
     ///     is disabled whatever `toolCallingMode` is, so that the model gives a final response.
+    ///   - includeServerSideToolInvocations: Whether to request server-side tool call and response
+    ///     parts in the model output. Applied only when `hasFunctionDeclarations` is `true`
+    ///     (combining server-side built-in tools with function declarations).
     /// - Returns: A `ToolConfig`, or `nil` if no configuration is needed.
     /// - Throws: `LanguageModelError.unsupportedCapability` if function calling isn't disabled and
     ///   `toolCallingMode` is a mode that this version of the SDK does not recognize.
     static func translateToolConfig(
       toolCallingMode: GenerationOptions.ToolCallingMode?,
       hasFunctionDeclarations: Bool,
-      isFunctionCallingDisabled: Bool
+      isFunctionCallingDisabled: Bool,
+      includeServerSideToolInvocations: Bool = false
     ) throws -> Shared.ToolConfig? {
-      // Computed independently of the `ToolConfig` check below to allow future options (such
-      // as `includeServerSideToolInvocations`) when built-in tools are present without function
-      // declarations.
+      // `includeServerSideToolInvocations` is applied only when combining server-side built-in
+      // tools with function declarations, so `ToolConfig` is omitted when `functionCallingConfig`
+      // is `nil`.
       let functionCallingConfig: Shared.FunctionCallingConfig?
       if hasFunctionDeclarations {
         let callingMode: Shared.FunctionCallingConfig.Mode
@@ -278,7 +299,10 @@
         return nil
       }
 
-      return Shared.ToolConfig { $0.functionCallingConfig = functionCallingConfig }
+      return Shared.ToolConfig {
+        $0.functionCallingConfig = functionCallingConfig
+        $0.includeServerSideToolInvocations = includeServerSideToolInvocations ? true : nil
+      }
     }
   }
 #endif  // compiler(>=6.4) && (FoundationModelsFake || canImport(FoundationModels))
