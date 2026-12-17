@@ -199,6 +199,10 @@ func packageProducts() -> [Product] {
       targets: ["FirebaseRemoteConfig"]
     ),
     .library(
+      name: "FirebaseSQL",
+      targets: ["FirebaseSQL"]
+    ),
+    .library(
       name: "FirebaseStorage",
       targets: ["FirebaseStorage"]
     ),
@@ -1253,6 +1257,28 @@ func packageTargets() -> [Target] {
       name: "FirebaseSessionsUnit",
       dependencies: ["FirebaseSessions"],
       path: "FirebaseSessions/Tests/Unit"
+    ),
+
+    // MARK: - Firebase SQL
+
+    .target(
+      name: "FirebaseSQL",
+      dependencies: [
+        "FirebaseAppCheckInterop",
+        "FirebaseAuthInterop",
+        "FirebaseCore",
+        "FirebaseCoreExtension",
+      ],
+      path: "FirebaseSQL/Sources"
+    ),
+    .testTarget(
+      name: "FirebaseSQLUnit",
+      dependencies: [
+        "FirebaseSQL",
+        "FirebaseAppCheckInterop",
+        "FirebaseAuthInterop",
+      ],
+      path: "FirebaseSQL/Tests/Unit"
     ),
 
     // MARK: - Firebase Storage
