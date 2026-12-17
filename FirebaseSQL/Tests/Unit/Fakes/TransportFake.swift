@@ -56,7 +56,10 @@ struct FakeResponse: Sendable {
 
 /// An `HTTPTransport` that records the requests, and answers them with the responses or errors that
 /// a test queued, with a handler, or with a default response.
-final class TransportFake: HTTPTransport {
+///
+/// The conformance names the module, because FirebaseCoreInternal, which this file imports for
+/// `UnfairLock`, has an `HTTPTransport` of its own.
+final class TransportFake: FirebaseSQL.HTTPTransport {
   /// Answers the request with the given index, from 0.
   typealias Handler = @Sendable (URLRequest, Int) async throws -> FakeResponse
 
