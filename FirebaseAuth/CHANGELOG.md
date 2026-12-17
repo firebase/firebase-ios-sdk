@@ -23,7 +23,10 @@
   import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
 - [fixed] `Auth.signIn(withEmail:link:)`, `Auth.signIn(with:)`, and
   `User.link(with:)` no longer crash when the email link is not a sign-in
-  link. They now fail with `AuthErrorCode.invalidActionCode`
+  link. A link with an empty sign-in code is no longer a sign-in link, and
+  `Auth.isSignIn(withEmailLink:)` (`isSignInWithEmailLink:`) returns `false`
+  for it. For such links, the methods now fail with
+  `AuthErrorCode.invalidActionCode`
   (`FIRAuthErrorCodeInvalidActionCode`). (#17216)
 - [fixed] `User.link(with:)` with an email and password, email link, or Game
   Center credential now fails when the user's ID token can't be fetched.
