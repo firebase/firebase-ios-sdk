@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'FirebaseSQL'
-  s.version          = '13.3.0'
+  s.version          = '13.4.0'
   s.summary          = 'Firebase SQL SDK'
 
   s.description      = <<-DESC
@@ -44,10 +44,10 @@ PostgREST API, with the Firebase Authentication and Firebase App Check tokens of
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.google.firebase.FirebaseSQL'
   }
 
-  s.dependency 'FirebaseAppCheckInterop', '~> 13.3.0'
-  s.dependency 'FirebaseAuthInterop', '~> 13.3.0'
-  s.dependency 'FirebaseCore', '~> 13.3.0'
-  s.dependency 'FirebaseCoreExtension', '~> 13.3.0'
+  s.dependency 'FirebaseAppCheckInterop', '~> 13.4.0'
+  s.dependency 'FirebaseAuthInterop', '~> 13.4.0'
+  s.dependency 'FirebaseCore', '~> 13.4.0'
+  s.dependency 'FirebaseCoreExtension', '~> 13.4.0'
 
   s.test_spec 'unit' do |unit_tests|
     unit_tests_dir = 'FirebaseSQL/Tests/Unit/'
