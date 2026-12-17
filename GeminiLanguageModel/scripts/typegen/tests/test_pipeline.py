@@ -20,11 +20,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import yaml
-
 from swift_typegen import config as config_lib
 from swift_typegen import models
 from swift_typegen import pipeline
+import yaml
 
 DEVELOPER = config_lib.Backend(
     "GoogleAiGenerativelanguageV1beta", "gl-developer"
@@ -658,6 +657,59 @@ class TestRunPipelineWithOutputLayout(unittest.TestCase):
     self.assertIn(
         "dynamicContainer.decode(Core.JSONValue.self, forKey: key)", common
     )
+    mock_format.assert_called_once()
+
+  def test_run_unifies_backend_field_aliases_end_to_end(self, mock_format):
+    with open(self.spec, encoding="utf-8") as f:
+      spec = yaml.safe_load(f)
+    spec["components"]["schemas"][f"{DEVELOPER.prefix}RequestA"] = {
+        "type": "object",
+        "properties": {
+            "citationSources": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Developer citations.",
+            }
+        },
+    }
+    spec["components"]["schemas"][f"{ENTERPRISE.prefix}RequestA"] = {
+        "type": "object",
+        "properties": {
+            "citations": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Enterprise citations.",
+            }
+        },
+    }
+    write_yaml(self.spec, spec)
+    self._enable_namespaces(
+        backends=[
+            {"prefix": DEVELOPER.prefix, "tag": DEVELOPER.tag},
+            {"prefix": ENTERPRISE.prefix, "tag": ENTERPRISE.tag},
+        ],
+        backendFieldAliases={
+            "RequestA": {
+                "citations": {
+                    DEVELOPER.tag: "citationSources",
+                    ENTERPRISE.tag: "citations",
+                }
+            }
+        },
+    )
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+      pipeline.run(self.options)
+    self.assertNotIn("Warning:", out.getvalue())
+    with open(
+        os.path.join(self.out, "A", "A+RequestA.swift"), encoding="utf-8"
+    ) as f:
+      request = f.read()
+    self.assertIn("package var citations: [String]?", request)
+    self.assertNotIn("package var citationSources:", request)
+    self.assertNotIn("not supported", request)
+    self.assertIn("case citationSources", request)
+    self.assertIn("case citations", request)
+    self.assertIn(".geminiWireBackend", request)
     mock_format.assert_called_once()
 
   def test_run_rejects_namespace_option_with_namespaced_layout(

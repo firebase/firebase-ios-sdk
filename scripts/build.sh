@@ -45,6 +45,7 @@ product can be one of:
   GoogleDataTransport
   Performance
   FirebaseAIIntegration
+  HostedTests-<scheme> (see IntegrationTesting/HostedTests/README.md)
   ClientApp
 platform can be one of:
   iOS (default)
@@ -148,7 +149,7 @@ function RunXcodebuild() {
 
   local result=0
   NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$log_filename" | \
-    "${xcbeautify_cmd[@]}" \
+    NSUnbufferedIO=YES "${xcbeautify_cmd[@]}" \
     && { [[ "$has_retry_flag" == "true" ]] || CheckUnexpectedFailures "$log_filename"; } \
     || result=$?
 
@@ -161,7 +162,7 @@ function RunXcodebuild() {
     active_log="$retry_log_filename"
     result=0
     NSUnbufferedIO=YES xcodebuild "$@" 2>&1 | tee "$retry_log_filename" | \
-      "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
+      NSUnbufferedIO=YES "${xcbeautify_cmd[@]}" && CheckUnexpectedFailures "$retry_log_filename" \
       || result=$?
   fi
 
@@ -692,6 +693,34 @@ case "$product-$platform-$method" in
       -retry-tests-on-failure \
       -test-iterations 3 \
       test-without-building
+    ;;
+
+  # Test suites that need a host app, in IntegrationTesting/HostedTests. The product is
+  # "HostedTests-<scheme>", for example `scripts/build.sh HostedTests-HostSmokeTests tvOS`.
+  HostedTests-*-build | HostedTests-*-build-for-testing)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "$method"
+    ;;
+
+  HostedTests-*-test-without-building)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
+      test-without-building
+    ;;
+
+  HostedTests-*-*)
+    RunXcodebuild \
+      -project 'IntegrationTesting/HostedTests/HostedTests.xcodeproj' \
+      -scheme "${product#HostedTests-}" \
+      "${xcb_flags[@]}" \
+      "${test_flags[@]}" \
+      test
     ;;
 
   Sessions-*-integration)
