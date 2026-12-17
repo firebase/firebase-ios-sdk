@@ -1299,7 +1299,7 @@ extension Auth: AuthInterop {
       return false
     }
     let queryItems = AuthWebUtils.parseURL(link)
-    if let _ = queryItems["oobCode"],
+    if let oobCode = queryItems["oobCode"], !oobCode.isEmpty,
        let mode = queryItems["mode"],
        mode == "signIn" {
       return true
