@@ -380,6 +380,8 @@ extension User: NSSecureCoding {}
   /// * `AuthErrorCodeUserMismatch` -  Indicates that an attempt was made to
   ///    reauthenticate with a user which is not the current user.
   /// * `AuthErrorCodeInvalidEmail` - Indicates the email address is malformed.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates an email link credential whose link is not
+  ///    an email sign-in link. Check the link with `Auth.isSignIn(withEmailLink:)` first.
   /// - Parameter credential: A user-supplied credential, which will be validated by the server.
   /// This can be a successful third-party identity provider sign-in, or an email address and
   /// password.
@@ -457,6 +459,8 @@ extension User: NSSecureCoding {}
   /// * `AuthErrorCodeUserMismatch` -  Indicates that an attempt was made to
   ///    reauthenticate with a user which is not the current user.
   /// * `AuthErrorCodeInvalidEmail` - Indicates the email address is malformed.
+  /// * `AuthErrorCodeInvalidActionCode` - Indicates an email link credential whose link is not
+  ///    an email sign-in link. Check the link with `Auth.isSignIn(withEmailLink:)` first.
   /// - Parameter credential: A user-supplied credential, which will be validated by the server.
   /// This can be a successful third-party identity provider sign-in, or an email address and
   /// password.
