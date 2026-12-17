@@ -36,14 +36,17 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       # True when a pull request changes files that all of the jobs depend on.
-      changed: ${{ steps.firestore_src_changes.outputs.sources == 'true' || steps.related_changes.outputs.other_changes == 'true' }}
-      # True when a pull request changes `Package.swift`, which only the `spm-*` jobs depend on.
-      # The other jobs build with CMake or CocoaPods.
+      changed: ${{ steps.firestore_src_changes.outputs.sources == 'true' || steps.related_changes.outputs.other_changes == 'true' || steps.build_scripts.outputs.changed == 'true' }}
+      # True when a pull request changes files that only the `spm-*` jobs depend on. The other
+      # jobs build with CMake or CocoaPods.
       spm_changed: ${{ steps.related_changes.outputs.spm_changes == 'true' }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           persist-credentials: false
+          # Also fetch the parents of the pull request's merge commit, so that the
+          # `build_scripts` step can read the base branch's versions of the build scripts.
+          fetch-depth: 2
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         id: firestore_src_changes
         with:
@@ -77,21 +80,24 @@ jobs:
               #
               # Note that this doesn't include check scripts because changing those will
               # already trigger the check workflow.
-              - 'scripts/build.sh'
-              - 'scripts/install_prereqs.sh'
-              - 'scripts/localize_podfile.swift'
+              #
+              # `scripts/build.sh` and `scripts/install_prereqs.sh` aren't listed either: they
+              # serve every product, so the `build_scripts` step compares the code in them
+              # that these jobs run.
+              - 'scripts/build_script_diff.py'
               - 'scripts/pod_lib_lint.rb'
               - 'scripts/run_firestore_emulator.sh'
-              - 'scripts/setup_*'
+              - 'scripts/setup_bundler.sh'
+              - 'scripts/setup_check.sh'
+              - 'scripts/setup_simulator.sh'
+              - 'scripts/setup_spm_tests.sh'
               - 'scripts/sync_project.rb'
-              - 'scripts/test_quickstart.sh'
               - 'scripts/xcresult_logs.py'
 
               # This workflow
               - '.github/workflows/sdk.firestore.yml'
 
               # Workflows this one depends on.
-              - '.github/workflows/_spm.yml'
               - '.github/workflows/_cocoapods.yml'
 
               # Rebuild on Ruby infrastructure changes.
@@ -101,10 +107,32 @@ jobs:
               # Package.swift
               - 'Package.swift'
 
+              # The workflow that the `spm-binary` job calls.
+              - '.github/workflows/_spm.yml'
+
+      # The arguments are the `product-platform-method` values of the `scripts/build.sh` and
+      # `scripts/install_prereqs.sh` calls in this workflow, and of the `scripts/build.sh` call
+      # that `_spm.yml` makes for `spm-binary`. Update them when those calls change. If the
+      # comparison fails, the jobs run.
+      - name: Compare the build script code that these jobs run
+        id: build_scripts
+        if: github.event_name == 'pull_request'
+        run: |
+          if scripts/build_script_diff.py --base 'HEAD^1' \
+              --script scripts/build.sh --script scripts/install_prereqs.sh \
+              Firestore-{macOS,Linux}-cmake \
+              {Firestore,FirestoreEnterprise}-{iOS,macOS,tvOS}-{xcodebuild,xcodetest} \
+              FirebaseFirestore-{iOS,tvOS,macOS,catalyst,visionOS}-spmbuildonly \
+              FirebaseFirestoreTests-iOS-spm; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
     needs: changes
     # Either a scheduled run from public repo, or a pull request with firestore or
-    # Package.swift changes. The `spm-*` jobs run whenever this job does.
+    # SPM-only changes. The `spm-*` jobs run whenever this job does.
     if: |
       (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') ||
       (github.event_name == 'pull_request' &&
@@ -1096,6 +1124,8 @@ jobs:
 
   # TODO: Disable until FirebaseUI is updated to accept Firebase 9 and
   # quickstart is updated to accept Firebase UI 12
+  # When restoring this job, also add `scripts/setup_quickstart.sh` and
+  # `scripts/test_quickstart.sh` to the `other_changes` filter of the `changes` job.
   # quickstart:
   #   uses: ./.github/workflows/_quickstart.yml
   #   with:
