@@ -19,6 +19,9 @@ swift test --filter GeminiLanguageModelTests
 | Suite / File | Scope | Strategy |
 |---|---|---|
 | [`GeminiLanguageModelTests.swift`](GeminiLanguageModelTests.swift) | Protocol conformance, single/multi-turn responses, streaming, tool calling | Unit (`MockHTTPURLProtocol`) |
+| [`BuiltInToolTranslationTests.swift`](BuiltInToolTranslationTests.swift) | Built-in tool configuration, `ToolConfig` gating, `ModelTurnRecorder`, `ServerToolContextReplay`, and `supportsDataEntryType(_:)` | Unit (pure transformation) |
+| [`GroundingTests.swift`](GroundingTests.swift) | `Grounding` persistence, UTF-8 citation resolution, accumulator fallback/remapping, merging, and `.gemini` proxies | Unit (pure transformation) |
+| [`GoogleSearchSessionTests.swift`](GoogleSearchSessionTests.swift) | End-to-end mocked Google Search sessions, streaming, structured output, tool combination, `DynamicProfile`, persistence, and multi-model switching | Unit (isolated `URLProtocol`) |
 | [`GenerationSchema+GeminiTests.swift`](GenerationSchema+GeminiTests.swift) | JSON Schema encoding and property ordering conversion | Unit (pure transformation) |
 | [`GeminiRequestTranslatorTests.swift`](GeminiRequestTranslatorTests.swift) | Request, generation config, tool declarations, tool mode mapping, and tool-calling turn counting | Unit (pure transformation) |
 | [`GeminiTranscriptTranslatorTests.swift`](GeminiTranscriptTranslatorTests.swift) | Apple `Transcript` <-> Gemini payload mapping (tools, reasoning, prompts, image parts) | Unit (pure transformation) |

@@ -121,7 +121,7 @@
         return ModelResource(
           modelID: modelID,
           urlResourceName: resourcePath,
-          payloadResourceName: "models/\(modelID)"
+          payloadResourceName: "publishers/google/models/\(modelID)"
         )
       }
     }

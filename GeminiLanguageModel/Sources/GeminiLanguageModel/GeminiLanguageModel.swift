@@ -59,6 +59,10 @@
     /// Gemini API calls.
     public let executorConfiguration: Executor.Configuration
 
+    /// Built-in Gemini tools enabled for this model, stored outside `executorConfiguration` so
+    /// toggling tools in `DynamicProfile` reuses the session's cached executor.
+    var builtInToolsStorage: [GeminiBuiltInToolStorage] = []
+
     /// Initializes a new Gemini language model.
     ///
     /// - Parameters:

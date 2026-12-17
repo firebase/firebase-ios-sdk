@@ -45,25 +45,6 @@
 
         /// The `URLSessionConfiguration` to use.
         let sessionConfiguration: URLSessionConfiguration
-
-        /// Initializes an executor configuration.
-        ///
-        /// - Parameters:
-        ///   - modelResource: The model resource configuration.
-        ///   - endpointConfiguration: The network endpoint configuration.
-        ///   - headerProvider: An optional async provider for dynamic headers.
-        ///   - sessionConfiguration: The `URLSessionConfiguration` to use.
-        init(
-          modelResource: ModelResource,
-          endpointConfiguration: EndpointConfiguration,
-          headerProvider: HeaderProvider?,
-          sessionConfiguration: URLSessionConfiguration
-        ) {
-          self.modelResource = modelResource
-          self.endpointConfiguration = endpointConfiguration
-          self.headerProvider = headerProvider
-          self.sessionConfiguration = sessionConfiguration
-        }
       }
 
       /// The maximum number of tool-calling turns allowed in response to a single prompt.
@@ -103,7 +84,9 @@
           >= Self.maximumToolCallingTurns
         let generateRequest = try GeminiRequestTranslator.translate(
           request,
-          isAtToolCallingTurnLimit: isAtToolCallingTurnLimit
+          isAtToolCallingTurnLimit: isAtToolCallingTurnLimit,
+          builtInTools: model.builtInToolsStorage,
+          modelResourceName: configuration.modelResource.payloadResourceName
         )
 
         let client = GeminiAPIClient(
@@ -138,6 +121,11 @@
           var latestUsage: GenerateContent.UsageMetadata?
           var responseTokenCounter = StreamedTokenCounter()
           var reasoningTokenCounter = StreamedTokenCounter()
+          #if compiler(>=6.4.2)
+            var turnRecorder = ModelTurnRecorder()
+            var groundingAccumulator = GeminiGroundingAccumulator()
+            var emittedResponseEntry = false
+          #endif  // compiler(>=6.4.2)
 
           for try await chunk in stream {
             try Task.checkCancellation()
@@ -160,7 +148,14 @@
               )
 
               for part in parts {
-                if let thoughtSignature = part.thoughtSignature, !thoughtSignature.isEmpty {
+                #if compiler(>=6.4.2)
+                  let isServerToolPart = ServerToolContext.isServerToolPart(part)
+                #else
+                  let isServerToolPart = false
+                #endif  // compiler(>=6.4.2)
+                if !isServerToolPart, let thoughtSignature = part.thoughtSignature,
+                  !thoughtSignature.isEmpty
+                {
                   let signatureData = Data(thoughtSignature.utf8)
                   await channel.send(
                     .reasoning(
@@ -182,6 +177,9 @@
                       )
                     )
                   } else {
+                    #if compiler(>=6.4.2)
+                      emittedResponseEntry = true
+                    #endif  // compiler(>=6.4.2)
                     let tokenCount = responseTokenCounter.nextTokenCount(
                       forRunningTotal: chunk.usageMetadata?.candidatesTokenCount
                     )
@@ -194,11 +192,17 @@
                   }
                 }
 
+                #if compiler(>=6.4.2)
+                  var emittedFunctionCallID: String?
+                #endif  // compiler(>=6.4.2)
                 if case .functionCall(let call) = part.data {
                   // `validateFunctionCalls` has already checked that every function call in this
                   // chunk has a name and is allowed for this request, so this doesn't throw.
                   let name = try Self.functionName(of: call)
                   let callID = call.id ?? UUID().uuidString
+                  #if compiler(>=6.4.2)
+                    emittedFunctionCallID = callID
+                  #endif  // compiler(>=6.4.2)
                   let argsString: String
                   if let args = call.args, !args.isEmpty {
                     let data = try jsonEncoder.encode(Core.JSONValue.object(args))
@@ -218,13 +222,70 @@
                     )
                   )
                 }
+
+                #if compiler(>=6.4.2)
+                  turnRecorder.record(part, functionCallID: emittedFunctionCallID)
+                  groundingAccumulator.recordPart(part)
+                #endif  // compiler(>=6.4.2)
               }
             }
+
+            #if compiler(>=6.4.2)
+              if let groundingMetadata = chunk.candidates?.first?.groundingMetadata {
+                groundingAccumulator.merge(groundingMetadata)
+              }
+            #endif  // compiler(>=6.4.2)
 
             if let usage = chunk.usageMetadata {
               latestUsage = usage
             }
           }
+
+          #if compiler(>=6.4.2)
+            if #available(iOS 27.2, macOS 27.2, watchOS 27.2, visionOS 27.2, *) {
+              // Encode the server-tool context before sending grounding so a throwing encode
+              // cannot leave a grounding entry without its companion context.
+              let contextData: Data? =
+                if turnRecorder.containsServerToolParts {
+                  try ServerToolContext(
+                    model: configuration.modelResource.payloadResourceName,
+                    parts: turnRecorder.parts
+                  ).encoded()
+                } else {
+                  nil
+                }
+
+              let groundingEntryID = UUID().uuidString
+              if let grounding = groundingAccumulator.build(
+                id: groundingEntryID,
+                responseEntryID: emittedResponseEntry ? responseEntryID : nil,
+                recorder: turnRecorder
+              ) {
+                let dataEntry = grounding.transcriptRepresentation
+                await channel.send(
+                  .data(
+                    entryID: groundingEntryID,
+                    action: .update(
+                      contentType: dataEntry.contentType,
+                      content: dataEntry.content
+                    )
+                  )
+                )
+              }
+
+              if let contextData {
+                await channel.send(
+                  .data(
+                    entryID: UUID().uuidString,
+                    action: .update(
+                      contentType: GeminiDataEntryKind.serverToolContext.contentType,
+                      content: contextData
+                    )
+                  )
+                )
+              }
+            }
+          #endif  // compiler(>=6.4.2)
 
           if let usage = latestUsage {
             // `cachedTokenCount` is documented to be at most `totalTokenCount`, and a cached count

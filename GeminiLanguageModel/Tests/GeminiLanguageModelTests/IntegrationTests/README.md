@@ -81,6 +81,14 @@ All integration tests are parameterized across
   images in multi-turn history. These tests use the default sampling mode with
   tightly constrained prompts, since many Gemini 3 models don't support greedy
   sampling.
+* [`GoogleSearchIntegrationTests.swift`](GoogleSearchIntegrationTests.swift):
+  Parameterized integration tests (Xcode 27.2+, `gemini-3.8-flash`) for
+  Grounding with Google Search, covering streaming with `collect()`, structured
+  output (Issue 1), tool combination with a client `Tool` (Issue 2), multi-byte
+  citation resolution and `domain` availability (Issues 4 and 5), `imageSearch`
+  HTTP 400 rejection (Issue 5), `DynamicProfile` `disallowed`/search-off
+  transitions, and Search-only replay after removing a hidden-schema tool
+  (Issue 6).
 * [`IntegrationTestingBackend+GeminiLanguageModel.swift`](IntegrationTestingBackend+GeminiLanguageModel.swift):
   Convenience extension providing `backend.makeModel()` to instantiate a
   pre-configured `GeminiLanguageModel`.

@@ -1,3 +1,14 @@
+# Unreleased
+- [feature] Added **Public Preview** Grounding with Google Search support to
+  `GeminiLanguageModel` on iOS, macOS, watchOS, and visionOS 27.2+ (Xcode
+  27.2+). Configure built-in tools via
+  `ai.geminiLanguageModel(name:builtInTools:)` or reuse a cached executor across
+  `DynamicProfile` turns with `builtInTools(_:)`, and read attribution and
+  Search Suggestions via `.gemini.grounding` (and `.gemini.groundings` /
+  `.gemini.grounding(for:)` on transcripts). On the Gemini Developer API,
+  structured output (`generating:` / `GenerationSchema`) with Google Search
+  currently omits grounding metadata (`grounding` is `nil`).
+
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
   model, so tools that take an `ImageReference`, such as Vision's

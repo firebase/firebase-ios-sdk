@@ -29,11 +29,19 @@
         preconditionFailure("Invalid Gemini API hostname in URL: \(endpointURL)")
       }
 
+      let payloadResourceName: String
+      switch firebaseAI.apiConfig.service {
+      case .googleAI:
+        payloadResourceName = "models/\(name)"
+      case .agentPlatform:
+        payloadResourceName = "publishers/google/models/\(name)"
+      }
+
       self.init(
         modelResource: ModelResource(
           modelID: name,
           urlResourceName: firebaseAI.modelResourceName(modelName: name),
-          payloadResourceName: "models/\(name)"
+          payloadResourceName: payloadResourceName
         ),
         endpointConfiguration: EndpointConfiguration(
           host: host,
