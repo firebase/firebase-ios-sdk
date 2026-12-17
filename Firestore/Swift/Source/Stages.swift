@@ -518,26 +518,14 @@ class Sample: Stage {
 
 class Union: Stage {
   let name: String = "union"
-  private let other: Pipeline
-  private let db: Firestore?
-
-  var bridge: __StageBridge {
-    if let bridgeDb = other.db ?? db {
-      let otherBridge = __PipelineBridge(stages: other.stages.map { $0.bridge }, db: bridgeDb)
-      return __UnionStageBridge(other: otherBridge)
-    }
-    return __RawStageBridge(
-      name: name,
-      params: [__PipelineExprBridge(stages: other.stages.map { $0.bridge })],
-      options: nil
-    )
-  }
+  let bridge: __StageBridge
+  private var other: Pipeline
 
   let errorMessage: String?
 
-  init(other: Pipeline, db: Firestore? = nil) {
+  init(other: Pipeline) {
     self.other = other
-    self.db = db
+    bridge = __UnionStageBridge(stages: other.stages.map { $0.bridge })
     errorMessage = other.errorMessage
   }
 }

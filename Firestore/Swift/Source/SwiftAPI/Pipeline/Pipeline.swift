@@ -813,7 +813,7 @@ public class Pipeline: @unchecked Sendable {
   /// - Parameter other: Another `Pipeline` whose documents will be unioned.
   /// - Returns: A new `Pipeline` object with this stage appended.
   public func union(with other: Pipeline) -> Pipeline {
-    let stage = Union(other: other, db: db)
+    let stage = Union(other: other)
     return Pipeline(stages: stages + [stage], db: db)
   }
 

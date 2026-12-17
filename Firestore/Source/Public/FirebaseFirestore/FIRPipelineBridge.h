@@ -247,6 +247,7 @@ NS_SWIFT_SENDABLE
 NS_SWIFT_NAME(__UnionStageBridge)
 @interface __FIRUnionStageBridge : __FIRStageBridge
 - (id)initWithOther:(__FIRPipelineBridge *)other;
+- (id)initWithStages:(NSArray<__FIRStageBridge *> *)stages;
 @end
 
 NS_SWIFT_SENDABLE
