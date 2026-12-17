@@ -18,6 +18,10 @@ import XCTest
 @testable import FirebaseSQL
 
 /// Tests `URLSessionTransport` with a `URLProtocol` that answers without network.
+///
+/// Custom `URLProtocol` classes can't intercept `URLSession` traffic on watchOS, see
+/// https://developer.apple.com/documentation/foundation/urlprotocol: the requests would reach the
+/// network instead. On watchOS, the tests that need ``StubURLProtocol`` are skipped.
 final class TransportTests: XCTestCase {
   /// The answer of ``StubURLProtocol`` to a request whose path doesn't end with `fail` or `hang`.
   private struct Echo: Decodable {
@@ -31,10 +35,15 @@ final class TransportTests: XCTestCase {
     }
   }
 
-  private static func makeTransport() -> URLSessionTransport {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.protocolClasses = [StubURLProtocol.self]
-    return URLSessionTransport(session: URLSession(configuration: configuration))
+  /// Returns a transport whose requests ``StubURLProtocol`` answers, or skips the test on watchOS.
+  private static func makeTransport() throws -> URLSessionTransport {
+    #if os(watchOS)
+      throw XCTSkip("Custom URL protocols are unsupported in watchOS 2 and later.")
+    #else
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [StubURLProtocol.self]
+      return URLSessionTransport(session: URLSession(configuration: configuration))
+    #endif
   }
 
   private static func request(_ path: String) -> URLRequest {
@@ -55,14 +64,16 @@ final class TransportTests: XCTestCase {
     XCTAssertEqual(echo.header("X-Test"), "value")
   }
 
-  func testTheTransportThrowsTheErrorOfARequestWithoutResponse() async {
-    let error = await thrownError { try await Self.makeTransport().send(Self.request("fail")) }
+  func testTheTransportThrowsTheErrorOfARequestWithoutResponse() async throws {
+    let transport = try Self.makeTransport()
+
+    let error = await thrownError { try await transport.send(Self.request("fail")) }
 
     XCTAssertEqual((error as? URLError)?.code, .cannotFindHost)
   }
 
   func testCancellingTheTaskCancelsTheDataTask() async throws {
-    let transport = Self.makeTransport()
+    let transport = try Self.makeTransport()
     let request = Self.request("hang")
     let task = Task { _ = try await transport.send(request) }
     try await Task.sleep(nanoseconds: 20_000_000)
@@ -73,8 +84,8 @@ final class TransportTests: XCTestCase {
     XCTAssertEqual((error as? URLError)?.code, .cancelled)
   }
 
-  func testATaskThatIsCancelledBeforeTheRequestCancelsTheDataTask() async {
-    let transport = Self.makeTransport()
+  func testATaskThatIsCancelledBeforeTheRequestCancelsTheDataTask() async throws {
+    let transport = try Self.makeTransport()
     let request = Self.request("hang")
 
     let task = Task {
@@ -96,11 +107,12 @@ final class TransportTests: XCTestCase {
   }
 
   func testARequestReachesTheURLSessionWithItsURLAndItsHeaders() async throws {
+    let transport = try Self.makeTransport()
     let app = SQLTestValues.makeApp()
     let serviceURL = try SQLTestValues.config.serviceURL(projectID: SQLTestValues.projectID).get()
     let sql = SQL(app: app, config: SQLTestValues.config, serviceURL: serviceURL,
                   auth: AuthInteropFake(token: "auth-token"), appCheck: nil,
-                  transport: Self.makeTransport(), retryDelay: { _ in 0 })
+                  transport: transport, retryDelay: { _ in 0 })
 
     let result: OperationResult<Echo> = try await sql.from("todos").select("id,title")
       .eq("title", value: "a b+c;d")
