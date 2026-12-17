@@ -1272,19 +1272,9 @@ inline std::string EnsureLeadingSlash(const std::string &path) {
 @end
 
 @implementation __FIRUnionStageBridge {
-  __FIRPipelineBridge *_Nullable _other;
-  NSArray<__FIRStageBridge *> *_Nullable _stages;
+  NSArray<__FIRStageBridge *> *_stages;
   Boolean isUserDataRead;
   std::shared_ptr<Union> cpp_union_stage;
-}
-
-- (id)initWithOther:(__FIRPipelineBridge *)other {
-  self = [super init];
-  if (self) {
-    _other = other;
-    isUserDataRead = NO;
-  }
-  return self;
 }
 
 - (id)initWithStages:(NSArray<__FIRStageBridge *> *)stages {
@@ -1298,21 +1288,17 @@ inline std::string EnsureLeadingSlash(const std::string &path) {
 
 - (std::shared_ptr<api::Stage>)cppStageWithReader:(FSTUserDataReader *)reader {
   if (!isUserDataRead) {
-    if (_other != nil) {
-      cpp_union_stage = std::make_shared<Union>([_other cppPipelineWithReader:reader]);
-    } else {
-      std::vector<std::shared_ptr<api::Stage>> cpp_stages;
-      cpp_stages.reserve(_stages.count);
-      for (__FIRStageBridge *stage in _stages) {
-        cpp_stages.push_back([stage cppStageWithReader:reader]);
-      }
-      auto other_pipeline =
-          std::make_shared<Pipeline>(std::move(cpp_stages), /*firestore=*/nullptr, false);
-      cpp_union_stage = std::make_shared<Union>(std::move(other_pipeline));
+    std::vector<std::shared_ptr<api::Stage>> cpp_stages;
+    cpp_stages.reserve(_stages.count);
+    for (__FIRStageBridge *stage in _stages) {
+      cpp_stages.push_back([stage cppStageWithReader:reader]);
     }
+    auto other_pipeline =
+        std::make_shared<Pipeline>(std::move(cpp_stages), /*firestore=*/nullptr, false);
+    cpp_union_stage = std::make_shared<Union>(std::move(other_pipeline));
+    isUserDataRead = YES;
   }
 
-  isUserDataRead = YES;
   return cpp_union_stage;
 }
 
