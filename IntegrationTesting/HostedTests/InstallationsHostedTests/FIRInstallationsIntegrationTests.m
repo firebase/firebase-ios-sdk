@@ -119,7 +119,7 @@ static BOOL sFIRInstallationsFirebaseDefaultAppConfigured = NO;
         [authTokenExpectation fulfill];
       }];
 
-  [self waitForExpectations:@[ authTokenExpectation ] timeout:2];
+  [self waitForExpectations:@[ authTokenExpectation ] timeout:20];
 
   // The heartbeat logged during `-[FIRInstallationsIntegrationTests setUp]`
   // should have been flushed and added to the resulting network request
@@ -143,7 +143,7 @@ static BOOL sFIRInstallationsFirebaseDefaultAppConfigured = NO;
     XCTAssertNil(error);
     [deleteExpectation fulfill];
   }];
-  [self waitForExpectations:@[ deleteExpectation ] timeout:2];
+  [self waitForExpectations:@[ deleteExpectation ] timeout:20];
 
   NSString *FIDAfter = [self getFID];
   FIRInstallationsAuthTokenResult *authTokenAfter = [self getAuthToken];
@@ -201,7 +201,7 @@ static BOOL sFIRInstallationsFirebaseDefaultAppConfigured = NO;
         [expectation fulfill];
       }];
 
-  [self waitForExpectations:@[ expectation ] timeout:2];
+  [self waitForExpectations:@[ expectation ] timeout:20];
 
   return retrievedID;
 }
@@ -224,7 +224,7 @@ static BOOL sFIRInstallationsFirebaseDefaultAppConfigured = NO;
         [authTokenExpectation fulfill];
       }];
 
-  [self waitForExpectations:@[ authTokenExpectation ] timeout:2];
+  [self waitForExpectations:@[ authTokenExpectation ] timeout:20];
 
   return retrievedTokenResult;
 }

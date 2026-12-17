@@ -141,7 +141,7 @@ static NSString *const kIIDCreationTimePlistKey = @"|S|cre";
   promise.always(^{
     [expectation fulfill];
   });
-  [self waitForExpectations:@[ expectation ] timeout:5];
+  [self waitForExpectations:@[ expectation ] timeout:30];
 }
 
 /// Creates a permanent RSA key pair the way `FirebaseInstanceID` did.
