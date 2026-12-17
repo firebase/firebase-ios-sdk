@@ -32,8 +32,10 @@ class EmailLinkTests: TestsBase {
     let options = try XCTUnwrap(FirebaseApp.app()?.options)
     let projectID = try XCTUnwrap(options.projectID)
     let email = fakeRandomEmail()
-    // The query and the fragment check that the link carries the whole continue URL.
-    let continueURL = "https://\(projectID).firebaseapp.com/finish?tab=1&x=2#section"
+    // The query and the fragment check that the link carries the whole continue URL. The escaped
+    // "é", spaces, and "%" check that the escapes in it come back as they were sent.
+    let continueURL = "https://\(projectID).firebaseapp.com/finish" +
+      "?tab=1&x=2&q=caf%C3%A9%20au%20lait&p=100%25#section"
 
     let link = try await emailSignInLink(
       email: email,
@@ -43,10 +45,21 @@ class EmailLinkTests: TestsBase {
       accessToken: accessToken
     )
 
+    // For an iOS app, the backend wraps the action link in a `link` parameter. The wrapped link
+    // has to be a valid URL once `link` is decoded, with nothing left to percent-encode.
+    let wrappedLink = try XCTUnwrap(
+      validComponents(link)?.queryItems?.first { $0.name == "link" }?.value,
+      "Not a valid URL with a `link` parameter: \(redactingSecrets(in: link))"
+    )
+    XCTAssertNotNil(
+      validComponents(wrappedLink),
+      "The wrapped link is not a valid URL: \(redactingSecrets(in: wrappedLink))"
+    )
+
     let auth = Auth.auth()
     // `signIn(withEmail:link:)` stops the process when the link is not a sign-in link.
     guard auth.isSignIn(withEmailLink: link) else {
-      XCTFail("Not recognized as an email sign-in link: \(redactingCode(in: link))")
+      XCTFail("Not recognized as an email sign-in link: \(redactingSecrets(in: link))")
       return
     }
 
@@ -106,10 +119,19 @@ class EmailLinkTests: TestsBase {
     )
   }
 
-  /// Returns `link` without its one-time code, for failure messages.
-  private func redactingCode(in link: String) -> String {
+  /// Returns the components of `string`, or `nil` if `string` is not a valid URL. On iOS 17 and
+  /// later, `URLComponents(string:)` percent-encodes invalid characters instead.
+  private func validComponents(_ string: String) -> URLComponents? {
+    if #available(iOS 17, *) {
+      return URLComponents(string: string, encodingInvalidCharacters: false)
+    }
+    return URLComponents(string: string)
+  }
+
+  /// Returns `link` without its one-time code and API key, for failure messages.
+  private func redactingSecrets(in link: String) -> String {
     link.replacingOccurrences(
-      of: "(oobCode(=|%3D|%253D))[A-Za-z0-9_-]+",
+      of: "((oobCode|apiKey)(=|%3D|%253D))[A-Za-z0-9_-]+",
       with: "$1REDACTED",
       options: .regularExpression
     )
