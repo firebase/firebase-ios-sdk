@@ -9,8 +9,12 @@ on:
     paths:
     - 'FirebaseCoreInternal.podspec'
     - 'FirebaseCore/Internal/**'
+    # The networking unit tests use the shared HTTPWireRecorder.
+    - 'FirebaseTestingSupport/WireCompatibility/**'
     - '.github/workflows/sdk.core.internal.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseCoreInternal.json'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_cocoapods.cron.yml'
@@ -24,6 +28,7 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: FirebaseCoreInternalTests
+      coverage_baseline: scripts/coverage_baselines/FirebaseCoreInternal.json
 
   catalyst:
     strategy:

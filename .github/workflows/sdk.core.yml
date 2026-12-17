@@ -10,6 +10,7 @@ on:
     - 'FirebaseCore**'
     - '.github/workflows/sdk.core.yml'
     - '.github/workflows/_spm.yml'
+    - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_cocoapods.cron.yml'
@@ -29,12 +30,20 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: CoreUnit
+      coverage_baseline: scripts/coverage_baselines/FirebaseCore.json
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
     with:
       product: FirebaseCore
       target: FirebaseCore-Unit-unit
+
+  # Replaces the `--analyze` step of `pod lib lint`.
+  spm-analyze:
+    uses: ./.github/workflows/_spm_analyze.yml
+    with:
+      scheme: FirebaseCore
+      source_paths: FirebaseCore/Sources FirebaseCore/Extension
 
   pod_lib_lint:
     uses: ./.github/workflows/_cocoapods.yml

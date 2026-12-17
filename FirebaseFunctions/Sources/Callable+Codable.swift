@@ -36,8 +36,12 @@ public struct Callable<Request: Encodable, Response: Decodable>: Sendable {
   }
 
   private let callable: HTTPSCallable
-  private let encoder: FirebaseDataEncoder
-  private let decoder: FirebaseDataDecoder
+  // `FirebaseDataEncoder` and `FirebaseDataDecoder` aren't `Sendable` because their
+  // strategy properties are mutable. `encode` and `decode` only read those properties, so
+  // sharing them across concurrent calls is safe as long as the caller doesn't change them
+  // after creating the `Callable`.
+  private nonisolated(unsafe) let encoder: FirebaseDataEncoder
+  private nonisolated(unsafe) let decoder: FirebaseDataDecoder
 
   init(callable: HTTPSCallable, encoder: FirebaseDataEncoder, decoder: FirebaseDataDecoder) {
     self.callable = callable
@@ -130,7 +134,8 @@ public struct Callable<Request: Encodable, Response: Decodable>: Sendable {
   /// - Parameter data: The `Request` representing the data to pass to the trigger.
   ///
   /// - Throws: An error if any value throws an error during encoding or decoding.
-  /// - Throws: An error if the callable fails to complete
+  /// - Throws: An error if the callable fails to complete, or `CancellationError` if the calling
+  ///   task is cancelled.
   ///
   /// - Returns: The decoded `Response` value
   public func call(_ data: Request) async throws -> Response {
@@ -158,6 +163,8 @@ public struct Callable<Request: Encodable, Response: Decodable>: Sendable {
   /// ```
   /// - Parameters:
   ///   - data: Parameters to pass to the trigger.
+  /// - Throws: An error if encoding, decoding, or the callable fails, or `CancellationError` if
+  ///   the calling task is cancelled.
   /// - Returns: The decoded `Response` value
   public func callAsFunction(_ data: Request) async throws -> Response {
     return try await call(data)

@@ -1,6 +1,37 @@
-# Unreleased
+# 13.3.0
+
+- [changed] Window functions in Pipelines are now Generally Available (GA).
+- [fixed] Fixed a Clang linker error (`undefined symbol: ...
+  AppendBytes<false>`) when building Firestore's C++ core on Linux. (#17105)
+- [changed] On Linux, Firestore now verifies gRPC TLS server certificates
+  against the system CA store and honors distro distrust lists instead of an
+  embedded root certificate bundle. `SSL_CERT_FILE`/`SSL_CERT_DIR` override
+  the system store, and if no CA certificates are found, RPCs fail with
+  `UNAVAILABLE` rather than falling back to an embedded bundle.
+- [changed] On Apple platforms, Firestore now verifies gRPC TLS server
+  certificates using `Security.framework` (`SecTrust`) instead of an embedded
+  root certificate bundle, enabling automatic OS root store, enterprise MDM,
+  and Over-The-Air (`trustd`) CA revocation updates while reducing binary size.
+  Certificates are evaluated asynchronously so verification never blocks gRPC
+  threads, and missing intermediate certificates are never fetched over the
+  network on behalf of the server.
+- [changed] On Windows, Firestore now verifies gRPC TLS server certificates
+  with CryptoAPI, honoring the Windows certificate stores (including enterprise
+  roots and the `Disallowed` store), instead of an embedded root certificate
+  bundle. Missing intermediate certificates are never fetched over the network
+  on behalf of the server.
+- [removed] Removed the embedded gRPC root certificate bundle (`roots.pem`)
+  from all platforms, reducing binary size.
+- [fixed] Fixed MSVC build errors when building Firestore with CMake on
+  Windows.
+- [changed] On all platforms, a custom `host` that is an IP address must be
+  written in canonical form (for IPv6, as RFC 5952 and `inet_ntop` print it),
+  and internationalized host names must be Punycode-encoded.
 - [fixed] Security Update: Removed untrusted eMudhra root certificate
   (`emSign Root CA - G1`) from embedded trust store.
+- [fixed] Fixed an assertion crash (`GetToken cannot be called after listener
+  removed.`) when an in-flight Firebase Auth token callback arrives after an
+  auth state change and `Firestore.terminate()`. (#17091)
 
 # 13.2.0
 - [feature] Pipeline Search is now Generally Available (GA). (#16945)

@@ -331,8 +331,8 @@
       }
     }
 
-    /// `collect()` surfaces a cooperative tool's
-    /// `ToolCallError(CancellationError)`, and `CancellationError` when the tool ignored it.
+    /// `collect()` surfaces a cooperative tool's `ToolCallError(CancellationError)`, and
+    /// `CancellationError` when the tool ignored it.
     @Test(arguments: [false, true])
     func collectAfterCancellingDuringAToolSurfacesApplesError(toolIgnoresCancellation: Bool)
       async throws
@@ -375,8 +375,8 @@
       }
     }
 
-    /// `respond` throws `CancellationError` and,
-    /// under `.preserveTranscript`, keeps the tool output.
+    /// `respond` throws `CancellationError` and, under `.preserveTranscript`, keeps the tool
+    /// output.
     @Test
     func respondCancelledDuringAToolThatIgnoresCancellation() async throws {
       let entered = Signal()

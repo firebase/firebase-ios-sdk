@@ -15,8 +15,8 @@
 #if compiler(>=6.4)
   /// The lenient, partial JSON parser behind ``GeneratedContent/init(json:)``.
   ///
-  /// The rules match the observable behavior of Apple's framework. Parsing runs in two passes,
-  /// each with its own error message:
+  /// The rules match the observable behavior of Apple's framework. Parsing runs in two passes, each
+  /// with its own error message:
   ///
   /// 1. **Completion check.** A character-level scan that tracks open containers and object
   ///    key/colon/value positions, and decides whether the text could be completed into JSON. It
@@ -37,8 +37,8 @@
   /// - An incomplete escape at the end of a string is dropped; a lone high surrogate fails.
   /// - A key without a value is dropped. Duplicate keys keep the first value. Trailing commas are
   ///   accepted. Parsed objects have no explicit key order.
-  /// - Text nested deeper than ``maximumDepth`` fails with ``tooDeepMessage`` followed by the
-  ///   depth (no `Text:` line), after the completion check and before conversion. The depth is the
+  /// - Text nested deeper than ``maximumDepth`` fails with ``tooDeepMessage`` followed by the depth
+  ///   (no `Text:` line), after the completion check and before conversion. The depth is the
   ///   largest number of open arrays and objects around any token: a container, a scalar or string
   ///   value (even partial), or a closed key. An unclosed key doesn't count. For example, 121
   ///   nested empty arrays parse, and 122 fail. The limit also keeps the recursive conversion and

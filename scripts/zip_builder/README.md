@@ -50,10 +50,12 @@ flowchart LR
 4. **buildXCFrameworks** generates an `.xcodeproj` from the plan, archives it once per
    destination, and creates the `.xcframework`s. Unchanged frameworks come from the cache.
 5. **makeZip** lays out the folders, adds extra files, writes `METADATA.md` and the license
-   notices (`NOTICES`, from the licenses `makePlan` found), signs, and zips.
+   notices (`NOTICES`, from the licenses `makePlan` found; or the `notices` command writes them
+   ahead of time, to check in and ship as an extra file), signs, and zips.
 
 `verify` checks that a finished distribution links, imports and is complete; `diff` compares two,
-including the contents of loose files such as `NOTICES`.
+including the contents of loose files: changed text files such as `NOTICES` come with a line
+diff.
 
 `plan.json` holds every decision: the stages after it only carry it out. To find out why the zip
 looks the way it does, read the plan. The rules for _how_ the zip gets constructed are in
@@ -70,9 +72,10 @@ looks the way it does, read the plan. The rules for _how_ the zip gets construct
 | `release` | Executes the full pipeline (plan->project->build->package), and then runs `verify` |
 | `verify <distribution>` | Performs some quality checks on a packaged `.zip`, to avoid potentional issues |
 | `diff <baseline> <candidate>` | Compares two packaged `.zip` files, and shows what has been added or removed |
+| `notices` | Writes the license notices file (`zip.notices`) on its own, to standard output or `--output` |
 | `carthage [<distribution>]` | Packages a finished, unsigned distribution for Carthage: one archive per folder, plus updated binary specs (see [Carthage](docs/how-it-works.md#carthage)) |
 
-Shared options (for the 4 main stages, `release` and `carthage`):
+Shared options (for the 4 main stages, `release`, `notices` and `carthage`):
 
 - `--package-path`: directory containing the `Package.swift` file (default `.`)
 - `--config`: path to config file (default `<package-path>/zip_builder.jsonc`, else `zip_builder.json`)
@@ -86,7 +89,7 @@ Shared options (for the 4 main stages, `release` and `carthage`):
 - `-q`/`--quiet`: only warnings and errors get logged
 - `-v`/`--verbose`: include debug logs
 
-Logs go to stderr; stdout only carries the `verify` and `diff` reports.
+Logs go to stderr; stdout only carries the `verify` and `diff` reports, and the `notices` text.
 
 Stage options:
 
@@ -103,7 +106,11 @@ Stage options:
   `markdown` and `github-comment`; an error with the others), `--output <file>`, `--no-symbols`
   (skips the slow symbol comparison) and `--exit-code` (exits 1 on differences, after writing the
   report). `github-comment` is a PR comment: the title, then a match line, or the summary with the
-  details collapsed.
+  details collapsed. Changed text files get a unified diff: in full in `text`, as `diff` in
+  `json`, and in a collapsed block of at most 300 lines each in the Markdown formats.
+- `notices`: `--output <file>` (relative to the current directory; without it, the text goes to
+  stdout). It fails when the config has no `zip.notices`, and writes the file whatever
+  `zip.notices.atBuildTime` says. `--product` limits the notices to that product's frameworks.
 - `carthage`: the distribution (a directory or a zip; default `<work-dir>/dist/<release.name>`),
   `--output <dir>` (default `<work-dir>/carthage`; writes `<dir>/<version>/`) and `--cache-dir`
   (for its extra build). It takes the shared options except `--product` and
@@ -119,7 +126,8 @@ For example, you can call `project` directly with the `--plan` argument to pass 
 generated `plan.json` file. If you _don't_ pass in a plan, then the CLI will automatically generate
 one for you.
 
-- `--plan <path>`: path to a `plan.json` file (supported by `project`, `build`, and `package`).
+- `--plan <path>`: path to a `plan.json` file (supported by `project`, `build`, `package` and
+  `notices`).
 - `--project <path>`: path to an `.xcodeproj` file (supported by `build` and `package`).
 - `--xcframeworks <dir>`: directory of `.xcframework` files (supported by `package`).
 
@@ -170,6 +178,20 @@ directories, then diff them. On pull requests, [CI does this](#CI) and comments 
 # … make the change …
 ./scripts/zip_builder.sh release --work-dir /tmp/after
 ./scripts/zip_builder.sh diff /tmp/before/dist/Firebase /tmp/after/dist/Firebase
+```
+
+**Regenerate the license notices.** Firebase's zip ships the checked-in
+`CoreOnly/licenses/NOTICES` (`zip.notices.atBuildTime` is `false`), which the daily
+`infra.zip_builder_notices` workflow keeps current. To update it by hand, for example after
+adding a dependency, write it again; it plans, but builds nothing. `diff` on two
+releases shows any change to it line by line. For now, `zip.notices` reproduces the
+CocoaPods-generated `CoreOnly/NOTICES` byte for byte (`cmp CoreOnly/NOTICES
+CoreOnly/licenses/NOTICES`); item 24 of the
+[modernization checklist](docs/modernization_checklist.md) drops that.
+
+```bash
+VERSION="$(sed -nE 's/^let firebaseVersion = "([^"]+)".*/\1/p' Package.swift)"
+./scripts/zip_builder.sh notices --version "$VERSION" --output CoreOnly/licenses/NOTICES
 ```
 
 **Force a clean build.** Pass a fresh cache, and delete the work directory to drop Xcode's derived
@@ -274,6 +296,9 @@ one `<folder>Binary.json` per folder).
   [`pr_comment`](/.github/actions/pr_comment) action posts.
 - [`.github/workflows/infra.zip_quickstart.yml`](/.github/workflows/infra.zip_quickstart.yml): builds the zip and runs the quickstart samples
   against it.
+- [`.github/workflows/infra.zip_builder_notices.yml`](/.github/workflows/infra.zip_builder_notices.yml):
+  daily, regenerates `CoreOnly/licenses/NOTICES` with `notices`, and opens a pull request when
+  it changed.
 - [`.github/workflows/release.zip_builder.yml`](/.github/workflows/release.zip_builder.yml): builds the
   release zip and, for the static linkage, its Carthage distribution, alongside
   [`release.zip.yml`](/.github/workflows/release.zip.yml), which builds both with the
@@ -288,20 +313,39 @@ Until the new zip replaces the CocoaPods one, a release builds both:
 2. Run `release.zip_builder.yml` from the same branch (**Actions → release.zip_builder → Run
    workflow**). Pass step 1's run ID as `compare_run_id` to get the diff between the two zips in the
    job summary. Its artifact is `Firebase-release-zip-builder` (`linkage: dynamic` gives
-   `Firebase-release-zip-builder-dynamic`, with Firestore built from source).
+   `Firebase-release-zip-builder-dynamic`).
 
 The zip is built from the branch's `Package.swift`, with `--version` from its `firebaseVersion`.
-GoogleAppMeasurement and app-check resolve from their `main` branches
-(`FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT`), because their SwiftPM tags for a release are
-published after it's built, so check that their `main` matches the release's versions. It
-uses no framework cache, so every framework is compiled by that run, and `release` runs `verify`
-before uploading. Like `release.zip.yml`'s artifact, it isn't signed: the release process signs it.
+Two checkboxes set the package's environment, and a third enables the framework cache:
+- **Use the prebuilt Firestore binary** (off by default; ignored for `dynamic`). Firestore is
+  otherwise built from source (`FIREBASE_SOURCE_FIRESTORE`), with absl, gRPC and BoringSSL, which
+  adds their C++ build. Package.swift's prebuilt FirebaseFirestoreInternal is the one published for
+  the previous release, so with it the zip ships that release's Firestore core.
+- **Use latest AppCheck** (on by default) sets `FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT`, so
+  app-check and GoogleAppMeasurement resolve from their `main` branches: their SwiftPM tags for a
+  release are published after it's built. Check that their `main` matches the release's versions.
+  A branch has no version, so their frameworks are labelled with the release version, and `plan`
+  warns.
+- **Use Cache** (off by default). Off, every framework is compiled by that run, from an empty cache
+  directory. On, the run restores the newest cache saved by an earlier run of the same release
+  (same version, linkage and Firestore build), else the newest one the zip CI workflows saved on
+  `main` (`infra.zip_diff.yml`'s for static, `infra.zip_quickstart.yml`'s dynamic one for
+  dynamic), and saves its own when it's done, even if the build failed. Caches are scoped to the
+  ref a run is dispatched on, so dispatch each run of a release on its release branch, not on a
+  tag, to share them. Fingerprints include the version, so `main`'s cache only helps until `main`
+  is bumped to the next version, and it never has the static source build of Firestore and its C++
+  dependencies; a release's second and later runs reuse everything that didn't change. Leave it off
+  for the build that ships, so every binary comes from that run.
+
+`release` runs `verify` before uploading. Like `release.zip.yml`'s artifact, it isn't signed: the release process signs it.
 The static run then runs `carthage` on the same work directory and version, and uploads
 `<work-dir>/carthage` (`<version>/`: the archives and the updated binary specs) as
-`Firebase-release-zip-builder-carthage`; its extra build uses the same empty cache directory, so
-it's compiled by that run too. `release.zip.yml` still builds the Carthage distribution with the
+`Firebase-release-zip-builder-carthage`; its extra build uses the same cache directory, so without
+**Use Cache** it's compiled by that run too. `release.zip.yml` still builds the Carthage distribution with the
 legacy tool as well. `plan.json` and the build logs, the extra build's included, are uploaded as a
-`-logs` artifact.
+`-logs` artifact. Its `NOTICES` is the branch's checked-in `CoreOnly/licenses/NOTICES`, not
+generated by the run: if the daily notices pull request hasn't landed on the branch,
+[regenerate it](#common-tasks) there first.
 
 Direct dependencies are pinned to exact commits in `Package.swift`, `Package.resolved` (committed)
 pins the transitive ones, and both CI and `scripts/zip_builder.sh` build with

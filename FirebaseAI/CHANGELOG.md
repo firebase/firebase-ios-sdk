@@ -1,3 +1,8 @@
+# 13.3.0
+- [feature] `GeminiLanguageModel` now sends image attachment labels to the
+  model, so tools that take an `ImageReference`, such as Vision's
+  `BarcodeReaderTool` and `OCRTool`, can refer to labeled images. (#16919)
+
 # 13.2.0
 - [feature] `GeminiLanguageModel` now supports image input (the `vision`
   capability). Prompts can include image attachments created from a `CGImage`,
@@ -28,6 +33,11 @@
   Gemini Enterprise Agent Platform. (#17040)
 - [fixed] Fixed `GeminiLanguageModel` to include reasoning tokens in the output
   and total token counts. (#17042)
+- [fixed] Fixed an issue where a Live API `LiveSession` released without
+  calling `close()` kept its connection to the server open. Releasing a
+  `LiveSession` now closes it, as documented, and finishes its `responses`
+  stream, so keep a reference to the session while consuming `responses`.
+  (#17045)
 
 # 13.1.0
 - [feature] **Public Preview**: Added `SpeechMetadata` support to `TextPart`

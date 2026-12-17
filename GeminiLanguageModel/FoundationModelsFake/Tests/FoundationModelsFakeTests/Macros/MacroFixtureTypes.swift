@@ -18,8 +18,8 @@
 
   /// `@Generable` types used by the macro integration tests.
   ///
-  /// The types are nested so their names don't collide with other test types; schema titles use
-  /// the unqualified type name.
+  /// The types are nested so their names don't collide with other test types; schema titles use the
+  /// unqualified type name.
   enum MacroFixtures {
     /// Every primitive `Generable` scalar type.
     @Generable

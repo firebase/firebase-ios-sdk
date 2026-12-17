@@ -23,8 +23,8 @@
 ///
 /// Every count is at least 1. In testing, `LanguageModelSession` only produces a streamed snapshot
 /// when the output token count rises (this isn't documented), so text sent with a count of 0
-/// wouldn't be shown until a later event. When a chunk contains several parts, the first part
-/// takes the chunk's new tokens and each later part adds 1, which the final usage corrects.
+/// wouldn't be shown until a later event. When a chunk contains several parts, the first part takes
+/// the chunk's new tokens and each later part adds 1, which the final usage corrects.
 struct StreamedTokenCounter {
   /// The total number of tokens reported to the session so far.
   private(set) var reportedTokenCount = 0

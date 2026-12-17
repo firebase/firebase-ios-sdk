@@ -23,7 +23,8 @@
   extension LanguageModelSession {
     /// Errors thrown by a language model session during request execution.
     ///
-    /// - SeeAlso: [`LanguageModelSession.Error`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/error)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.Error`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/error)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public enum Error: LocalizedError {
@@ -69,7 +70,8 @@
   extension LanguageModelSession {
     /// An error that wraps an underlying failure encountered while invoking a tool.
     ///
-    /// - SeeAlso: [`LanguageModelSession.ToolCallError`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/toolcallerror)
+    /// - SeeAlso:
+    ///   [`LanguageModelSession.ToolCallError`](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/toolcallerror)
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, *)
     @available(watchOS, unavailable)
     @available(tvOS, unavailable)

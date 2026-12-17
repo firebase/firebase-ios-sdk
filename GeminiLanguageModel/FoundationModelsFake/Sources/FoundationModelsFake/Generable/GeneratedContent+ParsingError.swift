@@ -22,7 +22,8 @@
   extension GeneratedContent {
     /// An error thrown when generated content cannot be parsed or converted to a target type.
     ///
-    /// - SeeAlso: [`GeneratedContent.ParsingError`](https://developer.apple.com/documentation/foundationmodels/generatedcontent/parsingerror)
+    /// - SeeAlso:
+    ///   [`GeneratedContent.ParsingError`](https://developer.apple.com/documentation/foundationmodels/generatedcontent/parsingerror)
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     public struct ParsingError: LocalizedError, Sendable {

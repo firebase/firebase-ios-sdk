@@ -21,8 +21,8 @@
 
   /// A reference to an image attachment in a transcript.
   ///
-  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and testing
-  /// > only. For the production API, see
+  /// > Important: Part of a fake of Apple's Foundation Models framework, for development and
+  /// > testing only. For the production API, see
   /// > [`ImageReference`](https://developer.apple.com/documentation/foundationmodels/imagereference).
   @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
   @available(tvOS, unavailable)
@@ -39,7 +39,8 @@
 
     /// A partially generated image reference.
     ///
-    /// - SeeAlso: [`ImageReference.PartiallyGenerated`](https://developer.apple.com/documentation/foundationmodels/imagereference/partiallygenerated)
+    /// - SeeAlso:
+    ///   [`ImageReference.PartiallyGenerated`](https://developer.apple.com/documentation/foundationmodels/imagereference/partiallygenerated)
     public struct PartiallyGenerated: Identifiable, ConvertibleFromGeneratedContent, Equatable {
       /// The identifier type for a partially generated image reference.
       @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)

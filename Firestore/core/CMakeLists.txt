@@ -15,12 +15,6 @@
 include(CheckSymbolExists)
 include(CheckIncludeFiles)
 
-include(python_setup)
-FirebaseSetupPythonInterpreter(
-  OUTVAR MY_PYTHON_EXECUTABLE
-  KEY FirestoreCore
-)
-
 ## firestore_util
 
 # The set of sources to use for firestore_util are complex.
@@ -218,6 +212,9 @@ firebase_ios_glob(
   src/remote/*.cc
   src/remote/*.h
   EXCLUDE ${nanopb_sources}
+  # Platform-specific TLS credentials providers are added per platform below.
+  # Only the platform-neutral `grpc_tls_credentials_provider.h` stays here.
+  src/remote/grpc_tls_credentials_provider_*
 )
 
 if(APPLE)
@@ -227,6 +224,19 @@ if(APPLE)
     src/credentials/firebase_auth_credentials_provider_apple.*
     src/remote/connectivity_monitor_apple.mm
     src/remote/firebase_metadata_provider_apple.mm
+    src/remote/grpc_tls_credentials_provider_apple.*
+  )
+elseif(WIN32)
+  firebase_ios_glob(
+    core_sources APPEND
+    src/remote/grpc_tls_credentials_provider_windows.*
+  )
+else()
+  # Linux and every other non-Apple, non-Windows platform verify against the
+  # system CA store.
+  firebase_ios_glob(
+    core_sources APPEND
+    src/remote/grpc_tls_credentials_provider_linux.*
   )
 endif()
 
@@ -269,57 +279,31 @@ target_link_libraries(
   protobuf-nanopb-static
 )
 
+if(WIN32)
+  # CryptoAPI and InetPton, for grpc_tls_credentials_provider_windows.cc.
+  target_link_libraries(firestore_core PRIVATE crypt32 ws2_32)
+endif()
+
 if(APPLE)
   target_link_libraries(
     firestore_core PUBLIC
     "-framework Foundation"
     "-framework SystemConfiguration"
     "-framework Network"
+    "-framework Security"
     FirebaseAppCheckInterop
     FirebaseAuthInterop
     FirebaseCore
   )
+elseif(NOT WIN32)
+  # grpc_tls_credentials_provider_linux.cc parses and verifies certificates
+  # itself. `OpenSSL::Crypto` is either the system OpenSSL or an alias of the
+  # BoringSSL `crypto` target built with gRPC (see the top-level CMakeLists.txt).
+  target_link_libraries(
+    firestore_core PRIVATE
+    OpenSSL::Crypto
+  )
 endif()
-
-
-## gRPC Certificates
-
-# Source files should be generated in place so that the Xcode build can pick
-# them up.
-set(OUTPUT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/remote)
-
-# `roots.pem` is a file containing root certificates that is distributed
-# alongside gRPC and is necessary to establish SSL connections. Embed this file
-# into the binary by converting it to a char array.
-#
-# gRPC certificates are regenerated manually (`firestore_gen_grpc_certs`) rather
-# than as an automatic `OUTPUT` rule on the checked-in source files so that
-# normal CMake builds do not overwrite `grpc_root_certificates_generated.{cc,h}`
-# when the checked-in root bundle has been updated ahead of the pinned CMake
-# gRPC archive in `cmake/external/grpc.cmake`.
-set(
-  FIRESTORE_GRPC_ROOTS_PEM
-  "${FIREBASE_EXTERNAL_SOURCE_DIR}/grpc/etc/roots.pem"
-  CACHE FILEPATH
-  "Path to roots.pem used by the manual firestore_gen_grpc_certs target"
-)
-
-add_custom_target(
-  firestore_gen_grpc_certs
-  COMMENT "Generating root certificates for embedding"
-  COMMAND
-  ${MY_PYTHON_EXECUTABLE} ${FIREBASE_SOURCE_DIR}/scripts/binary_to_array.py
-  --output_header=${OUTPUT_DIR}/grpc_root_certificates_generated.h
-  --output_source=${OUTPUT_DIR}/grpc_root_certificates_generated.cc
-  --cpp_namespace=firebase::firestore::remote
-  --array=grpc_root_certificates_generated_data
-  --array_size=grpc_root_certificates_generated_size
-  ${FIRESTORE_GRPC_ROOTS_PEM}
-  VERBATIM
-  DEPENDS
-  ${FIRESTORE_GRPC_ROOTS_PEM}
-  ${FIREBASE_SOURCE_DIR}/scripts/binary_to_array.py
-)
 
 
 add_subdirectory(test/unit/testutil)

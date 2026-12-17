@@ -22,7 +22,8 @@
   extension Transcript {
     /// A prompt submitted to a language model.
     ///
-    /// - SeeAlso: [`Transcript.Prompt`](https://developer.apple.com/documentation/foundationmodels/transcript/prompt)
+    /// - SeeAlso:
+    ///   [`Transcript.Prompt`](https://developer.apple.com/documentation/foundationmodels/transcript/prompt)
     public struct Prompt: Sendable, Identifiable, Equatable {
       /// The unique identifier of the prompt.
       public var id: String
@@ -122,7 +123,8 @@
   extension Transcript {
     /// The schema and format requested for structured model output.
     ///
-    /// - SeeAlso: [`Transcript.ResponseFormat`](https://developer.apple.com/documentation/foundationmodels/transcript/responseformat)
+    /// - SeeAlso:
+    ///   [`Transcript.ResponseFormat`](https://developer.apple.com/documentation/foundationmodels/transcript/responseformat)
     public struct ResponseFormat: Sendable, Equatable {
       /// The underlying kind of the response format.
       @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
@@ -131,8 +133,8 @@
 
       /// The name decoded from a serialized transcript, which overrides the schema's type name.
       ///
-      /// Transcript JSON stores the response format's name next to its schema, and a decoded
-      /// schema can't always recover it (for example, `"String"` or `"Array<Int>"`).
+      /// Transcript JSON stores the response format's name next to its schema, and a decoded schema
+      /// can't always recover it (for example, `"String"` or `"Array<Int>"`).
       ///
       /// The synthesized memberwise initializer, `init(kind:decodedName:)`, sets it.
       let decodedName: String?
@@ -179,7 +181,8 @@
   extension Transcript.ResponseFormat {
     /// The representation kind of a response format.
     ///
-    /// - SeeAlso: [`Transcript.ResponseFormat.Kind`](https://developer.apple.com/documentation/foundationmodels/transcript/responseformat/kind)
+    /// - SeeAlso:
+    ///   [`Transcript.ResponseFormat.Kind`](https://developer.apple.com/documentation/foundationmodels/transcript/responseformat/kind)
     @nonexhaustive
     @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
     @available(tvOS, unavailable)

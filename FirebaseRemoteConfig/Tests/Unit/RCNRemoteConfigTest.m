@@ -325,22 +325,26 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
   NSMutableArray<XCTestExpectation *> *expectations =
       [[NSMutableArray alloc] initWithCapacity:RCNTestRCNumTotalInstances];
   for (int i = 0; i < RCNTestRCNumTotalInstances; i++) {
-    expectations[i] = [self
-        expectationWithDescription:
-            [NSString stringWithFormat:@"Set defaults no callback expectation - instance %d", i]];
-    XCTAssertEqual(_configInstances[i].lastFetchStatus, FIRRemoteConfigFetchStatusNoFetchYet);
+    FIRRemoteConfig *config = _configInstances[i];
+    XCTAssertEqual(config.lastFetchStatus, FIRRemoteConfigFetchStatusNoFetchYet);
 
-    [_configInstances[i] fetchWithExpirationDuration:43200 completionHandler:nil];
+    [config fetchWithExpirationDuration:43200 completionHandler:nil];
 
-    dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_checkCompletionTimeout * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-          XCTAssertEqual(self->_configInstances[i].lastFetchStatus,
-                         FIRRemoteConfigFetchStatusSuccess);
-          [expectations[i] fulfill];
-        });
+    // There's no completion handler to wait for, so wait until the fetch status changes instead
+    // of checking it after a fixed delay, which fails when the fetch is slow.
+    NSPredicate *fetchFinished = [NSPredicate
+        predicateWithBlock:^BOOL(id _Nullable object, NSDictionary *_Nullable bindings) {
+          FIRRemoteConfig *evaluatedConfig = (FIRRemoteConfig *)object;
+          return evaluatedConfig.lastFetchStatus != FIRRemoteConfigFetchStatusNoFetchYet;
+        }];
+    expectations[i] = [self expectationForPredicate:fetchFinished
+                                evaluatedWithObject:config
+                                            handler:nil];
   }
-  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+  [self waitForExpectations:expectations timeout:_expectationTimeout];
+  for (int i = 0; i < RCNTestRCNumTotalInstances; i++) {
+    XCTAssertEqual(_configInstances[i].lastFetchStatus, FIRRemoteConfigFetchStatusSuccess);
+  }
 }
 
 - (void)testFetchConfigsSuccessfully {
@@ -383,6 +387,85 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                handler:^(NSError *error) {
                                  XCTAssertNil(error);
                                }];
+}
+
+// #15764: no if-none-match when there is no local fetched config; sent once config exists.
+- (void)testIfNoneMatchHeaderSkippedWhenFetchedConfigIsEmpty {
+  RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:_DBManager];
+  RCNConfigFetch *fetch = [[RCNConfigFetch alloc] initWithContent:content
+                                                        DBManager:_DBManager
+                                                         settings:_settings
+                                                        analytics:nil
+                                                       experiment:_experimentMock
+                                                            queue:_queue
+                                                        namespace:_fullyQualifiedNamespace
+                                                          options:[self secondAppOptions]];
+  _settings.lastETag = @"etag1";
+  RCNConfigFetcherCompletion noop = ^(NSData *data, NSURLResponse *response, NSError *error) {
+  };
+
+  NSURLSessionDataTask *task = [fetch URLSessionDataTaskWithContent:[NSData data]
+                                                    fetchTypeHeader:@"Base/1"
+                                                  completionHandler:noop];
+  XCTAssertNil([task.originalRequest valueForHTTPHeaderField:@"if-none-match"]);
+
+  [content updateConfigContentWithResponse:@{@"state" : @"UPDATE", @"entries" : @{@"k" : @"v"}}
+                              forNamespace:_fullyQualifiedNamespace];
+  task = [fetch URLSessionDataTaskWithContent:[NSData data]
+                              fetchTypeHeader:@"Base/1"
+                            completionHandler:noop];
+  XCTAssertEqualObjects([task.originalRequest valueForHTTPHeaderField:@"if-none-match"], @"etag1");
+}
+
+// #15764: an in-session NO_CHANGE/EMPTY_CONFIG leaves an empty (non-nil) namespace entry,
+// so if-none-match must still be sent.
+- (void)testIfNoneMatchHeaderSentAfterNoChangeOrEmptyConfig {
+  RCNConfigFetcherCompletion noop = ^(NSData *data, NSURLResponse *response, NSError *error) {
+  };
+  for (NSString *state in @[ @"NO_CHANGE", @"EMPTY_CONFIG" ]) {
+    RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:_DBManager];
+    RCNConfigFetch *fetch = [[RCNConfigFetch alloc] initWithContent:content
+                                                          DBManager:_DBManager
+                                                           settings:_settings
+                                                          analytics:nil
+                                                         experiment:_experimentMock
+                                                              queue:_queue
+                                                          namespace:_fullyQualifiedNamespace
+                                                            options:[self secondAppOptions]];
+    _settings.lastETag = @"etag1";
+    [content updateConfigContentWithResponse:@{@"state" : state}
+                                forNamespace:_fullyQualifiedNamespace];
+
+    NSURLSessionDataTask *task = [fetch URLSessionDataTaskWithContent:[NSData data]
+                                                      fetchTypeHeader:@"Base/1"
+                                                    completionHandler:noop];
+    XCTAssertEqualObjects([task.originalRequest valueForHTTPHeaderField:@"if-none-match"], @"etag1",
+                          @"state: %@", state);
+  }
+}
+
+// #15764: after a restore, activate already ran on the empty DB (applyTime > etagUpdateTime).
+// An UPDATE with the SAME etag must still be activated.
+- (void)testUpdateWithSameETagIsActivatedAfterRestore {
+  int i = RCNTestRCInstanceSecondApp;
+  XCTestExpectation *expectation = [self expectationWithDescription:@"recovered after restore"];
+  _settings.lastETag = @"etag1-2";        // same etag the stubbed server returns
+  _settings.lastETagUpdateTime = 100;     // T1: restored from backup
+  _settings.lastApplyTimeInterval = 101;  // T2: activate already ran on the empty DB
+
+  [_configInstances[i]
+      fetchWithExpirationDuration:0
+                completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                  XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                  [self->_configInstances[i]
+                      activateWithCompletion:^(BOOL changed, NSError *activateError) {
+                        XCTAssertTrue(changed);
+                        XCTAssertEqualObjects(self->_configInstances[i][@"key1-2"].stringValue,
+                                              @"value1-2");
+                        [expectation fulfill];
+                      }];
+                }];
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
 }
 
 - (void)testFetchAndActivate {

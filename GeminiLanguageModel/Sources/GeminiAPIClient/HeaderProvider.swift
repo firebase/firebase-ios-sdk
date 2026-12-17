@@ -16,9 +16,9 @@ import Foundation
 
 /// A thread-safe, hashable wrapper around an asynchronous header provider closure.
 ///
-/// Because closures cannot conform to `Equatable` or `Hashable`, each `HeaderProvider`
-/// generates a unique identifier upon initialization. This allows it to be used in hashable
-/// configuration types such as `Executor.Configuration`.
+/// Because closures cannot conform to `Equatable` or `Hashable`, each `HeaderProvider` generates a
+/// unique identifier upon initialization. This allows it to be used in hashable configuration types
+/// such as `Executor.Configuration`.
 package struct HeaderProvider: Sendable {
   private let id = UUID()
   private let headerProvider: @Sendable () async throws -> [String: String]

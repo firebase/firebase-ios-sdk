@@ -23,9 +23,9 @@
 
   /// A schema whose resolution is deferred until it's needed.
   ///
-  /// Property, element, and union schemas are stored lazily, so a
-  /// `Generable` type can refer to itself (for example, `var children: [TreeNode]`) without
-  /// recursing forever while its schema is built.
+  /// Property, element, and union schemas are stored lazily, so a `Generable` type can refer to
+  /// itself (for example, `var children: [TreeNode]`) without recursing forever while its schema is
+  /// built.
   struct LazyGenerationSchema: Sendable {
     /// Produces the schema.
     let resolve: @Sendable () -> GenerationSchema
