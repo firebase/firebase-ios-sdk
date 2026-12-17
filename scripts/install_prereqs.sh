@@ -18,19 +18,10 @@
 
 # Examines the following configured environment variables that should be
 # specified in an env: block
-#   - PROJECT - Firebase or Firestore
-#   - METHOD - xcodebuild or cmake; default is xcodebuild
+#   - PROJECT - the product, for example FirebasePod
+#   - METHOD - the build method; default is xcodebuild
 
 set -euo pipefail
-
-# apt_install program package
-#
-# Installs the given package if the given command is missing
-function apt_install() {
-  local program="$1"
-  local package="$2"
-  which "$program" >& /dev/null || sudo apt-get install "$package"
-}
 
 function install_xcpretty() {
   gem install xcpretty
@@ -57,6 +48,16 @@ else
     method="$3"
   fi
 fi
+
+# Firestore's prerequisites are in scripts/install_prereqs_firestore.sh, so
+# that a change to another product's case here doesn't run Firestore's CI
+# jobs.
+case "$project-$method" in
+  Firestore-xcodebuild | Firestore-fuzz | Firestore-cmake)
+    echo "Use scripts/install_prereqs_firestore.sh, with the same arguments, for $project." 1>&2
+    exit 1
+    ;;
+esac
 
 echo "Installing prerequisites for $project for $platform using $method"
 
@@ -91,42 +92,6 @@ case "$project-$platform-$method" in
   InAppMessaging-*-xcodebuild)
     install_xcpretty
     bundle exec pod install --project-directory=FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp --no-repo-update
-    ;;
-
-  Firestore-*-xcodebuild | Firestore-*-fuzz)
-    install_xcpretty
-
-    # The Firestore Podfile is multi-platform by default, but this doesn't work
-    # with command-line builds using xcodebuild. The PLATFORM environment
-    # variable forces the project to be set for just that single platform.
-    export PLATFORM="$platform"
-    bundle exec pod install --project-directory=Firestore/Example --repo-update
-    ;;
-
-  Firestore-iOS-cmake | Firestore-tvOS-cmake | Firestore-macOS-cmake)
-    # Only skip upgrade when explicitly ask for
-    if [[ "${USE_LATEST_CMAKE:-true}" == "true" ]]; then
-      echo "Use latest CMake because USE_LATEST_CMAKE=true"
-      brew outdated cmake || brew upgrade cmake
-    else
-      echo "Skipping CMake upgrade"
-    fi
-    brew outdated go || brew upgrade go # Somehow the build for Abseil requires this.
-    brew install ccache
-    brew install ninja
-
-    # Install python packages required to generate proto sources
-    pip install six
-    ;;
-
-  Firestore-Linux-cmake)
-    apt_install ccache ccache
-    apt_install cmake cmake
-    apt_install go golang-go
-    apt_install ninja ninja-build
-
-    # Install python packages required to generate proto sources
-    pip install six
     ;;
 
   SymbolCollision-*-*)
