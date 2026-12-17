@@ -1383,6 +1383,32 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testReauthenticateWithEmailLinkCredentialNotASignInLink
+      @brief Tests that @c reauthenticateWithCredential:completion: fails with an error, and sends
+          no request, when the credential's link is not an email sign-in link.
+   */
+  func testReauthenticateWithEmailLinkCredentialNotASignInLink() {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    signInWithEmailPasswordReturnFakeUser { user in
+      self.rpcIssuer.request = nil
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: "https://www.example.com/?apiKey=testAPIKey"
+      )
+      user.reauthenticate(with: emailCredential) { reauthenticatedAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(reauthenticatedAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        XCTAssertNil(self.rpcIssuer.request)
+        // User is still signed in.
+        XCTAssertEqual(self.auth?.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn testLinkAndRetrieveDataSuccess (and old testLinkCredentialSuccess)
       @brief Tests the flow of a successful @c linkWithCredential call.
    */
