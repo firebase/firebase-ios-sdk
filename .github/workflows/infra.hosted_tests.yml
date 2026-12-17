@@ -27,6 +27,7 @@ on:
       - ".github/workflows/infra.hosted_tests.yml"
       - "IntegrationTesting/HostedTests/**"
       - "scripts/build.sh"
+      - "scripts/build_common.sh"
   schedule:
     # Run every day at 1am (PDT) / 4am (EDT) - cron uses UTC times
     - cron: "0 8 * * *"

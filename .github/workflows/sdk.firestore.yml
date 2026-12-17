@@ -77,8 +77,14 @@ jobs:
               #
               # Note that this doesn't include check scripts because changing those will
               # already trigger the check workflow.
-              - 'scripts/build.sh'
-              - 'scripts/install_prereqs.sh'
+              #
+              # `scripts/build.sh` and `scripts/install_prereqs.sh` aren't here: Firestore's
+              # CMake and CocoaPods builds are in their own scripts, so that a change to
+              # another product's build doesn't run these jobs. `scripts/build_common.sh` is
+              # the code that both build scripts share.
+              - 'scripts/build_common.sh'
+              - 'scripts/build_firestore.sh'
+              - 'scripts/install_prereqs_firestore.sh'
               - 'scripts/pod_lib_lint.rb'
               - 'scripts/run_firestore_emulator.sh'
               - 'scripts/setup_bundler.sh'
@@ -103,6 +109,9 @@ jobs:
 
               # The workflow that the `spm-binary` job calls.
               - '.github/workflows/_spm.yml'
+
+              # The script that the `spm-*` jobs build with.
+              - 'scripts/build.sh'
 
   check:
     needs: changes
@@ -193,12 +202,12 @@ jobs:
         cmake-version: '3.31.2'
 
     - name: Setup build
-      run: scripts/install_prereqs.sh Firestore ${{ runner.os }} cmake
+      run: scripts/install_prereqs_firestore.sh Firestore ${{ runner.os }} cmake
 
     - name: Build and test
       run: |
         export CCACHE_DIR=${{ runner.temp }}/ccache
-        scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
+        scripts/third_party/travis/retry.sh scripts/build_firestore.sh Firestore ${{ runner.os }} cmake
 
   cmake-windows:
     needs: [changes, check]
@@ -366,12 +375,12 @@ jobs:
         cmake-version: '3.31.2'
 
     - name: Setup build
-      run: scripts/install_prereqs.sh Firestore ${{ runner.os }} cmake
+      run: scripts/install_prereqs_firestore.sh Firestore ${{ runner.os }} cmake
 
     - name: Build and test
       run: |
         export CCACHE_DIR=${{ runner.temp }}/ccache
-        scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
+        scripts/third_party/travis/retry.sh scripts/build_firestore.sh Firestore ${{ runner.os }} cmake
 
 
   sanitizers-ubuntu:
@@ -420,12 +429,12 @@ jobs:
         cmake-version: '3.31.2'
 
     - name: Setup build
-      run: scripts/install_prereqs.sh Firestore ${{ runner.os }} cmake
+      run: scripts/install_prereqs_firestore.sh Firestore ${{ runner.os }} cmake
 
     - name: Build and test
       run: |
         export CCACHE_DIR=${{ runner.temp }}/ccache
-        scripts/third_party/travis/retry.sh scripts/build.sh Firestore ${{ runner.os }} cmake
+        scripts/third_party/travis/retry.sh scripts/build_firestore.sh Firestore ${{ runner.os }} cmake
 
   cmake-linux-boringssl:
     needs: [changes, check]
@@ -463,7 +472,7 @@ jobs:
         cmake-version: '3.31.2'
 
     - name: Setup build
-      run: scripts/install_prereqs.sh Firestore ${{ runner.os }} cmake
+      run: scripts/install_prereqs_firestore.sh Firestore ${{ runner.os }} cmake
 
     # The default Ubuntu CMake jobs pick up system OpenSSL 3 (`libssl-dev`).
     # Disable OpenSSL package discovery here so `grpc_tls_credentials_provider_linux`
@@ -596,14 +605,14 @@ jobs:
 
       - name: Setup build
         if: steps.cache-products.outputs.cache-hit != 'true'
-        run: scripts/install_prereqs.sh Firestore ${{ matrix.target }} xcodebuild
+        run: scripts/install_prereqs_firestore.sh Firestore ${{ matrix.target }} xcodebuild
 
       - name: Build Standard and Enterprise Test Products
         if: steps.cache-products.outputs.cache-hit != 'true'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 60
-          command: scripts/build.sh Firestore ${{ matrix.target }} xcodebuild
+          command: scripts/build_firestore.sh Firestore ${{ matrix.target }} xcodebuild
 
   xcodetest_prod:
     needs: [check, build_xcodetest]
@@ -661,23 +670,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pods-${{ matrix.target }}-
 
-      # 'FirestoreEnterprise' is used as product name for `build.sh` to select the enterprise build variant. `install_prereqs.sh` does not require this distinction, so 'Firestore' is used.
+      # 'FirestoreEnterprise' is used as product name for `build_firestore.sh` to select the enterprise build variant. `install_prereqs_firestore.sh` does not require this distinction, so 'Firestore' is used.
       - name: Setup build
         if: steps.cache-products.outputs.cache-hit != 'true'
-        run: scripts/install_prereqs.sh Firestore ${{ matrix.target }} xcodebuild
+        run: scripts/install_prereqs_firestore.sh Firestore ${{ matrix.target }} xcodebuild
 
       - name: Build
         if: steps.cache-products.outputs.cache-hit != 'true'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 60
-          command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
+          command: scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
       # Fail a hung test after 5 minutes (XCTest attaches a spindump to the
       # xcresult) instead of hanging until the job timeout.
       - name: Test
         run: |
-          scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest \
+          scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ failure() }}
@@ -746,10 +755,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pods-${{ matrix.target }}-
 
-      # 'FirestoreEnterprise' is used as product name for `build.sh` to select the enterprise build variant. `install_prereqs.sh` does not require this distinction, so 'Firestore' is used.
+      # 'FirestoreEnterprise' is used as product name for `build_firestore.sh` to select the enterprise build variant. `install_prereqs_firestore.sh` does not require this distinction, so 'Firestore' is used.
       - name: Setup build
         if: steps.cache-products.outputs.cache-hit != 'true'
-        run: scripts/install_prereqs.sh Firestore ${{ matrix.target }} xcodebuild
+        run: scripts/install_prereqs_firestore.sh Firestore ${{ matrix.target }} xcodebuild
 
       # XCTest dynamically isolates the test runner app from standard terminal environment variables.
       # To successfully pass TARGET_BACKEND and PROJECT_ID down to FSTIntegrationTestCase, we must physically inject them
@@ -786,10 +795,10 @@ jobs:
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 60
-          command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
+          command: scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
       - name: Test
-        run: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
+        run: scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ failure() }}
         with:
@@ -845,18 +854,18 @@ jobs:
 
     - name: Setup build
       if: steps.cache-products.outputs.cache-hit != 'true'
-      # 'FirestoreEnterprise' is used as product name for `build.sh` to select the enterprise build variant. `install_prereqs.sh` does not require this distinction, so 'Firestore' is used.
-      run: scripts/install_prereqs.sh Firestore ${{ matrix.target }} xcodebuild
+      # 'FirestoreEnterprise' is used as product name for `build_firestore.sh` to select the enterprise build variant. `install_prereqs_firestore.sh` does not require this distinction, so 'Firestore' is used.
+      run: scripts/install_prereqs_firestore.sh Firestore ${{ matrix.target }} xcodebuild
 
     - name: Build
       if: steps.cache-products.outputs.cache-hit != 'true'
       uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
       with:
         timeout_minutes: 60
-        command: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
+        command: scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodebuild
 
     - name: Test
-      run: scripts/build.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
+      run: scripts/build_firestore.sh ${{ matrix.scheme }} ${{ matrix.target }} xcodetest
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       if: ${{ failure() }}
       with:

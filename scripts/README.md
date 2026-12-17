@@ -51,6 +51,15 @@ Used by Firestore to to keep the Xcode project in sync after adding/removing tes
 
 Script used by CI jobs to wrap xcodebuild invocations with options.
 
+### [build_common.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/build_common.sh)
+
+Setup that build.sh and build_firestore.sh share. They source it.
+
+### [build_firestore.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/build_firestore.sh)
+
+Script used by the Firestore CI jobs to build and test with xcodebuild and
+CMake.
+
 ### [build_non_firebase_sdks.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/build.sh)
 
 CI script to build binary versions of non-Firebase SDKs for QuickStart testing.
@@ -98,6 +107,10 @@ Script to generate a Firebase access token used by Remote config integration tes
 ### [install_prereqs.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scriptsinstall_prereqs.sh)
 
 Utility CI script to provide configuration for build.sh
+
+### [install_prereqs_firestore.sh](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/install_prereqs_firestore.sh)
+
+Utility CI script to provide configuration for build_firestore.sh
 
 ### [localize_podfile.swift](https://github.com/firebase/firebase-ios-sdk/blob/main/scripts/localize_podfile.swift)
 
