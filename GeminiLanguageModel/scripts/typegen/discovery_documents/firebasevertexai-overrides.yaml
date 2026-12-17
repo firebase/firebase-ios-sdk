@@ -14,44 +14,6 @@ schemas:
       - name
   GoogleAiGenerativelanguageV1betaContent:
     required: []
-  GoogleAiGenerativelanguageV1betaPart:
-    oneOf:
-      - required: [text]
-        properties:
-          text:
-            type: string
-      - required: [inlineData]
-        properties:
-          inlineData:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaBlob"
-      - required: [functionCall]
-        properties:
-          functionCall:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFunctionCall"
-      - required: [functionResponse]
-        properties:
-          functionResponse:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFunctionResponse"
-      - required: [fileData]
-        properties:
-          fileData:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaFileData"
-      - required: [executableCode]
-        properties:
-          executableCode:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaExecutableCode"
-      - required: [codeExecutionResult]
-        properties:
-          codeExecutionResult:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaCodeExecutionResult"
-      - required: [toolCall]
-        properties:
-          toolCall:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaToolCall"
-      - required: [toolResponse]
-        properties:
-          toolResponse:
-            $ref: "#/components/schemas/GoogleAiGenerativelanguageV1betaToolResponse"
   GoogleAiGenerativelanguageV1betaGenerationConfig:
     properties:
       topK:
@@ -111,44 +73,6 @@ schemas:
           must identically replicate the prompt and conversation history from the initial request.
   GoogleCloudAiplatformV1beta1Content:
     required: []
-  GoogleCloudAiplatformV1beta1Part:
-    oneOf:
-      - required: [text]
-        properties:
-          text:
-            type: string
-      - required: [inlineData]
-        properties:
-          inlineData:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1Blob"
-      - required: [functionCall]
-        properties:
-          functionCall:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionCall"
-      - required: [functionResponse]
-        properties:
-          functionResponse:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionResponse"
-      - required: [fileData]
-        properties:
-          fileData:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1FileData"
-      - required: [executableCode]
-        properties:
-          executableCode:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1ExecutableCode"
-      - required: [codeExecutionResult]
-        properties:
-          codeExecutionResult:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1CodeExecutionResult"
-      - required: [toolCall]
-        properties:
-          toolCall:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolCall"
-      - required: [toolResponse]
-        properties:
-          toolResponse:
-            $ref: "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolResponse"
   GoogleCloudAiplatformV1beta1GenerationConfig:
     properties:
       topK:
@@ -191,10 +115,7 @@ generatorConfig:
       - name: TemplateGenerateContent
         roots:
           - TemplateGenerateContentRequest
-      # Participates in unpruned-graph placement so shared types land in
-      # Shared/ immediately and enabling Bidi later is purely additive.
       - name: BidiGenerateContent
-        generate: false
         roots:
           - BidiGenerateContentClientMessage
           - BidiGenerateContentServerMessage
@@ -225,6 +146,9 @@ generatorConfig:
   excludedSchemas:
     - ApiAuth
     - AuthConfig
+    # Enterprise's Bidi-only subset of AudioTranscriptionConfig; resolved to
+    # AudioTranscriptionConfig via typeDivergencesResolutions below.
+    - BidiGenerateContentSetupAudioTranscriptionConfig
     - DynamicRetrievalConfig
     - EnterpriseWebSearch
     - ExternalApi
@@ -251,6 +175,64 @@ generatorConfig:
       - googleSearchRetrieval
       - mcpServers
       - parallelAiSearch
+  # Cross-backend property type divergence resolutions, keyed by schema then
+  # property.
+  typeDivergencesResolutions:
+    BidiGenerateContentSetup:
+      inputAudioTranscription:
+        $ref: "#/components/schemas/AudioTranscriptionConfig"
+      outputAudioTranscription:
+        $ref: "#/components/schemas/AudioTranscriptionConfig"
+  # Renames for inline nested Swift types, keyed by
+  # '<EnclosingType>.<DefaultName>'.
+  nestedTypeRenames:
+    # Swift prohibits declaring a nested type named `Type`.
+    VoiceActivity.Type: ActivityType
+  # Properties that represent the same concept under different wire (JSON) names
+  # across backends, keyed by post-prefix-strip/post-rename schema name, then by
+  # unified Swift property name.
+  backendFieldAliases:
+    BidiGenerateContentUsageMetadata:
+      responseTokenCount:
+        gl-developer: responseTokenCount
+        ai-enterprise: candidatesTokenCount
+      responseTokensDetails:
+        gl-developer: responseTokensDetails
+        ai-enterprise: candidatesTokensDetails
+    CitationMetadata:
+      citations:
+        gl-developer: citationSources
+        ai-enterprise: citations
+  # Polymorphic oneOf unions, keyed by post-prefix-strip/post-rename schema name.
+  oneOfs:
+    BidiGenerateContentClientMessage:
+      property: messageType
+      properties:
+        - setup
+        - clientContent
+        - realtimeInput
+        - toolResponse
+        - contextUpdate
+    BidiGenerateContentServerMessage:
+      property: messageType
+      properties:
+        - setupComplete
+        - serverContent
+        - toolCall
+        - toolCallCancellation
+        - goAway
+        - sessionResumptionUpdate
+    Part:
+      properties:
+        - text
+        - inlineData
+        - functionCall
+        - functionResponse
+        - fileData
+        - executableCode
+        - codeExecutionResult
+        - toolCall
+        - toolResponse
   manualOverrideSchemas:
     - Shared.ResponseFormatConfig
     # `Schema` is self-recursive (`items`, `properties`, `anyOf`, `defs`), which
@@ -294,3 +276,9 @@ generatorConfig:
     Type: DataType
     Schema: Shared.Schema
     Date: CalendarDate
+    BidiGenerateContentServerContentTranscription: BidiGenerateContentTranscription
+    AvatarConfigCustomizedAvatar: CustomizedAvatar
+    BidiGenerateContentRealtimeInputActivityStart: ActivityStart
+    BidiGenerateContentRealtimeInputActivityEnd: ActivityEnd
+    ContextWindowCompressionConfigSlidingWindow: SlidingWindow
+    RealtimeInputConfigAutomaticActivityDetection: AutomaticActivityDetection

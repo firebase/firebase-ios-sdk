@@ -22,7 +22,7 @@
 
 import PackageDescription
 
-let firebaseVersion = "13.3.0"
+let firebaseVersion = "13.4.0"
 
 /// The name of the "Firestore" package trait.
 let firestoreTraitName = "Firestore"
@@ -219,10 +219,6 @@ func packageDependencies() -> [Package.Dependency] {
     .package(
       url: "https://github.com/google/GoogleUtilities.git",
       "8.1.5" ..< "9.0.0"
-    ),
-    .package(
-      url: "https://github.com/google/gtm-session-fetcher.git",
-      "4.0.0" ..< "6.0.0"
     ),
     .package(
       url: "https://github.com/firebase/nanopb.git",
@@ -595,6 +591,24 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // Fakes for testing code that uses FirebaseAuth. `PhoneAuthProviderFake` is iOS only, like
+    // `PhoneAuthProvider`.
+    .target(
+      name: "FirebaseAuthTestingSupport",
+      dependencies: ["FirebaseAuth"],
+      path: "FirebaseTestingSupport/Auth/Sources",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthTestingSupportTests",
+      dependencies: ["FirebaseAuthTestingSupport"],
+      path: "FirebaseTestingSupport/Auth/Tests",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
     .target(
       name: "FirebaseAuthCombineSwift",
       dependencies: ["FirebaseAuth"],
@@ -867,6 +881,34 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // In-App Messaging supports only iOS and tvOS, so CI builds and runs these test targets only on
+    // those platforms.
+    .testTarget(
+      name: "FirebaseInAppMessagingUnit",
+      dependencies: [
+        "FirebaseInAppMessagingInternal",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
+      path: "FirebaseInAppMessaging/Tests/Unit",
+      exclude: ["Info.plist"],
+      resources: [
+        .process("JsonDataWithInvalidMessagesFromFetch.txt"),
+        .process("JsonDataWithMalformedMessagesFromFetch.txt"),
+        .process("TestJsonDataFromFetch.txt"),
+        .process("TestJsonDataWithTestMessageFromFetch.txt"),
+      ],
+      cSettings: [
+        .headerSearchPath("../../.."),
+      ]
+    ),
+    .testTarget(
+      name: "FirebaseInAppMessagingUnitSwift",
+      dependencies: ["FirebaseInAppMessaging"],
+      path: "FirebaseInAppMessaging/Swift/Tests/Unit",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
 
     .target(
       name: "FirebaseInstallations",
@@ -894,9 +936,6 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseInstallations/Source/Tests",
       exclude: [
-        // Requires a GoogleService-Info.plist and network access; run by the CocoaPods
-        // `integration` test spec.
-        "Integration",
         // Swift tests are in the target `InstallationsSwiftUnit` since mixed language targets
         // are not supported.
         "Unit/Swift",
@@ -957,6 +996,11 @@ func packageTargets() -> [Target] {
       cSettings: [
         .headerSearchPath("../../.."),
       ]
+    ),
+    .testTarget(
+      name: "MessagingUnitSwift",
+      dependencies: ["FirebaseMessaging"],
+      path: "FirebaseMessaging/Tests/UnitTestsSwift"
     ),
 
     .target(
@@ -1221,7 +1265,6 @@ func packageTargets() -> [Target] {
         "FirebaseCore",
         "FirebaseCoreExtension",
         "FirebaseCoreInternal",
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
       path: "FirebaseStorage/Sources",
