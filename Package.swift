@@ -1045,6 +1045,7 @@ func packageTargets() -> [Target] {
         "FirebasePerformanceTarget",
         "SharedTestUtilities",
         "GCDWebServer",
+        .product(name: "GULSwizzlerTestHelpers", package: "GoogleUtilities"),
         .product(name: "OCMock", package: "ocmock"),
       ],
       path: "FirebasePerformance/Tests/Unit",
@@ -1058,6 +1059,7 @@ func packageTargets() -> [Target] {
         .define("PB_FIELD_32BIT", to: "1"),
         .define("PB_NO_PACKED_STRUCTS", to: "1"),
         .define("PB_ENABLE_MALLOC", to: "1"),
+        .define("UNSWIZZLE_AVAILABLE", to: "1"),
       ]
     ),
 
