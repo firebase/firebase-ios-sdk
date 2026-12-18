@@ -20,12 +20,9 @@
 ///
 /// Pass a `TranscriptionMode` to ``AudioTranscriptionConfig`` to choose between literal
 /// speech-to-text transcription (``verbatim``) and cleaned-up transcription (``smart``).
-public struct TranscriptionMode: InternalEncodableProtoEnum, Hashable, Sendable {
+public struct TranscriptionMode: ProtoEnum, Hashable, Sendable {
   /// The valid protobuf enum values for ``TranscriptionMode``.
-  enum Kind: String {
-    case verbatim = "VERBATIM"
-    case smart = "SMART"
-  }
+  typealias Kind = ProtoAudioTranscriptionConfig.Mode
 
   /// Transcribes spoken audio word-for-word, preserving filler words and phrasing.
   public static let verbatim = TranscriptionMode(kind: .verbatim)
@@ -117,7 +114,7 @@ public struct AudioTranscriptionConfig: Sendable, Equatable, Hashable {
     ProtoAudioTranscriptionConfig(
       languageCodes: languageCodes.flatMap { $0.isEmpty ? nil : $0 },
       customVocabulary: customVocabulary.flatMap { $0.isEmpty ? nil : $0 },
-      mode: mode?.wireValue,
+      mode: mode.flatMap { ProtoAudioTranscriptionConfig.Mode(rawValue: $0.rawValue) },
       diarization: diarization,
       wordTimestamp: wordTimestamp
     )
@@ -132,7 +129,7 @@ extension AudioTranscriptionConfig {
     BidiAudioTranscriptionConfig(
       languageCodes: languageCodes.flatMap { $0.isEmpty ? nil : $0 },
       customVocabulary: customVocabulary.flatMap { $0.isEmpty ? nil : $0 },
-      mode: mode?.wireValue
+      mode: mode.flatMap { ProtoAudioTranscriptionConfig.Mode(rawValue: $0.rawValue) }
     )
   }
 }

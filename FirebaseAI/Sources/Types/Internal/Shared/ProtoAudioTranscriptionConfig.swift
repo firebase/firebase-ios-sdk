@@ -16,6 +16,12 @@ import Foundation
 
 /// Wire representation of audio transcription configuration for unary generation requests.
 struct ProtoAudioTranscriptionConfig: Encodable, Sendable, Equatable {
+  /// Wire representation of ``TranscriptionMode`` available on all platforms including `watchOS`.
+  enum Mode: String, Encodable, Sendable {
+    case verbatim = "VERBATIM"
+    case smart = "SMART"
+  }
+
   /// BCP-47 language codes to guide transcription, omitted when `nil` or empty.
   let languageCodes: [String]?
 
@@ -23,7 +29,7 @@ struct ProtoAudioTranscriptionConfig: Encodable, Sendable, Equatable {
   let customVocabulary: [String]?
 
   /// Wire value for the transcription mode (`"VERBATIM"` or `"SMART"`).
-  let mode: ProtoEnumWireValue?
+  let mode: Mode?
 
   /// Whether to label distinct speakers in the transcription.
   let diarization: Bool?

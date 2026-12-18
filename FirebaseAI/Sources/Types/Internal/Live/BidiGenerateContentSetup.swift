@@ -96,12 +96,12 @@ struct BidiAudioTranscriptionConfig: Encodable, Sendable {
   let customVocabulary: [String]?
 
   /// Wire value for the transcription mode (`"VERBATIM"` or `"SMART"`).
-  let mode: ProtoEnumWireValue?
+  let mode: ProtoAudioTranscriptionConfig.Mode?
 
   /// Creates a Live API audio transcription wire configuration.
   init(languageCodes: [String]? = nil,
        customVocabulary: [String]? = nil,
-       mode: ProtoEnumWireValue? = nil) {
+       mode: ProtoAudioTranscriptionConfig.Mode? = nil) {
     self.languageCodes = languageCodes
     self.customVocabulary = customVocabulary
     self.mode = mode
