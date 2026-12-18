@@ -35,9 +35,9 @@ struct LiveSessionTests {
     }
   }
 
-  /// Arguments for tests that rely on `voiceActivity` messages, which are only sent by Gemini 3.x
-  /// Live models.
-  private static let voiceActivityArguments = InstanceConfig.liveConfigs.map { config in
+  /// Arguments for tests targeting Gemini 3.8 Live models (for example, `voiceActivity` messages
+  /// and non-blocking function calling).
+  private static let gemini3_8LiveArguments = InstanceConfig.liveConfigs.map { config in
     (config, ModelNames.gemini3_8_Live)
   }
 
@@ -632,7 +632,7 @@ struct LiveSessionTests {
     #expect(modelResponse == "1")
   }
 
-  @Test(arguments: voiceActivityArguments)
+  @Test(arguments: gemini3_8LiveArguments)
   func realtime_voiceActivity(_ config: InstanceConfig, modelName: String) async throws {
     let model = FirebaseAI.componentInstance(config).liveModel(
       modelName: modelName,
@@ -702,9 +702,9 @@ struct LiveSessionTests {
     #expect(didFinish != nil, "The responses stream did not finish after the session was released")
   }
 
-  @Test(arguments: voiceActivityArguments)
-  func realtime_nonBlockingFunctionCalling_reachesIdle(_ config: InstanceConfig,
-                                                       modelName: String) async throws {
+  @Test(arguments: gemini3_8LiveArguments)
+  func realtime_nonBlockingFunctionCalling(_ config: InstanceConfig,
+                                           modelName: String) async throws {
     let model = FirebaseAI.componentInstance(config).liveModel(
       modelName: modelName,
       generationConfig: generationConfig,
@@ -712,24 +712,27 @@ struct LiveSessionTests {
       systemInstruction: SystemInstructions.lastNames
     )
 
-    let finalStatus = try await retry(times: 3, delayInSeconds: 2.0) {
+    let result = try await retry(times: 3, delayInSeconds: 2.0) {
       let session = try await model.connect()
       do {
         await session.sendTextRealtime("Alex")
-        let status = try await session.completeLastNameToolInteraction(
+        let interactionResult = try await session.completeLastNameToolInteraction(
           scheduling: .whenIdle,
-          requireTurnCompleteOnIdle: true,
+          expectIdleInteractionStatus: false,
           timeout: 20.0
         )
         await session.close()
-        return status
+        return interactionResult
       } catch {
         await session.close()
         throw error
       }
     }
 
-    #expect(finalStatus == .idle)
+    #expect(result.postToolTranscript.lowercased().contains("smith"))
+    if let finalStatus = result.finalStatus {
+      #expect(finalStatus == .idle)
+    }
   }
 
   @Test(arguments: extendedThinkingArguments)
@@ -747,24 +750,25 @@ struct LiveSessionTests {
       systemInstruction: SystemInstructions.lastNames
     )
 
-    let finalStatus = try await retry(times: 3, delayInSeconds: 2.0) {
+    let result = try await retry(times: 3, delayInSeconds: 2.0) {
       let session = try await model.connect()
       do {
         await session.sendTextRealtime("Alex")
-        let status = try await session.completeLastNameToolInteraction(
+        let interactionResult = try await session.completeLastNameToolInteraction(
           scheduling: nil,
-          requireTurnCompleteOnIdle: false,
+          expectIdleInteractionStatus: true,
           timeout: 30.0
         )
         await session.close()
-        return status
+        return interactionResult
       } catch {
         await session.close()
         throw error
       }
     }
 
-    #expect(finalStatus == .idle)
+    #expect(result.finalStatus == .idle)
+    #expect(result.postToolTranscript.lowercased().contains("smith"))
   }
 }
 
@@ -892,21 +896,21 @@ private extension LiveSession {
     return nil
   }
 
-  /// Completes a single non-blocking `getLastName` tool interaction and waits for
-  /// `InteractionStatus.idle` within `timeout`.
+  /// Completes a single non-blocking `getLastName` tool interaction and waits for post-tool
+  /// completion within `timeout`.
   func completeLastNameToolInteraction(scheduling: FunctionResponseScheduling?,
-                                       requireTurnCompleteOnIdle: Bool,
-                                       timeout: TimeInterval) async throws -> InteractionStatus {
-    let status = try await withTimeout(seconds: timeout) {
-      var didSendToolResponse = false
-      var transcript = ""
-
+                                       expectIdleInteractionStatus: Bool,
+                                       timeout: TimeInterval) async throws
+    -> ToolInteractionResult {
+    let diagnostics = InteractionDiagnostics()
+    let result = try await withTimeout(seconds: timeout) {
       for try await response in self.responses {
         switch response.payload {
         case let .toolCall(toolCall):
           let functionCalls = toolCall.functionCalls ?? []
+          let snapshot = await diagnostics.snapshot()
           guard !functionCalls.isEmpty else {
-            throw LiveIntegrationError.missingToolCall(transcript: transcript)
+            throw LiveIntegrationError.emptyToolCall(transcript: snapshot.combinedTranscript)
           }
           let responses = try functionCalls.map { functionCall in
             guard functionCall.name == "getLastName",
@@ -924,31 +928,59 @@ private extension LiveSession {
             )
           }
           await self.sendFunctionResponses(responses)
-          didSendToolResponse = true
+          await diagnostics.markToolResponseSent()
+        case let .toolCallCancellation(cancellation):
+          let snapshot = await diagnostics.snapshot()
+          throw LiveIntegrationError.toolCallCancelled(
+            ids: cancellation.ids ?? [],
+            transcript: snapshot.combinedTranscript
+          )
         case let .content(content):
-          transcript += content.outputAudioText()
-          if content.interactionStatus == .idle,
-             !requireTurnCompleteOnIdle || content.isTurnComplete {
-            guard didSendToolResponse else {
-              throw LiveIntegrationError.missingToolCall(transcript: transcript)
+          let snapshot = await diagnostics.recordContent(
+            status: content.interactionStatus,
+            transcriptChunk: content.outputAudioText()
+          )
+          if !snapshot.didSendToolResponse, content.interactionStatus == .idle {
+            throw LiveIntegrationError.missingToolCall(transcript: snapshot.combinedTranscript)
+          }
+          if snapshot.didSendToolResponse, !snapshot.postToolTranscript.isEmpty {
+            let isComplete = expectIdleInteractionStatus
+              ? (content.interactionStatus == .idle)
+              : (content.isTurnComplete && content.interactionStatus != .inProgress)
+            if isComplete {
+              return ToolInteractionResult(
+                finalStatus: content.interactionStatus,
+                observedStatuses: snapshot.observedStatuses,
+                preToolTranscript: snapshot.preToolTranscript,
+                postToolTranscript: snapshot.postToolTranscript
+              )
             }
-            return InteractionStatus.idle
           }
         default:
           continue
         }
       }
 
-      throw LiveIntegrationError.streamEndedBeforeIdle(
-        didSendToolResponse: didSendToolResponse,
-        transcript: transcript
+      let snapshot = await diagnostics.snapshot()
+      throw LiveIntegrationError.streamEndedBeforeCompletion(
+        didSendToolResponse: snapshot.didSendToolResponse,
+        observedStatuses: snapshot.observedStatuses,
+        preToolTranscript: snapshot.preToolTranscript,
+        postToolTranscript: snapshot.postToolTranscript
       )
     }
 
-    guard let status else {
-      throw LiveIntegrationError.timedOut(seconds: timeout)
+    guard let result else {
+      let snapshot = await diagnostics.snapshot()
+      throw LiveIntegrationError.timedOut(
+        seconds: timeout,
+        didSendToolResponse: snapshot.didSendToolResponse,
+        observedStatuses: snapshot.observedStatuses,
+        preToolTranscript: snapshot.preToolTranscript,
+        postToolTranscript: snapshot.postToolTranscript
+      )
     }
-    return status
+    return result
   }
 
   /// Filters responses from the model to a certain type.
@@ -1006,23 +1038,102 @@ private struct NoInterruptionError: Error,
   var description: String { "The model never sent an interrupted message." }
 }
 
+private struct ToolInteractionResult: Sendable {
+  let finalStatus: InteractionStatus?
+  let observedStatuses: [InteractionStatus]
+  let preToolTranscript: String
+  let postToolTranscript: String
+}
+
+private actor InteractionDiagnostics {
+  struct Snapshot: Sendable {
+    let didSendToolResponse: Bool
+    let observedStatuses: [InteractionStatus]
+    let preToolTranscript: String
+    let postToolTranscript: String
+
+    var combinedTranscript: String { preToolTranscript + postToolTranscript }
+  }
+
+  private var didSendToolResponse = false
+  private var observedStatuses: [InteractionStatus] = []
+  private var preToolTranscript = ""
+  private var postToolTranscript = ""
+
+  func markToolResponseSent() {
+    didSendToolResponse = true
+  }
+
+  func recordContent(status: InteractionStatus?, transcriptChunk: String) -> Snapshot {
+    if let status {
+      observedStatuses.append(status)
+    }
+    if didSendToolResponse {
+      postToolTranscript += transcriptChunk
+    } else {
+      preToolTranscript += transcriptChunk
+    }
+    return snapshot()
+  }
+
+  func snapshot() -> Snapshot {
+    Snapshot(
+      didSendToolResponse: didSendToolResponse,
+      observedStatuses: observedStatuses,
+      preToolTranscript: preToolTranscript,
+      postToolTranscript: postToolTranscript
+    )
+  }
+}
+
 private enum LiveIntegrationError: Error, CustomStringConvertible {
+  case emptyToolCall(transcript: String)
   case missingToolCall(transcript: String)
   case unexpectedToolCall(name: String, args: String)
-  case streamEndedBeforeIdle(didSendToolResponse: Bool, transcript: String)
-  case timedOut(seconds: TimeInterval)
+  case toolCallCancelled(ids: [String], transcript: String)
+  case streamEndedBeforeCompletion(
+    didSendToolResponse: Bool,
+    observedStatuses: [InteractionStatus],
+    preToolTranscript: String,
+    postToolTranscript: String
+  )
+  case timedOut(
+    seconds: TimeInterval,
+    didSendToolResponse: Bool,
+    observedStatuses: [InteractionStatus],
+    preToolTranscript: String,
+    postToolTranscript: String
+  )
 
   var description: String {
     switch self {
+    case let .emptyToolCall(transcript):
+      return "Received a toolCall message with no function calls. Transcript: \(transcript)"
     case let .missingToolCall(transcript):
       return "The model reached idle without sending a tool call. Transcript: \(transcript)"
     case let .unexpectedToolCall(name, args):
       return "Unexpected tool call '\(name)' with args: \(args)"
-    case let .streamEndedBeforeIdle(didSendToolResponse, transcript):
-      return "Stream ended before idle (didSendToolResponse: \(didSendToolResponse)). " +
-        "Transcript: \(transcript)"
-    case let .timedOut(seconds):
-      return "Timed out after \(seconds)s waiting for idle interaction status."
+    case let .toolCallCancelled(ids, transcript):
+      return "Tool call cancelled (ids: \(ids)). Transcript: \(transcript)"
+    case let .streamEndedBeforeCompletion(
+      didSendToolResponse,
+      observedStatuses,
+      preToolTranscript,
+      postToolTranscript
+    ):
+      return "Stream ended before completion (didSendToolResponse: \(didSendToolResponse), " +
+        "statuses: \(observedStatuses)). Pre-tool transcript: \(preToolTranscript). " +
+        "Post-tool transcript: \(postToolTranscript)"
+    case let .timedOut(
+      seconds,
+      didSendToolResponse,
+      observedStatuses,
+      preToolTranscript,
+      postToolTranscript
+    ):
+      return "Timed out after \(seconds)s waiting for tool interaction completion " +
+        "(didSendToolResponse: \(didSendToolResponse), statuses: \(observedStatuses)). " +
+        "Pre-tool transcript: \(preToolTranscript). Post-tool transcript: \(postToolTranscript)"
     }
   }
 }

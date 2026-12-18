@@ -29,8 +29,8 @@ public struct FunctionDeclaration: Sendable {
   /// Describes the parameters to this function; must be of type `DataType.object`.
   let parameters: Schema
 
-  /// The raw protobuf enum value for the function's Live API execution behavior, if specified.
-  let behavior: String?
+  /// The wire value for the function's Live API execution behavior, if specified.
+  let behavior: ProtoEnumWireValue?
 
   /// Constructs a new `FunctionDeclaration`.
   ///
@@ -60,9 +60,13 @@ public struct FunctionDeclaration: Sendable {
   /// > not subject to any SLA or deprecation policy and could change in backwards-incompatible
   /// > ways.
   ///
-  /// > Important: `behavior` currently applies only to Live API sessions. The
-  /// > `gemini-3.8-live-extended-thinking` model rejects ``LiveFunctionBehavior/blocking`` with
-  /// > WebSocket status `1007`.
+  /// > Important: `behavior` is intended for Live API sessions. If set on a declaration passed to
+  /// > non-Live ``GenerativeModel`` requests, it is still encoded and may be rejected by non-Live
+  /// > endpoints; server prompt template tools ignore `behavior`. Some Live API models only support
+  /// > ``LiveFunctionBehavior/nonBlocking`` and close the session if
+  /// > ``LiveFunctionBehavior/blocking`` is specified; see the
+  /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+  /// > model-specific requirements.
   ///
   /// - Parameters:
   ///   - name: The name of the function; must be a-z, A-Z, 0-9, or contain underscores and dashes,
@@ -72,7 +76,7 @@ public struct FunctionDeclaration: Sendable {
   ///   - optionalParameters: The names of parameters that may be omitted by the model in function
   ///     calls; by default, all parameters are considered required.
   ///   - behavior: The execution behavior for this function in Live API sessions, or `nil` to omit
-  ///     it from the request.
+  ///     it and use the server's default (blocking) behavior.
   @available(watchOS, unavailable)
   public init(name: String, description: String, parameters: [String: Schema],
               optionalParameters: [String] = [], behavior: LiveFunctionBehavior?) {
@@ -83,7 +87,7 @@ public struct FunctionDeclaration: Sendable {
       optionalProperties: optionalParameters,
       nullable: false
     )
-    self.behavior = behavior?.rawValue
+    self.behavior = behavior?.wireValue
   }
 }
 

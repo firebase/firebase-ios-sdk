@@ -23,16 +23,15 @@
 /// function declared with ``LiveFunctionBehavior/nonBlocking``. When omitted (`nil`), the server
 /// defaults to ``whenIdle``.
 ///
-/// > Important: This setting applies only to ``LiveFunctionBehavior/nonBlocking`` function calls.
-/// > Sending an explicit unspecified value or passing any non-`nil` `FunctionResponseScheduling` to
-/// > `gemini-3.8-live-extended-thinking` closes the session with WebSocket status `1007`.
+/// > Important: This setting applies only to ``LiveFunctionBehavior/nonBlocking`` function calls
+/// > in Live API sessions. Some Live API models do not support explicit response scheduling and
+/// > close the session if a non-`nil` value is provided; omit `scheduling` (`nil`) to use the
+/// > server default. See the
+/// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+/// > model-specific requirements.
 @available(watchOS, unavailable)
 public struct FunctionResponseScheduling: InternalEncodableProtoEnum, Hashable, Sendable {
-  enum Kind: String {
-    case silent = "SILENT"
-    case whenIdle = "WHEN_IDLE"
-    case interrupt = "INTERRUPT"
-  }
+  typealias Kind = FunctionResponse.Scheduling
 
   /// Adds the result to the conversation context without interrupting or prompting immediate
   /// output.

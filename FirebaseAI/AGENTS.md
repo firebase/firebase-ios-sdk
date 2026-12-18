@@ -47,8 +47,8 @@ This directory contains Swift protocols used throughout the FirebaseAI library.
 
 - **`CodableProtoEnum.swift`**: Provides helper protocols for encoding and
   decoding protobuf enums (`ProtoEnum`, `DecodableProtoEnum`,
-  `EncodableProtoEnum`, `InternalEncodableProtoEnum`), `ProtoEnumWireValue` for
-  internal single-string encoding, and `KeyedEncodingContainer` helpers.
+  `EncodableProtoEnum`, `InternalEncodableProtoEnum`) and `ProtoEnumWireValue`
+  for internal single-string encoding.
 
 ---
 

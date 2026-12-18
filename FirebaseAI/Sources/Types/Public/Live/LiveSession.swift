@@ -36,10 +36,9 @@ public final class LiveSession: Sendable {
   /// ``InteractionStatus/idle``.
   ///
   /// Receiving ``LiveServerContent/isTurnComplete`` or ``InteractionStatus/idle`` does not finish
-  /// the stream. The stream throws if the connection closes unexpectedly, and finishes only when
-  /// the session's underlying service actor is deinitialized (at the latest, shortly after the
-  /// ``LiveSession`` is deinitialized), so keep a reference to the ``LiveSession`` for as long as
-  /// you're consuming this stream.
+  /// the stream. The stream throws if the connection closes unexpectedly, and finishes, at the
+  /// latest, shortly after the ``LiveSession`` is deinitialized, so keep a reference to the
+  /// ``LiveSession`` for as long as you're consuming this stream.
   ///
   /// > Warning: Multi-step asynchronous turn tracking via ``LiveServerContent/interactionStatus``
   /// > is a **Public Preview** feature, which means that it is not subject to any SLA or

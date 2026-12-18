@@ -23,8 +23,11 @@
 /// control whether the model pauses generation while waiting for a function response or continues
 /// interacting asynchronously.
 ///
-/// > Important: This setting currently applies only to Live API sessions. The
-/// > `gemini-3.8-live-extended-thinking` model rejects ``blocking`` with WebSocket status `1007`.
+/// > Important: This setting applies only to Live API sessions. Some Live API models only
+/// > support ``nonBlocking`` function calls and close the session if ``blocking`` is specified;
+/// > see the
+/// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+/// > model-specific requirements.
 @available(watchOS, unavailable)
 public struct LiveFunctionBehavior: InternalEncodableProtoEnum, Hashable, Sendable {
   enum Kind: String {

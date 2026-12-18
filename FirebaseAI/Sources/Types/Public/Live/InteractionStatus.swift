@@ -23,8 +23,9 @@
 /// ``LiveServerContent/isTurnComplete`` to `true` alongside ``inProgress`` before a later message
 /// reports ``idle``.
 @available(watchOS, unavailable)
-@nonexhaustive public enum InteractionStatus: Sendable, Equatable, Hashable {
-  /// The interaction status is unspecified, internal-only, or unrecognized by this SDK version.
+@nonexhaustive
+public enum InteractionStatus: Sendable, Hashable {
+  /// The interaction status is unspecified or unrecognized by this SDK version.
   case unspecified
 
   /// The interaction is still in progress and additional asynchronous server updates may follow.

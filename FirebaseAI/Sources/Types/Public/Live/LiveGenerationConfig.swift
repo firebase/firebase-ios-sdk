@@ -150,20 +150,13 @@ public struct LiveGenerationConfig: Sendable {
   ///     > which means that it is not subject to any SLA or deprecation policy and could change in
   ///     > backwards-incompatible ways.
   ///
-  ///     > Important: Model, modality, and region restrictions apply:
-  ///     > - `gemini-3.8-live-extended-thinking` requires ``ResponseModality/audio`` and a
-  ///     >   ``ThinkingConfig`` with ``ThinkingConfig/ThinkingLevel/low``,
-  ///     >   ``ThinkingConfig/ThinkingLevel/medium``, or ``ThinkingConfig/ThinkingLevel/high``.
-  ///     >   Omitting ``ResponseModality/audio`` or `thinkingConfig`, or passing an empty
-  ///     >   `ThinkingConfig()`, ``ThinkingConfig/ThinkingLevel/minimal``, or a
-  ///     >   `thinkingBudget`, closes the session with WebSocket status `1007`. On the Agent
-  ///     >   Platform Gemini API, this model is served in private preview as
-  ///     >   `gemini-3.8-live-extended-thinking-preview`.
-  ///     > - `gemini-3.8-live` requires ``ResponseModality/audio``; omitting it or passing any
-  ///     >   `thinkingConfig` closes the session with WebSocket status `1007`. On the Agent
-  ///     >   Platform Gemini API, it supports `us-central1`, `us`, `eu`, `europe-west4`, and
-  ///     >   `asia-south1`; the default ``Backend/agentPlatform(location:)`` location
-  ///     >   (`"global"`) fails with WebSocket status `1008`.
+  ///     > Important: Support for `thinkingConfig` depends on the Live API model, response
+  ///     > modalities, and backend location. Compatible models may require specific response
+  ///     > modalities and thinking levels, while models without extended thinking reject
+  ///     > `thinkingConfig`; unsupported configurations or locations close the session. See the
+  ///     > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models),
+  ///     > [thinking docs](https://firebase.google.com/docs/ai-logic/thinking), and
+  ///     > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
   public init(maxOutputTokens: Int? = nil,
               responseModalities: [ResponseModality]? = nil,
               speech: SpeechConfig? = nil,

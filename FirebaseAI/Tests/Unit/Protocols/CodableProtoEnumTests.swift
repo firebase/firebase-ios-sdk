@@ -30,28 +30,6 @@ struct CodableProtoEnumTests {
     let rawValue: String
   }
 
-  private struct ManualPayload: Encodable {
-    let required: SampleEnum
-    let optional: SampleEnum?
-    let list: [SampleEnum]
-    let optionalList: [SampleEnum]?
-
-    enum CodingKeys: String, CodingKey {
-      case required
-      case optional
-      case list
-      case optionalList
-    }
-
-    func encode(to encoder: any Encoder) throws {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encode(required, forKey: .required)
-      try container.encodeIfPresent(optional, forKey: .optional)
-      try container.encode(list, forKey: .list)
-      try container.encodeIfPresent(optionalList, forKey: .optionalList)
-    }
-  }
-
   private struct SynthesizedPayload: Encodable {
     let value: ProtoEnumWireValue?
   }
@@ -84,33 +62,6 @@ struct CodableProtoEnumTests {
 
     #expect(String(data: presentData, encoding: .utf8) == #"{"value":"SECOND"}"#)
     #expect(String(data: absentData, encoding: .utf8) == "{}")
-  }
-
-  @Test
-  func keyedEncodingContainerHelpers_encodePresentValues() throws {
-    let payload = ManualPayload(
-      required: .first,
-      optional: .second,
-      list: [.first, .second],
-      optionalList: [.second]
-    )
-
-    let data = try encoder.encode(payload)
-
-    let json = try #require(String(data: data, encoding: .utf8))
-    let expectedJSON = #"{"list":["FIRST","SECOND"],"optional":"SECOND","# +
-      #""optionalList":["SECOND"],"required":"FIRST"}"#
-    #expect(json == expectedJSON)
-  }
-
-  @Test
-  func keyedEncodingContainerHelpers_omitNilOptionalValues() throws {
-    let payload = ManualPayload(required: .first, optional: nil, list: [], optionalList: nil)
-
-    let data = try encoder.encode(payload)
-
-    let json = try #require(String(data: data, encoding: .utf8))
-    #expect(json == #"{"list":[],"required":"FIRST"}"#)
   }
 
   @available(watchOS, unavailable)

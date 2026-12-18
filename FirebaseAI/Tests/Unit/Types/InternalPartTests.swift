@@ -721,7 +721,7 @@ final class InternalPartTests: XCTestCase {
     }
     XCTAssertEqual(functionResponse.id, "call-1")
     XCTAssertEqual(functionResponse.name, "someFunction")
-    XCTAssertEqual(functionResponse.scheduling, "WHEN_IDLE")
+    XCTAssertEqual(functionResponse.scheduling, .whenIdle)
   }
 
   func testEncodeFunctionResponsePartWithScheduling() throws {
@@ -730,7 +730,7 @@ final class InternalPartTests: XCTestCase {
         name: "someFunction",
         response: ["output": .string("someValue")],
         id: "call-1",
-        scheduling: "SILENT"
+        scheduling: .silent
       )),
       isThought: nil,
       thoughtSignature: nil
@@ -751,5 +751,34 @@ final class InternalPartTests: XCTestCase {
       }
     }
     """)
+  }
+
+  func testDecodeFunctionResponsePartWithUnspecifiedOrUnknownScheduling_normalizesToNil() throws {
+    for rawScheduling in ["SCHEDULING_UNSPECIFIED", "FUTURE_SCHEDULING"] {
+      let json = """
+      {
+        "functionResponse": {
+          "id": "call-1",
+          "name": "someFunction",
+          "response": {
+            "output": "someValue"
+          },
+          "scheduling": "\(rawScheduling)"
+        }
+      }
+      """
+      let jsonData = try XCTUnwrap(json.data(using: .utf8))
+
+      let part = try decoder.decode(InternalPart.self, from: jsonData)
+
+      guard case let .functionResponse(functionResponse) = part.data else {
+        XCTFail("Decoded part is not a functionResponse part.")
+        return
+      }
+      XCTAssertNil(functionResponse.scheduling)
+      let reencodedData = try encoder.encode(part)
+      let reencodedJSON = try XCTUnwrap(String(data: reencodedData, encoding: .utf8))
+      XCTAssertFalse(reencodedJSON.contains("scheduling"))
+    }
   }
 }

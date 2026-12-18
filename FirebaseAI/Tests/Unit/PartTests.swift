@@ -545,12 +545,26 @@ final class PartTests: XCTestCase {
         scheduling: decoded.scheduling
       )
 
-      let encodedData = try encoder.encode(rebuilt)
+      let encodedRebuiltData = try encoder.encode(rebuilt)
+      let encodedDecodedData = try encoder.encode(decoded)
+      let encodedToolResponseData = try encoder.encode(
+        BidiGenerateContentClientMessage.toolResponse(
+          BidiGenerateContentToolResponse(functionResponses: [decoded.functionResponse])
+        )
+      )
 
-      let encodedJSON = try XCTUnwrap(String(data: encodedData, encoding: .utf8))
+      let encodedRebuiltJSON = try XCTUnwrap(String(data: encodedRebuiltData, encoding: .utf8))
+      let encodedDecodedJSON = try XCTUnwrap(String(data: encodedDecodedData, encoding: .utf8))
+      let encodedToolResponseJSON = try XCTUnwrap(
+        String(data: encodedToolResponseData, encoding: .utf8)
+      )
       XCTAssertNil(decoded.scheduling)
       XCTAssertNil(rebuilt.scheduling)
-      XCTAssertFalse(encodedJSON.contains("scheduling"))
+      XCTAssertEqual(decoded, rebuilt)
+      XCTAssertEqual(decoded.functionResponse, rebuilt.functionResponse)
+      XCTAssertFalse(encodedRebuiltJSON.contains("scheduling"))
+      XCTAssertFalse(encodedDecodedJSON.contains("scheduling"))
+      XCTAssertFalse(encodedToolResponseJSON.contains("scheduling"))
     }
   }
 

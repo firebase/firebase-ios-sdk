@@ -52,16 +52,40 @@ struct FunctionCall: Equatable, Sendable {
 }
 
 struct FunctionResponse: Codable, Equatable, Sendable {
+  /// Wire representation of ``FunctionResponseScheduling`` available on all platforms including
+  /// `watchOS`.
+  enum Scheduling: String, Encodable, Sendable {
+    case silent = "SILENT"
+    case whenIdle = "WHEN_IDLE"
+    case interrupt = "INTERRUPT"
+  }
+
   let name: String
   let response: JSONObject
   let id: String?
-  let scheduling: String?
+  let scheduling: Scheduling?
 
-  init(name: String, response: JSONObject, id: String? = nil, scheduling: String? = nil) {
+  private enum CodingKeys: String, CodingKey {
+    case name
+    case response
+    case id
+    case scheduling
+  }
+
+  init(name: String, response: JSONObject, id: String? = nil, scheduling: Scheduling? = nil) {
     self.name = name
     self.response = response
     self.id = id
     self.scheduling = scheduling
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    name = try container.decode(String.self, forKey: .name)
+    response = try container.decode(JSONObject.self, forKey: .response)
+    id = try container.decodeIfPresent(String.self, forKey: .id)
+    let rawScheduling = try container.decodeIfPresent(String.self, forKey: .scheduling)
+    scheduling = rawScheduling.flatMap(Scheduling.init(rawValue:))
   }
 }
 

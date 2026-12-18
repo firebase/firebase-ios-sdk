@@ -242,11 +242,7 @@ public struct FunctionResponsePart: Part {
   /// the server defaults to ``FunctionResponseScheduling/whenIdle``.
   @available(watchOS, unavailable)
   public var scheduling: FunctionResponseScheduling? {
-    guard let rawValue = functionResponse.scheduling,
-          let kind = FunctionResponseScheduling.Kind(rawValue: rawValue) else {
-      return nil
-    }
-    return FunctionResponseScheduling(kind: kind)
+    functionResponse.scheduling.map(FunctionResponseScheduling.init(kind:))
   }
 
   public var isThought: Bool { _isThought ?? false }
@@ -285,10 +281,13 @@ public struct FunctionResponsePart: Part {
   ///
   /// `scheduling` applies only to ``LiveFunctionBehavior/nonBlocking`` function calls in a Live API
   /// session. When `nil`, `scheduling` is omitted from the request and the server defaults to
-  /// ``FunctionResponseScheduling/whenIdle``.
+  /// ``FunctionResponseScheduling/whenIdle``. If set on a part passed to non-Live
+  /// ``GenerativeModel`` requests, it is still encoded and may be rejected by non-Live endpoints.
   ///
-  /// > Important: Sending an explicit unspecified value or passing any non-`nil` `scheduling` value
-  /// > to `gemini-3.8-live-extended-thinking` closes the session with WebSocket status `1007`.
+  /// > Important: Some Live API models do not support explicit response scheduling and close the
+  /// > session if a non-`nil` value is provided; see the
+  /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+  /// > model-specific requirements.
   ///
   /// - Parameters:
   ///   - name: The name of the function that was called.
@@ -305,7 +304,7 @@ public struct FunctionResponsePart: Part {
         name: name,
         response: response,
         id: functionId,
-        scheduling: scheduling?.rawValue
+        scheduling: scheduling.flatMap { FunctionResponse.Scheduling(rawValue: $0.rawValue) }
       ),
       isThought: nil,
       thoughtSignature: nil
