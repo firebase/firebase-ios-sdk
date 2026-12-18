@@ -671,7 +671,7 @@ enum FunctionsConstants {
       case NSURLErrorCancelled:
         nil
       default:
-        FunctionsError(.unavailable, userInfo: [NSUnderlyingErrorKey: error])
+        FunctionsError(.unavailable, underlyingError: error)
       }
     } else { nil }
 

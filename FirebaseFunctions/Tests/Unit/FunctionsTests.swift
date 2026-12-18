@@ -578,6 +578,7 @@ class FunctionsTests: XCTestCase {
         let functionsError = error as NSError
         XCTAssertEqual(functionsError.domain, FunctionsErrorDomain, "\(code)")
         XCTAssertEqual(functionsError.code, FunctionsErrorCode.unavailable.rawValue, "\(code)")
+        XCTAssertEqual(functionsError.localizedDescription, "UNAVAILABLE", "\(code)")
         let underlying = try XCTUnwrap(
           functionsError.userInfo[NSUnderlyingErrorKey] as? URLError,
           "\(code)"
