@@ -28,6 +28,10 @@
 #import "FirebasePerformance/Tests/Unit/FPRTestUtils.h"
 #import "FirebasePerformance/Tests/Unit/Server/FPRHermeticTestServer.h"
 
+// This suite specifically tests instrumentation of deprecated NSURLConnection APIs.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
 @interface FPRNSURLConnectionInstrumentTest : FPRTestCase
 
 /** Test server to create connections to. */
@@ -517,3 +521,5 @@
 }
 
 @end
+
+#pragma clang diagnostic pop

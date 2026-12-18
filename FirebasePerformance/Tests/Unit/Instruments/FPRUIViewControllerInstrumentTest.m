@@ -56,16 +56,13 @@ static BOOL originalViewDidDisappearInvoked = NO;
  *  when a UIViewController's viewDidAppear: is invoked.
  */
 - (void)testViewDidAppearInvokesViewControllerDidAppearOnScreenTraceTracker {
-  UIWindow *testWindow = nil;
-  id mockWindow = nil;
+  UIWindow *testWindow = [[UIWindow alloc] init];
+  id mockWindow = OCMPartialMock(testWindow);
+  OCMStub([mockWindow isKeyWindow]).andReturn(YES);
   id mockApplication = nil;
-  if (![UIApplication sharedApplication] || ![UIApplication sharedApplication].keyWindow) {
-    testWindow = [[UIWindow alloc] init];
-    mockWindow = OCMPartialMock(testWindow);
-    OCMStub([mockWindow isKeyWindow]).andReturn(YES);
+  if (![UIApplication sharedApplication]) {
     mockApplication = OCMClassMock([UIApplication class]);
     OCMStub([mockApplication sharedApplication]).andReturn(mockApplication);
-    OCMStub([mockApplication keyWindow]).andReturn(testWindow);
   }
   [self addTeardownBlock:^{
     [mockApplication stopMocking];
@@ -73,7 +70,7 @@ static BOOL originalViewDidDisappearInvoked = NO;
   }];
 
   UIViewController *testViewController = [[UIViewController alloc] init];
-  [[UIApplication sharedApplication].keyWindow addSubview:[testViewController view]];
+  [testWindow addSubview:[testViewController view]];
 
   FPRUIViewControllerInstrument *instrument = [[FPRUIViewControllerInstrument alloc] init];
   [instrument registerInstrumentors];
