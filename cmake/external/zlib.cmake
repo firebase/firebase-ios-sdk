@@ -25,7 +25,7 @@ if(ZLIB_FOUND)
   return()
 endif()
 
-set(version 1.2.11)
+set(version 1.3.2)
 
 ExternalProject_Add(
   zlib
@@ -33,7 +33,7 @@ ExternalProject_Add(
   DOWNLOAD_DIR ${FIREBASE_DOWNLOAD_DIR}
   DOWNLOAD_NAME zlib-v${version}.tar.gz
   URL https://github.com/madler/zlib/archive/v${version}.tar.gz
-  URL_HASH SHA256=629380c90a77b964d896ed37163f5c3a34f6e6d897311f1df2a7016355c45eff
+  URL_HASH SHA256=b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1
 
   PREFIX ${PROJECT_BINARY_DIR}
   SOURCE_DIR ${PROJECT_BINARY_DIR}/src/zlib
