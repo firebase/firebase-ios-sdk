@@ -34,4 +34,35 @@
   XCTAssertEqualObjects(FIRFirebaseVersion(), version);
 }
 
+// FirebaseCore/Swift/Sources/FirebaseVersion.swift will replace the `Firebase_VERSION` build
+// setting as the version's source when FirebaseCore is implemented in Swift. Until then it isn't
+// compiled, so check its literal here against the version in Package.swift.
+- (void)testFirebaseVersionSwiftMatchesPackageVersion {
+  NSString *version = [NSString stringWithUTF8String:(const char *const)STR(FIR_VERSION)];
+  NSString *repoRoot = [[[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent]
+      stringByAppendingPathComponent:@"../.."];
+  NSString *path =
+      [repoRoot stringByAppendingPathComponent:@"FirebaseCore/Swift/Sources/FirebaseVersion.swift"];
+  NSError *error;
+  NSString *source = [NSString stringWithContentsOfFile:path
+                                               encoding:NSUTF8StringEncoding
+                                                  error:&error];
+  XCTAssertNotNil(source, @"Can't read %@: %@", path, error);
+  if (source == nil) {
+    return;
+  }
+  NSRegularExpression *declaration =
+      [NSRegularExpression regularExpressionWithPattern:@"^let firebaseVersion = \"([^\"]*)\"$"
+                                                options:NSRegularExpressionAnchorsMatchLines
+                                                  error:NULL];
+  NSArray<NSTextCheckingResult *> *matches =
+      [declaration matchesInString:source options:0 range:NSMakeRange(0, source.length)];
+  XCTAssertEqual(matches.count, 1, @"Expected one `let firebaseVersion = \"...\"` line in %@",
+                 path);
+  if (matches.count != 1) {
+    return;
+  }
+  XCTAssertEqualObjects([source substringWithRange:[matches.firstObject rangeAtIndex:1]], version);
+}
+
 @end
