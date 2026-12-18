@@ -18,8 +18,8 @@ name: infra.test_count_reconciliation
 # Package Manager, using scripts/reconcile_test_counts.sh. Run it manually for
 # an SDK before removing that SDK's CocoaPods CI jobs.
 #
-# Pull requests that change the tool run it for FirebaseInstallations on macOS
-# as a self-test.
+# Pull requests that change the tool run it for FirebaseAILogic on macOS (with
+# scripts/update_vertexai_responses.sh) as a self-test.
 
 permissions:
   contents: read
@@ -80,10 +80,11 @@ jobs:
     timeout-minutes: 90
     env:
       # Pull requests run the self-test; manual runs use the inputs.
-      POD: ${{ inputs.pod || 'FirebaseInstallations' }}
+      POD: ${{ inputs.pod || 'FirebaseAILogic' }}
       PLATFORM: ${{ inputs.platform || 'macOS' }}
       TEST_SPECS: ${{ inputs.test_specs || 'unit' }}
-      SPM_SCHEMES: ${{ inputs.spm_schemes || 'InstallationsUnit' }}
+      SPM_SCHEMES: ${{ inputs.spm_schemes || 'FirebaseAILogicUnit' }}
+      SETUP_COMMAND: ${{ github.event_name == 'pull_request' && 'scripts/update_vertexai_responses.sh' || inputs.setup_command || 'none' }}
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       with:
@@ -101,9 +102,7 @@ jobs:
     - name: Initialize xcodebuild
       run: scripts/setup_spm_tests.sh
     - name: Run setup command, if needed
-      if: inputs.setup_command != '' && inputs.setup_command != 'none'
-      env:
-        SETUP_COMMAND: ${{ inputs.setup_command }}
+      if: env.SETUP_COMMAND != 'none'
       run: |
         case "$SETUP_COMMAND" in
           'scripts/update_vertexai_responses.sh')
