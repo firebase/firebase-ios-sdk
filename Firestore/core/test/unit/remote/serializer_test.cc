@@ -1165,13 +1165,29 @@ TEST_F(SerializerTest, BadKey) {
       "projects/not_project_p/databases/d/documents",
       "projects/p/databases/not_database_d/documents",
       "projects/p/databases/d/not_documents",
+      "projects/p/databases/d/documents//foo",
+      "projects/p/databases/d/documents/a//b",
   };
 
   for (const std::string& bad_key : bad_cases) {
     StringReader reader(nullptr, 0);
     serializer.DecodeKey(reader.context(), ToBytes(bad_key).get());
-    EXPECT_NOT_OK(reader.status());
+    EXPECT_NOT_OK(reader.status()) << bad_key;
   }
+}
+
+TEST_F(SerializerTest, IsLocalDocumentKeyRejectsRootAndMalformedPaths) {
+  EXPECT_TRUE(
+      serializer.IsLocalDocumentKey("projects/p/databases/d/documents/a/b"));
+  EXPECT_FALSE(
+      serializer.IsLocalDocumentKey("projects/p/databases/d/documents"));
+  EXPECT_FALSE(
+      serializer.IsLocalDocumentKey("projects/p/databases/d/documents/a"));
+  EXPECT_FALSE(
+      serializer.IsLocalDocumentKey("projects/p/databases/d/documents/a//b"));
+  EXPECT_FALSE(
+      serializer.IsLocalDocumentKey("//projects/p/databases/d/documents/a/b"));
+  EXPECT_FALSE(serializer.IsLocalDocumentKey("projects/p/databases/d"));
 }
 
 TEST_F(SerializerTest, EncodesEmptyDocument) {

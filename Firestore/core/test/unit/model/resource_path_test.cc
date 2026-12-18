@@ -20,6 +20,9 @@
 #include <string>
 #include <vector>
 
+#include "Firestore/core/include/firebase/firestore/firestore_errors.h"
+#include "Firestore/core/src/util/statusor.h"
+#include "Firestore/core/test/unit/testutil/status_testing.h"
 #include "gtest/gtest.h"
 
 namespace firebase {
@@ -98,6 +101,26 @@ TEST(ResourcePath, Parsing) {
 TEST(ResourcePath, ParseFailures) {
   ASSERT_ANY_THROW(ResourcePath::FromString("//"));
   ASSERT_ANY_THROW(ResourcePath::FromString("foo//bar"));
+}
+
+TEST(ResourcePath, FromStringStatus) {
+  auto empty = ResourcePath::FromStringStatus("");
+  ASSERT_OK(empty.status());
+  EXPECT_TRUE(empty.ValueOrDie().empty());
+
+  auto valid = ResourcePath::FromStringStatus("foo/bar");
+  ASSERT_OK(valid.status());
+  EXPECT_EQ(valid.ValueOrDie(), ResourcePath({"foo", "bar"}));
+
+  auto leading_trailing = ResourcePath::FromStringStatus("/foo/");
+  ASSERT_OK(leading_trailing.status());
+  EXPECT_EQ(leading_trailing.ValueOrDie(), ResourcePath({"foo"}));
+
+  for (const char* invalid : {"//", "foo//bar", "//foo", "foo//"}) {
+    auto result = ResourcePath::FromStringStatus(invalid);
+    EXPECT_FALSE(result.ok()) << invalid;
+    EXPECT_EQ(result.status().code(), Error::kErrorInvalidArgument) << invalid;
+  }
 }
 
 }  // namespace model

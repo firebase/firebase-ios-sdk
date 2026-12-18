@@ -51,8 +51,51 @@ class AsyncAwaitIntegrationTests: FSTIntegrationTestCase {
       _ = try await db.loadBundle(Data())
       XCTFail("Bundle loading should have failed")
     } catch {
-      XCTAssertEqual((error as NSError).domain, FirestoreErrorDomain)
-      XCTAssertEqual((error as NSError).code, FirestoreErrorCode.unknown.rawValue)
+      let nsError = error as NSError
+      XCTAssertEqual(nsError.domain, FirestoreErrorDomain)
+      XCTAssertEqual(nsError.code, FirestoreErrorCode.dataLoss.rawValue)
+      XCTAssertEqual(nsError.localizedDescription, "Bundle failed to load")
+    }
+  }
+
+  func testLoadMalformedBundleFailsGracefully() async throws {
+    let root =
+      "projects/\(FSTIntegrationTestCase.projectID())/databases/\(FSTIntegrationTestCase.databaseID())/documents"
+    let malformedCases: [(label: String, element: String)] = [
+      (
+        label: "double-slash parent path",
+        element: """
+        {"namedQuery":{"name":"q","readTime":{"seconds":1,"nanos":0},"bundledQuery":{"parent":"\(
+          root
+        )//bad","structuredQuery":{"from":[{"collectionId":"c"}]},"limitType":"FIRST"}}}
+        """
+      ),
+      (
+        label: "invalid __name__ field filter",
+        element: """
+        {"namedQuery":{"name":"q","readTime":{"seconds":1,"nanos":0},"bundledQuery":{"parent":"\(
+          root
+        )","structuredQuery":{"from":[{"collectionId":"c"}],"where":{"fieldFilter":{"field":{"fieldPath":"__name__"},"op":"EQUAL","value":{"stringValue":"c/d"}}}},"limitType":"FIRST"}}}
+        """
+      ),
+    ]
+
+    for (index, testCase) in malformedCases.enumerated() {
+      let metadata = """
+      {"metadata":{"id":"malformed-\(index)-\(UUID()
+        .uuidString)","createTime":{"seconds":1,"nanos":0},"version":1,"totalDocuments":0,"totalBytes":0}}
+      """
+      let bundle =
+        "\(metadata.utf8.count)\(metadata)\(testCase.element.utf8.count)\(testCase.element)"
+      do {
+        _ = try await db.loadBundle(Data(bundle.utf8))
+        XCTFail("Malformed bundle (\(testCase.label)) should have failed to load")
+      } catch {
+        let nsError = error as NSError
+        XCTAssertEqual(nsError.domain, FirestoreErrorDomain, testCase.label)
+        XCTAssertEqual(nsError.code, FirestoreErrorCode.dataLoss.rawValue, testCase.label)
+        XCTAssertEqual(nsError.localizedDescription, "Bundle failed to load", testCase.label)
+      }
     }
   }
 
