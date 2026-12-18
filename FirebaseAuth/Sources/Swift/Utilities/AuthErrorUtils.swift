@@ -182,6 +182,16 @@ class AuthErrorUtils {
     error(code: .invalidActionCode, message: message)
   }
 
+  /// The error for an email link that sign-in or linking can't use because it has no sign-in
+  /// code.
+  static func invalidEmailLinkError() -> Error {
+    invalidActionCodeError(
+      message: "The link provided is not valid for email/link sign-in. Please check the link by " +
+        "calling isSignIn(withEmailLink:) on the Auth instance before attempting to use it " +
+        "for email/link sign-in."
+    )
+  }
+
   static func invalidMessagePayloadError(message: String?) -> Error {
     error(code: .invalidMessagePayload, message: message)
   }
