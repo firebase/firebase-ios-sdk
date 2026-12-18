@@ -1,3 +1,7 @@
+# Unreleased
+- [fixed] Escape quotes, backslashes and control characters in raw strings written to
+  Crashlytics JSON records, such as thread names, queue labels and binary image paths. (#17238)
+
 # 13.3.0
 - [fixed] Crash reports include the message of a system `abort()` or `assert()` again on
   iOS 26, macOS 26 and later, where system libraries write it in a version 7 crash info record.
