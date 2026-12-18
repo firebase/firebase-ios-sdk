@@ -91,7 +91,7 @@ enum SystemBackgroundTaskApplication {
 #if os(iOS) || os(tvOS)
   /// Calls `UIApplication` through the Objective-C runtime. FirebaseCoreInternal doesn't link
   /// UIKit, and app extensions must not use `UIApplication.shared`.
-  private final class UIKitBackgroundTaskApplication: BackgroundTaskApplication,
+  final class UIKitBackgroundTaskApplication: BackgroundTaskApplication,
     @unchecked Sendable {
     private static let isAppExtension = Bundle.main.bundlePath.hasSuffix(".appex")
 
@@ -102,8 +102,9 @@ enum SystemBackgroundTaskApplication {
       self.application = application
     }
 
-    static func current() -> UIKitBackgroundTaskApplication? {
-      guard !isAppExtension, let applicationClass = NSClassFromString("UIApplication") else {
+    static func current(applicationClass: AnyClass? = NSClassFromString("UIApplication"),
+                        isAppExtension: Bool = isAppExtension) -> UIKitBackgroundTaskApplication? {
+      guard !isAppExtension, let applicationClass else {
         return nil
       }
       let classObject = applicationClass as AnyObject
