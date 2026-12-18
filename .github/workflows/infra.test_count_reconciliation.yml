@@ -49,6 +49,17 @@ on:
         description: 'Comma-separated SPM test schemes from scripts/spm_test_schemes'
         required: true
         type: string
+      setup_command:
+        description: 'Optional setup script to run before reconciling tests'
+        required: false
+        type: choice
+        options:
+          - none
+          - scripts/update_vertexai_responses.sh
+          - scripts/configure_test_keychain.sh
+          - scripts/run_database_emulator.sh start
+          - FirebaseFunctions/Backend/start.sh synchronous
+        default: none
   pull_request:
     paths:
     - '.github/workflows/infra.test_count_reconciliation.yml'
@@ -57,7 +68,7 @@ on:
     - 'scripts/test_count_allowlists/**'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}-${{ inputs.pod }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 env:
@@ -89,6 +100,29 @@ jobs:
       run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
     - name: Initialize xcodebuild
       run: scripts/setup_spm_tests.sh
+    - name: Run setup command, if needed
+      if: inputs.setup_command != '' && inputs.setup_command != 'none'
+      env:
+        SETUP_COMMAND: ${{ inputs.setup_command }}
+      run: |
+        case "$SETUP_COMMAND" in
+          'scripts/update_vertexai_responses.sh')
+            scripts/update_vertexai_responses.sh
+            ;;
+          'scripts/configure_test_keychain.sh')
+            scripts/configure_test_keychain.sh
+            ;;
+          'scripts/run_database_emulator.sh start')
+            scripts/run_database_emulator.sh start
+            ;;
+          'FirebaseFunctions/Backend/start.sh synchronous')
+            FirebaseFunctions/Backend/start.sh synchronous
+            ;;
+          *)
+            echo "Unsupported setup_command: $SETUP_COMMAND" >&2
+            exit 1
+            ;;
+        esac
     - name: Reconcile test counts
       env:
         OUTPUT_DIR: ${{ runner.temp }}/reconcile-test-counts
