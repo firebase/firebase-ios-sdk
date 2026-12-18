@@ -30,7 +30,7 @@
 /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) and
 /// > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
 public struct TranslationConfig: Sendable, Equatable, Hashable {
-  /// The target language as a BCP-47 language code (for example, `"es-US"` or `"fr-FR"`).
+  /// The target language as a BCP-47 language code (for example, `"es"`, `"pl"`, or `"pt-BR"`).
   let targetLanguageCode: String
 
   /// Whether to echo input audio that is already in the target language.
@@ -43,8 +43,8 @@ public struct TranslationConfig: Sendable, Equatable, Hashable {
   /// > ways.
   ///
   /// - Parameters:
-  ///   - targetLanguageCode: The target language as a BCP-47 language code (for example, `"es-US"`
-  ///     or `"fr-FR"`). Validated by the server.
+  ///   - targetLanguageCode: The target language as a BCP-47 language code (for example, `"es"`,
+  ///     `"pl"`, or `"pt-BR"`). Validated by the server.
   ///   - echoTargetLanguage: Whether to echo input audio that is already in the target language, or
   ///     `nil` to omit this option and use the server default.
   public init(targetLanguageCode: String, echoTargetLanguage: Bool? = nil) {

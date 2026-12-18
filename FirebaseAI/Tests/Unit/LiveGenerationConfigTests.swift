@@ -269,12 +269,12 @@ final class LiveGenerationConfigTests: XCTestCase {
     let liveConfig = LiveGenerationConfig(
       responseModalities: [.audio],
       translationConfig: TranslationConfig(
-        targetLanguageCode: "es-US",
+        targetLanguageCode: "es",
         echoTargetLanguage: false
       )
     )
     let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
-      model: "models/gemini-3.5-live-translate-preview",
+      model: "models/gemini-4-live-translate",
       generationConfig: liveConfig.bidiGenerationConfig
     ))
 
@@ -290,10 +290,10 @@ final class LiveGenerationConfigTests: XCTestCase {
           ],
           "translationConfig" : {
             "echoTargetLanguage" : false,
-            "targetLanguageCode" : "es-US"
+            "targetLanguageCode" : "es"
           }
         },
-        "model" : "models/gemini-3.5-live-translate-preview"
+        "model" : "models/gemini-4-live-translate"
       }
     }
     """)
@@ -302,10 +302,10 @@ final class LiveGenerationConfigTests: XCTestCase {
   func testEncodeLiveSetup_translationConfig_omitsNilEchoTargetLanguage() throws {
     let liveConfig = LiveGenerationConfig(
       responseModalities: [.audio],
-      translationConfig: TranslationConfig(targetLanguageCode: "fr-FR")
+      translationConfig: TranslationConfig(targetLanguageCode: "pt-BR")
     )
     let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
-      model: "models/gemini-3.5-live-translate-preview",
+      model: "models/gemini-4-live-translate",
       generationConfig: liveConfig.bidiGenerationConfig
     ))
 
@@ -320,10 +320,10 @@ final class LiveGenerationConfigTests: XCTestCase {
             "AUDIO"
           ],
           "translationConfig" : {
-            "targetLanguageCode" : "fr-FR"
+            "targetLanguageCode" : "pt-BR"
           }
         },
-        "model" : "models/gemini-3.5-live-translate-preview"
+        "model" : "models/gemini-4-live-translate"
       }
     }
     """)

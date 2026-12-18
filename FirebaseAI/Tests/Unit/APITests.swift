@@ -223,10 +223,10 @@ final class APITests: XCTestCase {
     let partSet: Set<AudioTranscriptionPart> = [part, minimalPart]
 
     let translationConfig = TranslationConfig(
-      targetLanguageCode: "es-US",
+      targetLanguageCode: "es",
       echoTargetLanguage: false
     )
-    let defaultTranslationConfig = TranslationConfig(targetLanguageCode: "es-US")
+    let defaultTranslationConfig = TranslationConfig(targetLanguageCode: "es")
     let translationConfigs: Set<TranslationConfig> = [translationConfig, defaultTranslationConfig]
 
     _ = (modes, transcriptionConfigs, generationConfig, wordSet, partSet, translationConfigs)
@@ -394,7 +394,7 @@ final class LiveAPITests: XCTestCase {
 
   func liveAudioTranscriptionAndTranslationAPI(session: LiveSession) async {
     let translationConfig = TranslationConfig(
-      targetLanguageCode: "es-US",
+      targetLanguageCode: "es",
       echoTargetLanguage: false
     )
     let config = LiveGenerationConfig(

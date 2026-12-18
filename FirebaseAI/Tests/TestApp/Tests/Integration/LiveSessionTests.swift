@@ -59,11 +59,10 @@ struct LiveSessionTests {
     (config, ModelNames.gemini3_5_TranscribeLive)
   }
 
-  /// Arguments for Live speech-to-speech translation tests. Must use
-  /// `InstanceConfig.defaultConfigs` (`agentPlatform_v1beta_global` + `googleAI_v1beta`), because
-  /// `us-central1` closes with `1011`.
+  /// Arguments for Live speech-to-speech translation tests using `InstanceConfig.defaultConfigs`
+  /// (`agentPlatform_v1beta_global` + `googleAI_v1beta`).
   private static let liveTranslateArguments = InstanceConfig.defaultConfigs.map { config in
-    (config, ModelNames.gemini3_5_LiveTranslatePreview)
+    (config, ModelNames.gemini4_LiveTranslate)
   }
 
   private let oneSecondInNanoseconds = UInt64(1e+9)
@@ -861,7 +860,7 @@ struct LiveSessionTests {
         inputAudioTranscription: AudioTranscriptionConfig(),
         outputAudioTranscription: AudioTranscriptionConfig(),
         translationConfig: TranslationConfig(
-          targetLanguageCode: "es-US",
+          targetLanguageCode: "es",
           echoTargetLanguage: false
         )
       )
@@ -1129,7 +1128,8 @@ private extension LiveSession {
           audioBytes: audioBytes,
           outputTranscription: content.outputAudioTranscription
         )
-        if content.isTurnComplete, snapshot.audioByteCount > 0, !snapshot.outputTranscript.isEmpty {
+        if content.isTurnComplete, snapshot.audioByteCount > 0, !snapshot.outputTranscript.isEmpty,
+           snapshot.outputLanguageCode != nil {
           return snapshot
         }
       }

@@ -29,12 +29,12 @@ public enum ModelNames {
   public static let gemini2_5_Pro = "gemini-2.5-pro"
   public static let gemini3_1_FlashLite = "gemini-3.1-flash-lite"
   public static let gemini3_1_FlashImage = "gemini-3.1-flash-image"
-  public static let gemini3_5_LiveTranslatePreview = "gemini-3.5-live-translate-preview"
   public static let gemini3_5_TranscribeLive = "gemini-3.5-transcribe-live"
   public static let gemini3_5_TranscribePreview = "gemini-3.5-transcribe-preview"
   public static let gemini3_8_FlashTTS = "gemini-3.8-flash-tts"
   public static let gemini3_8_FlashLiteTTS = "gemini-3.8-flash-lite-tts"
   public static let gemini3_8_Live = "gemini-3.8-live"
   public static let gemini3_8_LiveExtendedThinking = "gemini-3.8-live-extended-thinking"
+  public static let gemini4_LiveTranslate = "gemini-4-live-translate"
   public static let gemma4_31B = "gemma-4-31b-it"
 }
