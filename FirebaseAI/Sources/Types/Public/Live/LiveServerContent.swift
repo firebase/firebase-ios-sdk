@@ -34,15 +34,11 @@ public struct LiveServerContent: Sendable {
   /// For standard single-step turns, generation only starts again in response to additional client
   /// messages. In multi-step asynchronous interactions (such as extended thinking or
   /// ``LiveFunctionBehavior/nonBlocking`` tool calls), `isTurnComplete` can be `true` while
-  /// ``interactionStatus`` is ``InteractionStatus/inProgress``, indicating an intermediate turn
-  /// completed and additional server updates may follow before a final message reports
-  /// ``InteractionStatus/idle``.
+  /// ``interactionStatus`` (**Public Preview**) is ``InteractionStatus/inProgress``, indicating an
+  /// intermediate turn completed and additional server updates may follow before a final message
+  /// reports ``InteractionStatus/idle``.
   ///
   /// Can be set alongside ``modelTurn``, indicating that the content is the last in the turn.
-  ///
-  /// > Warning: Multi-step asynchronous turn tracking via ``interactionStatus`` is a **Public
-  /// > Preview** feature, which means that it is not subject to any SLA or deprecation policy and
-  /// > could change in backwards-incompatible ways.
   public var isTurnComplete: Bool { serverContent.turnComplete ?? false }
 
   /// The model was interrupted by a client message while generating data.
@@ -58,17 +54,14 @@ public struct LiveServerContent: Sendable {
   /// ``LiveServerContent/isGenerationComplete`` indicates that the model is done generating data,
   /// while ``LiveServerContent/isTurnComplete`` indicates the current turn has ended (for standard
   /// single-step turns, waiting for additional client messages; for multi-step asynchronous
-  /// interactions, ``interactionStatus`` may remain ``InteractionStatus/inProgress`` until a final
-  /// message reports ``InteractionStatus/idle``). Sending a message during this delay may cause a
-  /// ``LiveServerContent/wasInterrupted`` message to be sent.
+  /// interactions, ``interactionStatus`` (**Public Preview**) may remain
+  /// ``InteractionStatus/inProgress`` until a final message reports ``InteractionStatus/idle``).
+  /// Sending a message during this delay may cause a ``LiveServerContent/wasInterrupted`` message
+  /// to be sent.
   ///
   /// > Important: If the model ``LiveServerContent/wasInterrupted``, this will not be set. The
   /// > model will go from ``LiveServerContent/wasInterrupted`` ->
   /// > ``LiveServerContent/isTurnComplete``.
-  ///
-  /// > Warning: Multi-step asynchronous turn tracking via ``interactionStatus`` is a **Public
-  /// > Preview** feature, which means that it is not subject to any SLA or deprecation policy and
-  /// > could change in backwards-incompatible ways.
   public var isGenerationComplete: Bool { serverContent.generationComplete ?? false }
 
   /// Metadata specifying the sources used to ground generated content.

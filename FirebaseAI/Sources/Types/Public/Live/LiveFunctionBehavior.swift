@@ -24,16 +24,14 @@
 /// interacting asynchronously.
 ///
 /// > Important: This setting applies only to Live API sessions. Some Live API models only
-/// > support ``nonBlocking`` function calls and close the session if ``blocking`` is specified;
-/// > see the
+/// > support ``nonBlocking`` function calls and close the session if ``blocking`` is explicitly
+/// > specified; omit `behavior` (`nil`) to use the server's default behavior (blocking on most
+/// > models). See the
 /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
 /// > model-specific requirements.
 @available(watchOS, unavailable)
-public struct LiveFunctionBehavior: InternalEncodableProtoEnum, Hashable, Sendable {
-  enum Kind: String {
-    case blocking = "BLOCKING"
-    case nonBlocking = "NON_BLOCKING"
-  }
+public struct LiveFunctionBehavior: ProtoEnum, Hashable, Sendable {
+  typealias Kind = FunctionDeclaration.Behavior
 
   /// Pauses model generation until the client returns a matching function response.
   public static let blocking = LiveFunctionBehavior(kind: .blocking)

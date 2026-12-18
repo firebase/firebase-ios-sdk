@@ -71,25 +71,6 @@ protocol EncodableProtoEnum: ProtoEnum, Encodable {
 /// See ``ProtoEnum``, ``DecodableProtoEnum`` and ``EncodableProtoEnum`` for more details.
 protocol CodableProtoEnum: DecodableProtoEnum, EncodableProtoEnum {}
 
-/// A type that can be encoded internally as a Protocol Buffer enum string without exposing a public
-/// `Encodable` conformance.
-protocol InternalEncodableProtoEnum: ProtoEnum {}
-
-/// A wire-encoding wrapper that encodes a Protocol Buffer enum raw value as a single JSON string.
-///
-/// Use this type in internal `Encodable` structs that rely on compiler-synthesized encoding instead
-/// of storing an ``InternalEncodableProtoEnum`` directly.
-struct ProtoEnumWireValue: Encodable, Sendable, Hashable {
-  /// The raw protobuf enum string value.
-  let rawValue: String
-
-  /// Encodes ``rawValue`` as a single string value rather than a keyed object.
-  func encode(to encoder: any Encoder) throws {
-    var container = encoder.singleValueContainer()
-    try container.encode(rawValue)
-  }
-}
-
 // MARK: - Default Implementations
 
 // Default implementation of `init(kind: Kind)` for types conforming to `ProtoEnum`.
@@ -131,9 +112,4 @@ extension EncodableProtoEnum {
     var container = encoder.singleValueContainer()
     try container.encode(rawValue)
   }
-}
-
-extension InternalEncodableProtoEnum {
-  /// Returns an `Encodable` single-string wrapper for this enum's raw value.
-  var wireValue: ProtoEnumWireValue { ProtoEnumWireValue(rawValue: rawValue) }
 }

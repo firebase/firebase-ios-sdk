@@ -30,7 +30,7 @@
 /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
 /// > model-specific requirements.
 @available(watchOS, unavailable)
-public struct FunctionResponseScheduling: InternalEncodableProtoEnum, Hashable, Sendable {
+public struct FunctionResponseScheduling: ProtoEnum, Hashable, Sendable {
   typealias Kind = FunctionResponse.Scheduling
 
   /// Adds the result to the conversation context without interrupting or prompting immediate

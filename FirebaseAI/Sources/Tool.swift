@@ -20,6 +20,13 @@ import Foundation
 /// This `FunctionDeclaration` is a representation of a block of code that can be used as a
 /// ``GenerativeModel/Tool`` by the model and executed by the client.
 public struct FunctionDeclaration: Sendable {
+  /// Wire representation of ``LiveFunctionBehavior`` available on all platforms including
+  /// `watchOS`.
+  enum Behavior: String, Encodable, Sendable {
+    case blocking = "BLOCKING"
+    case nonBlocking = "NON_BLOCKING"
+  }
+
   /// The name of the function.
   let name: String
 
@@ -30,7 +37,7 @@ public struct FunctionDeclaration: Sendable {
   let parameters: Schema
 
   /// The wire value for the function's Live API execution behavior, if specified.
-  let behavior: ProtoEnumWireValue?
+  let behavior: Behavior?
 
   /// Constructs a new `FunctionDeclaration`.
   ///
@@ -64,7 +71,8 @@ public struct FunctionDeclaration: Sendable {
   /// > non-Live ``GenerativeModel`` requests, it is still encoded and may be rejected by non-Live
   /// > endpoints; server prompt template tools ignore `behavior`. Some Live API models only support
   /// > ``LiveFunctionBehavior/nonBlocking`` and close the session if
-  /// > ``LiveFunctionBehavior/blocking`` is specified; see the
+  /// > ``LiveFunctionBehavior/blocking`` is explicitly specified (omitting `behavior` uses the
+  /// > model's default behavior); see the
   /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
   /// > model-specific requirements.
   ///
@@ -76,7 +84,7 @@ public struct FunctionDeclaration: Sendable {
   ///   - optionalParameters: The names of parameters that may be omitted by the model in function
   ///     calls; by default, all parameters are considered required.
   ///   - behavior: The execution behavior for this function in Live API sessions, or `nil` to omit
-  ///     it and use the server's default (blocking) behavior.
+  ///     it and use the server's default behavior (blocking on most models).
   @available(watchOS, unavailable)
   public init(name: String, description: String, parameters: [String: Schema],
               optionalParameters: [String] = [], behavior: LiveFunctionBehavior?) {
@@ -87,7 +95,7 @@ public struct FunctionDeclaration: Sendable {
       optionalProperties: optionalParameters,
       nullable: false
     )
-    self.behavior = behavior?.wireValue
+    self.behavior = behavior.flatMap { Behavior(rawValue: $0.rawValue) }
   }
 }
 

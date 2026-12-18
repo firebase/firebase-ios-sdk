@@ -41,9 +41,8 @@ struct LiveSessionTests {
     (config, ModelNames.gemini3_8_Live)
   }
 
-  /// Arguments for extended thinking Live tests. Agent Platform currently serves only the private
-  /// preview model (`gemini-3.8-live-extended-thinking-preview`), so restrict to Gemini Developer
-  /// API.
+  /// Arguments for extended thinking Live tests. Restrict to the Gemini Developer API until
+  /// Agent Platform serves this model.
   private static let extendedThinkingArguments = InstanceConfig.liveConfigs.compactMap {
     config -> (InstanceConfig, String)? in
     switch config.apiConfig.service {
@@ -721,6 +720,12 @@ struct LiveSessionTests {
           expectIdleInteractionStatus: false,
           timeout: 20.0
         )
+        try validateToolInteraction(
+          interactionResult,
+          requireIdleStatus: false,
+          requireInProgressStatus: false,
+          requireThoughtsTokens: false
+        )
         await session.close()
         return interactionResult
       } catch {
@@ -729,9 +734,12 @@ struct LiveSessionTests {
       }
     }
 
-    #expect(result.postToolTranscript.lowercased().contains("smith"))
+    #expect(
+      result.postToolTranscript.lowercased().contains("smith"),
+      "statuses: \(result.observedStatuses), maxThoughtsTokenCount: \(result.maxThoughtsTokenCount)"
+    )
     if let finalStatus = result.finalStatus {
-      #expect(finalStatus == .idle)
+      #expect(finalStatus == .idle, "statuses: \(result.observedStatuses)")
     }
   }
 
@@ -759,6 +767,12 @@ struct LiveSessionTests {
           expectIdleInteractionStatus: true,
           timeout: 30.0
         )
+        try validateToolInteraction(
+          interactionResult,
+          requireIdleStatus: true,
+          requireInProgressStatus: true,
+          requireThoughtsTokens: true
+        )
         await session.close()
         return interactionResult
       } catch {
@@ -767,8 +781,22 @@ struct LiveSessionTests {
       }
     }
 
-    #expect(result.finalStatus == .idle)
-    #expect(result.postToolTranscript.lowercased().contains("smith"))
+    #expect(
+      result.finalStatus == .idle,
+      "statuses: \(result.observedStatuses), maxThoughtsTokenCount: \(result.maxThoughtsTokenCount)"
+    )
+    #expect(
+      result.observedStatuses.contains(.inProgress),
+      "statuses: \(result.observedStatuses)"
+    )
+    #expect(
+      result.maxThoughtsTokenCount > 0,
+      "statuses: \(result.observedStatuses), maxThoughtsTokenCount: \(result.maxThoughtsTokenCount)"
+    )
+    #expect(
+      result.postToolTranscript.lowercased().contains("smith"),
+      "statuses: \(result.observedStatuses), maxThoughtsTokenCount: \(result.maxThoughtsTokenCount)"
+    )
   }
 }
 
@@ -905,6 +933,9 @@ private extension LiveSession {
     let diagnostics = InteractionDiagnostics()
     let result = try await withTimeout(seconds: timeout) {
       for try await response in self.responses {
+        if let thoughtsTokenCount = response.usageMetadata?.thoughtsTokenCount {
+          await diagnostics.recordThoughtsTokenCount(thoughtsTokenCount)
+        }
         switch response.payload {
         case let .toolCall(toolCall):
           let functionCalls = toolCall.functionCalls ?? []
@@ -938,20 +969,22 @@ private extension LiveSession {
         case let .content(content):
           let snapshot = await diagnostics.recordContent(
             status: content.interactionStatus,
+            isTurnComplete: content.isTurnComplete,
             transcriptChunk: content.outputAudioText()
           )
           if !snapshot.didSendToolResponse, content.interactionStatus == .idle {
             throw LiveIntegrationError.missingToolCall(transcript: snapshot.combinedTranscript)
           }
-          if snapshot.didSendToolResponse, !snapshot.postToolTranscript.isEmpty {
-            let isComplete = expectIdleInteractionStatus
-              ? (content.interactionStatus == .idle)
-              : (content.isTurnComplete && content.interactionStatus != .inProgress)
-            if isComplete {
+          if snapshot.didSendToolResponse,
+             snapshot.postToolTranscript.lowercased().contains("smith") {
+            let hasTerminalSignal = expectIdleInteractionStatus
+              ? snapshot.didReachIdle
+              : (snapshot.didReachIdle || snapshot.didCompleteTurn)
+            if hasTerminalSignal {
               return ToolInteractionResult(
-                finalStatus: content.interactionStatus,
+                finalStatus: snapshot.finalStatus,
                 observedStatuses: snapshot.observedStatuses,
-                preToolTranscript: snapshot.preToolTranscript,
+                maxThoughtsTokenCount: snapshot.maxThoughtsTokenCount,
                 postToolTranscript: snapshot.postToolTranscript
               )
             }
@@ -962,23 +995,12 @@ private extension LiveSession {
       }
 
       let snapshot = await diagnostics.snapshot()
-      throw LiveIntegrationError.streamEndedBeforeCompletion(
-        didSendToolResponse: snapshot.didSendToolResponse,
-        observedStatuses: snapshot.observedStatuses,
-        preToolTranscript: snapshot.preToolTranscript,
-        postToolTranscript: snapshot.postToolTranscript
-      )
+      throw LiveIntegrationError.streamEndedBeforeCompletion(snapshot: snapshot)
     }
 
     guard let result else {
       let snapshot = await diagnostics.snapshot()
-      throw LiveIntegrationError.timedOut(
-        seconds: timeout,
-        didSendToolResponse: snapshot.didSendToolResponse,
-        observedStatuses: snapshot.observedStatuses,
-        preToolTranscript: snapshot.preToolTranscript,
-        postToolTranscript: snapshot.postToolTranscript
-      )
+      throw LiveIntegrationError.timedOut(seconds: timeout, snapshot: snapshot)
     }
     return result
   }
@@ -1041,35 +1063,73 @@ private struct NoInterruptionError: Error,
 private struct ToolInteractionResult: Sendable {
   let finalStatus: InteractionStatus?
   let observedStatuses: [InteractionStatus]
-  let preToolTranscript: String
+  let maxThoughtsTokenCount: Int
   let postToolTranscript: String
 }
 
 private actor InteractionDiagnostics {
   struct Snapshot: Sendable {
     let didSendToolResponse: Bool
+    let didReachIdle: Bool
+    let didCompleteTurn: Bool
+    let finalStatus: InteractionStatus?
     let observedStatuses: [InteractionStatus]
+    let maxThoughtsTokenCount: Int
     let preToolTranscript: String
     let postToolTranscript: String
 
     var combinedTranscript: String { preToolTranscript + postToolTranscript }
+
+    var summary: String {
+      "(didSendToolResponse: \(didSendToolResponse), didReachIdle: \(didReachIdle), " +
+        "didCompleteTurn: \(didCompleteTurn), finalStatus: \(String(describing: finalStatus)), " +
+        "statuses: \(observedStatuses), maxThoughtsTokenCount: \(maxThoughtsTokenCount)). " +
+        "Pre-tool transcript: \(preToolTranscript). Post-tool transcript: \(postToolTranscript)"
+    }
   }
 
   private var didSendToolResponse = false
+  private var didReachIdle = false
+  private var didCompleteTurn = false
+  private var finalStatus: InteractionStatus?
   private var observedStatuses: [InteractionStatus] = []
+  private var maxThoughtsTokenCount = 0
   private var preToolTranscript = ""
   private var postToolTranscript = ""
 
   func markToolResponseSent() {
     didSendToolResponse = true
+    didReachIdle = false
+    didCompleteTurn = false
+    finalStatus = nil
   }
 
-  func recordContent(status: InteractionStatus?, transcriptChunk: String) -> Snapshot {
+  func recordThoughtsTokenCount(_ count: Int) {
+    maxThoughtsTokenCount = max(maxThoughtsTokenCount, count)
+  }
+
+  func recordContent(status: InteractionStatus?,
+                     isTurnComplete: Bool,
+                     transcriptChunk: String) -> Snapshot {
     if let status {
       observedStatuses.append(status)
     }
     if didSendToolResponse {
       postToolTranscript += transcriptChunk
+      if let status {
+        finalStatus = status
+      }
+      if status == .inProgress {
+        didReachIdle = false
+        didCompleteTurn = false
+      } else {
+        if status == .idle {
+          didReachIdle = true
+        }
+        if isTurnComplete, finalStatus != .inProgress {
+          didCompleteTurn = true
+        }
+      }
     } else {
       preToolTranscript += transcriptChunk
     }
@@ -1079,7 +1139,11 @@ private actor InteractionDiagnostics {
   func snapshot() -> Snapshot {
     Snapshot(
       didSendToolResponse: didSendToolResponse,
+      didReachIdle: didReachIdle,
+      didCompleteTurn: didCompleteTurn,
+      finalStatus: finalStatus,
       observedStatuses: observedStatuses,
+      maxThoughtsTokenCount: maxThoughtsTokenCount,
       preToolTranscript: preToolTranscript,
       postToolTranscript: postToolTranscript
     )
@@ -1091,19 +1155,9 @@ private enum LiveIntegrationError: Error, CustomStringConvertible {
   case missingToolCall(transcript: String)
   case unexpectedToolCall(name: String, args: String)
   case toolCallCancelled(ids: [String], transcript: String)
-  case streamEndedBeforeCompletion(
-    didSendToolResponse: Bool,
-    observedStatuses: [InteractionStatus],
-    preToolTranscript: String,
-    postToolTranscript: String
-  )
-  case timedOut(
-    seconds: TimeInterval,
-    didSendToolResponse: Bool,
-    observedStatuses: [InteractionStatus],
-    preToolTranscript: String,
-    postToolTranscript: String
-  )
+  case unexpectedResult(reason: String, result: ToolInteractionResult)
+  case streamEndedBeforeCompletion(snapshot: InteractionDiagnostics.Snapshot)
+  case timedOut(seconds: TimeInterval, snapshot: InteractionDiagnostics.Snapshot)
 
   var description: String {
     switch self {
@@ -1115,26 +1169,54 @@ private enum LiveIntegrationError: Error, CustomStringConvertible {
       return "Unexpected tool call '\(name)' with args: \(args)"
     case let .toolCallCancelled(ids, transcript):
       return "Tool call cancelled (ids: \(ids)). Transcript: \(transcript)"
-    case let .streamEndedBeforeCompletion(
-      didSendToolResponse,
-      observedStatuses,
-      preToolTranscript,
-      postToolTranscript
-    ):
-      return "Stream ended before completion (didSendToolResponse: \(didSendToolResponse), " +
-        "statuses: \(observedStatuses)). Pre-tool transcript: \(preToolTranscript). " +
-        "Post-tool transcript: \(postToolTranscript)"
-    case let .timedOut(
-      seconds,
-      didSendToolResponse,
-      observedStatuses,
-      preToolTranscript,
-      postToolTranscript
-    ):
+    case let .unexpectedResult(reason, result):
+      return "\(reason) (finalStatus: \(String(describing: result.finalStatus)), " +
+        "statuses: \(result.observedStatuses), " +
+        "maxThoughtsTokenCount: \(result.maxThoughtsTokenCount), " +
+        "postToolTranscript: \(result.postToolTranscript))"
+    case let .streamEndedBeforeCompletion(snapshot):
+      return "Stream ended before completion \(snapshot.summary)"
+    case let .timedOut(seconds, snapshot):
       return "Timed out after \(seconds)s waiting for tool interaction completion " +
-        "(didSendToolResponse: \(didSendToolResponse), statuses: \(observedStatuses)). " +
-        "Pre-tool transcript: \(preToolTranscript). Post-tool transcript: \(postToolTranscript)"
+        "\(snapshot.summary)"
     }
+  }
+}
+
+private func validateToolInteraction(_ result: ToolInteractionResult,
+                                     requireIdleStatus: Bool,
+                                     requireInProgressStatus: Bool,
+                                     requireThoughtsTokens: Bool) throws {
+  if !result.postToolTranscript.lowercased().contains("smith") {
+    throw LiveIntegrationError.unexpectedResult(
+      reason: "Expected post-tool transcript to contain 'smith'.",
+      result: result
+    )
+  }
+  if requireIdleStatus {
+    if result.finalStatus != .idle {
+      throw LiveIntegrationError.unexpectedResult(
+        reason: "Expected final status to be idle.",
+        result: result
+      )
+    }
+  } else if let finalStatus = result.finalStatus, finalStatus != .idle {
+    throw LiveIntegrationError.unexpectedResult(
+      reason: "Expected final status to be idle or nil.",
+      result: result
+    )
+  }
+  if requireInProgressStatus, !result.observedStatuses.contains(.inProgress) {
+    throw LiveIntegrationError.unexpectedResult(
+      reason: "Expected observed statuses to contain inProgress.",
+      result: result
+    )
+  }
+  if requireThoughtsTokens, result.maxThoughtsTokenCount <= 0 {
+    throw LiveIntegrationError.unexpectedResult(
+      reason: "Expected maxThoughtsTokenCount to be greater than zero.",
+      result: result
+    )
   }
 }
 

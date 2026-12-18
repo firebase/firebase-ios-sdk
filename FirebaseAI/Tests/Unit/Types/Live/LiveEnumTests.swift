@@ -12,58 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import Foundation
 import Testing
 
 @testable import FirebaseAILogic
 
-struct CodableProtoEnumTests {
-  private struct SampleEnum: InternalEncodableProtoEnum, Hashable {
-    enum Kind: String {
-      case first = "FIRST"
-      case second = "SECOND"
-    }
-
-    static let first = SampleEnum(kind: .first)
-    static let second = SampleEnum(kind: .second)
-
-    let rawValue: String
-  }
-
-  private struct SynthesizedPayload: Encodable {
-    let value: ProtoEnumWireValue?
-  }
-
-  private let encoder: JSONEncoder = {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    return encoder
-  }()
-
-  @Test
-  func protoEnumWireValue_encodesAsBareJSONString() throws {
-    let wireValue = SampleEnum.first.wireValue
-
-    let data = try encoder.encode(wireValue)
-
-    let json = try #require(String(data: data, encoding: .utf8))
-    #expect(json == "\"FIRST\"")
-    #expect(wireValue == ProtoEnumWireValue(rawValue: "FIRST"))
-    #expect(Set([wireValue, ProtoEnumWireValue(rawValue: "SECOND")]).count == 2)
-  }
-
-  @Test
-  func protoEnumWireValue_encodesAsStringFieldInSynthesizedEncodable() throws {
-    let present = SynthesizedPayload(value: SampleEnum.second.wireValue)
-    let absent = SynthesizedPayload(value: nil)
-
-    let presentData = try encoder.encode(present)
-    let absentData = try encoder.encode(absent)
-
-    #expect(String(data: presentData, encoding: .utf8) == #"{"value":"SECOND"}"#)
-    #expect(String(data: absentData, encoding: .utf8) == "{}")
-  }
-
+struct LiveEnumTests {
   @available(watchOS, unavailable)
   @Test
   func liveEnums_doNotConformToCodableAndHaveDistinctCases() {
