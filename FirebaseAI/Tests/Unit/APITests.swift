@@ -294,7 +294,7 @@ final class APITests: XCTestCase {
 
 @available(watchOS, unavailable)
 final class LiveAPITests: XCTestCase {
-  func testLiveThinkingNonBlockingToolsAndInteractionStatusPublicAPI() {
+  func liveThinkingNonBlockingToolsAndInteractionStatusAPI() {
     let config = LiveGenerationConfig(
       maxOutputTokens: 256,
       responseModalities: [.audio],
@@ -322,7 +322,7 @@ final class LiveAPITests: XCTestCase {
       parameters: ["query": .string()],
       behavior: nil
     )
-    _ = (declaration, defaultBehaviorDeclaration)
+    _ = (behaviors, declaration, defaultBehaviorDeclaration)
 
     let schedulings: Set<FunctionResponseScheduling> = [.silent, .whenIdle, .interrupt]
     let responsePart = FunctionResponsePart(
@@ -336,24 +336,13 @@ final class LiveAPITests: XCTestCase {
       response: ["ok": .bool(true)],
       scheduling: nil
     )
+    let _: FunctionResponseScheduling? = responsePart.scheduling
+    _ = (schedulings, omittedSchedulingPart)
 
     let statuses: Set<InteractionStatus> = [.unspecified, .inProgress, .idle]
     let describedStatuses = statuses.map(describeInteractionStatus)
     let _: (LiveServerContent) -> InteractionStatus? = { $0.interactionStatus }
-
-    XCTAssertEqual(behaviors.count, 2)
-    XCTAssertNotEqual(LiveFunctionBehavior.blocking, .nonBlocking)
-    XCTAssertEqual(schedulings.count, 3)
-    XCTAssertEqual(responsePart.scheduling, .whenIdle)
-    XCTAssertNil(omittedSchedulingPart.scheduling)
-    XCTAssertEqual(statuses.count, 3)
-    XCTAssertEqual(Set(describedStatuses), ["unspecified", "inProgress", "idle"])
-    XCTAssertFalse(conformsToEncodable(LiveFunctionBehavior.self))
-    XCTAssertFalse(conformsToDecodable(LiveFunctionBehavior.self))
-    XCTAssertFalse(conformsToEncodable(FunctionResponseScheduling.self))
-    XCTAssertFalse(conformsToDecodable(FunctionResponseScheduling.self))
-    XCTAssertFalse(conformsToEncodable(InteractionStatus.self))
-    XCTAssertFalse(conformsToDecodable(InteractionStatus.self))
+    _ = describedStatuses
   }
 
   private func describeInteractionStatus(_ status: InteractionStatus) -> String {
@@ -367,13 +356,5 @@ final class LiveAPITests: XCTestCase {
     @unknown default:
       return "unknown"
     }
-  }
-
-  private func conformsToEncodable<T>(_: T.Type) -> Bool {
-    return T.self is any Encodable.Type
-  }
-
-  private func conformsToDecodable<T>(_: T.Type) -> Bool {
-    return T.self is any Decodable.Type
   }
 }

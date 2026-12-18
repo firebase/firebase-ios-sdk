@@ -112,4 +112,31 @@ struct CodableProtoEnumTests {
     let json = try #require(String(data: data, encoding: .utf8))
     #expect(json == #"{"list":[],"required":"FIRST"}"#)
   }
+
+  @available(watchOS, unavailable)
+  @Test
+  func liveEnums_doNotConformToCodableAndHaveDistinctCases() {
+    let behaviors: Set<LiveFunctionBehavior> = [.blocking, .nonBlocking]
+    let schedulings: Set<FunctionResponseScheduling> = [.silent, .whenIdle, .interrupt]
+    let statuses: Set<InteractionStatus> = [.unspecified, .inProgress, .idle]
+
+    #expect(behaviors.count == 2)
+    #expect(LiveFunctionBehavior.blocking != .nonBlocking)
+    #expect(schedulings.count == 3)
+    #expect(statuses.count == 3)
+    #expect(!conformsToEncodable(LiveFunctionBehavior.self))
+    #expect(!conformsToDecodable(LiveFunctionBehavior.self))
+    #expect(!conformsToEncodable(FunctionResponseScheduling.self))
+    #expect(!conformsToDecodable(FunctionResponseScheduling.self))
+    #expect(!conformsToEncodable(InteractionStatus.self))
+    #expect(!conformsToDecodable(InteractionStatus.self))
+  }
+
+  private func conformsToEncodable<T>(_: T.Type) -> Bool {
+    return T.self is any Encodable.Type
+  }
+
+  private func conformsToDecodable<T>(_: T.Type) -> Bool {
+    return T.self is any Decodable.Type
+  }
 }

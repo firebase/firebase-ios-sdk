@@ -3,7 +3,7 @@
   (`thinkingConfig` on `LiveGenerationConfig`), non-blocking function calling
   (`LiveFunctionBehavior` on `FunctionDeclaration` and
   `FunctionResponseScheduling` on `FunctionResponsePart`), and interaction
-  lifecycle tracking (`InteractionStatus` on `LiveServerContent`).
+  lifecycle tracking (`InteractionStatus` on `LiveServerContent`). (#17264)
 - [feature] `GeminiLanguageModel` now forwards `ContextOptions.reasoningLevel`
   (previously ignored) to Gemini's `thinkingLevel`, mapping both built-in and
   custom levels. Previously ignored levels unsupported by the selected model now
