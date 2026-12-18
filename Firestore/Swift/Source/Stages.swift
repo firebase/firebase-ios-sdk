@@ -519,12 +519,9 @@ class Sample: Stage {
 class Union: Stage {
   let name: String = "union"
   let bridge: __StageBridge
-  private var other: Pipeline
-
   let errorMessage: String?
 
   init(other: Pipeline) {
-    self.other = other
     bridge = __UnionStageBridge(stages: other.stages.map { $0.bridge })
     errorMessage = other.errorMessage
   }
