@@ -81,7 +81,9 @@ public struct GenerateContentResponse: Sendable {
 
   /// The response's content as text, if it exists.
   ///
-  /// - Note: This does not include thought summaries; see ``thoughtSummary`` for more details.
+  /// - Note: This does not include thought summaries (see ``thoughtSummary``) or structured
+  ///   ``AudioTranscriptionPart`` segments (such as diarized or word-timestamped transcriptions,
+  ///   which return `nil` here and should be read via ``audioTranscriptionParts``).
   public var text: String? {
     guard !candidates.isEmpty else {
       AILog.error(
@@ -150,6 +152,33 @@ public struct GenerateContentResponse: Sendable {
         return nil
       }
       return inlineDataPart
+    }
+  }
+
+  /// **[Public Preview]** Returns audio transcription parts found in any `Part`s of the first
+  /// candidate of the response, if any.
+  ///
+  /// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+  /// > that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  ///
+  /// Excludes thought parts (`isThought == true`) and checks only the first candidate. Plain
+  /// transcriptions without speaker labels or word timestamps are returned as ``TextPart``s via
+  /// ``text``; structured transcriptions with diarization or word timestamps are returned here
+  /// (and ``text`` returns `nil` when no ``TextPart``s are present).
+  public var audioTranscriptionParts: [AudioTranscriptionPart] {
+    guard let candidate = candidates.first else {
+      AILog.error(code: .generateContentResponseNoCandidates, """
+      Could not get audio transcription parts because the response has no candidates. The accessor \
+      only checks the first candidate.
+      """)
+      return []
+    }
+    return candidate.content.parts.compactMap { part in
+      guard let audioTranscriptionPart = part as? AudioTranscriptionPart, !part.isThought else {
+        return nil
+      }
+      return audioTranscriptionPart
     }
   }
 

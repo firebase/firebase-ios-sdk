@@ -15,4 +15,5 @@
 @available(watchOS, unavailable)
 struct BidiGenerateContentTranscription: Decodable, Sendable {
   let text: String?
+  let languageCode: String?
 }

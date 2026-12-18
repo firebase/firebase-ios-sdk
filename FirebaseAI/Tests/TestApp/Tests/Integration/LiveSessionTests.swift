@@ -53,6 +53,19 @@ struct LiveSessionTests {
     }
   }
 
+  /// Arguments for Live audio transcription tests. Must use `InstanceConfig.defaultConfigs`
+  /// (`agentPlatform_v1beta_global` + `googleAI_v1beta`), because `us-central1` closes with `1008`.
+  private static let transcribeLiveArguments = InstanceConfig.defaultConfigs.map { config in
+    (config, ModelNames.gemini3_5_TranscribeLive)
+  }
+
+  /// Arguments for Live speech-to-speech translation tests. Must use
+  /// `InstanceConfig.defaultConfigs` (`agentPlatform_v1beta_global` + `googleAI_v1beta`), because
+  /// `us-central1` closes with `1011`.
+  private static let liveTranslateArguments = InstanceConfig.defaultConfigs.map { config in
+    (config, ModelNames.gemini3_5_LiveTranslatePreview)
+  }
+
   private let oneSecondInNanoseconds = UInt64(1e+9)
   private let tools: [GenerativeModel.Tool] = [
     .functionDeclarations([
@@ -798,6 +811,80 @@ struct LiveSessionTests {
       "statuses: \(result.observedStatuses), maxThoughtsTokenCount: \(result.maxThoughtsTokenCount)"
     )
   }
+
+  @Test(arguments: transcribeLiveArguments)
+  func `realtime audio transcription finalizes input transcript on stream end`(
+    _ config: InstanceConfig,
+    modelName: String
+  ) async throws {
+    let model = FirebaseAI.componentInstance(config).liveModel(
+      modelName: modelName,
+      generationConfig: LiveGenerationConfig(
+        inputAudioTranscription: AudioTranscriptionConfig(
+          languageCodes: [],
+          customVocabulary: []
+        )
+      )
+    )
+    let audioFile = try #require(
+      NSDataAsset(name: "hello"), "Missing audio file 'hello.wav' in Assets"
+    )
+    let session = try await model.connect()
+    let result: LiveInputTranscriptionResult
+    do {
+      await session.sendAudioRealtime(audioFile.data)
+      await session.sendAudioStreamEndRealtime()
+      result = try await session.collectFinalizedInputTranscription(timeout: 15.0)
+      await session.close()
+    } catch {
+      await session.close()
+      throw error
+    }
+
+    let trimmedText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(!trimmedText.isEmpty)
+    #expect(trimmedText.lowercased().contains("hello"))
+    let languageCode = try #require(result.languageCode)
+    #expect(!languageCode.isEmpty)
+  }
+
+  @Test(arguments: liveTranslateArguments)
+  func `realtime speech-to-speech translation returns audio and output transcript`(
+    _ config: InstanceConfig,
+    modelName: String
+  ) async throws {
+    let model = FirebaseAI.componentInstance(config).liveModel(
+      modelName: modelName,
+      generationConfig: LiveGenerationConfig(
+        responseModalities: [.audio],
+        inputAudioTranscription: AudioTranscriptionConfig(),
+        outputAudioTranscription: AudioTranscriptionConfig(),
+        translationConfig: TranslationConfig(
+          targetLanguageCode: "es-US",
+          echoTargetLanguage: false
+        )
+      )
+    )
+    let audioFile = try #require(
+      NSDataAsset(name: "hello"), "Missing audio file 'hello.wav' in Assets"
+    )
+    let session = try await model.connect()
+    let result: LiveTranslationResult
+    do {
+      await session.sendAudioRealtime(audioFile.data)
+      await session.sendAudioStreamEndRealtime()
+      result = try await session.collectTranslationResponse(timeout: 20.0)
+      await session.close()
+    } catch {
+      await session.close()
+      throw error
+    }
+
+    #expect(result.audioByteCount > 0)
+    #expect(!result.outputTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    let languageCode = try #require(result.outputLanguageCode)
+    #expect(!languageCode.isEmpty)
+  }
 }
 
 private extension LiveSession {
@@ -1003,6 +1090,53 @@ private extension LiveSession {
       throw LiveIntegrationError.timedOut(seconds: timeout, snapshot: snapshot)
     }
     return result
+  }
+
+  /// Collects finalized input audio transcription text and detected language code within `timeout`.
+  func collectFinalizedInputTranscription(timeout: TimeInterval) async throws
+    -> LiveInputTranscriptionResult {
+    let collector = InputTranscriptionCollector()
+    let completed = try await withTimeout(seconds: timeout) {
+      for try await content in self.responsesOf(LiveServerContent.self) {
+        let snapshot = await collector.record(content.inputAudioTranscription)
+        if content.isTurnComplete, !snapshot.text.isEmpty {
+          return snapshot
+        }
+      }
+      return await collector.snapshot()
+    }
+    if let completed {
+      return completed
+    }
+    return await collector.snapshot()
+  }
+
+  /// Collects translated audio output bytes and output audio transcription within `timeout`.
+  func collectTranslationResponse(timeout: TimeInterval) async throws -> LiveTranslationResult {
+    let collector = TranslationCollector()
+    let completed = try await withTimeout(seconds: timeout) {
+      for try await content in self.responsesOf(LiveServerContent.self) {
+        let audioBytes = (content.modelTurn?.parts ?? []).reduce(0) { total, part in
+          guard let inlinePart = part as? InlineDataPart,
+                inlinePart.mimeType.hasPrefix("audio/") else {
+            return total
+          }
+          return total + inlinePart.data.count
+        }
+        let snapshot = await collector.record(
+          audioBytes: audioBytes,
+          outputTranscription: content.outputAudioTranscription
+        )
+        if content.isTurnComplete, snapshot.audioByteCount > 0, !snapshot.outputTranscript.isEmpty {
+          return snapshot
+        }
+      }
+      return await collector.snapshot()
+    }
+    if let completed {
+      return completed
+    }
+    return await collector.snapshot()
   }
 
   /// Filters responses from the model to a certain type.
@@ -1235,6 +1369,62 @@ private func lookupLastName(args: JSONObject) -> String? {
 private struct TurnWithVoiceActivity: Sendable {
   var voiceActivities = [LiveServerVoiceActivity]()
   var transcript = ""
+}
+
+private struct LiveInputTranscriptionResult: Sendable {
+  let text: String
+  let languageCode: String?
+}
+
+private actor InputTranscriptionCollector {
+  private var text = ""
+  private var languageCode: String?
+
+  func record(_ transcription: LiveAudioTranscription?) -> LiveInputTranscriptionResult {
+    if let chunk = transcription?.text {
+      text += chunk
+    }
+    if let detectedLanguage = transcription?.languageCode, !detectedLanguage.isEmpty {
+      languageCode = detectedLanguage
+    }
+    return snapshot()
+  }
+
+  func snapshot() -> LiveInputTranscriptionResult {
+    LiveInputTranscriptionResult(text: text, languageCode: languageCode)
+  }
+}
+
+private struct LiveTranslationResult: Sendable {
+  let audioByteCount: Int
+  let outputTranscript: String
+  let outputLanguageCode: String?
+}
+
+private actor TranslationCollector {
+  private var audioByteCount = 0
+  private var outputTranscript = ""
+  private var outputLanguageCode: String?
+
+  func record(audioBytes: Int,
+              outputTranscription: LiveAudioTranscription?) -> LiveTranslationResult {
+    audioByteCount += audioBytes
+    if let chunk = outputTranscription?.text {
+      outputTranscript += chunk
+    }
+    if let detectedLanguage = outputTranscription?.languageCode, !detectedLanguage.isEmpty {
+      outputLanguageCode = detectedLanguage
+    }
+    return snapshot()
+  }
+
+  func snapshot() -> LiveTranslationResult {
+    LiveTranslationResult(
+      audioByteCount: audioByteCount,
+      outputTranscript: outputTranscript,
+      outputLanguageCode: outputLanguageCode
+    )
+  }
 }
 
 extension LiveServerContent {

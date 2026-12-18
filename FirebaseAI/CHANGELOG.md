@@ -1,4 +1,13 @@
 # Unreleased
+- [feature] **Public Preview**: Added Speech-to-Speech Translation
+  (`TranslationConfig` on `LiveGenerationConfig`) and extended unary and Live
+  audio transcription support (`AudioTranscriptionConfig` with `languageCodes`,
+  `customVocabulary`, `TranscriptionMode`, `diarization`, and `wordTimestamp`;
+  `GenerationConfig.audioTranscriptionConfig`; `AudioTranscriptionPart`,
+  `WordTimestamp`, and `GenerateContentResponse.audioTranscriptionParts`;
+  `LiveAudioTranscription.languageCode`;
+  `LiveServerContent.interimInputAudioTranscription`; and
+  `LiveSession.sendAudioStreamEndRealtime()`).
 - [feature] **Public Preview**: Added Live API support for extended thinking
   (`thinkingConfig` on `LiveGenerationConfig`), non-blocking function calling
   (`LiveFunctionBehavior` on `FunctionDeclaration` and

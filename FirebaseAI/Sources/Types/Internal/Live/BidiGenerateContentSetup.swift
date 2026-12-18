@@ -87,7 +87,19 @@ struct BidiGenerateContentSetup: Encodable {
 }
 
 @available(watchOS, unavailable)
-struct BidiAudioTranscriptionConfig: Encodable {}
+struct BidiAudioTranscriptionConfig: Encodable, Sendable {
+  let languageCodes: [String]?
+  let customVocabulary: [String]?
+  let mode: ProtoEnumWireValue?
+
+  init(languageCodes: [String]? = nil,
+       customVocabulary: [String]? = nil,
+       mode: ProtoEnumWireValue? = nil) {
+    self.languageCodes = languageCodes
+    self.customVocabulary = customVocabulary
+    self.mode = mode
+  }
+}
 
 @available(watchOS, unavailable)
 struct BidiSessionResumptionConfig: Encodable {

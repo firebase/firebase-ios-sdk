@@ -239,6 +239,69 @@ final class GenerationConfigTests: XCTestCase {
     }
   }
 
+  func testEncodeGenerationConfig_audioTranscriptionConfig() throws {
+    let testCases: [(AudioTranscriptionConfig, String)] = [
+      (
+        AudioTranscriptionConfig(),
+        """
+        "audioTranscriptionConfig" : {
+
+          }
+        """
+      ),
+      (
+        AudioTranscriptionConfig(languageCodes: [], customVocabulary: []),
+        """
+        "audioTranscriptionConfig" : {
+
+          }
+        """
+      ),
+      (
+        AudioTranscriptionConfig(
+          languageCodes: ["en-US", "fr-FR"],
+          customVocabulary: ["Firebase"],
+          mode: .verbatim,
+          diarization: true,
+          wordTimestamp: true
+        ),
+        """
+        "audioTranscriptionConfig" : {
+            "customVocabulary" : [
+              "Firebase"
+            ],
+            "diarization" : true,
+            "languageCodes" : [
+              "en-US",
+              "fr-FR"
+            ],
+            "mode" : "VERBATIM",
+            "wordTimestamp" : true
+          }
+        """
+      ),
+      (
+        AudioTranscriptionConfig(mode: .smart),
+        """
+        "audioTranscriptionConfig" : {
+            "mode" : "SMART"
+          }
+        """
+      ),
+    ]
+
+    for (audioTranscriptionConfig, expectedJSONSnippet) in testCases {
+      let generationConfig = GenerationConfig(audioTranscriptionConfig: audioTranscriptionConfig)
+      let jsonData = try encoder.encode(generationConfig)
+      let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+      XCTAssertEqual(json, """
+      {
+        \(expectedJSONSnippet)
+      }
+      """)
+    }
+  }
+
   // MARK: - GenerationConfig Merging
 
   func testMerge_bothNil() {
@@ -338,5 +401,31 @@ final class GenerationConfigTests: XCTestCase {
 
     let result = try XCTUnwrap(GenerationConfig.merge(base, with: overrides))
     XCTAssertEqual(result.speechConfig, SpeechConfig(voiceName: "Kore").speechConfig)
+  }
+
+  func testMerge_audioTranscriptionConfig_prefersOverrides() throws {
+    let baseConfig = AudioTranscriptionConfig(mode: .verbatim, diarization: false)
+    let overrideConfig = AudioTranscriptionConfig(
+      languageCodes: ["en-US"],
+      mode: .verbatim,
+      diarization: true,
+      wordTimestamp: true
+    )
+    let base = GenerationConfig(audioTranscriptionConfig: baseConfig)
+    let overrides = GenerationConfig(audioTranscriptionConfig: overrideConfig)
+
+    let result = try XCTUnwrap(GenerationConfig.merge(base, with: overrides))
+
+    XCTAssertEqual(result.audioTranscriptionConfig, overrideConfig.protoAudioTranscriptionConfig)
+  }
+
+  func testMerge_audioTranscriptionConfig_fallbackToBase() throws {
+    let baseConfig = AudioTranscriptionConfig(languageCodes: ["en-US"], mode: .smart)
+    let base = GenerationConfig(audioTranscriptionConfig: baseConfig)
+    let overrides = GenerationConfig(maxOutputTokens: 128)
+
+    let result = try XCTUnwrap(GenerationConfig.merge(base, with: overrides))
+
+    XCTAssertEqual(result.audioTranscriptionConfig, baseConfig.protoAudioTranscriptionConfig)
   }
 }

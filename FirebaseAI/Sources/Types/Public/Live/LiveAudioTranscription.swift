@@ -19,6 +19,13 @@ public struct LiveAudioTranscription: Sendable {
   /// Text representing the model's interpretation of what the audio said.
   public var text: String? { transcript.text }
 
+  /// **[Public Preview]** The BCP-47 language code detected for the transcribed audio, if reported
+  /// by the server.
+  ///
+  /// > Warning: `languageCode` is a **Public Preview** feature, which means that it is not subject
+  /// > to any SLA or deprecation policy and could change in backwards-incompatible ways.
+  public var languageCode: String? { transcript.languageCode }
+
   init(_ transcript: BidiGenerateContentTranscription) {
     self.transcript = transcript
   }

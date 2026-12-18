@@ -135,6 +135,71 @@ struct CodeExecutionResult: Codable, Equatable, Sendable {
   }
 }
 
+struct WordInfo: Codable, Sendable, Equatable, Hashable {
+  let word: String
+  let startOffset: TimeInterval?
+  let endOffset: TimeInterval?
+
+  private enum CodingKeys: String, CodingKey {
+    case word
+    case startOffset
+    case endOffset
+  }
+
+  init(word: String, startOffset: TimeInterval? = nil, endOffset: TimeInterval? = nil) {
+    self.word = word
+    self.startOffset = startOffset
+    self.endOffset = endOffset
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    word = try container.decodeIfPresent(String.self, forKey: .word) ?? ""
+    startOffset = (try? container.decodeIfPresent(ProtoDuration.self, forKey: .startOffset))?
+      .timeInterval
+    endOffset = (try? container.decodeIfPresent(ProtoDuration.self, forKey: .endOffset))?
+      .timeInterval
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(word, forKey: .word)
+    try container.encodeIfPresent(
+      startOffset.flatMap(ProtoDuration.encodedString(from:)),
+      forKey: .startOffset
+    )
+    try container.encodeIfPresent(
+      endOffset.flatMap(ProtoDuration.encodedString(from:)),
+      forKey: .endOffset
+    )
+  }
+}
+
+struct AudioTranscription: Codable, Sendable, Equatable, Hashable {
+  let text: String
+  let speakerLabel: String?
+  let words: [WordInfo]
+
+  private enum CodingKeys: String, CodingKey {
+    case text
+    case speakerLabel
+    case words
+  }
+
+  init(text: String, speakerLabel: String? = nil, words: [WordInfo] = []) {
+    self.text = text
+    self.speakerLabel = speakerLabel
+    self.words = words
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+    speakerLabel = try container.decodeIfPresent(String.self, forKey: .speakerLabel)
+    words = try container.decodeIfPresent([WordInfo].self, forKey: .words) ?? []
+  }
+}
+
 struct ErrorPart: Part, Error {
   let error: Error
 
