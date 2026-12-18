@@ -231,6 +231,24 @@ public struct FunctionResponsePart: Part {
   /// The function's response or return value.
   public var response: JSONObject { functionResponse.response }
 
+  /// **[Public Preview]** Controls when the model incorporates this response in a Live API session,
+  /// or `nil` if unset or unrecognized.
+  ///
+  /// > Warning: Scheduling function responses is a **Public Preview** feature, which means that it
+  /// > is not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// This property applies only to ``LiveFunctionBehavior/nonBlocking`` function calls. When `nil`,
+  /// the server defaults to ``FunctionResponseScheduling/whenIdle``.
+  @available(watchOS, unavailable)
+  public var scheduling: FunctionResponseScheduling? {
+    guard let rawValue = functionResponse.scheduling,
+          let kind = FunctionResponseScheduling.Kind(rawValue: rawValue) else {
+      return nil
+    }
+    return FunctionResponseScheduling(kind: kind)
+  }
+
   public var isThought: Bool { _isThought ?? false }
 
   /// Constructs a new `FunctionResponse`.
@@ -254,6 +272,41 @@ public struct FunctionResponsePart: Part {
   public init(name: String, response: JSONObject, functionId: String? = nil) {
     self.init(
       FunctionResponse(name: name, response: response, id: functionId),
+      isThought: nil,
+      thoughtSignature: nil
+    )
+  }
+
+  /// **[Public Preview]** Constructs a new `FunctionResponse` with optional Live API scheduling.
+  ///
+  /// > Warning: The `scheduling` parameter is a **Public Preview** feature, which means that it is
+  /// > not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// `scheduling` applies only to ``LiveFunctionBehavior/nonBlocking`` function calls in a Live API
+  /// session. When `nil`, `scheduling` is omitted from the request and the server defaults to
+  /// ``FunctionResponseScheduling/whenIdle``.
+  ///
+  /// > Important: Sending an explicit unspecified value or passing any non-`nil` `scheduling` value
+  /// > to `gemini-3.8-live-extended-thinking` closes the session with WebSocket status `1007`.
+  ///
+  /// - Parameters:
+  ///   - name: The name of the function that was called.
+  ///   - response: The function's response.
+  ///   - functionId: Matching ``FunctionCallPart/functionId`` for a ``FunctionCallPart``, if one
+  ///     was provided.
+  ///   - scheduling: When the model should incorporate the response, or `nil` to omit it and use
+  ///     the server default (``FunctionResponseScheduling/whenIdle``).
+  @available(watchOS, unavailable)
+  public init(name: String, response: JSONObject, functionId: String? = nil,
+              scheduling: FunctionResponseScheduling?) {
+    self.init(
+      FunctionResponse(
+        name: name,
+        response: response,
+        id: functionId,
+        scheduling: scheduling?.rawValue
+      ),
       isThought: nil,
       thoughtSignature: nil
     )

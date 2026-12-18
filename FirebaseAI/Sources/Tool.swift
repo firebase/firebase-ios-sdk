@@ -29,6 +29,9 @@ public struct FunctionDeclaration: Sendable {
   /// Describes the parameters to this function; must be of type `DataType.object`.
   let parameters: Schema
 
+  /// The raw protobuf enum value for the function's Live API execution behavior, if specified.
+  let behavior: String?
+
   /// Constructs a new `FunctionDeclaration`.
   ///
   /// - Parameters:
@@ -47,6 +50,40 @@ public struct FunctionDeclaration: Sendable {
       optionalProperties: optionalParameters,
       nullable: false
     )
+    behavior = nil
+  }
+
+  /// **[Public Preview]** Constructs a new `FunctionDeclaration` with optional Live API execution
+  /// behavior.
+  ///
+  /// > Warning: The `behavior` parameter is a **Public Preview** feature, which means that it is
+  /// > not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// > Important: `behavior` currently applies only to Live API sessions. The
+  /// > `gemini-3.8-live-extended-thinking` model rejects ``LiveFunctionBehavior/blocking`` with
+  /// > WebSocket status `1007`.
+  ///
+  /// - Parameters:
+  ///   - name: The name of the function; must be a-z, A-Z, 0-9, or contain underscores and dashes,
+  ///     with a maximum length of 63.
+  ///   - description: A brief description of the function.
+  ///   - parameters: Describes the parameters to this function.
+  ///   - optionalParameters: The names of parameters that may be omitted by the model in function
+  ///     calls; by default, all parameters are considered required.
+  ///   - behavior: The execution behavior for this function in Live API sessions, or `nil` to omit
+  ///     it from the request.
+  @available(watchOS, unavailable)
+  public init(name: String, description: String, parameters: [String: Schema],
+              optionalParameters: [String] = [], behavior: LiveFunctionBehavior?) {
+    self.name = name
+    self.description = description
+    self.parameters = Schema.object(
+      properties: parameters,
+      optionalProperties: optionalParameters,
+      nullable: false
+    )
+    self.behavior = behavior?.rawValue
   }
 }
 
@@ -280,6 +317,7 @@ extension FunctionDeclaration: Encodable {
     case name
     case description
     case parameters
+    case behavior
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -287,6 +325,7 @@ extension FunctionDeclaration: Encodable {
     try container.encode(name, forKey: .name)
     try container.encode(description, forKey: .description)
     try container.encodeIfPresent(parameters, forKey: .parameters)
+    try container.encodeIfPresent(behavior, forKey: .behavior)
   }
 }
 

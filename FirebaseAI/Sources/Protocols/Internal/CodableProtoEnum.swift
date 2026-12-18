@@ -71,6 +71,25 @@ protocol EncodableProtoEnum: ProtoEnum, Encodable {
 /// See ``ProtoEnum``, ``DecodableProtoEnum`` and ``EncodableProtoEnum`` for more details.
 protocol CodableProtoEnum: DecodableProtoEnum, EncodableProtoEnum {}
 
+/// A type that can be encoded internally as a Protocol Buffer enum string without exposing a public
+/// `Encodable` conformance.
+protocol InternalEncodableProtoEnum: ProtoEnum {}
+
+/// A wire-encoding wrapper that encodes a Protocol Buffer enum raw value as a single JSON string.
+///
+/// Use this type in internal `Encodable` structs that rely on compiler-synthesized encoding instead
+/// of storing an ``InternalEncodableProtoEnum`` directly.
+struct ProtoEnumWireValue: Encodable, Sendable, Equatable, Hashable {
+  /// The raw protobuf enum string value.
+  let rawValue: String
+
+  /// Encodes ``rawValue`` as a single string value rather than a keyed object.
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 // MARK: - Default Implementations
 
 // Default implementation of `init(kind: Kind)` for types conforming to `ProtoEnum`.
@@ -111,5 +130,36 @@ extension EncodableProtoEnum {
   public func encode(to encoder: any Encoder) throws {
     var container = encoder.singleValueContainer()
     try container.encode(rawValue)
+  }
+}
+
+extension InternalEncodableProtoEnum {
+  /// Returns an `Encodable` single-string wrapper for this enum's raw value.
+  var wireValue: ProtoEnumWireValue { ProtoEnumWireValue(rawValue: rawValue) }
+}
+
+extension KeyedEncodingContainer {
+  /// Encodes an internal-only protobuf enum value as a string for the given key.
+  mutating func encode<T: InternalEncodableProtoEnum>(_ value: T, forKey key: Key) throws {
+    try encode(value.rawValue, forKey: key)
+  }
+
+  /// Encodes an optional internal-only protobuf enum value as a string for the given key if
+  /// non-`nil`.
+  mutating func encodeIfPresent<T: InternalEncodableProtoEnum>(_ value: T?,
+                                                               forKey key: Key) throws {
+    try encodeIfPresent(value?.rawValue, forKey: key)
+  }
+
+  /// Encodes an array of internal-only protobuf enum values as strings for the given key.
+  mutating func encode<T: InternalEncodableProtoEnum>(_ values: [T], forKey key: Key) throws {
+    try encode(values.map(\.rawValue), forKey: key)
+  }
+
+  /// Encodes an optional array of internal-only protobuf enum values as strings for the given key
+  /// if non-`nil`.
+  mutating func encodeIfPresent<T: InternalEncodableProtoEnum>(_ values: [T]?,
+                                                               forKey key: Key) throws {
+    try encodeIfPresent(values?.map(\.rawValue), forKey: key)
   }
 }

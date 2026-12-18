@@ -55,11 +55,13 @@ struct FunctionResponse: Codable, Equatable, Sendable {
   let name: String
   let response: JSONObject
   let id: String?
+  let scheduling: String?
 
-  init(name: String, response: JSONObject, id: String? = nil) {
+  init(name: String, response: JSONObject, id: String? = nil, scheduling: String? = nil) {
     self.name = name
     self.response = response
     self.id = id
+    self.scheduling = scheduling
   }
 }
 

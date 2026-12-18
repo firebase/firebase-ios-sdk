@@ -143,13 +143,35 @@ public struct LiveGenerationConfig: Sendable {
   ///     This mechanism prevents the context from exceeding a given length.
   ///   - realtimeInputConfig: Configures model input behavior when generating content via the
   ///     realtime supported methods
+  ///   - thinkingConfig: **[Public Preview]** Configures the "thinking" behavior of compatible Live
+  ///     API models.
+  ///
+  ///     > Warning: Configuring `thinkingConfig` in the Live API is a **Public Preview** feature,
+  ///     > which means that it is not subject to any SLA or deprecation policy and could change in
+  ///     > backwards-incompatible ways.
+  ///
+  ///     > Important: Model, modality, and region restrictions apply:
+  ///     > - `gemini-3.8-live-extended-thinking` requires ``ResponseModality/audio`` and a
+  ///     >   ``ThinkingConfig`` with ``ThinkingConfig/ThinkingLevel/low``,
+  ///     >   ``ThinkingConfig/ThinkingLevel/medium``, or ``ThinkingConfig/ThinkingLevel/high``.
+  ///     >   Omitting ``ResponseModality/audio`` or `thinkingConfig`, or passing an empty
+  ///     >   `ThinkingConfig()`, ``ThinkingConfig/ThinkingLevel/minimal``, or a
+  ///     >   `thinkingBudget`, closes the session with WebSocket status `1007`. On the Agent
+  ///     >   Platform Gemini API, this model is served in private preview as
+  ///     >   `gemini-3.8-live-extended-thinking-preview`.
+  ///     > - `gemini-3.8-live` requires ``ResponseModality/audio``; omitting it or passing any
+  ///     >   `thinkingConfig` closes the session with WebSocket status `1007`. On the Agent
+  ///     >   Platform Gemini API, it supports `us-central1`, `us`, `eu`, `europe-west4`, and
+  ///     >   `asia-south1`; the default ``Backend/agentPlatform(location:)`` location
+  ///     >   (`"global"`) fails with WebSocket status `1008`.
   public init(maxOutputTokens: Int? = nil,
               responseModalities: [ResponseModality]? = nil,
               speech: SpeechConfig? = nil,
               inputAudioTranscription: AudioTranscriptionConfig? = nil,
               outputAudioTranscription: AudioTranscriptionConfig? = nil,
               contextWindowCompression: ContextWindowCompressionConfig? = nil,
-              realtimeInputConfig: RealtimeInputConfig? = nil) {
+              realtimeInputConfig: RealtimeInputConfig? = nil,
+              thinkingConfig: ThinkingConfig? = nil) {
     self.init(
       BidiGenerationConfig(
         temperature: nil,
@@ -160,7 +182,8 @@ public struct LiveGenerationConfig: Sendable {
         presencePenalty: nil,
         frequencyPenalty: nil,
         responseModalities: responseModalities,
-        speechConfig: speech?.speechConfig
+        speechConfig: speech?.speechConfig,
+        thinkingConfig: thinkingConfig
       ),
       inputAudioTranscription: inputAudioTranscription?.audioTranscriptionConfig,
       outputAudioTranscription: outputAudioTranscription?.audioTranscriptionConfig,

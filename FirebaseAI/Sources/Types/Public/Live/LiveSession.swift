@@ -28,11 +28,22 @@ public final class LiveSession: Sendable {
 
   /// An asynchronous stream of messages from the server.
   ///
-  /// These messages are the incremental updates from the model for the current conversation.
+  /// These messages are the incremental updates from the model for the current conversation. During
+  /// multi-step asynchronous interactions (such as extended thinking or
+  /// ``LiveFunctionBehavior/nonBlocking`` tool calls), a message may set
+  /// ``LiveServerContent/isTurnComplete`` to `true` with ``LiveServerContent/interactionStatus``
+  /// equal to ``InteractionStatus/inProgress`` before a later message reports
+  /// ``InteractionStatus/idle``.
   ///
-  /// The stream throws if the connection closes unexpectedly, and finishes, at the latest, shortly
-  /// after the session is deinitialized, so keep a reference to the ``LiveSession`` for as long as
+  /// Receiving ``LiveServerContent/isTurnComplete`` or ``InteractionStatus/idle`` does not finish
+  /// the stream. The stream throws if the connection closes unexpectedly, and finishes only when
+  /// the session's underlying service actor is deinitialized (at the latest, shortly after the
+  /// ``LiveSession`` is deinitialized), so keep a reference to the ``LiveSession`` for as long as
   /// you're consuming this stream.
+  ///
+  /// > Warning: Multi-step asynchronous turn tracking via ``LiveServerContent/interactionStatus``
+  /// > is a **Public Preview** feature, which means that it is not subject to any SLA or
+  /// > deprecation policy and could change in backwards-incompatible ways.
   public var responses: AsyncThrowingStream<LiveServerMessage, Error> { service.responses }
 
   init(service: LiveSessionService) {

@@ -437,6 +437,123 @@ final class PartTests: XCTestCase {
     XCTAssertThrowsError(try decoder.decode(ErrorPart.self, from: Data("{}".utf8)))
   }
 
+  // MARK: - FunctionResponsePart Scheduling
+
+  @available(watchOS, unavailable)
+  func testFunctionResponsePart_scheduling_roundTripsAndEncodesInToolResponse() throws {
+    let cases: [(FunctionResponseScheduling, String)] = [
+      (.silent, "SILENT"),
+      (.whenIdle, "WHEN_IDLE"),
+      (.interrupt, "INTERRUPT"),
+    ]
+
+    for (scheduling, expectedWireValue) in cases {
+      let part = FunctionResponsePart(
+        name: "lookup",
+        response: ["status": .string("ok")],
+        functionId: "call-1",
+        scheduling: scheduling
+      )
+      let content = ModelContent(role: "function", parts: [part])
+      let roundTrippedPart = try XCTUnwrap(content.parts.first as? FunctionResponsePart)
+      let toolResponseMessage = BidiGenerateContentClientMessage.toolResponse(
+        BidiGenerateContentToolResponse(functionResponses: [roundTrippedPart.functionResponse])
+      )
+
+      let jsonData = try encoder.encode(toolResponseMessage)
+
+      let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+      XCTAssertEqual(roundTrippedPart.scheduling, scheduling)
+      XCTAssertEqual(json, """
+      {
+        "toolResponse" : {
+          "functionResponses" : [
+            {
+              "id" : "call-1",
+              "name" : "lookup",
+              "response" : {
+                "status" : "ok"
+              },
+              "scheduling" : "\(expectedWireValue)"
+            }
+          ]
+        }
+      }
+      """)
+    }
+  }
+
+  @available(watchOS, unavailable)
+  func testFunctionResponsePart_nilScheduling_isOmitted() throws {
+    let parts = [
+      FunctionResponsePart(name: "lookup", response: ["status": .string("ok")], functionId: "1"),
+      FunctionResponsePart(
+        name: "lookup",
+        response: ["status": .string("ok")],
+        functionId: "1",
+        scheduling: nil
+      ),
+    ]
+
+    for part in parts {
+      let toolResponseMessage = BidiGenerateContentClientMessage.toolResponse(
+        BidiGenerateContentToolResponse(functionResponses: [part.functionResponse])
+      )
+
+      let jsonData = try encoder.encode(toolResponseMessage)
+
+      let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+      XCTAssertNil(part.scheduling)
+      XCTAssertEqual(json, """
+      {
+        "toolResponse" : {
+          "functionResponses" : [
+            {
+              "id" : "1",
+              "name" : "lookup",
+              "response" : {
+                "status" : "ok"
+              }
+            }
+          ]
+        }
+      }
+      """)
+    }
+  }
+
+  @available(watchOS, unavailable)
+  func testFunctionResponsePart_unspecifiedOrUnknownScheduling_mapsToNilAndIsNotReEmitted() throws {
+    for rawScheduling in ["SCHEDULING_UNSPECIFIED", "FUTURE_SCHEDULING"] {
+      let json = """
+      {
+        "functionResponse" : {
+          "id" : "call-1",
+          "name" : "lookup",
+          "response" : {
+            "status" : "ok"
+          },
+          "scheduling" : "\(rawScheduling)"
+        }
+      }
+      """
+      let decoded = try decoder.decode(FunctionResponsePart.self, from: Data(json.utf8))
+      let rebuilt = FunctionResponsePart(
+        name: decoded.name,
+        response: decoded.response,
+        functionId: decoded.functionId,
+        scheduling: decoded.scheduling
+      )
+
+      let encodedData = try encoder.encode(rebuilt)
+
+      let encodedJSON = try XCTUnwrap(String(data: encodedData, encoding: .utf8))
+      XCTAssertNil(decoded.scheduling)
+      XCTAssertNil(rebuilt.scheduling)
+      XCTAssertFalse(encodedJSON.contains("scheduling"))
+    }
+  }
+
   // MARK: - Helpers
 
   /// A `Part` conformance defined outside of the SDK.

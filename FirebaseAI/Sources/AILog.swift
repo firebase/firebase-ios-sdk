@@ -75,6 +75,7 @@ enum AILog {
     case decodedInvalidProtoDurationSeconds = 3029
     case decodedInvalidProtoDurationNanoseconds = 3030
     case liveSessionUnrecognizedVoiceActivityType = 3031
+    case liveSessionUnrecognizedInteractionStatus = 3032
 
     // SDK State Errors
     case generateContentResponseNoCandidates = 4000

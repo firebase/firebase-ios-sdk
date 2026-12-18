@@ -697,4 +697,59 @@ final class InternalPartTests: XCTestCase {
     XCTAssertEqual(encodedJSON["thought"] as? Bool, true)
     XCTAssertEqual(encodedJSON["thoughtSignature"] as? String, "sig")
   }
+
+  func testDecodeFunctionResponsePartWithScheduling() throws {
+    let json = """
+    {
+      "functionResponse": {
+        "id": "call-1",
+        "name": "someFunction",
+        "response": {
+          "output": "someValue"
+        },
+        "scheduling": "WHEN_IDLE"
+      }
+    }
+    """
+    let jsonData = try XCTUnwrap(json.data(using: .utf8))
+
+    let part = try decoder.decode(InternalPart.self, from: jsonData)
+
+    guard case let .functionResponse(functionResponse) = part.data else {
+      XCTFail("Decoded part is not a functionResponse part.")
+      return
+    }
+    XCTAssertEqual(functionResponse.id, "call-1")
+    XCTAssertEqual(functionResponse.name, "someFunction")
+    XCTAssertEqual(functionResponse.scheduling, "WHEN_IDLE")
+  }
+
+  func testEncodeFunctionResponsePartWithScheduling() throws {
+    let part = InternalPart(
+      .functionResponse(FunctionResponse(
+        name: "someFunction",
+        response: ["output": .string("someValue")],
+        id: "call-1",
+        scheduling: "SILENT"
+      )),
+      isThought: nil,
+      thoughtSignature: nil
+    )
+
+    let jsonData = try encoder.encode(part)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "functionResponse" : {
+        "id" : "call-1",
+        "name" : "someFunction",
+        "response" : {
+          "output" : "someValue"
+        },
+        "scheduling" : "SILENT"
+      }
+    }
+    """)
+  }
 }

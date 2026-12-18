@@ -291,3 +291,89 @@ final class APITests: XCTestCase {
     """.data(using: .utf8)!
   }
 }
+
+@available(watchOS, unavailable)
+final class LiveAPITests: XCTestCase {
+  func testLiveThinkingNonBlockingToolsAndInteractionStatusPublicAPI() {
+    let config = LiveGenerationConfig(
+      maxOutputTokens: 256,
+      responseModalities: [.audio],
+      speech: nil,
+      inputAudioTranscription: nil,
+      outputAudioTranscription: AudioTranscriptionConfig(),
+      contextWindowCompression: nil,
+      realtimeInputConfig: nil,
+      thinkingConfig: ThinkingConfig(thinkingLevel: .low, includeThoughts: true)
+    )
+    let defaultConfig = LiveGenerationConfig(responseModalities: [.audio])
+    _ = (config, defaultConfig)
+
+    let behaviors: Set<LiveFunctionBehavior> = [.blocking, .nonBlocking]
+    let declaration = FunctionDeclaration(
+      name: "lookup",
+      description: "Looks up information.",
+      parameters: ["query": .string()],
+      optionalParameters: ["query"],
+      behavior: .nonBlocking
+    )
+    let defaultBehaviorDeclaration = FunctionDeclaration(
+      name: "lookup",
+      description: "Looks up information.",
+      parameters: ["query": .string()],
+      behavior: nil
+    )
+    _ = (declaration, defaultBehaviorDeclaration)
+
+    let schedulings: Set<FunctionResponseScheduling> = [.silent, .whenIdle, .interrupt]
+    let responsePart = FunctionResponsePart(
+      name: "lookup",
+      response: ["ok": .bool(true)],
+      functionId: "1",
+      scheduling: .whenIdle
+    )
+    let omittedSchedulingPart = FunctionResponsePart(
+      name: "lookup",
+      response: ["ok": .bool(true)],
+      scheduling: nil
+    )
+
+    let statuses: Set<InteractionStatus> = [.unspecified, .inProgress, .idle]
+    let describedStatuses = statuses.map(describeInteractionStatus)
+    let _: (LiveServerContent) -> InteractionStatus? = { $0.interactionStatus }
+
+    XCTAssertEqual(behaviors.count, 2)
+    XCTAssertNotEqual(LiveFunctionBehavior.blocking, .nonBlocking)
+    XCTAssertEqual(schedulings.count, 3)
+    XCTAssertEqual(responsePart.scheduling, .whenIdle)
+    XCTAssertNil(omittedSchedulingPart.scheduling)
+    XCTAssertEqual(statuses.count, 3)
+    XCTAssertEqual(Set(describedStatuses), ["unspecified", "inProgress", "idle"])
+    XCTAssertFalse(conformsToEncodable(LiveFunctionBehavior.self))
+    XCTAssertFalse(conformsToDecodable(LiveFunctionBehavior.self))
+    XCTAssertFalse(conformsToEncodable(FunctionResponseScheduling.self))
+    XCTAssertFalse(conformsToDecodable(FunctionResponseScheduling.self))
+    XCTAssertFalse(conformsToEncodable(InteractionStatus.self))
+    XCTAssertFalse(conformsToDecodable(InteractionStatus.self))
+  }
+
+  private func describeInteractionStatus(_ status: InteractionStatus) -> String {
+    switch status {
+    case .unspecified:
+      return "unspecified"
+    case .inProgress:
+      return "inProgress"
+    case .idle:
+      return "idle"
+    @unknown default:
+      return "unknown"
+    }
+  }
+
+  private func conformsToEncodable<T>(_: T.Type) -> Bool {
+    return T.self is any Encodable.Type
+  }
+
+  private func conformsToDecodable<T>(_: T.Type) -> Bool {
+    return T.self is any Decodable.Type
+  }
+}

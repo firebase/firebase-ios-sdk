@@ -41,6 +41,19 @@ struct LiveSessionTests {
     (config, ModelNames.gemini3_8_Live)
   }
 
+  /// Arguments for extended thinking Live tests. Agent Platform currently serves only the private
+  /// preview model (`gemini-3.8-live-extended-thinking-preview`), so restrict to Gemini Developer
+  /// API.
+  private static let extendedThinkingArguments = InstanceConfig.liveConfigs.compactMap {
+    config -> (InstanceConfig, String)? in
+    switch config.apiConfig.service {
+    case .googleAI:
+      (config, ModelNames.gemini3_8_LiveExtendedThinking)
+    case .agentPlatform:
+      nil
+    }
+  }
+
   private let oneSecondInNanoseconds = UInt64(1e+9)
   private let tools: [GenerativeModel.Tool] = [
     .functionDeclarations([
@@ -52,6 +65,20 @@ struct LiveSessionTests {
             description: "The first name of the person to lookup."
           ),
         ]
+      ),
+    ]),
+  ]
+  private let nonBlockingTools: [GenerativeModel.Tool] = [
+    .functionDeclarations([
+      FunctionDeclaration(
+        name: "getLastName",
+        description: "Gets the last name of a person.",
+        parameters: [
+          "firstName": .string(
+            description: "The first name of the person to lookup."
+          ),
+        ],
+        behavior: .nonBlocking
       ),
     ]),
   ]
@@ -501,13 +528,12 @@ struct LiveSessionTests {
       return nil
     }
 
-    switch firstName {
-    case "Alex": return "Smith"
-    case "Bob": return "Johnson"
-    default:
+    guard let lastName = lookupLastName(args: args) else {
       Issue.record("Unsupported 'firstName': \(firstName)")
       return nil
     }
+
+    return lastName
   }
 
   @Test(arguments: arguments)
@@ -675,6 +701,71 @@ struct LiveSessionTests {
     }
     #expect(didFinish != nil, "The responses stream did not finish after the session was released")
   }
+
+  @Test(arguments: voiceActivityArguments)
+  func realtime_nonBlockingFunctionCalling_reachesIdle(_ config: InstanceConfig,
+                                                       modelName: String) async throws {
+    let model = FirebaseAI.componentInstance(config).liveModel(
+      modelName: modelName,
+      generationConfig: generationConfig,
+      tools: nonBlockingTools,
+      systemInstruction: SystemInstructions.lastNames
+    )
+
+    let finalStatus = try await retry(times: 3, delayInSeconds: 2.0) {
+      let session = try await model.connect()
+      do {
+        await session.sendTextRealtime("Alex")
+        let status = try await session.completeLastNameToolInteraction(
+          scheduling: .whenIdle,
+          requireTurnCompleteOnIdle: true,
+          timeout: 20.0
+        )
+        await session.close()
+        return status
+      } catch {
+        await session.close()
+        throw error
+      }
+    }
+
+    #expect(finalStatus == .idle)
+  }
+
+  @Test(arguments: extendedThinkingArguments)
+  func realtime_extendedThinking_reachesIdle(_ config: InstanceConfig,
+                                             modelName: String) async throws {
+    let extendedThinkingConfig = LiveGenerationConfig(
+      responseModalities: [.audio],
+      outputAudioTranscription: AudioTranscriptionConfig(),
+      thinkingConfig: ThinkingConfig(thinkingLevel: .low, includeThoughts: true)
+    )
+    let model = FirebaseAI.componentInstance(config).liveModel(
+      modelName: modelName,
+      generationConfig: extendedThinkingConfig,
+      tools: nonBlockingTools,
+      systemInstruction: SystemInstructions.lastNames
+    )
+
+    let finalStatus = try await retry(times: 3, delayInSeconds: 2.0) {
+      let session = try await model.connect()
+      do {
+        await session.sendTextRealtime("Alex")
+        let status = try await session.completeLastNameToolInteraction(
+          scheduling: nil,
+          requireTurnCompleteOnIdle: false,
+          timeout: 30.0
+        )
+        await session.close()
+        return status
+      } catch {
+        await session.close()
+        throw error
+      }
+    }
+
+    #expect(finalStatus == .idle)
+  }
 }
 
 private extension LiveSession {
@@ -801,6 +892,65 @@ private extension LiveSession {
     return nil
   }
 
+  /// Completes a single non-blocking `getLastName` tool interaction and waits for
+  /// `InteractionStatus.idle` within `timeout`.
+  func completeLastNameToolInteraction(scheduling: FunctionResponseScheduling?,
+                                       requireTurnCompleteOnIdle: Bool,
+                                       timeout: TimeInterval) async throws -> InteractionStatus {
+    let status = try await withTimeout(seconds: timeout) {
+      var didSendToolResponse = false
+      var transcript = ""
+
+      for try await response in self.responses {
+        switch response.payload {
+        case let .toolCall(toolCall):
+          let functionCalls = toolCall.functionCalls ?? []
+          guard !functionCalls.isEmpty else {
+            throw LiveIntegrationError.missingToolCall(transcript: transcript)
+          }
+          let responses = try functionCalls.map { functionCall in
+            guard functionCall.name == "getLastName",
+                  let lastName = lookupLastName(args: functionCall.args) else {
+              throw LiveIntegrationError.unexpectedToolCall(
+                name: functionCall.name,
+                args: String(describing: functionCall.args)
+              )
+            }
+            return FunctionResponsePart(
+              name: functionCall.name,
+              response: ["lastName": .string(lastName)],
+              functionId: functionCall.functionId,
+              scheduling: scheduling
+            )
+          }
+          await self.sendFunctionResponses(responses)
+          didSendToolResponse = true
+        case let .content(content):
+          transcript += content.outputAudioText()
+          if content.interactionStatus == .idle,
+             !requireTurnCompleteOnIdle || content.isTurnComplete {
+            guard didSendToolResponse else {
+              throw LiveIntegrationError.missingToolCall(transcript: transcript)
+            }
+            return InteractionStatus.idle
+          }
+        default:
+          continue
+        }
+      }
+
+      throw LiveIntegrationError.streamEndedBeforeIdle(
+        didSendToolResponse: didSendToolResponse,
+        transcript: transcript
+      )
+    }
+
+    guard let status else {
+      throw LiveIntegrationError.timedOut(seconds: timeout)
+    }
+    return status
+  }
+
   /// Filters responses from the model to a certain type.
   ///
   /// Useful when you only expect (or care about) certain types.
@@ -854,6 +1004,38 @@ private extension LiveSession {
 private struct NoInterruptionError: Error,
   CustomStringConvertible {
   var description: String { "The model never sent an interrupted message." }
+}
+
+private enum LiveIntegrationError: Error, CustomStringConvertible {
+  case missingToolCall(transcript: String)
+  case unexpectedToolCall(name: String, args: String)
+  case streamEndedBeforeIdle(didSendToolResponse: Bool, transcript: String)
+  case timedOut(seconds: TimeInterval)
+
+  var description: String {
+    switch self {
+    case let .missingToolCall(transcript):
+      return "The model reached idle without sending a tool call. Transcript: \(transcript)"
+    case let .unexpectedToolCall(name, args):
+      return "Unexpected tool call '\(name)' with args: \(args)"
+    case let .streamEndedBeforeIdle(didSendToolResponse, transcript):
+      return "Stream ended before idle (didSendToolResponse: \(didSendToolResponse)). " +
+        "Transcript: \(transcript)"
+    case let .timedOut(seconds):
+      return "Timed out after \(seconds)s waiting for idle interaction status."
+    }
+  }
+}
+
+private func lookupLastName(args: JSONObject) -> String? {
+  guard case let .string(firstName) = args["firstName"] else {
+    return nil
+  }
+  switch firstName {
+  case "Alex": return "Smith"
+  case "Bob": return "Johnson"
+  default: return nil
+  }
 }
 
 /// The voice activity signals and the audio output transcript that the model sent for a turn.
