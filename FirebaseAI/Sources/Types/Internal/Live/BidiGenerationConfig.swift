@@ -27,6 +27,7 @@ struct BidiGenerationConfig: Encodable, Sendable {
   let responseModalities: [ResponseModality]?
   let speechConfig: ProtoSpeechConfig?
   let thinkingConfig: ThinkingConfig?
+
   /// Speech-to-speech translation configuration for Live API sessions.
   let translationConfig: BidiTranslationConfig?
 

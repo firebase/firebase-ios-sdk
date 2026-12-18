@@ -349,8 +349,7 @@ struct AudioTranscriptionAndTranslationTests {
   }
 
   @Test
-  func `ModelContent omits empty words array when encoding diarization-only AudioTranscriptionPart`(
-  ) throws {
+  func `ModelContent omits empty words when encoding AudioTranscriptionPart`() throws {
     let part = AudioTranscriptionPart(text: "Hello there", speakerLabel: "Speaker 1")
     let content = ModelContent(role: "model", parts: [part])
 
