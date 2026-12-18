@@ -39,6 +39,7 @@ struct InternalPart: Equatable, Sendable {
     case functionResponse(FunctionResponse)
     case executableCode(ExecutableCode)
     case codeExecutionResult(CodeExecutionResult)
+    case audioTranscription(AudioTranscription)
     /// A part that failed to convert to model content on the client (for example, an image that
     /// could not be converted to JPEG); it is never sent to or received from the backend.
     case error(ErrorPart)
@@ -116,6 +117,12 @@ public struct ModelContent: Equatable, Sendable {
           isThought: part.isThought,
           thoughtSignature: part.thoughtSignature
         )
+      case let .audioTranscription(audioTranscription):
+        return AudioTranscriptionPart(
+          audioTranscription,
+          isThought: part.isThought,
+          thoughtSignature: part.thoughtSignature
+        )
       case let .error(errorPart):
         return errorPart
       case .none:
@@ -176,6 +183,12 @@ public struct ModelContent: Equatable, Sendable {
           .codeExecutionResult(codeExecutionResultPart.codeExecutionResult),
           isThought: codeExecutionResultPart._isThought,
           thoughtSignature: codeExecutionResultPart.thoughtSignature
+        ))
+      case let audioTranscriptionPart as AudioTranscriptionPart:
+        convertedParts.append(InternalPart(
+          .audioTranscription(audioTranscriptionPart.audioTranscription),
+          isThought: audioTranscriptionPart._isThought,
+          thoughtSignature: audioTranscriptionPart.thoughtSignature
         ))
       case let errorPart as ErrorPart:
         // Keep the error so that `throwIfError()` fails the request instead of the part being
@@ -268,6 +281,7 @@ extension InternalPart.OneOfData: Codable {
     case functionResponse
     case executableCode
     case codeExecutionResult
+    case audioTranscription
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -287,6 +301,8 @@ extension InternalPart.OneOfData: Codable {
       try container.encode(executableCode, forKey: .executableCode)
     case let .codeExecutionResult(codeExecutionResult):
       try container.encode(codeExecutionResult, forKey: .codeExecutionResult)
+    case let .audioTranscription(audioTranscription):
+      try container.encode(audioTranscription, forKey: .audioTranscription)
     case let .error(errorPart):
       // Requests reject these in `throwIfError()` before encoding; anything else that encodes one
       // (e.g., a `LiveSession`) gets an `EncodingError` instead of a crash.
@@ -296,9 +312,7 @@ extension InternalPart.OneOfData: Codable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    if values.contains(.text) {
-      self = try .text(values.decode(String.self, forKey: .text))
-    } else if values.contains(.inlineData) {
+    if values.contains(.inlineData) {
       self = try .inlineData(values.decode(InlineData.self, forKey: .inlineData))
     } else if values.contains(.fileData) {
       self = try .fileData(values.decode(FileData.self, forKey: .fileData))
@@ -313,13 +327,38 @@ extension InternalPart.OneOfData: Codable {
         values.decode(CodeExecutionResult.self, forKey: .codeExecutionResult)
       )
     } else {
-      let unexpectedKeys = values.allKeys.map { $0.stringValue }
-      throw UnsupportedDataError(decodingError: DecodingError.dataCorrupted(
-        DecodingError.Context(
-          codingPath: values.codingPath,
-          debugDescription: "Unexpected Part type(s): \(unexpectedKeys)"
-        )
-      ))
+      let hasNonNullText =
+        values.contains(.text) && !((try? values.decodeNil(forKey: .text)) ?? true)
+      if values.contains(.audioTranscription) {
+        do {
+          if let transcription = try values.decodeIfPresent(
+            AudioTranscription.self,
+            forKey: .audioTranscription
+          ) {
+            let hasStructuredMetadata =
+              !(transcription.speakerLabel ?? "").isEmpty || !transcription.words.isEmpty
+            if !hasNonNullText || hasStructuredMetadata {
+              self = .audioTranscription(transcription)
+              return
+            }
+          }
+        } catch let decodingError as DecodingError {
+          if !hasNonNullText {
+            throw UnsupportedDataError(decodingError: decodingError)
+          }
+        }
+      }
+      if hasNonNullText {
+        self = try .text(values.decode(String.self, forKey: .text))
+      } else {
+        let unexpectedKeys = values.allKeys.map { $0.stringValue }
+        throw UnsupportedDataError(decodingError: DecodingError.dataCorrupted(
+          DecodingError.Context(
+            codingPath: values.codingPath,
+            debugDescription: "Unexpected Part type(s): \(unexpectedKeys)"
+          )
+        ))
+      }
     }
   }
 }

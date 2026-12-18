@@ -157,4 +157,192 @@ final class LiveGenerationConfigTests: XCTestCase {
     }
     """)
   }
+
+  func testEncodeLiveSetup_audioTranscription_emptyAndEmptyArraysEncodeEmptyObject() throws {
+    let configs = [
+      LiveGenerationConfig(
+        inputAudioTranscription: AudioTranscriptionConfig(),
+        outputAudioTranscription: AudioTranscriptionConfig()
+      ),
+      LiveGenerationConfig(
+        inputAudioTranscription: AudioTranscriptionConfig(
+          languageCodes: [],
+          customVocabulary: [],
+          diarization: true,
+          wordTimestamp: true
+        ),
+        outputAudioTranscription: AudioTranscriptionConfig(
+          languageCodes: [],
+          customVocabulary: [],
+          diarization: false,
+          wordTimestamp: false
+        )
+      ),
+    ]
+
+    for liveConfig in configs {
+      let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+        model: "models/gemini-3.5-transcribe-live",
+        generationConfig: liveConfig.bidiGenerationConfig,
+        inputAudioTranscription: liveConfig.inputAudioTranscription,
+        outputAudioTranscription: liveConfig.outputAudioTranscription
+      ))
+
+      let jsonData = try encoder.encode(setupMessage)
+
+      let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+      XCTAssertEqual(json, """
+      {
+        "setup" : {
+          "generationConfig" : {
+
+          },
+          "inputAudioTranscription" : {
+
+          },
+          "model" : "models/gemini-3.5-transcribe-live",
+          "outputAudioTranscription" : {
+
+          }
+        }
+      }
+      """)
+    }
+  }
+
+  func testEncodeLiveSetup_audioTranscription_optionsAndUnaryFieldsOmitted() throws {
+    let liveConfig = LiveGenerationConfig(
+      inputAudioTranscription: AudioTranscriptionConfig(
+        languageCodes: ["en-US", "fr-FR"],
+        customVocabulary: ["Firebase", "Gemini"],
+        mode: .verbatim,
+        diarization: true,
+        wordTimestamp: true
+      ),
+      outputAudioTranscription: AudioTranscriptionConfig(
+        languageCodes: ["es-US"],
+        mode: .smart,
+        diarization: true,
+        wordTimestamp: true
+      )
+    )
+    let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+      model: "models/gemini-3.5-transcribe-live",
+      generationConfig: liveConfig.bidiGenerationConfig,
+      inputAudioTranscription: liveConfig.inputAudioTranscription,
+      outputAudioTranscription: liveConfig.outputAudioTranscription
+    ))
+
+    let jsonData = try encoder.encode(setupMessage)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "setup" : {
+        "generationConfig" : {
+
+        },
+        "inputAudioTranscription" : {
+          "customVocabulary" : [
+            "Firebase",
+            "Gemini"
+          ],
+          "languageCodes" : [
+            "en-US",
+            "fr-FR"
+          ],
+          "mode" : "VERBATIM"
+        },
+        "model" : "models/gemini-3.5-transcribe-live",
+        "outputAudioTranscription" : {
+          "languageCodes" : [
+            "es-US"
+          ],
+          "mode" : "SMART"
+        }
+      }
+    }
+    """)
+  }
+
+  func testEncodeLiveSetup_translationConfig_withEchoTargetLanguage() throws {
+    let liveConfig = LiveGenerationConfig(
+      responseModalities: [.audio],
+      translationConfig: TranslationConfig(
+        targetLanguageCode: "es",
+        echoTargetLanguage: false
+      )
+    )
+    let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+      model: "models/gemini-4-live-translate",
+      generationConfig: liveConfig.bidiGenerationConfig
+    ))
+
+    let jsonData = try encoder.encode(setupMessage)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "setup" : {
+        "generationConfig" : {
+          "responseModalities" : [
+            "AUDIO"
+          ],
+          "translationConfig" : {
+            "echoTargetLanguage" : false,
+            "targetLanguageCode" : "es"
+          }
+        },
+        "model" : "models/gemini-4-live-translate"
+      }
+    }
+    """)
+  }
+
+  func testEncodeLiveSetup_translationConfig_omitsNilEchoTargetLanguage() throws {
+    let liveConfig = LiveGenerationConfig(
+      responseModalities: [.audio],
+      translationConfig: TranslationConfig(targetLanguageCode: "pt-BR")
+    )
+    let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+      model: "models/gemini-4-live-translate",
+      generationConfig: liveConfig.bidiGenerationConfig
+    ))
+
+    let jsonData = try encoder.encode(setupMessage)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "setup" : {
+        "generationConfig" : {
+          "responseModalities" : [
+            "AUDIO"
+          ],
+          "translationConfig" : {
+            "targetLanguageCode" : "pt-BR"
+          }
+        },
+        "model" : "models/gemini-4-live-translate"
+      }
+    }
+    """)
+  }
+
+  func testEncodeRealtimeInput_audioStreamEnd() throws {
+    let message = BidiGenerateContentClientMessage.realtimeInput(
+      BidiGenerateContentRealtimeInput(audioStreamEnd: true)
+    )
+
+    let jsonData = try encoder.encode(message)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "realtimeInput" : {
+        "audioStreamEnd" : true
+      }
+    }
+    """)
+  }
 }

@@ -89,6 +89,21 @@ public final class LiveSession: Sendable {
     await service.send(.realtimeInput(message))
   }
 
+  /// **[Public Preview]** Signals that the realtime audio input stream has ended, for example
+  /// because the microphone was turned off.
+  ///
+  /// > Warning: `sendAudioStreamEndRealtime()` is a **Public Preview** feature, which means that it
+  /// > is not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// This should only be called when automatic activity detection is enabled (the default) so the
+  /// server can flush buffered audio without waiting for trailing silence. Sending subsequent audio
+  /// via ``LiveSession/sendAudioRealtime(_:)`` reopens the audio stream.
+  public func sendAudioStreamEndRealtime() async {
+    let message = BidiGenerateContentRealtimeInput(audioStreamEnd: true)
+    await service.send(.realtimeInput(message))
+  }
+
   /// Sends a video frame to the model, using the realtime API.
   ///
   /// Instead of raw video data, the model expects individual frames of the video,

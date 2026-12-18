@@ -183,6 +183,53 @@ final class APITests: XCTestCase {
     // Computed Properties
     let _: String? = response.text
     let _: [FunctionCallPart] = response.functionCalls
+    let _: [AudioTranscriptionPart] = response.audioTranscriptionParts
+  }
+
+  // WatchOS-available compile-only public API checks for audio transcription & translation.
+  func audioTranscriptionAndTranslationAPI() {
+    let modes: Set<TranscriptionMode> = [.verbatim, .smart]
+    let defaultTranscriptionConfig = AudioTranscriptionConfig()
+    let fullTranscriptionConfig = AudioTranscriptionConfig(
+      languageCodes: ["en-US"],
+      customVocabulary: ["Firebase"],
+      mode: .verbatim,
+      diarization: true,
+      wordTimestamp: true
+    )
+    let transcriptionConfigs: Set<AudioTranscriptionConfig> = [
+      defaultTranscriptionConfig,
+      fullTranscriptionConfig,
+    ]
+    let generationConfig = GenerationConfig(audioTranscriptionConfig: fullTranscriptionConfig)
+
+    let word = WordTimestamp(word: "hello", startOffset: 0.16, endOffset: 0.48)
+    let wordNoOffsets = WordTimestamp(word: "world")
+    let _: String = word.word
+    let _: TimeInterval? = word.startOffset
+    let _: TimeInterval? = word.endOffset
+    let wordSet: Set<WordTimestamp> = [word, wordNoOffsets]
+
+    let part = AudioTranscriptionPart(
+      text: "hello world",
+      speakerLabel: "Speaker 1",
+      words: [word, wordNoOffsets]
+    )
+    let minimalPart = AudioTranscriptionPart(text: "hello")
+    let _: String = part.text
+    let _: String? = part.speakerLabel
+    let _: [WordTimestamp] = part.words
+    let _: Bool = part.isThought
+    let partSet: Set<AudioTranscriptionPart> = [part, minimalPart]
+
+    let translationConfig = TranslationConfig(
+      targetLanguageCode: "es",
+      echoTargetLanguage: false
+    )
+    let defaultTranslationConfig = TranslationConfig(targetLanguageCode: "es")
+    let translationConfigs: Set<TranslationConfig> = [translationConfig, defaultTranslationConfig]
+
+    _ = (modes, transcriptionConfigs, generationConfig, wordSet, partSet, translationConfigs)
   }
 
   func testGenerateContentResponseWithCacheMetadata() throws {
@@ -343,6 +390,32 @@ final class LiveAPITests: XCTestCase {
     let describedStatuses = statuses.map(describeInteractionStatus)
     let _: (LiveServerContent) -> InteractionStatus? = { $0.interactionStatus }
     _ = describedStatuses
+  }
+
+  func liveAudioTranscriptionAndTranslationAPI(session: LiveSession) async {
+    let translationConfig = TranslationConfig(
+      targetLanguageCode: "es",
+      echoTargetLanguage: false
+    )
+    let config = LiveGenerationConfig(
+      maxOutputTokens: 256,
+      responseModalities: [.audio],
+      speech: nil,
+      inputAudioTranscription: AudioTranscriptionConfig(
+        languageCodes: ["en-US"],
+        customVocabulary: ["Firebase"],
+        mode: .smart
+      ),
+      outputAudioTranscription: AudioTranscriptionConfig(),
+      contextWindowCompression: nil,
+      realtimeInputConfig: nil,
+      thinkingConfig: ThinkingConfig(thinkingLevel: .low, includeThoughts: true),
+      translationConfig: translationConfig
+    )
+    let _: (LiveAudioTranscription) -> String? = { $0.languageCode }
+    let _: (LiveServerContent) -> LiveAudioTranscription? = { $0.interimInputAudioTranscription }
+    await session.sendAudioStreamEndRealtime()
+    _ = config
   }
 
   private func describeInteractionStatus(_ status: InteractionStatus) -> String {

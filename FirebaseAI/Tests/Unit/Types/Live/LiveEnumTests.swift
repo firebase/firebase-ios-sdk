@@ -34,6 +34,22 @@ struct LiveEnumTests {
     #expect(!conformsToDecodable(FunctionResponseScheduling.self))
     #expect(!conformsToEncodable(InteractionStatus.self))
     #expect(!conformsToDecodable(InteractionStatus.self))
+    #expect(!conformsToEncodable(LiveAudioTranscription.self))
+    #expect(!conformsToDecodable(LiveAudioTranscription.self))
+  }
+
+  @Test
+  func `transcription and translation public types do not conform to Codable`() {
+    let modes: Set<TranscriptionMode> = [.verbatim, .smart]
+
+    #expect(modes.count == 2)
+    #expect(TranscriptionMode.verbatim != .smart)
+    #expect(!conformsToEncodable(TranscriptionMode.self))
+    #expect(!conformsToDecodable(TranscriptionMode.self))
+    #expect(!conformsToEncodable(AudioTranscriptionConfig.self))
+    #expect(!conformsToDecodable(AudioTranscriptionConfig.self))
+    #expect(!conformsToEncodable(TranslationConfig.self))
+    #expect(!conformsToDecodable(TranslationConfig.self))
   }
 
   private func conformsToEncodable<T>(_: T.Type) -> Bool {

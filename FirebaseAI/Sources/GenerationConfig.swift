@@ -59,6 +59,9 @@ public struct GenerationConfig: Sendable, Equatable {
   /// Configuration for controlling the voice of the model during conversation.
   var speechConfig: ProtoSpeechConfig?
 
+  /// Configuration options for audio transcription.
+  var audioTranscriptionConfig: ProtoAudioTranscriptionConfig?
+
   /// Creates a new `GenerationConfig` value.
   ///
   /// See the
@@ -135,6 +138,7 @@ public struct GenerationConfig: Sendable, Equatable {
     self.thinkingConfig = thinkingConfig
     self.imageConfig = imageConfig
     self.speechConfig = speechConfig?.speechConfig
+    audioTranscriptionConfig = nil
   }
 
   /// Creates a new `GenerationConfig` value without deprecated tuning parameters.
@@ -184,11 +188,22 @@ public struct GenerationConfig: Sendable, Equatable {
   ///     > that it is not subject to any SLA or deprecation policy and could change in
   ///     > backwards-incompatible ways.
   ///   - imageConfig: Configuration options for generating images.
+  ///   - audioTranscriptionConfig: **[Public Preview]** Configuration options for unary audio
+  ///     transcription; see ``AudioTranscriptionConfig`` for more details.
+  ///
+  ///     > Warning: Specifying an audio transcription configuration is a **Public Preview**
+  ///     > feature, which means that it is not subject to any SLA or deprecation policy and could
+  ///     > change in backwards-incompatible ways.
+  ///
+  ///     > Tip: Transcribing long audio files can exceed the default 180-second request timeout;
+  ///     > pass a custom ``RequestOptions`` with a larger timeout when creating the
+  ///     > ``GenerativeModel`` if needed.
   public init(maxOutputTokens: Int? = nil,
               stopSequences: [String]? = nil, responseMIMEType: String? = nil,
               responseSchema: Schema? = nil, responseModalities: [ResponseModality]? = nil,
               thinkingConfig: ThinkingConfig? = nil, imageConfig: ImageConfig? = nil,
-              speechConfig: SpeechConfig? = nil) {
+              speechConfig: SpeechConfig? = nil,
+              audioTranscriptionConfig: AudioTranscriptionConfig? = nil) {
     temperature = nil
     topP = nil
     topK = nil
@@ -203,6 +218,7 @@ public struct GenerationConfig: Sendable, Equatable {
     self.thinkingConfig = thinkingConfig
     self.imageConfig = imageConfig
     self.speechConfig = speechConfig?.speechConfig
+    self.audioTranscriptionConfig = audioTranscriptionConfig?.protoAudioTranscriptionConfig
   }
 
   /// Merges two configurations, giving precedence to values found in the `overrides` parameter.
@@ -243,6 +259,8 @@ public struct GenerationConfig: Sendable, Equatable {
     config.imageConfig = overrideConfig.imageConfig ?? config.imageConfig
     config.speechConfig = overrideConfig.speechConfig ?? config.speechConfig
     config.responseSchema = overrideConfig.responseSchema ?? config.responseSchema
+    config.audioTranscriptionConfig =
+      overrideConfig.audioTranscriptionConfig ?? config.audioTranscriptionConfig
 
     return config
   }
@@ -266,5 +284,6 @@ extension GenerationConfig: Encodable {
     case thinkingConfig
     case imageConfig
     case speechConfig
+    case audioTranscriptionConfig
   }
 }
