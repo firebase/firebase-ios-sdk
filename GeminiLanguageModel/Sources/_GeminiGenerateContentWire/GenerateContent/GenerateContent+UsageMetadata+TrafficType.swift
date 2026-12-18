@@ -17,11 +17,11 @@
 
 import Foundation
 
-extension UsageMetadata {
+extension GenerateContent.UsageMetadata {
   /// The traffic type for this request.
   ///
   /// > Important: This property is not supported in the Gemini Developer API.
-  package enum TrafficType: Codable, Sendable, Equatable, Hashable {
+  public enum TrafficType: Codable, Sendable, Equatable, Hashable {
     /// The request was processed using Pay-As-You-Go quota.
     case onDemand
 
@@ -46,8 +46,8 @@ extension UsageMetadata {
 
 // MARK: - RawRepresentable Conformance
 
-extension UsageMetadata.TrafficType: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.UsageMetadata.TrafficType: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .onDemand: "ON_DEMAND"
     case .onDemandPriority: "ON_DEMAND_PRIORITY"
@@ -58,7 +58,7 @@ extension UsageMetadata.TrafficType: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "ON_DEMAND": self = .onDemand
     case "ON_DEMAND_PRIORITY": self = .onDemandPriority

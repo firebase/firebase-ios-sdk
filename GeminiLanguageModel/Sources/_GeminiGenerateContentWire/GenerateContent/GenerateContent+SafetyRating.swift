@@ -17,51 +17,53 @@
 
 import Foundation
 
-/// A safety rating for a piece of content.
-///
-/// The safety rating contains the harm category and the harm probability level.
-package struct SafetyRating: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Indicates whether the content was blocked because of this rating.
-  package var blocked: Bool?
-
-  /// The harm category of this rating.
-  package var category: HarmCategory?
-
-  /// The overwritten threshold for the safety category of Gemini 2.0 image out. If minors are
-  /// detected in the output image, the threshold of each safety category will be overwritten if
-  /// user sets a lower threshold.
+extension GenerateContent {
+  /// A safety rating for a piece of content.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var overwrittenThreshold: OverwrittenThreshold?
+  /// The safety rating contains the harm category and the harm probability level.
+  public struct SafetyRating: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Indicates whether the content was blocked because of this rating.
+    public var blocked: Bool?
 
-  /// The probability of harm for this category.
-  package var probability: Probability?
+    /// The harm category of this rating.
+    public var category: Shared.HarmCategory?
 
-  /// The probability score of harm for this category.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var probabilityScore: Double?
+    /// The overwritten threshold for the safety category of Gemini 2.0 image out. If minors are
+    /// detected in the output image, the threshold of each safety category will be overwritten if
+    /// user sets a lower threshold.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var overwrittenThreshold: OverwrittenThreshold?
 
-  /// The severity of harm for this category.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var severity: Severity?
+    /// The probability of harm for this category.
+    public var probability: Probability?
 
-  /// The severity score of harm for this category.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var severityScore: Double?
+    /// The probability score of harm for this category.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var probabilityScore: Double?
 
-  /// Initializes a new `SafetyRating`.
-  package init() {}
+    /// The severity of harm for this category.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var severity: Severity?
 
-  enum CodingKeys: String, CodingKey {
-    case blocked
-    case category
-    case overwrittenThreshold
-    case probability
-    case probabilityScore
-    case severity
-    case severityScore
+    /// The severity score of harm for this category.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var severityScore: Double?
+
+    /// Initializes a new `SafetyRating`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case blocked
+      case category
+      case overwrittenThreshold
+      case probability
+      case probabilityScore
+      case severity
+      case severityScore
+    }
   }
 }

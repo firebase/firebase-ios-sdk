@@ -17,25 +17,27 @@
 
 import Foundation
 
-/// The image output format for generated images.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct ImageConfigImageOutputOptions: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The compression quality of the output image.
+extension Shared {
+  /// The image output format for generated images.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var compressionQuality: Int?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct ImageConfigImageOutputOptions: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The compression quality of the output image.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var compressionQuality: Int?
 
-  /// The image format that the output should be saved as.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var mimeType: String?
+    /// The image format that the output should be saved as.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var mimeType: String?
 
-  /// Initializes a new `ImageConfigImageOutputOptions`.
-  package init() {}
+    /// Initializes a new `ImageConfigImageOutputOptions`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case compressionQuality
-    case mimeType
+    enum CodingKeys: String, CodingKey {
+      case compressionQuality
+      case mimeType
+    }
   }
 }

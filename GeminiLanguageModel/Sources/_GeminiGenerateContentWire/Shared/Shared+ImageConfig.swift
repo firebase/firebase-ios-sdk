@@ -17,46 +17,62 @@
 
 import Foundation
 
-/// Configuration for image generation.
-///
-/// This message allows you to control various aspects of image generation, such as the output
-/// format, aspect ratio, and whether the model can generate images of people.
-package struct ImageConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The desired aspect ratio for the generated images. The following aspect ratios are supported:
+extension Shared {
+  /// Configuration for image generation.
   ///
-  /// "1:1" "2:3", "3:2" "3:4", "4:3" "4:5", "5:4" "9:16", "16:9" "21:9"
-  package var aspectRatio: String?
+  /// This message allows you to control various aspects of image generation, such as the output
+  /// format, aspect ratio, and whether the model can generate images of people.
+  public struct ImageConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The desired aspect ratio for the generated images. Supported aspect ratios depend on the
+    /// model and include:
+    ///
+    /// "1:1" "1:4", "4:1" "1:8", "8:1" "2:3", "3:2" "3:4", "4:3" "4:5", "5:4" "9:16", "16:9" "21:9"
+    ///
+    /// Cannot be specified when `image_size` is set to custom pixel dimensions.
+    public var aspectRatio: String?
 
-  /// The image output format for generated images.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var imageOutputOptions: ImageConfigImageOutputOptions?
+    /// Background transparency mode for generated images.
+    public var background: Background?
 
-  /// Specifies the size of generated images. Supported values are `1K`, `2K`, `4K`. If not
-  /// specified, the model will use default value `1K`.
-  package var imageSize: String?
+    /// The image output format for generated images.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var imageOutputOptions: Shared.ImageConfigImageOutputOptions?
 
-  /// Controls whether the model can generate people.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var personGeneration: PersonGeneration?
+    /// Specifies the size of generated images. Supported values depend on the model and include
+    /// `512`, `1K`, `2K`, `4K`, `8K`, or custom pixel dimensions in `x` format (for example,
+    /// `1024x1024`). Custom pixel dimensions cannot be combined with `aspect_ratio`. If not
+    /// specified, the model uses its default size.
+    public var imageSize: String?
 
-  /// Controls whether prominent people (celebrities) generation is allowed. If used with
-  /// personGeneration, personGeneration enum would take precedence. For instance, if ALLOW_NONE is
-  /// set, all person generation would be blocked. If this field is unspecified, the default
-  /// behavior is to allow prominent people.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var prominentPeople: ProminentPeople?
+    /// Controls whether the model can generate people.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var personGeneration: PersonGeneration?
 
-  /// Initializes a new `ImageConfig`.
-  package init() {}
+    /// Controls whether prominent people (celebrities) generation is allowed. If used with
+    /// personGeneration, personGeneration enum would take precedence. For instance, if ALLOW_NONE
+    /// is set, all person generation would be blocked. If this field is unspecified, the default
+    /// behavior is to allow prominent people.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var prominentPeople: ProminentPeople?
 
-  enum CodingKeys: String, CodingKey {
-    case aspectRatio
-    case imageOutputOptions
-    case imageSize
-    case personGeneration
-    case prominentPeople
+    /// Optional image task. If not set, the model decides what to do from the prompt and input
+    /// images.
+    public var task: Task?
+
+    /// Initializes a new `ImageConfig`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case aspectRatio
+      case background
+      case imageOutputOptions
+      case imageSize
+      case personGeneration
+      case prominentPeople
+      case task
+    }
   }
 }

@@ -17,29 +17,31 @@
 
 import Foundation
 
-/// A safety setting that affects the safety-blocking behavior.
-///
-/// A SafetySetting consists of a harm category and a threshold for that category.
-package struct SafetySetting: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. The harm category to be blocked.
-  package var category: HarmCategory?
-
-  /// The method for blocking content. If not specified, the default behavior is to use the
-  /// probability score.
+extension Shared {
+  /// A safety setting that affects the safety-blocking behavior.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var method: Method?
+  /// A SafetySetting consists of a harm category and a threshold for that category.
+  public struct SafetySetting: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. The harm category to be blocked.
+    public var category: Shared.HarmCategory?
 
-  /// Required. The threshold for blocking content. If the harm probability exceeds this threshold,
-  /// the content will be blocked.
-  package var threshold: Threshold?
+    /// The method for blocking content. If not specified, the default behavior is to use the
+    /// probability score.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var method: Method?
 
-  /// Initializes a new `SafetySetting`.
-  package init() {}
+    /// Required. The threshold for blocking content. If the harm probability exceeds this
+    /// threshold, the content will be blocked.
+    public var threshold: Threshold?
 
-  enum CodingKeys: String, CodingKey {
-    case category
-    case method
-    case threshold
+    /// Initializes a new `SafetySetting`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case category
+      case method
+      case threshold
+    }
   }
 }

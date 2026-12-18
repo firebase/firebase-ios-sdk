@@ -17,23 +17,24 @@
 
 import Foundation
 
-/// Configuration for persisting output assets to external storage.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct GenerateContentRequestOutputConfig: Codable, Sendable, Equatable, Hashable, Buildable
-{
-  /// The Cloud Storage URI prefix or directory where generated media assets should be written (e.g.
-  /// `gs://my-bucket/prefix/`). Supported URI schemes: `gs://`. When set, media bytes are written
-  /// directly to this location and returned as `FileData` with a `file_uri` instead of raw inline
-  /// bytes.
+extension GenerateContent {
+  /// Configuration for persisting output assets to external storage.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var outputURIPrefix: String?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct RequestOutputConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The Cloud Storage URI prefix or directory where generated media assets should be written
+    /// (e.g. `gs://my-bucket/prefix/`). Supported URI schemes: `gs://`. When set, media bytes are
+    /// written directly to this location and returned as `FileData` with a `file_uri` instead of
+    /// raw inline bytes.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var outputURIPrefix: String?
 
-  /// Initializes a new `GenerateContentRequestOutputConfig`.
-  package init() {}
+    /// Initializes a new `RequestOutputConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case outputURIPrefix = "outputUriPrefix"
+    enum CodingKeys: String, CodingKey {
+      case outputURIPrefix = "outputUriPrefix"
+    }
   }
 }

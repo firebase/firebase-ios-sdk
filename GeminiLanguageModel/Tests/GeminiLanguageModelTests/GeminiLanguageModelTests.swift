@@ -23,7 +23,7 @@
     import FoundationModels
   #endif
   import GeminiAPIClient
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Synchronization
   import Testing
@@ -36,13 +36,13 @@
 
   #if FoundationModelsFake
     /// Foundation Models' `Tool`, spelled out to avoid clashing with
-    /// `_GeminiGenerateContentWire.Tool`.
+    /// `_GeminiGenerateContentWire.Shared.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModelsFake.Tool
   #else
     /// Foundation Models' `Tool`, spelled out to avoid clashing with
-    /// `_GeminiGenerateContentWire.Tool`.
+    /// `_GeminiGenerateContentWire.Shared.Tool`.
     @available(iOS 26.0, macOS 26.0, visionOS 26.0, watchOS 27.0, *)
     @available(tvOS, unavailable)
     typealias FoundationModelsTool = FoundationModels.Tool
@@ -94,10 +94,10 @@
         data: {"candidates": [{"content": {"parts": [{"text": "{\\"name\\": \\"Tokyo\\", \\"population\\": 14000000}"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
         """
-      let receivedRequest = Mutex<GenerateContentRequest?>(nil)
+      let receivedRequest = Mutex<GenerateContent.Request?>(nil)
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           receivedRequest.withLock { $0 = decoded }
         }
@@ -165,10 +165,10 @@
           data: {"candidates": [{"content": {"parts": [{"text": "red"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
           """
-        let receivedRequest = Mutex<GenerateContentRequest?>(nil)
+        let receivedRequest = Mutex<GenerateContent.Request?>(nil)
         MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
           if let body = request.httpBodyData,
-            let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+            let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
           {
             receivedRequest.withLock { $0 = decoded }
           }
@@ -220,14 +220,14 @@
 
         """
       let requestCount = Mutex<Int>(0)
-      let lastReceivedContents = Mutex<[Content]>([])
+      let lastReceivedContents = Mutex<[Shared.Content]>([])
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let currentCount = requestCount.withLock { count in
           count += 1
           return count
         }
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           lastReceivedContents.withLock { $0 = decoded.contents ?? [] }
         }
@@ -264,10 +264,10 @@
         data: {"candidates": [{"content": {"parts": [{"text": "Ahoy matey!"}], "role": "model"}, "finishReason": "STOP", "index": 0}]}
 
         """
-      let receivedSystemInstruction = Mutex<Content?>(nil)
+      let receivedSystemInstruction = Mutex<Shared.Content?>(nil)
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           receivedSystemInstruction.withLock { $0 = decoded.systemInstruction }
         }
@@ -848,14 +848,14 @@
 
         """
       let requestCount = Mutex(0)
-      let capturedRequests = Mutex<[GenerateContentRequest]>([])
+      let capturedRequests = Mutex<[GenerateContent.Request]>([])
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let currentCount = requestCount.withLock { count -> Int in
           count += 1
           return count
         }
         if let body = request.httpBodyData,
-          let decoded = try? JSONDecoder().decode(GenerateContentRequest.self, from: body)
+          let decoded = try? JSONDecoder().decode(GenerateContent.Request.self, from: body)
         {
           capturedRequests.withLock { $0.append(decoded) }
         }
@@ -905,7 +905,8 @@
       #expect(requests.count == maximumTurns + 1)
       #expect(requests.dropLast().allSatisfy { $0.toolConfig?.functionCallingConfig?.mode == .any })
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
       #expect(requests.last?.tools?.first?.functionDeclarations?.first?.name == "get_weather")
     }
 
@@ -949,8 +950,8 @@
       #expect(response.content == Self.weatherResponseText)
       let modes = recordedRequests.all.map { $0.toolConfig?.functionCallingConfig?.mode }
       let validatedModes = Array(
-        repeating: FunctionCallingConfig.Mode?.some(.validated), count: maximumTurns)
-      let promptModes = validatedModes + [FunctionCallingConfig.Mode.none]
+        repeating: Shared.FunctionCallingConfig.Mode?.some(.validated), count: maximumTurns)
+      let promptModes = validatedModes + [Shared.FunctionCallingConfig.Mode.none]
       #expect(modes == promptModes + promptModes)
     }
 
@@ -976,7 +977,8 @@
       #expect(requests.count == maximumTurns + 1)
       #expect(requests.dropLast().allSatisfy { $0.toolConfig?.functionCallingConfig?.mode == .any })
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -1024,7 +1026,8 @@
       let lastRequest = try #require(requests.last)
       #expect(lastRequest.tools?.first?.functionDeclarations?.map(\.name) == ["get_weather"])
       #expect(
-        lastRequest.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        lastRequest.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test
@@ -1267,7 +1270,8 @@
       let requests = recordedRequests.all
       #expect(requests.count == maximumTurns + 1)
       #expect(
-        requests.last?.toolConfig?.functionCallingConfig?.mode == FunctionCallingConfig.Mode.none)
+        requests.last?.toolConfig?.functionCallingConfig?.mode
+          == Shared.FunctionCallingConfig.Mode.none)
     }
 
     @Test(arguments: ["UNEXPECTED_TOOL_CALL", "MALFORMED_FUNCTION_CALL"])
@@ -1391,6 +1395,217 @@
       }
     }
 
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `session.respond sends thinkingConfig for contextOptions.reasoningLevel`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("42", isFinal: true, usageMetadata: "{}")
+      ])
+      let session = LanguageModelSession(model: Self.makeMockModel())
+
+      let response = try await session.respond(
+        to: "What is 6x7?",
+        contextOptions: .init(reasoningLevel: .deep)
+      )
+
+      #expect(response.content == "42")
+      let bodies = recordedRequests.rawBodies
+      #expect(bodies.count == 1)
+      let body = try #require(bodies.first)
+      let jsonObject = try JSONDecoder().decode(Core.JSONObject.self, from: body)
+      guard case .object(let generationConfig) = jsonObject["generationConfig"],
+        case .object(let thinkingConfig) = generationConfig["thinkingConfig"]
+      else {
+        Issue.record("Expected generationConfig.thinkingConfig object in request JSON.")
+        return
+      }
+      #expect(thinkingConfig == ["thinkingLevel": .string("HIGH")])
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `DynamicProfile uses innermost reasoningLevel modifier`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(.light)
+        .reasoningLevel(.deep)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(to: "Hello")
+
+      #expect(response.content == "Hello")
+      let requests = recordedRequests.all
+      #expect(requests.count == 1)
+      #expect(requests.first?.generationConfig?.thinkingConfig?.thinkingLevel == .low)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `DynamicProfile inner nil clears outer reasoningLevel in request JSON`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(nil)
+        .reasoningLevel(.deep)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(to: "Hello")
+
+      #expect(response.content == "Hello")
+      let bodies = recordedRequests.rawBodies
+      #expect(bodies.count == 1)
+      let body = try #require(bodies.first)
+      let jsonObject = try JSONDecoder().decode(Core.JSONObject.self, from: body)
+      #expect(jsonObject["generationConfig"] == nil)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `Per-call contextOptions.reasoningLevel overrides DynamicProfile`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(.light)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(
+        to: "Hello",
+        contextOptions: ContextOptions(reasoningLevel: .moderate)
+      )
+
+      #expect(response.content == "Hello")
+      let requests = recordedRequests.all
+      #expect(requests.count == 1)
+      #expect(requests.first?.generationConfig?.thinkingConfig?.thinkingLevel == .medium)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `Invalid custom reasoningLevel throws before HTTP and reverts transcript`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Unexpected", isFinal: true, usageMetadata: "{}")
+      ])
+      let session = LanguageModelSession(model: Self.makeMockModel())
+
+      do {
+        _ = try await session.respond(
+          to: "Hello",
+          contextOptions: ContextOptions(reasoningLevel: .custom(""))
+        )
+        Issue.record("Expected unsupportedCapability error.")
+      } catch LanguageModelError.unsupportedCapability(let error) {
+        #expect(error.capability == .reasoning)
+      } catch {
+        Issue.record("Unexpected error thrown: \(error)")
+      }
+
+      #expect(recordedRequests.all.isEmpty)
+      #expect(session.transcript.isEmpty)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `Per-call nil reasoningLevel preserves DynamicProfile reasoningLevel`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockStreamResponses([
+        Self.streamChunk("Hello", isFinal: true, usageMetadata: "{}")
+      ])
+      let profile = LanguageModelSession.Profile {}
+        .model(Self.makeMockModel())
+        .reasoningLevel(.light)
+      let session = LanguageModelSession(profile: profile)
+
+      let response = try await session.respond(
+        to: "Hello",
+        contextOptions: ContextOptions(includeSchemaInPrompt: false)
+      )
+
+      #expect(response.content == "Hello")
+      let requests = recordedRequests.all
+      #expect(requests.count == 1)
+      let request = try #require(requests.first)
+      #expect(request.generationConfig?.thinkingConfig?.thinkingLevel == .low)
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `thinkingConfig persists across multi-turn tool-calling loop`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let recordedRequests = try Self.mockToolCallingLoop { $0 == 1 }
+      let session = LanguageModelSession(model: Self.makeMockModel(), tools: [MockWeatherTool()])
+
+      let response = try await session.respond(
+        to: "What is the weather in Paris?",
+        contextOptions: ContextOptions(reasoningLevel: .moderate)
+      )
+
+      #expect(response.content == Self.weatherResponseText)
+      let requests = recordedRequests.all
+      #expect(requests.count == 2)
+      for request in requests {
+        let thinkingLevel = try #require(request.generationConfig?.thinkingConfig?.thinkingLevel)
+        #expect(thinkingLevel == .medium)
+      }
+    }
+
+    @Test
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
+    func `session.respond throws apiError for HTTP 400 unsupported reasoningLevel`() async throws {
+      defer { MockHTTPURLProtocol.reset() }
+      let model = Self.makeMockModel()
+      let expectedURL = try Self.makeExpectedStreamURL()
+      let httpResponse = try HTTPURLResponse.mock(
+        url: expectedURL,
+        statusCode: 400,
+        headerFields: ["Content-Type": "application/json"]
+      )
+      let errorPayload =
+        #"{"error": {"code": 400, "#
+        + #""message": "Thinking level MINIMAL is not supported for this model.", "#
+        + #""status": "INVALID_ARGUMENT"}}"#
+      let recordedRequests = RecordedRequests()
+      MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
+        let body = try #require(request.httpBodyData)
+        _ = try recordedRequests.append(body: body)
+        proto.client?.urlProtocol(proto, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+        proto.client?.urlProtocol(proto, didLoad: Data(errorPayload.utf8))
+        proto.client?.urlProtocolDidFinishLoading(proto)
+      }
+      let session = LanguageModelSession(model: model)
+
+      do {
+        _ = try await session.respond(
+          to: "Hello",
+          contextOptions: ContextOptions(reasoningLevel: .custom("minimal"))
+        )
+        Issue.record("Expected GeminiLanguageModel.Error.apiError.")
+      } catch GeminiLanguageModel.Error.apiError(let apiError) {
+        #expect(apiError.code == "INVALID_ARGUMENT")
+        #expect(apiError.statusCode == 400)
+        #expect(apiError.message.contains("MINIMAL"))
+      } catch {
+        Issue.record("Unexpected error thrown: \(error)")
+      }
+
+      #expect(recordedRequests.all.count == 1)
+      #expect(
+        recordedRequests.all.first?.generationConfig?.thinkingConfig?.thinkingLevel == .minimal
+      )
+      #expect(session.transcript.isEmpty)
+    }
+
     // MARK: - Helper Methods
 
     /// The final text response sent by `mockToolCallingLoop`.
@@ -1399,18 +1614,23 @@
     /// Records the Gemini requests intercepted by `MockHTTPURLProtocol`.
     @available(macOS 27.0, iOS 27.0, watchOS 27.0, visionOS 27.0, *)
     private final class RecordedRequests: Sendable {
-      private let requests = Mutex<[GenerateContentRequest]>([])
+      private let entries = Mutex<[(request: GenerateContent.Request, rawBody: Data)]>([])
 
       /// The recorded requests, in the order they were sent.
-      var all: [GenerateContentRequest] { requests.withLock { $0 } }
+      var all: [GenerateContent.Request] { entries.withLock { $0.map(\.request) } }
 
-      /// Records a request and returns the number of requests recorded so far.
+      /// The recorded raw HTTP request bodies, in the order they were sent.
+      var rawBodies: [Data] { entries.withLock { $0.map(\.rawBody) } }
+
+      /// Decodes and records a request body and returns the number of requests recorded so far.
       ///
-      /// - Parameter request: The request to record.
-      /// - Returns: The number of requests recorded, including `request`.
-      func append(_ request: GenerateContentRequest) -> Int {
-        requests.withLock {
-          $0.append(request)
+      /// - Parameter body: The raw HTTP request body data to decode and record.
+      /// - Returns: The number of requests recorded, including the decoded request.
+      /// - Throws: An error if decoding `body` as `GenerateContent.Request` fails.
+      func append(body: Data) throws -> Int {
+        let request = try JSONDecoder().decode(GenerateContent.Request.self, from: body)
+        return entries.withLock {
+          $0.append((request: request, rawBody: body))
           return $0.count
         }
       }
@@ -1443,9 +1663,7 @@
       let recordedRequests = RecordedRequests()
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let body = try #require(request.httpBodyData)
-        let requestNumber = recordedRequests.append(
-          try JSONDecoder().decode(GenerateContentRequest.self, from: body)
-        )
+        let requestNumber = try recordedRequests.append(body: body)
         let payload: String
         if respondsWithFunctionCalls(requestNumber) {
           let parts = (1...functionCallsPerResponse).map { index in
@@ -1484,9 +1702,7 @@
       let recordedRequests = RecordedRequests()
       MockHTTPURLProtocol.setHandler(for: expectedURL) { request, proto in
         let body = try #require(request.httpBodyData)
-        let requestNumber = recordedRequests.append(
-          try JSONDecoder().decode(GenerateContentRequest.self, from: body)
-        )
+        let requestNumber = try recordedRequests.append(body: body)
         let payload = ssePayloads[min(requestNumber, ssePayloads.count) - 1]
         proto.client?.urlProtocol(proto, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
         proto.client?.urlProtocol(proto, didLoad: Data(payload.utf8))

@@ -17,30 +17,32 @@
 
 import Foundation
 
-/// URI-based data.
-///
-/// A FileData message contains a URI pointing to data of a specific media type. It is used to
-/// represent images, audio, and video stored in Google Cloud Storage.
-package struct FileData: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The display name of the file. Used to provide a label or filename to distinguish files.
+extension Shared {
+  /// URI-based data.
   ///
-  /// This field is only returned in `PromptMessage` for prompt management. It is used in the Gemini
-  /// calls only when server side tools (`code_execution`, `google_search`, and `url_context`) are
-  /// enabled.
-  package var displayName: String?
+  /// A FileData message contains a URI pointing to data of a specific media type. It is used to
+  /// represent images, audio, and video stored in Google Cloud Storage.
+  public struct FileData: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The display name of the file. Used to provide a label or filename to distinguish files.
+    ///
+    /// This field is only returned in `PromptMessage` for prompt management. It is used in the
+    /// Gemini calls only when server side tools (`code_execution`, `google_search`, and
+    /// `url_context`) are enabled.
+    public var displayName: String?
 
-  /// Required. The URI of the file in Google Cloud Storage.
-  package var fileURI: String?
+    /// Required. The URI of the file in Google Cloud Storage.
+    public var fileURI: String?
 
-  /// Required. The IANA standard MIME type of the source data.
-  package var mimeType: String?
+    /// Required. The IANA standard MIME type of the source data.
+    public var mimeType: String?
 
-  /// Initializes a new `FileData`.
-  package init() {}
+    /// Initializes a new `FileData`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case displayName
-    case fileURI = "fileUri"
-    case mimeType
+    enum CodingKeys: String, CodingKey {
+      case displayName
+      case fileURI = "fileUri"
+      case mimeType
+    }
   }
 }

@@ -17,31 +17,34 @@
 
 import Foundation
 
-/// A segment of the content.
-package struct Segment: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The end index of the segment in the `Part`, measured in bytes. This marks the end of the
-  /// segment and is exclusive, meaning the segment includes content up to, but not including, the
-  /// byte at this index.
-  package var endIndex: Int?
+extension Shared {
+  /// A segment of the content.
+  public struct Segment: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The end index of the segment in the `Part`, measured in bytes. This marks the end of the
+    /// segment and is exclusive, meaning the segment includes content up to, but not including, the
+    /// byte at this index.
+    public var endIndex: Int?
 
-  /// The index of the `Part` object that this segment belongs to. This is useful for associating
-  /// the segment with a specific part of the content.
-  package var partIndex: Int?
+    /// The index of the `Part` object that this segment belongs to. This is useful for associating
+    /// the segment with a specific part of the content.
+    public var partIndex: Int?
 
-  /// The start index of the segment in the `Part`, measured in bytes. This marks the beginning of
-  /// the segment and is inclusive, meaning the byte at this index is the first byte of the segment.
-  package var startIndex: Int?
+    /// The start index of the segment in the `Part`, measured in bytes. This marks the beginning of
+    /// the segment and is inclusive, meaning the byte at this index is the first byte of the
+    /// segment.
+    public var startIndex: Int?
 
-  /// The text of the segment.
-  package var text: String?
+    /// The text of the segment.
+    public var text: String?
 
-  /// Initializes a new `Segment`.
-  package init() {}
+    /// Initializes a new `Segment`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case endIndex
-    case partIndex
-    case startIndex
-    case text
+    enum CodingKeys: String, CodingKey {
+      case endIndex
+      case partIndex
+      case startIndex
+      case text
+    }
   }
 }

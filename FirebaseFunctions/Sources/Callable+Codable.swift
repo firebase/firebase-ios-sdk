@@ -134,7 +134,8 @@ public struct Callable<Request: Encodable, Response: Decodable>: Sendable {
   /// - Parameter data: The `Request` representing the data to pass to the trigger.
   ///
   /// - Throws: An error if any value throws an error during encoding or decoding.
-  /// - Throws: An error if the callable fails to complete
+  /// - Throws: An error if the callable fails to complete, or `CancellationError` if the calling
+  ///   task is cancelled.
   ///
   /// - Returns: The decoded `Response` value
   public func call(_ data: Request) async throws -> Response {
@@ -162,6 +163,8 @@ public struct Callable<Request: Encodable, Response: Decodable>: Sendable {
   /// ```
   /// - Parameters:
   ///   - data: Parameters to pass to the trigger.
+  /// - Throws: An error if encoding, decoding, or the callable fails, or `CancellationError` if
+  ///   the calling task is cancelled.
   /// - Returns: The decoded `Response` value
   public func callAsFunction(_ data: Request) async throws -> Response {
     return try await call(data)

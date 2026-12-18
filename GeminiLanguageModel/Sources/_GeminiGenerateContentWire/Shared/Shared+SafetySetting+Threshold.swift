@@ -17,10 +17,10 @@
 
 import Foundation
 
-extension SafetySetting {
+extension Shared.SafetySetting {
   /// Required. The threshold for blocking content. If the harm probability exceeds this threshold,
   /// the content will be blocked.
-  package enum Threshold: Codable, Sendable, Equatable, Hashable {
+  public enum Threshold: Codable, Sendable, Equatable, Hashable {
     /// Content with NEGLIGIBLE will be allowed.
     case blockLowAndAbove
 
@@ -45,8 +45,8 @@ extension SafetySetting {
 
 // MARK: - RawRepresentable Conformance
 
-extension SafetySetting.Threshold: RawRepresentable {
-  package var rawValue: String {
+extension Shared.SafetySetting.Threshold: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .blockLowAndAbove: "BLOCK_LOW_AND_ABOVE"
     case .blockMediumAndAbove: "BLOCK_MEDIUM_AND_ABOVE"
@@ -57,7 +57,7 @@ extension SafetySetting.Threshold: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "BLOCK_LOW_AND_ABOVE": self = .blockLowAndAbove
     case "BLOCK_MEDIUM_AND_ABOVE": self = .blockMediumAndAbove

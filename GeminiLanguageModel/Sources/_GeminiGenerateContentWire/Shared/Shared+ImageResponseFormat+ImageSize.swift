@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension ImageResponseFormat {
+extension Shared.ImageResponseFormat {
   /// The size of the image output.
-  package enum ImageSize: Codable, Sendable, Equatable, Hashable {
+  public enum ImageSize: Codable, Sendable, Equatable, Hashable {
     /// 512px image size.
     case fiveTwelve
 
@@ -41,8 +41,8 @@ extension ImageResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension ImageResponseFormat.ImageSize: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ImageResponseFormat.ImageSize: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .fiveTwelve: "IMAGE_SIZE_FIVE_TWELVE"
     case .oneK: "IMAGE_SIZE_ONE_K"
@@ -52,7 +52,7 @@ extension ImageResponseFormat.ImageSize: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "IMAGE_SIZE_FIVE_TWELVE": self = .fiveTwelve
     case "IMAGE_SIZE_ONE_K": self = .oneK

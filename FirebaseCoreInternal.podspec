@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'FirebaseCoreInternal'
-  s.version          = '13.3.0'
+  s.version          = '13.4.0'
   s.summary          = 'APIs for internal FirebaseCore usage.'
 
   s.description      = <<-DESC
@@ -54,6 +54,7 @@ Pod::Spec.new do |s|
     unit_tests.source_files = [
       'FirebaseCore/Internal/Tests/Unit/**/*.swift',
       'FirebaseCore/Internal/Tests/Common/**/*.swift',
+      'FirebaseTestingSupport/WireCompatibility/Sources/*.swift',
     ]
     unit_tests.requires_app_host = true
   end

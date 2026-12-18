@@ -17,27 +17,30 @@
 
 import Foundation
 
-/// A URI that can be used to flag a place or review for inappropriate content. This is populated
-/// only when the grounding source is Google Maps.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct GroundingMetadataSourceFlaggingURI: Codable, Sendable, Equatable, Hashable, Buildable
-{
-  /// The URI that can be used to flag the content.
+extension Shared {
+  /// A URI that can be used to flag a place or review for inappropriate content. This is populated
+  /// only when the grounding source is Google Maps.
   ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var flagContentURI: String?
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct GroundingMetadataSourceFlaggingURI: Codable, Sendable, Equatable, Hashable,
+    Buildable
+  {
+    /// The URI that can be used to flag the content.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var flagContentURI: String?
 
-  /// The ID of the place or review.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var sourceID: String?
+    /// The ID of the place or review.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var sourceID: String?
 
-  /// Initializes a new `GroundingMetadataSourceFlaggingURI`.
-  package init() {}
+    /// Initializes a new `GroundingMetadataSourceFlaggingURI`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case flagContentURI = "flagContentUri"
-    case sourceID = "sourceId"
+    enum CodingKeys: String, CodingKey {
+      case flagContentURI = "flagContentUri"
+      case sourceID = "sourceId"
+    }
   }
 }

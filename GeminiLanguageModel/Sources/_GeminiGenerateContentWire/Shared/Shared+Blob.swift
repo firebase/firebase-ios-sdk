@@ -17,29 +17,32 @@
 
 import Foundation
 
-/// A content blob.
-///
-/// A Blob contains data of a specific media type. It is used to represent images, audio, and video.
-package struct Blob: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. The raw bytes of the data.
-  package var data: Data?
-
-  /// The display name of the blob. Used to provide a label or filename to distinguish blobs.
+extension Shared {
+  /// A content blob.
   ///
-  /// This field is only returned in `PromptMessage` for prompt management. It is used in the Gemini
-  /// calls only when server-side tools (`code_execution`, `google_search`, and `url_context`) are
-  /// enabled.
-  package var displayName: String?
+  /// A Blob contains data of a specific media type. It is used to represent images, audio, and
+  /// video.
+  public struct Blob: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. The raw bytes of the data.
+    public var data: Data?
 
-  /// Required. The IANA standard MIME type of the source data.
-  package var mimeType: String?
+    /// The display name of the blob. Used to provide a label or filename to distinguish blobs.
+    ///
+    /// This field is only returned in `PromptMessage` for prompt management. It is used in the
+    /// Gemini calls only when server-side tools (`code_execution`, `google_search`, and
+    /// `url_context`) are enabled.
+    public var displayName: String?
 
-  /// Initializes a new `Blob`.
-  package init() {}
+    /// Required. The IANA standard MIME type of the source data.
+    public var mimeType: String?
 
-  enum CodingKeys: String, CodingKey {
-    case data
-    case displayName
-    case mimeType
+    /// Initializes a new `Blob`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case data
+      case displayName
+      case mimeType
+    }
   }
 }

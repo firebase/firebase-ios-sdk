@@ -17,21 +17,27 @@
 
 import Foundation
 
-/// Deprecated: Use top-level `language_codes` instead. Provides hints to the model about possible
-/// languages present in the audio.
-@available(*, deprecated)
-package struct AudioTranscriptionConfigLanguageHints: Codable, Sendable, Equatable, Hashable,
-  Buildable
-{
-  /// Required. Deprecated: Use top-level `language_codes` instead. BCP-47 language codes. At least
-  /// one must be specified.
-  @available(*, deprecated)
-  package var languageCodes: [String]?
+extension Shared {
+  /// Deprecated: Use top-level `language_codes` instead. Provides hints to the model about possible
+  /// languages present in the audio.
+  #if hasAttribute(diagnose)
+    @available(*, deprecated)
+  #endif
+  public struct AudioTranscriptionConfigLanguageHints: Codable, Sendable, Equatable, Hashable,
+    Buildable
+  {
+    /// Required. Deprecated: Use top-level `language_codes` instead. BCP-47 language codes. At
+    /// least one must be specified.
+    #if hasAttribute(diagnose)
+      @available(*, deprecated)
+    #endif
+    public var languageCodes: [String]?
 
-  /// Initializes a new `AudioTranscriptionConfigLanguageHints`.
-  package init() {}
+    /// Initializes a new `AudioTranscriptionConfigLanguageHints`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case languageCodes
+    enum CodingKeys: String, CodingKey {
+      case languageCodes
+    }
   }
 }

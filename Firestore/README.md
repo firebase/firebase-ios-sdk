@@ -19,7 +19,7 @@ different setup:
 
 ```
 PLATFORM=iOS pod update --project-directory=Firestore/Example
-scripts/build.sh Firestore iOS
+scripts/build_firestore.sh Firestore iOS
 ```
 
 Note:

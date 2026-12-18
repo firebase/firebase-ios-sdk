@@ -17,24 +17,26 @@
 
 import Foundation
 
-/// Represents a breakdown of token usage by modality.
-///
-/// This message is used in CountTokensResponse and GenerateContentResponse.UsageMetadata to provide
-/// a detailed view of how many tokens are used by each modality (e.g., text, image, video) in a
-/// request. This is particularly useful for multimodal models, allowing you to track and manage
-/// token consumption for billing and quota purposes.
-package struct ModalityTokenCount: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The modality that this token count applies to.
-  package var modality: Modality?
+extension Shared {
+  /// Represents a breakdown of token usage by modality.
+  ///
+  /// This message is used in CountTokensResponse and GenerateContentResponse.UsageMetadata to
+  /// provide a detailed view of how many tokens are used by each modality (e.g., text, image,
+  /// video) in a request. This is particularly useful for multimodal models, allowing you to track
+  /// and manage token consumption for billing and quota purposes.
+  public struct ModalityTokenCount: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The modality that this token count applies to.
+    public var modality: Shared.Modality?
 
-  /// The number of tokens counted for this modality.
-  package var tokenCount: Int?
+    /// The number of tokens counted for this modality.
+    public var tokenCount: Int?
 
-  /// Initializes a new `ModalityTokenCount`.
-  package init() {}
+    /// Initializes a new `ModalityTokenCount`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case modality
-    case tokenCount
+    enum CodingKeys: String, CodingKey {
+      case modality
+      case tokenCount
+    }
   }
 }

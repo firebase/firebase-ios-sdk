@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension ExecutableCode {
+extension Shared.ExecutableCode {
   /// Required. Programming language of the `code`.
-  package enum Language: Codable, Sendable, Equatable, Hashable {
+  public enum Language: Codable, Sendable, Equatable, Hashable {
     /// Python >= 3.10, with numpy and simpy available. Python is the default language.
     case python
 
@@ -32,15 +32,15 @@ extension ExecutableCode {
 
 // MARK: - RawRepresentable Conformance
 
-extension ExecutableCode.Language: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ExecutableCode.Language: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .python: "PYTHON"
     case .unrecognized(let value): value
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "PYTHON": self = .python
     default: self = .unrecognized(rawValue)

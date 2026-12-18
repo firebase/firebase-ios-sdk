@@ -80,28 +80,16 @@ internal import FirebaseCoreExtension
 
   /// The maximum time in seconds to retry an upload if a failure occurs.
   /// Defaults to 10 minutes (600 seconds).
-  @objc public var maxUploadRetryTime: TimeInterval {
-    didSet {
-      maxUploadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxUploadRetryTime)
-    }
-  }
+  @objc public var maxUploadRetryTime: TimeInterval
 
   /// The maximum time in seconds to retry a download if a failure occurs.
   /// Defaults to 10 minutes (600 seconds).
-  @objc public var maxDownloadRetryTime: TimeInterval {
-    didSet {
-      maxDownloadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxDownloadRetryTime)
-    }
-  }
+  @objc public var maxDownloadRetryTime: TimeInterval
 
   /// The maximum time in seconds to retry operations other than upload and download if a failure
   /// occurs.
   /// Defaults to 2 minutes (120 seconds).
-  @objc public var maxOperationRetryTime: TimeInterval {
-    didSet {
-      maxOperationRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxOperationRetryTime)
-    }
-  }
+  @objc public var maxOperationRetryTime: TimeInterval
 
   /// Specify the maximum upload chunk size. Values less than 256K (262144) will be rounded up to
   /// 256K. Values
@@ -279,12 +267,21 @@ internal import FirebaseCoreExtension
 
   let dispatchQueue: DispatchQueue
 
-  init(app: FirebaseApp, bucket: String) {
+  convenience init(app: FirebaseApp, bucket: String) {
+    self.init(
+      app: app,
+      bucket: bucket,
+      auth: ComponentType<AuthInterop>.instance(for: AuthInterop.self, in: app.container),
+      appCheck: ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self,
+                                                        in: app.container)
+    )
+  }
+
+  /// Creates an instance that gets tokens from `auth` and `appCheck`.
+  init(app: FirebaseApp, bucket: String, auth: AuthInterop?, appCheck: AppCheckInterop?) {
     self.app = app
-    auth = ComponentType<AuthInterop>.instance(for: AuthInterop.self,
-                                               in: app.container)
-    appCheck = ComponentType<AppCheckInterop>.instance(for: AppCheckInterop.self,
-                                                       in: app.container)
+    self.auth = auth
+    self.appCheck = appCheck
     storageBucket = bucket
     host = "firebasestorage.googleapis.com"
     scheme = "https"
@@ -292,11 +289,8 @@ internal import FirebaseCoreExtension
     // Must be a serial queue.
     dispatchQueue = DispatchQueue(label: "com.google.firebase.storage")
     maxDownloadRetryTime = 600.0
-    maxDownloadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxDownloadRetryTime)
     maxOperationRetryTime = 120.0
-    maxOperationRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxOperationRetryTime)
     maxUploadRetryTime = 600.0
-    maxUploadRetryInterval = Storage.computeRetryInterval(fromRetryTime: maxUploadRetryTime)
   }
 
   let auth: AuthInterop?
@@ -310,21 +304,14 @@ internal import FirebaseCoreExtension
   var host: String
   var scheme: String
   var port: Int
-  var maxDownloadRetryInterval: TimeInterval
-  var maxOperationRetryInterval: TimeInterval
-  var maxUploadRetryInterval: TimeInterval
 
-  /// Performs a crude translation of the user provided timeouts to the retry intervals that
-  /// GTMSessionFetcher accepts. GTMSessionFetcher times out operations if the time between
-  /// individual retry attempts exceed a certain threshold, while our API contract looks at the
-  /// total
-  /// observed time of the operation (i.e. the sum of all retries).
+  /// Returns the longest wait between two retries for a retry time limit of `retryTime` seconds.
+  ///
+  /// Retries wait about 1 second at first, and then twice as long each time. The longest wait is
+  /// the first one at which the sum of the waits reaches `retryTime`.
   /// @param retryTime A timeout that caps the sum of all retry attempts
   /// @return A timeout that caps the timeout of the last retry attempt
   static func computeRetryInterval(fromRetryTime retryTime: TimeInterval) -> TimeInterval {
-    // GTMSessionFetcher's retry starts at 1 second and then doubles every time. We use this
-    // information to compute a best-effort estimate of what to translate the user provided retry
-    // time into.
     // Note that this is the same as 2 << (log2(retryTime) - 1), but deemed more readable.
     var lastInterval = 1.0
     var sumOfAllIntervals = 1.0

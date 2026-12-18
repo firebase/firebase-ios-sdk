@@ -17,72 +17,74 @@
 
 import Foundation
 
-/// A response candidate generated from the model.
-package struct Candidate: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The average log probability of the tokens in this candidate. This is a length-normalized score
-  /// that can be used to compare the quality of candidates of different lengths. A higher average
-  /// log probability suggests a more confident and coherent response.
-  package var avgLogprobs: Double?
+extension GenerateContent {
+  /// A response candidate generated from the model.
+  public struct Candidate: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The average log probability of the tokens in this candidate. This is a length-normalized
+    /// score that can be used to compare the quality of candidates of different lengths. A higher
+    /// average log probability suggests a more confident and coherent response.
+    public var avgLogprobs: Double?
 
-  /// A collection of citations that apply to the generated content.
-  package var citationMetadata: CitationMetadata?
+    /// A collection of citations that apply to the generated content.
+    public var citationMetadata: GenerateContent.CitationMetadata?
 
-  /// The content of the candidate.
-  package var content: Content?
+    /// The content of the candidate.
+    public var content: Shared.Content?
 
-  /// An optional opaque continuation token returned when `finish_reason` is `CONTINUATION`. Clients
-  /// can pass this token in a subsequent `GenerateContentRequest` to continue generation.
-  package var continuationToken: String?
+    /// An optional opaque continuation token returned when `finish_reason` is `CONTINUATION`.
+    /// Clients can pass this token in a subsequent `GenerateContentRequest` to continue generation.
+    public var continuationToken: String?
 
-  /// Describes the reason the model stopped generating tokens in more detail. This field is
-  /// returned only when `finish_reason` is set.
-  package var finishMessage: String?
+    /// Describes the reason the model stopped generating tokens in more detail. This field is
+    /// returned only when `finish_reason` is set.
+    public var finishMessage: String?
 
-  /// The reason why the model stopped generating tokens. If empty, the model has not stopped
-  /// generating.
-  package var finishReason: FinishReason?
+    /// The reason why the model stopped generating tokens. If empty, the model has not stopped
+    /// generating.
+    public var finishReason: FinishReason?
 
-  /// Metadata returned when grounding is enabled. It contains the sources used to ground the
-  /// generated content.
-  package var groundingMetadata: GroundingMetadata?
+    /// Metadata returned when grounding is enabled. It contains the sources used to ground the
+    /// generated content.
+    public var groundingMetadata: Shared.GroundingMetadata?
 
-  /// The 0-based index of this candidate in the list of generated responses. This is useful for
-  /// distinguishing between multiple candidates when `candidate_count` > 1.
-  package var index: Int?
+    /// The 0-based index of this candidate in the list of generated responses. This is useful for
+    /// distinguishing between multiple candidates when `candidate_count` > 1.
+    public var index: Int?
 
-  /// The detailed log probability information for the tokens in this candidate. This is useful for
-  /// debugging, understanding model uncertainty, and identifying potential "hallucinations".
-  package var logprobsResult: LogprobsResult?
+    /// The detailed log probability information for the tokens in this candidate. This is useful
+    /// for debugging, understanding model uncertainty, and identifying potential "hallucinations".
+    public var logprobsResult: GenerateContent.LogprobsResult?
 
-  /// A list of ratings for the safety of a response candidate.
-  ///
-  /// There is at most one rating per category.
-  package var safetyRatings: [SafetyRating]?
+    /// A list of ratings for the safety of a response candidate.
+    ///
+    /// There is at most one rating per category.
+    public var safetyRatings: [GenerateContent.SafetyRating]?
 
-  /// Token count for this candidate.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var tokenCount: Int?
+    /// Token count for this candidate.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var tokenCount: Int?
 
-  /// Metadata returned when the model uses the `url_context` tool to get information from a
-  /// user-provided URL.
-  package var urlContextMetadata: URLContextMetadata?
+    /// Metadata returned when the model uses the `url_context` tool to get information from a
+    /// user-provided URL.
+    public var urlContextMetadata: Shared.URLContextMetadata?
 
-  /// Initializes a new `Candidate`.
-  package init() {}
+    /// Initializes a new `Candidate`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case avgLogprobs
-    case citationMetadata
-    case content
-    case continuationToken
-    case finishMessage
-    case finishReason
-    case groundingMetadata
-    case index
-    case logprobsResult
-    case safetyRatings
-    case tokenCount
-    case urlContextMetadata
+    enum CodingKeys: String, CodingKey {
+      case avgLogprobs
+      case citationMetadata
+      case content
+      case continuationToken
+      case finishMessage
+      case finishReason
+      case groundingMetadata
+      case index
+      case logprobsResult
+      case safetyRatings
+      case tokenCount
+      case urlContextMetadata
+    }
   }
 }

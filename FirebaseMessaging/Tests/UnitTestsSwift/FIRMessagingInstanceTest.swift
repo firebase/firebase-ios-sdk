@@ -31,7 +31,14 @@ class FIRMessagingInstanceTest: XCTestCase {
     super.tearDown()
   }
 
-  func testSingleton_worksAfterDelete() {
+  func testSingleton_worksAfterDelete() throws {
+    #if SWIFT_PACKAGE
+      // SPM test bundles run without a host app. Configuring an app makes Messaging observe
+      // `UNUserNotificationCenter.current()`, which throws an exception outside an app. The
+      // CocoaPods unit test spec runs this test in an app host.
+      try XCTSkipUnless(Bundle.main.bundleURL.pathExtension == "app",
+                        "Swift Package Manager tests run without a host app.")
+    #endif
     // This is an example of a functional test case.
     // Use XCTAssert and related functions to verify your tests produce the correct results.
     let options = FirebaseOptions(googleAppID: "1:123:ios:123abc", gcmSenderID: "valid-sender-id")

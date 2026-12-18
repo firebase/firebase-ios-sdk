@@ -17,33 +17,35 @@
 
 import Foundation
 
-/// Content modalities.
-package enum Modality: Codable, Sendable, Equatable, Hashable {
-  /// Plain text.
-  case text
+extension Shared {
+  /// Content modalities.
+  public enum Modality: Codable, Sendable, Equatable, Hashable {
+    /// Plain text.
+    case text
 
-  /// Image.
-  case image
+    /// Image.
+    case image
 
-  /// Video.
-  case video
+    /// Video.
+    case video
 
-  /// Audio.
-  case audio
+    /// Audio.
+    case audio
 
-  /// Document, e.g. PDF.
-  case document
+    /// Document, e.g. PDF.
+    case document
 
-  /// Unrecognized case.
-  ///
-  /// - Parameter value: The raw string value of the unrecognized enum case.
-  case unrecognized(_ value: String)
+    /// Unrecognized case.
+    ///
+    /// - Parameter value: The raw string value of the unrecognized enum case.
+    case unrecognized(_ value: String)
+  }
 }
 
 // MARK: - RawRepresentable Conformance
 
-extension Modality: RawRepresentable {
-  package var rawValue: String {
+extension Shared.Modality: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .text: "TEXT"
     case .image: "IMAGE"
@@ -54,7 +56,7 @@ extension Modality: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "TEXT": self = .text
     case "IMAGE": self = .image

@@ -17,34 +17,36 @@
 
 import Foundation
 
-/// A predicted FunctionCall returned from the model that contains a string representing the
-/// FunctionDeclaration.name and a structured JSON object containing the parameters and their
-/// values.
-package struct FunctionCall: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The function parameters and values in JSON object format. See FunctionDeclaration.parameters
-  /// for parameter details.
-  package var args: JSONObject?
+extension Shared {
+  /// A predicted FunctionCall returned from the model that contains a string representing the
+  /// FunctionDeclaration.name and a structured JSON object containing the parameters and their
+  /// values.
+  public struct FunctionCall: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The function parameters and values in JSON object format. See FunctionDeclaration.parameters
+    /// for parameter details.
+    public var args: Core.JSONObject?
 
-  /// The unique id of the function call. If populated, the client to execute the `function_call`
-  /// and return the response with the matching `id`.
-  package var id: String?
+    /// The unique id of the function call. If populated, the client to execute the `function_call`
+    /// and return the response with the matching `id`.
+    public var id: String?
 
-  /// The name of the function to call. Matches FunctionDeclaration.name.
-  package var name: String?
+    /// The name of the function to call. Matches FunctionDeclaration.name.
+    public var name: String?
 
-  /// Whether this is the last part of the FunctionCall. If true, another partial message for the
-  /// current FunctionCall is expected to follow.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var willContinue: Bool?
+    /// Whether this is the last part of the FunctionCall. If true, another partial message for the
+    /// current FunctionCall is expected to follow.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var willContinue: Bool?
 
-  /// Initializes a new `FunctionCall`.
-  package init() {}
+    /// Initializes a new `FunctionCall`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case args
-    case id
-    case name
-    case willContinue
+    enum CodingKeys: String, CodingKey {
+      case args
+      case id
+      case name
+      case willContinue
+    }
   }
 }

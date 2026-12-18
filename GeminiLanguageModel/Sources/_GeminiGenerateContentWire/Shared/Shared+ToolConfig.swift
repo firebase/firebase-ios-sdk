@@ -17,24 +17,26 @@
 
 import Foundation
 
-/// Tool config. This config is shared for all tools provided in the request.
-package struct ToolConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Function calling config.
-  package var functionCallingConfig: FunctionCallingConfig?
+extension Shared {
+  /// Tool config. This config is shared for all tools provided in the request.
+  public struct ToolConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Function calling config.
+    public var functionCallingConfig: Shared.FunctionCallingConfig?
 
-  /// If true, the API response will include the server-side tool calls and responses within the
-  /// `Content` message. This allows clients to observe the server's tool interactions.
-  package var includeServerSideToolInvocations: Bool?
+    /// If true, the API response will include the server-side tool calls and responses within the
+    /// `Content` message. This allows clients to observe the server's tool interactions.
+    public var includeServerSideToolInvocations: Bool?
 
-  /// Retrieval config.
-  package var retrievalConfig: RetrievalConfig?
+    /// Retrieval config.
+    public var retrievalConfig: Shared.RetrievalConfig?
 
-  /// Initializes a new `ToolConfig`.
-  package init() {}
+    /// Initializes a new `ToolConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case functionCallingConfig
-    case includeServerSideToolInvocations
-    case retrievalConfig
+    enum CodingKeys: String, CodingKey {
+      case functionCallingConfig
+      case includeServerSideToolInvocations
+      case retrievalConfig
+    }
   }
 }

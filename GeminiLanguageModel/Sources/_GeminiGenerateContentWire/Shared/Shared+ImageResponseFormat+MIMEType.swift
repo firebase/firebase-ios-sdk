@@ -17,11 +17,14 @@
 
 import Foundation
 
-extension ImageResponseFormat {
+extension Shared.ImageResponseFormat {
   /// The MIME type of the image output.
-  package enum MIMEType: Codable, Sendable, Equatable, Hashable {
+  public enum MIMEType: Codable, Sendable, Equatable, Hashable {
     /// JPEG image format.
     case jpeg
+
+    /// PNG image format.
+    case png
 
     /// Unrecognized case.
     ///
@@ -32,17 +35,19 @@ extension ImageResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension ImageResponseFormat.MIMEType: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ImageResponseFormat.MIMEType: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .jpeg: "IMAGE_JPEG"
+    case .png: "IMAGE_PNG"
     case .unrecognized(let value): value
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "IMAGE_JPEG": self = .jpeg
+    case "IMAGE_PNG": self = .png
     default: self = .unrecognized(rawValue)
     }
   }

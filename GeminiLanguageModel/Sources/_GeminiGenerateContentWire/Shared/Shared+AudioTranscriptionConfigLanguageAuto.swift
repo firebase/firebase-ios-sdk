@@ -17,12 +17,16 @@
 
 import Foundation
 
-/// Deprecated: Use top-level `language_codes` instead. Indicates the language of the audio should
-/// be automatically detected.
-@available(*, deprecated)
-package struct AudioTranscriptionConfigLanguageAuto: Codable, Sendable, Equatable, Hashable,
-  Buildable
-{
-  /// Initializes a new `AudioTranscriptionConfigLanguageAuto`.
-  package init() {}
+extension Shared {
+  /// Deprecated: Use top-level `language_codes` instead. Indicates the language of the audio should
+  /// be automatically detected.
+  #if hasAttribute(diagnose)
+    @available(*, deprecated)
+  #endif
+  public struct AudioTranscriptionConfigLanguageAuto: Codable, Sendable, Equatable, Hashable,
+    Buildable
+  {
+    /// Initializes a new `AudioTranscriptionConfigLanguageAuto`.
+    public init() {}
+  }
 }

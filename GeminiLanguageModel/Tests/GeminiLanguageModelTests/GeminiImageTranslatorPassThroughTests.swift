@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
 
@@ -208,7 +208,7 @@
     /// - Parameter partData: The part data to unwrap.
     /// - Returns: The MIME type and bytes.
     /// - Throws: An error if `partData` isn't inline data.
-    private static func inlineBlob(_ partData: Part.PartData) throws -> InlineBlob {
+    private static func inlineBlob(_ partData: Shared.Part.PartData) throws -> InlineBlob {
       guard case .inlineData(let blob) = partData else {
         Issue.record("Expected inline data, got \(partData).")
         throw CancellationError()

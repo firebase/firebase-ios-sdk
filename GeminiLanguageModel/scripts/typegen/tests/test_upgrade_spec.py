@@ -21,9 +21,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import yaml
-
 import upgrade_spec
+import yaml
 
 PREFIXES = (
     "GoogleAiGenerativelanguageV1beta",
@@ -347,6 +346,60 @@ class TestUpgradeSpec(unittest.TestCase):
         ["MODALITY_UNSPECIFIED", "TEXT"],
     )
 
+  def test_extract_standalone_enums_hoists_schema_type_enum(self):
+    schemas = {
+        "GoogleAiGenerativelanguageV1betaSchema": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+                }
+            },
+        },
+    }
+    upgrade_spec.extract_standalone_enums(schemas, prefixes=PREFIXES)
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaType"]["enum"],
+        ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+    )
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaSchema"]["properties"]["type"],
+        {"$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaType"},
+    )
+
+  def test_extract_standalone_enums_skips_non_schema_type_enum(self):
+    schemas = {
+        "GoogleAiGenerativelanguageV1betaType": {
+            "type": "string",
+            "enum": ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+        },
+        "GoogleAiGenerativelanguageV1betaVoiceActivity": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "TYPE_UNSPECIFIED",
+                        "ACTIVITY_START",
+                        "ACTIVITY_END",
+                    ],
+                }
+            },
+        },
+    }
+    upgrade_spec.extract_standalone_enums(schemas, prefixes=PREFIXES)
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaType"]["enum"],
+        ["TYPE_UNSPECIFIED", "STRING", "OBJECT"],
+    )
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaVoiceActivity"]["properties"][
+            "type"
+        ]["enum"],
+        ["TYPE_UNSPECIFIED", "ACTIVITY_START", "ACTIVITY_END"],
+    )
+
   def test_extract_standalone_enums_prefixes_tool_type(self):
     schemas = {
         "GoogleAiGenerativelanguageV1betaToolCall": {
@@ -377,6 +430,59 @@ class TestUpgradeSpec(unittest.TestCase):
     }
     upgrade_spec.extract_standalone_enums(schemas, prefixes=["VendorX"])
     self.assertIn("VendorXHarmCategory", schemas)
+
+  def test_extract_standalone_enums_hoists_activity_handling(self):
+    schemas = {
+        "GoogleAiGenerativelanguageV1betaActivityHandling": {
+            "type": "string",
+            "enum": [
+                "ACTIVITY_HANDLING_UNSPECIFIED",
+                "START_OF_ACTIVITY_INTERRUPTS",
+                "NO_INTERRUPTION",
+            ],
+        },
+        "GoogleCloudAiplatformV1beta1RealtimeInputConfig": {
+            "type": "object",
+            "properties": {
+                "activityHandling": {
+                    "type": "string",
+                    "description": "Defines what effect activity has.",
+                    "enum": [
+                        "ACTIVITY_HANDLING_UNSPECIFIED",
+                        "START_OF_ACTIVITY_INTERRUPTS",
+                        "NO_INTERRUPTION",
+                    ],
+                }
+            },
+        },
+    }
+    upgrade_spec.extract_standalone_enums(schemas, prefixes=PREFIXES)
+    self.assertEqual(
+        schemas["GoogleCloudAiplatformV1beta1ActivityHandling"]["enum"],
+        [
+            "ACTIVITY_HANDLING_UNSPECIFIED",
+            "START_OF_ACTIVITY_INTERRUPTS",
+            "NO_INTERRUPTION",
+        ],
+    )
+    self.assertEqual(
+        schemas["GoogleAiGenerativelanguageV1betaActivityHandling"][
+            "description"
+        ],
+        "The different ways of handling user activity.",
+    )
+    self.assertEqual(
+        schemas["GoogleCloudAiplatformV1beta1RealtimeInputConfig"][
+            "properties"
+        ]["activityHandling"],
+        {
+            "$ref": (
+                "#/components/schemas/"
+                "GoogleCloudAiplatformV1beta1ActivityHandling"
+            ),
+            "description": "Defines what effect activity has.",
+        },
+    )
 
   def test_upgrade_nullables_string_type(self):
     data = {"type": "string", "nullable": True}

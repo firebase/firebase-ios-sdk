@@ -17,40 +17,43 @@
 
 import Foundation
 
-/// A `Maps` chunk is a piece of evidence that comes from Google Maps, containing information about
-/// places or routes. This is used to provide the user with rich, location-based information.
-package struct MapsChunk: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The sources that were used to generate the place answer. This includes review snippets and
-  /// photos that were used to generate the answer, as well as URIs to flag content.
-  package var placeAnswerSources: PlaceAnswerSources?
+extension Shared {
+  /// A `Maps` chunk is a piece of evidence that comes from Google Maps, containing information
+  /// about places or routes. This is used to provide the user with rich, location-based
+  /// information.
+  public struct MapsChunk: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The sources that were used to generate the place answer. This includes review snippets and
+    /// photos that were used to generate the answer, as well as URIs to flag content.
+    public var placeAnswerSources: Shared.PlaceAnswerSources?
 
-  /// This Place's resource name, in `places/{place_id}` format. This can be used to look up the
-  /// place in the Google Maps API.
-  package var placeID: String?
+    /// This Place's resource name, in `places/{place_id}` format. This can be used to look up the
+    /// place in the Google Maps API.
+    public var placeID: String?
 
-  /// Route information.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var route: MapsRoute?
+    /// Route information.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var route: Shared.MapsRoute?
 
-  /// The text of the place answer.
-  package var text: String?
+    /// The text of the place answer.
+    public var text: String?
 
-  /// The title of the place.
-  package var title: String?
+    /// The title of the place.
+    public var title: String?
 
-  /// The URI of the place.
-  package var uri: String?
+    /// The URI of the place.
+    public var uri: String?
 
-  /// Initializes a new `MapsChunk`.
-  package init() {}
+    /// Initializes a new `MapsChunk`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case placeAnswerSources
-    case placeID = "placeId"
-    case route
-    case text
-    case title
-    case uri
+    enum CodingKeys: String, CodingKey {
+      case placeAnswerSources
+      case placeID = "placeId"
+      case route
+      case text
+      case title
+      case uri
+    }
   }
 }

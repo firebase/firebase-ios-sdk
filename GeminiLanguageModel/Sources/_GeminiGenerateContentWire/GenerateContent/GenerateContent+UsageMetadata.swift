@@ -17,69 +17,72 @@
 
 import Foundation
 
-/// Usage metadata about the content generation request and response. This message provides a
-/// detailed breakdown of token usage and other relevant metrics.
-package struct UsageMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// A detailed breakdown of the token count for each modality in the cached content.
-  package var cacheTokensDetails: [ModalityTokenCount]?
+extension GenerateContent {
+  /// Usage metadata about the content generation request and response. This message provides a
+  /// detailed breakdown of token usage and other relevant metrics.
+  public struct UsageMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// A detailed breakdown of the token count for each modality in the cached content.
+    public var cacheTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// The number of tokens in the cached content that was used for this request.
-  package var cachedContentTokenCount: Int?
+    /// The number of tokens in the cached content that was used for this request.
+    public var cachedContentTokenCount: Int?
 
-  /// The total number of tokens in the generated candidates.
-  package var candidatesTokenCount: Int?
+    /// The total number of tokens in the generated candidates.
+    public var candidatesTokenCount: Int?
 
-  /// A detailed breakdown of the token count for each modality in the generated candidates.
-  package var candidatesTokensDetails: [ModalityTokenCount]?
+    /// A detailed breakdown of the token count for each modality in the generated candidates.
+    public var candidatesTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// The total number of tokens in the prompt. This includes any text, images, or other media
-  /// provided in the request. When `cached_content` is set, this also includes the number of tokens
-  /// in the cached content.
-  package var promptTokenCount: Int?
+    /// The total number of tokens in the prompt. This includes any text, images, or other media
+    /// provided in the request. When `cached_content` is set, this also includes the number of
+    /// tokens in the cached content.
+    public var promptTokenCount: Int?
 
-  /// A detailed breakdown of the token count for each modality in the prompt.
-  package var promptTokensDetails: [ModalityTokenCount]?
+    /// A detailed breakdown of the token count for each modality in the prompt.
+    public var promptTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// Service tier of the request.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var serviceTier: ServiceTier?
+    /// Service tier of the request.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var serviceTier: GenerateContent.ServiceTier?
 
-  /// The number of tokens that were part of the model's generated "thoughts" output, if applicable.
-  package var thoughtsTokenCount: Int?
+    /// The number of tokens that were part of the model's generated "thoughts" output, if
+    /// applicable.
+    public var thoughtsTokenCount: Int?
 
-  /// The number of tokens in the results from tool executions, which are provided back to the model
-  /// as input, if applicable.
-  package var toolUsePromptTokenCount: Int?
+    /// The number of tokens in the results from tool executions, which are provided back to the
+    /// model as input, if applicable.
+    public var toolUsePromptTokenCount: Int?
 
-  /// A detailed breakdown by modality of the token counts from the results of tool executions,
-  /// which are provided back to the model as input.
-  package var toolUsePromptTokensDetails: [ModalityTokenCount]?
+    /// A detailed breakdown by modality of the token counts from the results of tool executions,
+    /// which are provided back to the model as input.
+    public var toolUsePromptTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// The total number of tokens for the entire request. This is the sum of `prompt_token_count`,
-  /// `candidates_token_count`, `tool_use_prompt_token_count`, and `thoughts_token_count`.
-  package var totalTokenCount: Int?
+    /// The total number of tokens for the entire request. This is the sum of `prompt_token_count`,
+    /// `candidates_token_count`, `tool_use_prompt_token_count`, and `thoughts_token_count`.
+    public var totalTokenCount: Int?
 
-  /// The traffic type for this request.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var trafficType: TrafficType?
+    /// The traffic type for this request.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var trafficType: TrafficType?
 
-  /// Initializes a new `UsageMetadata`.
-  package init() {}
+    /// Initializes a new `UsageMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case cacheTokensDetails
-    case cachedContentTokenCount
-    case candidatesTokenCount
-    case candidatesTokensDetails
-    case promptTokenCount
-    case promptTokensDetails
-    case serviceTier
-    case thoughtsTokenCount
-    case toolUsePromptTokenCount
-    case toolUsePromptTokensDetails
-    case totalTokenCount
-    case trafficType
+    enum CodingKeys: String, CodingKey {
+      case cacheTokensDetails
+      case cachedContentTokenCount
+      case candidatesTokenCount
+      case candidatesTokensDetails
+      case promptTokenCount
+      case promptTokensDetails
+      case serviceTier
+      case thoughtsTokenCount
+      case toolUsePromptTokenCount
+      case toolUsePromptTokensDetails
+      case totalTokenCount
+      case trafficType
+    }
   }
 }

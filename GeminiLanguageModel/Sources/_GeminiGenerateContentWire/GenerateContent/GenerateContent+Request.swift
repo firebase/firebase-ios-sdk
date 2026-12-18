@@ -17,93 +17,103 @@
 
 import Foundation
 
-/// Request message for [PredictionService.GenerateContent].
-package struct GenerateContentRequest: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The name of the cached content used as context to serve the prediction. Note: only used in
-  /// explicit caching, where users can have control over caching (e.g. what content to cache) and
-  /// enjoy guaranteed cost savings. Format:
-  /// `projects/{project}/locations/{location}/cachedContents/{cachedContent}`
-  package var cachedContent: String?
+extension GenerateContent {
+  /// Request message for [PredictionService.GenerateContent].
+  public struct Request: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Request-level prefix caching controls. When omitted, the project or platform default
+    /// applies. Cannot be combined with `cached_content` unless `mode` is `OFF` (returns
+    /// `INVALID_ARGUMENT`).
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var cacheControl: GenerateContent.RequestCacheControl?
 
-  /// Required. The content of the current conversation with the model.
-  ///
-  /// For single-turn queries, this is a single instance. For multi-turn queries, this is a repeated
-  /// field that contains conversation history + latest request.
-  package var contents: [Content]?
+    /// The name of the cached content used as context to serve the prediction. Note: only used in
+    /// explicit caching, where users can have control over caching (e.g. what content to cache) and
+    /// enjoy guaranteed cost savings. Format:
+    /// `projects/{project}/locations/{location}/cachedContents/{cachedContent}`
+    public var cachedContent: String?
 
-  /// An opaque continuation token used to resume generation from a previous `GenerateContent` or
-  /// `StreamGenerateContent` response that stopped with `finish_reason` set to `CONTINUATION`. When
-  /// a continuation token is provided, `contents` is required and must identically replicate the
-  /// prompt and conversation history from the initial request.
-  package var continuationToken: String?
+    /// Required. The content of the current conversation with the model.
+    ///
+    /// For single-turn queries, this is a single instance. For multi-turn queries, this is a
+    /// repeated field that contains conversation history + latest request.
+    public var contents: [Shared.Content]?
 
-  /// Generation config.
-  package var generationConfig: GenerationConfig?
+    /// An opaque continuation token used to resume generation from a previous `GenerateContent` or
+    /// `StreamGenerateContent` response that stopped with `finish_reason` set to `CONTINUATION`.
+    /// When a continuation token is provided, `contents` is required and must identically replicate
+    /// the prompt and conversation history from the initial request.
+    public var continuationToken: String?
 
-  /// The labels with user-defined metadata for the request. It is used for billing and reporting
-  /// only.
-  ///
-  /// Label keys and values can be no longer than 63 characters (Unicode codepoints) and can only
-  /// contain lowercase letters, numeric characters, underscores, and dashes. International
-  /// characters are allowed. Label values are optional. Label keys must start with a letter.
-  package var labels: [String: String]?
+    /// Generation config.
+    public var generationConfig: Shared.GenerationConfig?
 
-  /// Required. The name of the `Model` to use for generating the completion.
-  ///
-  /// Format: `models/{model}`.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var model: String?
+    /// The labels with user-defined metadata for the request. It is used for billing and reporting
+    /// only.
+    ///
+    /// Label keys and values can be no longer than 63 characters (Unicode codepoints) and can only
+    /// contain lowercase letters, numeric characters, underscores, and dashes. International
+    /// characters are allowed. Label values are optional. Label keys must start with a letter.
+    public var labels: [String: String]?
 
-  /// Configuration for persisting output assets to external storage.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var outputConfig: GenerateContentRequestOutputConfig?
+    /// Required. The name of the `Model` to use for generating the completion.
+    ///
+    /// Format: `models/{model}`.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var model: String?
 
-  /// Per request settings for blocking unsafe content. Enforced on
-  /// GenerateContentResponse.candidates.
-  package var safetySettings: [SafetySetting]?
+    /// Configuration for persisting output assets to external storage.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var outputConfig: GenerateContent.RequestOutputConfig?
 
-  /// The service tier of the request.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var serviceTier: ServiceTier?
+    /// Per request settings for blocking unsafe content. Enforced on
+    /// GenerateContentResponse.candidates.
+    public var safetySettings: [Shared.SafetySetting]?
 
-  /// Configures the logging behavior for a given request. If set, it takes precedence over the
-  /// project-level logging config.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var store: Bool?
+    /// The service tier of the request.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var serviceTier: GenerateContent.ServiceTier?
 
-  /// The user provided system instructions for the model. Note: only text should be used in parts
-  /// and content in each part will be in a separate paragraph.
-  package var systemInstruction: Content?
+    /// Configures the logging behavior for a given request. If set, it takes precedence over the
+    /// project-level logging config.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var store: Bool?
 
-  /// Tool config. This config is shared for all tools provided in the request.
-  package var toolConfig: ToolConfig?
+    /// The user provided system instructions for the model. Note: only text should be used in parts
+    /// and content in each part will be in a separate paragraph.
+    public var systemInstruction: Shared.Content?
 
-  /// A list of `Tools` the model may use to generate the next response.
-  ///
-  /// A `Tool` is a piece of code that enables the system to interact with external systems to
-  /// perform an action, or set of actions, outside of knowledge and scope of the model.
-  package var tools: [Tool]?
+    /// Tool config. This config is shared for all tools provided in the request.
+    public var toolConfig: Shared.ToolConfig?
 
-  /// Initializes a new `GenerateContentRequest`.
-  package init() {}
+    /// A list of `Tools` the model may use to generate the next response.
+    ///
+    /// A `Tool` is a piece of code that enables the system to interact with external systems to
+    /// perform an action, or set of actions, outside of knowledge and scope of the model.
+    public var tools: [Shared.Tool]?
 
-  enum CodingKeys: String, CodingKey {
-    case cachedContent
-    case contents
-    case continuationToken
-    case generationConfig
-    case labels
-    case model
-    case outputConfig
-    case safetySettings
-    case serviceTier
-    case store
-    case systemInstruction
-    case toolConfig
-    case tools
+    /// Initializes a new `Request`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case cacheControl
+      case cachedContent
+      case contents
+      case continuationToken
+      case generationConfig
+      case labels
+      case model
+      case outputConfig
+      case safetySettings
+      case serviceTier
+      case store
+      case systemInstruction
+      case toolConfig
+      case tools
+    }
   }
 }

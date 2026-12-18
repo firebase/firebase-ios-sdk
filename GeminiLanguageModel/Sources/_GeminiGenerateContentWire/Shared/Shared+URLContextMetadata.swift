@@ -17,16 +17,18 @@
 
 import Foundation
 
-/// Metadata returned when the model uses the `url_context` tool to get information from a
-/// user-provided URL.
-package struct URLContextMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// A list of URL metadata, with one entry for each URL retrieved by the tool.
-  package var urlMetadata: [URLMetadata]?
+extension Shared {
+  /// Metadata returned when the model uses the `url_context` tool to get information from a
+  /// user-provided URL.
+  public struct URLContextMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// A list of URL metadata, with one entry for each URL retrieved by the tool.
+    public var urlMetadata: [Shared.URLMetadata]?
 
-  /// Initializes a new `URLContextMetadata`.
-  package init() {}
+    /// Initializes a new `URLContextMetadata`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case urlMetadata
+    enum CodingKeys: String, CodingKey {
+      case urlMetadata
+    }
   }
 }

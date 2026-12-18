@@ -17,31 +17,58 @@
 
 import Foundation
 
-/// A datatype containing media that is part of a `FunctionResponse` message.
-///
-/// A `FunctionResponsePart` consists of data which has an associated datatype. A
-/// `FunctionResponsePart` can only contain one of the accepted types in
-/// `FunctionResponsePart.data`.
-///
-/// A `FunctionResponsePart` must have a fixed IANA MIME type identifying the type and subtype of
-/// the media if the `inline_data` field is filled with raw bytes.
-package struct FunctionResponsePart: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// URI based data.
-  package var fileData: FunctionResponseFileData?
+extension Shared {
+  /// A datatype containing media that is part of a `FunctionResponse` message.
+  ///
+  /// A `FunctionResponsePart` consists of data which has an associated datatype. A
+  /// `FunctionResponsePart` can only contain one of the accepted types in
+  /// `FunctionResponsePart.data`.
+  ///
+  /// A `FunctionResponsePart` must have a fixed IANA MIME type identifying the type and subtype of
+  /// the media if the `inline_data` field is filled with raw bytes.
+  public struct FunctionResponsePart: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Audio metadata. The metadata should only be specified while the audio data is presented in
+    /// inline_data or file_data.
+    public var audioMetadata: Shared.AudioMetadata?
 
-  /// Inline media bytes.
-  package var inlineData: FunctionResponseBlob?
+    /// Document metadata. The metadata should only be specified while the document data is
+    /// presented in inline_data or file_data.
+    public var documentMetadata: Shared.DocumentMetadata?
 
-  /// Processes this part's media for understanding. Only meaningful for video parts (`inline_data`
-  /// or `file_data` with video mime). Non-video parts ignore this field.
-  package var mediaProcessing: MediaProcessing?
+    /// URI based data.
+    public var fileData: Shared.FunctionResponseFileData?
 
-  /// Initializes a new `FunctionResponsePart`.
-  package init() {}
+    /// Inline media bytes.
+    public var inlineData: Shared.FunctionResponseBlob?
 
-  enum CodingKeys: String, CodingKey {
-    case fileData
-    case inlineData
-    case mediaProcessing
+    /// The strategy used by the model to process this part's media. This field is only meaningful
+    /// for video parts (`inline_data` or `file_data` with a video MIME type). Non-video parts
+    /// ignore this field.
+    public var mediaProcessing: MediaProcessing?
+
+    /// Media resolution for the input media.
+    public var mediaResolution: Shared.Part.MediaResolution?
+
+    /// Spreadsheet metadata. The metadata should only be specified while the spreadsheet data is
+    /// presented in inline_data or file_data.
+    public var spreadsheetMetadata: Shared.SpreadsheetMetadata?
+
+    /// Video metadata. The metadata should only be specified while the video data is presented in
+    /// inline_data or file_data.
+    public var videoMetadata: Shared.VideoMetadata?
+
+    /// Initializes a new `FunctionResponsePart`.
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+      case audioMetadata
+      case documentMetadata
+      case fileData
+      case inlineData
+      case mediaProcessing
+      case mediaResolution
+      case spreadsheetMetadata
+      case videoMetadata
+    }
   }
 }

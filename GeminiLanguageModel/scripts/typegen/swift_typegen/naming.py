@@ -134,6 +134,33 @@ def apply_swift_acronyms(s: str, is_type: bool = False) -> str:
   return res
 
 
+def singularize(name: str) -> str:
+  """Converts a plural identifier name to singular form.
+
+  Intended for deriving nested item type names from plural array property names
+  (e.g. ``contentLayers`` -> ``contentLayer``, ``harmCategories`` ->
+  ``harmCategory``). Words ending in ``ss``, ``us``, or ``is`` are returned
+  unchanged.
+
+  Args:
+      name: The identifier name to singularize.
+
+  Returns:
+      The singularized identifier, or the input unchanged if not recognizably
+      plural.
+  """
+  if len(name) <= 1:
+    return name
+  lower = name.lower()
+  if lower.endswith("ies") and len(name) > 3 and lower[-4] not in "aeiou":
+    return name[:-3] + ("Y" if name.isupper() else "y")
+  if lower.endswith(("sses", "shes", "ches", "xes", "zes")) and len(name) > 4:
+    return name[:-2]
+  if lower.endswith("s") and not lower.endswith(("ss", "us", "is")):
+    return name[:-1]
+  return name
+
+
 def to_camel_case(s: str, lower: bool = True) -> str:
   """Converts a snake_case or capitalized string to camelCase.
 

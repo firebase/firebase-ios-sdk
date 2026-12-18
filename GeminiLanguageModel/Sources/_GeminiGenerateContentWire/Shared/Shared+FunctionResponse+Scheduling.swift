@@ -17,10 +17,10 @@
 
 import Foundation
 
-extension FunctionResponse {
+extension Shared.FunctionResponse {
   /// Specifies how the response should be scheduled in the conversation. Only applicable to
   /// NON_BLOCKING function calls, is ignored otherwise. Defaults to WHEN_IDLE.
-  package enum Scheduling: Codable, Sendable, Equatable, Hashable {
+  public enum Scheduling: Codable, Sendable, Equatable, Hashable {
     /// Only add the result to the conversation context, do not interrupt or trigger generation.
     case silent
 
@@ -41,8 +41,8 @@ extension FunctionResponse {
 
 // MARK: - RawRepresentable Conformance
 
-extension FunctionResponse.Scheduling: RawRepresentable {
-  package var rawValue: String {
+extension Shared.FunctionResponse.Scheduling: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .silent: "SILENT"
     case .whenIdle: "WHEN_IDLE"
@@ -51,7 +51,7 @@ extension FunctionResponse.Scheduling: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "SILENT": self = .silent
     case "WHEN_IDLE": self = .whenIdle

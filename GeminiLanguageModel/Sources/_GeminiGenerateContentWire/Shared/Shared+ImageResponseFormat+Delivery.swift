@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension ImageResponseFormat {
+extension Shared.ImageResponseFormat {
   /// Delivery mode for the generated content.
-  package enum Delivery: Codable, Sendable, Equatable, Hashable {
+  public enum Delivery: Codable, Sendable, Equatable, Hashable {
     /// Image data is returned inline in the response.
     case inline
 
@@ -35,8 +35,8 @@ extension ImageResponseFormat {
 
 // MARK: - RawRepresentable Conformance
 
-extension ImageResponseFormat.Delivery: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ImageResponseFormat.Delivery: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .inline: "INLINE"
     case .uri: "URI"
@@ -44,7 +44,7 @@ extension ImageResponseFormat.Delivery: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "INLINE": self = .inline
     case "URI": self = .uri

@@ -17,25 +17,27 @@
 
 import Foundation
 
-/// The transcription of an audio part. For multi-speaker audio, each speaker segment is a separate
-/// `Part` with its own `AudioTranscription` carrying the `speaker_label`.
-package struct AudioTranscription: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// A label identifying the speaker of this audio segment (e.g. `spk_1`, `spk_2`). Present when
-  /// `diarization` is set.
-  package var speakerLabel: String?
+extension Shared {
+  /// The transcription of an audio part. For multi-speaker audio, each speaker segment is a
+  /// separate `Part` with its own `AudioTranscription` carrying the `speaker_label`.
+  public struct AudioTranscription: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// A label identifying the speaker of this audio segment (e.g. `spk_1`, `spk_2`). Present when
+    /// `diarization` is set.
+    public var speakerLabel: String?
 
-  /// Required. The transcription text of this audio segment.
-  package var text: String?
+    /// Required. The transcription text of this audio segment.
+    public var text: String?
 
-  /// Detailed word-level transcriptions and timing details. Present when `word_timestamp` is set.
-  package var words: [AudioTranscriptionWordInfo]?
+    /// Detailed word-level transcriptions and timing details. Present when `word_timestamp` is set.
+    public var words: [Shared.AudioTranscriptionWordInfo]?
 
-  /// Initializes a new `AudioTranscription`.
-  package init() {}
+    /// Initializes a new `AudioTranscription`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case speakerLabel
-    case text
-    case words
+    enum CodingKeys: String, CodingKey {
+      case speakerLabel
+      case text
+      case words
+    }
   }
 }

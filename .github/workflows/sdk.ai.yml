@@ -9,6 +9,7 @@ on:
     - '.github/workflows/_spm.yml'
     - '.github/workflows/_cocoapods.yml'
     - 'scripts/build.sh'
+    - 'scripts/build_common.sh'
     - 'scripts/quickstart_build_spm.sh'
     - 'scripts/update_firebase_spm_dependency.sh'
     - 'Gemfile*'

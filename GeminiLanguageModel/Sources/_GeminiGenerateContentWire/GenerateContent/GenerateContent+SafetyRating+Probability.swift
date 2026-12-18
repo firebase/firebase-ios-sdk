@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension SafetyRating {
+extension GenerateContent.SafetyRating {
   /// The probability of harm for this category.
-  package enum Probability: Codable, Sendable, Equatable, Hashable {
+  public enum Probability: Codable, Sendable, Equatable, Hashable {
     /// Content has a negligible chance of being unsafe.
     case negligible
 
@@ -41,8 +41,8 @@ extension SafetyRating {
 
 // MARK: - RawRepresentable Conformance
 
-extension SafetyRating.Probability: RawRepresentable {
-  package var rawValue: String {
+extension GenerateContent.SafetyRating.Probability: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .negligible: "NEGLIGIBLE"
     case .low: "LOW"
@@ -52,7 +52,7 @@ extension SafetyRating.Probability: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "NEGLIGIBLE": self = .negligible
     case "LOW": self = .low

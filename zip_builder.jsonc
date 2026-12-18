@@ -87,8 +87,6 @@
       "FirebaseSessions": ["FirebaseSessionsObjC"]
     },
     "rename": {
-      // CocoaPods ships GTMSessionFetcher/Core as the GTMSessionFetcher module.
-      "GTMSessionFetcherCore": "GTMSessionFetcher",
       // With source Firestore (FIREBASE_SOURCE_FIRESTORE=1, as for the dynamic zip), these give
       // the legacy names, which the prebuilt binaries already have.
       "FirebaseFirestoreInternalWrapper": "FirebaseFirestoreInternal",
@@ -142,8 +140,7 @@
   // CocoaPods resource and privacy bundles, and Info.plist values of the legacy zip.
   "layout": {
     "privacyBundle": {
-      "*": "{target}_Privacy",
-      "GTMSessionFetcher": "GTMSessionFetcher_Core_Privacy"
+      "*": "{target}_Privacy"
     },
     "resourceBundles": {
       "FirebaseInAppMessaging": "InAppMessagingDisplayResources"

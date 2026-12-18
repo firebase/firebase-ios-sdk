@@ -17,20 +17,22 @@
 
 import Foundation
 
-/// Configuration for a single speaker in a multi-speaker setup.
-package struct SpeakerVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Required. The name of the speaker. This should be the same as the speaker name used in the
-  /// prompt.
-  package var speaker: String?
+extension Shared {
+  /// Configuration for a single speaker in a multi-speaker setup.
+  public struct SpeakerVoiceConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Required. The name of the speaker. This should be the same as the speaker name used in the
+    /// prompt.
+    public var speaker: String?
 
-  /// Required. The configuration for the voice of this speaker.
-  package var voiceConfig: VoiceConfig?
+    /// Required. The configuration for the voice of this speaker.
+    public var voiceConfig: Shared.VoiceConfig?
 
-  /// Initializes a new `SpeakerVoiceConfig`.
-  package init() {}
+    /// Initializes a new `SpeakerVoiceConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case speaker
-    case voiceConfig
+    enum CodingKeys: String, CodingKey {
+      case speaker
+      case voiceConfig
+    }
   }
 }

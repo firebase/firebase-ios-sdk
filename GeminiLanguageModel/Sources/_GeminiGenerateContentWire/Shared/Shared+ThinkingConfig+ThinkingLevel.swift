@@ -17,9 +17,9 @@
 
 import Foundation
 
-extension ThinkingConfig {
+extension Shared.ThinkingConfig {
   /// The number of thoughts tokens that the model should generate.
-  package enum ThinkingLevel: Codable, Sendable, Equatable, Hashable {
+  public enum ThinkingLevel: Codable, Sendable, Equatable, Hashable {
     /// Little to no thinking.
     case minimal
 
@@ -32,9 +32,7 @@ extension ThinkingConfig {
     /// High thinking level.
     case high
 
-    /// XHIGH thinking level.
-    ///
-    /// > Important: This case is not supported in the Gemini Developer API.
+    /// XHigh thinking level.
     case xhigh
 
     /// Unrecognized case.
@@ -46,8 +44,8 @@ extension ThinkingConfig {
 
 // MARK: - RawRepresentable Conformance
 
-extension ThinkingConfig.ThinkingLevel: RawRepresentable {
-  package var rawValue: String {
+extension Shared.ThinkingConfig.ThinkingLevel: RawRepresentable {
+  public var rawValue: String {
     switch self {
     case .minimal: "MINIMAL"
     case .low: "LOW"
@@ -58,7 +56,7 @@ extension ThinkingConfig.ThinkingLevel: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "MINIMAL": self = .minimal
     case "LOW": self = .low

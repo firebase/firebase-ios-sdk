@@ -17,11 +17,13 @@
 
 import Foundation
 
-/// Grounding with Google Maps Places data (e.g. QueryPlaces). This is the default Google Maps
-/// grounding type when no other type is specified.
-///
-/// > Important: This type is not supported in the Gemini Developer API.
-package struct GoogleMapsPlaces: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Initializes a new `GoogleMapsPlaces`.
-  package init() {}
+extension Shared {
+  /// Grounding with Google Maps Places data (e.g. QueryPlaces). This is the default Google Maps
+  /// grounding type when no other type is specified.
+  ///
+  /// > Important: This type is not supported in the Gemini Developer API.
+  public struct GoogleMapsPlaces: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Initializes a new `GoogleMapsPlaces`.
+    public init() {}
+  }
 }

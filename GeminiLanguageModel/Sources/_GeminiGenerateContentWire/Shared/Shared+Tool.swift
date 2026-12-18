@@ -17,46 +17,49 @@
 
 import Foundation
 
-/// Tool details that the model may use to generate response.
-///
-/// A `Tool` is a piece of code that enables the system to interact with external systems to perform
-/// an action, or set of actions, outside of knowledge and scope of the model. A Tool object should
-/// contain exactly one type of Tool (e.g FunctionDeclaration, Retrieval or GoogleSearchRetrieval).
-package struct Tool: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// CodeExecution tool type. Enables the model to execute code as part of generation.
-  package var codeExecution: CodeExecution?
+extension Shared {
+  /// Tool details that the model may use to generate response.
+  ///
+  /// A `Tool` is a piece of code that enables the system to interact with external systems to
+  /// perform an action, or set of actions, outside of knowledge and scope of the model. A Tool
+  /// object should contain exactly one type of Tool (e.g FunctionDeclaration, Retrieval or
+  /// GoogleSearchRetrieval).
+  public struct Tool: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// CodeExecution tool type. Enables the model to execute code as part of generation.
+    public var codeExecution: Shared.CodeExecution?
 
-  /// Function tool type. One or more function declarations to be passed to the model along with the
-  /// current user query. Model may decide to call a subset of these functions by populating
-  /// FunctionCall in the response. User should provide a FunctionResponse for each function call in
-  /// the next turn. Based on the function responses, Model will generate the final response back to
-  /// the user. Maximum 512 function declarations can be provided.
-  package var functionDeclarations: [FunctionDeclaration]?
+    /// Function tool type. One or more function declarations to be passed to the model along with
+    /// the current user query. Model may decide to call a subset of these functions by populating
+    /// FunctionCall in the response. User should provide a FunctionResponse for each function call
+    /// in the next turn. Based on the function responses, Model will generate the final response
+    /// back to the user. Maximum 512 function declarations can be provided.
+    public var functionDeclarations: [Shared.FunctionDeclaration]?
 
-  /// GoogleMaps tool type. Tool to support Google Maps in Model.
-  package var googleMaps: GoogleMaps?
+    /// GoogleMaps tool type. Tool to support Google Maps in Model.
+    public var googleMaps: Shared.GoogleMaps?
 
-  /// GoogleSearch tool type. Tool to support Google Search in Model. Powered by Google.
-  package var googleSearch: GoogleSearch?
+    /// GoogleSearch tool type. Tool to support Google Search in Model. Powered by Google.
+    public var googleSearch: Shared.GoogleSearch?
 
-  /// A list of user-provided functions for function calling. For functions whose names are listed
-  /// in the template frontmatter, the model may decide to call a subset of these functions by
-  /// populating `FunctionCall` in the response. User should provide a `FunctionResponse` for each
-  /// function call in the next turn.
-  package var templateFunctions: [TemplateFunction]?
+    /// A list of user-provided functions for function calling. For functions whose names are listed
+    /// in the template frontmatter, the model may decide to call a subset of these functions by
+    /// populating `FunctionCall` in the response. User should provide a `FunctionResponse` for each
+    /// function call in the next turn.
+    public var templateFunctions: [Shared.TemplateFunction]?
 
-  /// Tool to support URL context retrieval.
-  package var urlContext: URLContext?
+    /// Tool to support URL context retrieval.
+    public var urlContext: Shared.URLContext?
 
-  /// Initializes a new `Tool`.
-  package init() {}
+    /// Initializes a new `Tool`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case codeExecution
-    case functionDeclarations
-    case googleMaps
-    case googleSearch
-    case templateFunctions
-    case urlContext
+    enum CodingKeys: String, CodingKey {
+      case codeExecution
+      case functionDeclarations
+      case googleMaps
+      case googleSearch
+      case templateFunctions
+      case urlContext
+    }
   }
 }

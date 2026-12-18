@@ -81,6 +81,13 @@ All integration tests are parameterized across
   images in multi-turn history. These tests use the default sampling mode with
   tightly constrained prompts, since many Gemini 3 models don't support greedy
   sampling.
+* [`ReasoningLevelIntegrationTests.swift`](ReasoningLevelIntegrationTests.swift):
+  Parameterized integration tests for `ContextOptions.reasoningLevel`, covering
+  supported levels (`.custom("minimal")` and `.light` on
+  `gemini-3.5-flash-lite`, `.deep` on `gemini-3.8-flash`) and backend HTTP 400
+  rejection for unsupported or unrecognized levels (`.custom("minimal")` on
+  `gemini-3.8-flash`; `.custom("xhigh")` and `.custom("not_a_real_level")` on
+  `gemini-3.5-flash-lite`).
 * [`IntegrationTestingBackend+GeminiLanguageModel.swift`](IntegrationTestingBackend+GeminiLanguageModel.swift):
   Convenience extension providing `backend.makeModel()` to instantiate a
   pre-configured `GeminiLanguageModel`.

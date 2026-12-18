@@ -17,41 +17,43 @@
 
 import Foundation
 
-/// Structured representation of a function declaration as defined by the [OpenAPI 3.0
-/// specification](https://spec.openapis.org/oas/v3.0.3). This is a representation of a block of
-/// code that can be used as a `Tool` by the model and executed by the client. The name of the
-/// function must be listed in the template frontmatter for the model to be able to call it.
-package struct TemplateFunction: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Describes the parameters to the function in JSON Schema format. The schema must describe an
-  /// object where the properties are the parameters to the function. For example:
-  ///
-  /// ```
-  /// {
-  ///   "type": "object",
-  ///   "properties": {
-  ///     "name": { "type": "string" },
-  ///     "age": { "type": "integer" }
-  ///   },
-  ///   "additionalProperties": false,
-  ///   "required": ["name", "age"],
-  ///   "propertyOrdering": ["name", "age"]
-  /// }
-  /// ```
-  package var inputSchema: JSONObject?
+extension Shared {
+  /// Structured representation of a function declaration as defined by the [OpenAPI 3.0
+  /// specification](https://spec.openapis.org/oas/v3.0.3). This is a representation of a block of
+  /// code that can be used as a `Tool` by the model and executed by the client. The name of the
+  /// function must be listed in the template frontmatter for the model to be able to call it.
+  public struct TemplateFunction: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Describes the parameters to the function in JSON Schema format. The schema must describe an
+    /// object where the properties are the parameters to the function. For example:
+    ///
+    /// ```
+    /// {
+    ///   "type": "object",
+    ///   "properties": {
+    ///     "name": { "type": "string" },
+    ///     "age": { "type": "integer" }
+    ///   },
+    ///   "additionalProperties": false,
+    ///   "required": ["name", "age"],
+    ///   "propertyOrdering": ["name", "age"]
+    /// }
+    /// ```
+    public var inputSchema: Core.JSONObject?
 
-  /// Required. The name of the function to call.
-  package var name: String?
+    /// Required. The name of the function to call.
+    public var name: String?
 
-  /// Describes the output from this function in JSON Schema format. The value specified by the
-  /// schema is the response value of the function.
-  package var outputSchema: JSONObject?
+    /// Describes the output from this function in JSON Schema format. The value specified by the
+    /// schema is the response value of the function.
+    public var outputSchema: Core.JSONObject?
 
-  /// Initializes a new `TemplateFunction`.
-  package init() {}
+    /// Initializes a new `TemplateFunction`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case inputSchema
-    case name
-    case outputSchema
+    enum CodingKeys: String, CodingKey {
+      case inputSchema
+      case name
+      case outputSchema
+    }
   }
 }

@@ -19,7 +19,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import Testing
   #if canImport(UniformTypeIdentifiers)
@@ -615,7 +615,7 @@
       let result = try GeminiTranscriptTranslator.translate(transcript)
 
       let systemInstruction = try #require(result.systemInstruction)
-      #expect(systemInstruction.parts?.first?.data == Part.PartData.text("Be concise."))
+      #expect(systemInstruction.parts?.first?.data == Shared.Part.PartData.text("Be concise."))
     }
 
     @Test
@@ -1097,7 +1097,7 @@
     ///
     /// - Parameter data: The part data to check.
     /// - Returns: `true` if `data` is inline data with the `image/jpeg` MIME type.
-    private static func isJPEGInlineData(_ data: Part.PartData?) -> Bool {
+    private static func isJPEGInlineData(_ data: Shared.Part.PartData?) -> Bool {
       guard case .inlineData(let blob) = data else {
         return false
       }

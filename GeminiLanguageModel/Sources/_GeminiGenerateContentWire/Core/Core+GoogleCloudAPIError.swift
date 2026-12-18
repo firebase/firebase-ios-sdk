@@ -16,7 +16,7 @@ import Foundation
 
 /// Represents a Google Cloud API error response body as defined by AIP-193.
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
-package struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
+@_spi(GeminiWireTypes) public struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
   /// Represents the nested error `Status` in a Google Cloud API error.
   ///
   /// See [AIP-193](https://google.aip.dev/193#http11json-representation) for more details.
@@ -35,19 +35,19 @@ package struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
   }
 
   /// The HTTP status code value.
-  package var code: Int { error.code }
+  public var code: Int { error.code }
 
   /// A developer-facing, human-readable English error message.
-  package var message: String { error.message }
+  public var message: String { error.message }
 
   /// The canonical status code indicating the nature of the error.
-  package var status: RPCErrorStatus? { error.status }
+  public var status: RPCErrorStatus? { error.status }
 
   /// Additional details about the error.
-  package var details: [Detail]? { error.details }
+  public var details: [Detail]? { error.details }
 
   /// The retry delay duration, if provided by `RetryInfo` details or HTTP headers.
-  package var retryDelay: Duration? {
+  public var retryDelay: Duration? {
     if let explicitRetryDelay {
       return explicitRetryDelay
     }
@@ -72,7 +72,7 @@ package struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
   ///   - status: The canonical status code indicating the nature of the error.
   ///   - details: Additional details about the error.
   ///   - retryDelay: Optional retry delay duration.
-  package init(
+  public init(
     code: Int,
     message: String,
     status: RPCErrorStatus? = nil,
@@ -87,7 +87,7 @@ package struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
   ///
   /// - Parameter retryDelay: The retry delay duration.
   /// - Returns: A new `GoogleCloudAPIError` instance with updated retry delay.
-  package func withRetryDelay(_ retryDelay: Duration?) -> GoogleCloudAPIError {
+  public func withRetryDelay(_ retryDelay: Duration?) -> GoogleCloudAPIError {
     GoogleCloudAPIError(
       code: code,
       message: message,
@@ -101,7 +101,7 @@ package struct GoogleCloudAPIError: Codable, Sendable, Equatable, Hashable {
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
 extension GoogleCloudAPIError {
   /// Canonical gRPC/RPC error status codes.
-  package enum RPCErrorStatus: Codable, Sendable, Equatable, Hashable {
+  public enum RPCErrorStatus: Codable, Sendable, Equatable, Hashable {
     /// Client cancelled the request.
     case cancelled
 
@@ -157,7 +157,7 @@ extension GoogleCloudAPIError {
   }
 
   /// Details attached to a Google Cloud API error.
-  package enum Detail: Codable, Sendable, Equatable, Hashable {
+  public enum Detail: Codable, Sendable, Equatable, Hashable {
     /// Primary machine-readable error information.
     case errorInfo(ErrorInfo)
 
@@ -171,13 +171,13 @@ extension GoogleCloudAPIError {
     case retryInfo(RetryInfo)
 
     /// Unrecognized detail payload.
-    case unrecognized(JSONObject)
+    case unrecognized(Core.JSONObject)
 
     private enum CodingKeys: String, CodingKey {
       case typeURL = "@type"
     }
 
-    package init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       let typeURL = try container.decodeIfPresent(String.self, forKey: .typeURL)
 
@@ -191,11 +191,11 @@ extension GoogleCloudAPIError {
       case "type.googleapis.com/google.rpc.RetryInfo":
         self = .retryInfo(try RetryInfo(from: decoder))
       default:
-        self = .unrecognized(try JSONObject(from: decoder))
+        self = .unrecognized(try Core.JSONObject(from: decoder))
       }
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
       switch self {
       case .errorInfo(let value):
         try value.encode(to: encoder)
@@ -212,15 +212,15 @@ extension GoogleCloudAPIError {
   }
 
   /// Machine-readable context about the error.
-  package struct ErrorInfo: Codable, Sendable, Equatable, Hashable {
+  public struct ErrorInfo: Codable, Sendable, Equatable, Hashable {
     /// The reason of the error.
-    package let reason: String
+    public let reason: String
 
     /// The logical grouping to which the reason belongs.
-    package let domain: String
+    public let domain: String
 
     /// Additional structured metadata.
-    package let metadata: [String: String]?
+    public let metadata: [String: String]?
 
     enum CodingKeys: String, CodingKey {
       case typeURL = "@type"
@@ -235,20 +235,20 @@ extension GoogleCloudAPIError {
     ///   - reason: The reason of the error.
     ///   - domain: The logical grouping to which the reason belongs.
     ///   - metadata: Additional structured metadata.
-    package init(reason: String, domain: String, metadata: [String: String]? = nil) {
+    public init(reason: String, domain: String, metadata: [String: String]? = nil) {
       self.reason = reason
       self.domain = domain
       self.metadata = metadata
     }
 
-    package init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       self.reason = try container.decode(String.self, forKey: .reason)
       self.domain = try container.decode(String.self, forKey: .domain)
       self.metadata = try container.decodeIfPresent([String: String].self, forKey: .metadata)
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       try container.encode("type.googleapis.com/google.rpc.ErrorInfo", forKey: .typeURL)
       try container.encode(reason, forKey: .reason)
@@ -258,12 +258,12 @@ extension GoogleCloudAPIError {
   }
 
   /// Localized error message for client consumption.
-  package struct LocalizedMessage: Codable, Sendable, Equatable, Hashable {
+  public struct LocalizedMessage: Codable, Sendable, Equatable, Hashable {
     /// Locale of the message (e.g. "en-US").
-    package let locale: String
+    public let locale: String
 
     /// The localized message text.
-    package let message: String
+    public let message: String
 
     enum CodingKeys: String, CodingKey {
       case typeURL = "@type"
@@ -276,18 +276,18 @@ extension GoogleCloudAPIError {
     /// - Parameters:
     ///   - locale: Locale of the message (e.g. "en-US").
     ///   - message: The localized message text.
-    package init(locale: String, message: String) {
+    public init(locale: String, message: String) {
       self.locale = locale
       self.message = message
     }
 
-    package init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       self.locale = try container.decode(String.self, forKey: .locale)
       self.message = try container.decode(String.self, forKey: .message)
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       try container.encode("type.googleapis.com/google.rpc.LocalizedMessage", forKey: .typeURL)
       try container.encode(locale, forKey: .locale)
@@ -296,14 +296,14 @@ extension GoogleCloudAPIError {
   }
 
   /// Supplemental troubleshooting documentation.
-  package struct Help: Codable, Sendable, Equatable, Hashable {
+  public struct Help: Codable, Sendable, Equatable, Hashable {
     /// A single documentation link.
-    package struct Link: Codable, Sendable, Equatable, Hashable {
+    public struct Link: Codable, Sendable, Equatable, Hashable {
       /// Description of the link.
-      package let description: String
+      public let description: String
 
       /// Absolute URL of the documentation.
-      package let url: String
+      public let url: String
 
       enum CodingKeys: String, CodingKey {
         case description
@@ -315,14 +315,14 @@ extension GoogleCloudAPIError {
       /// - Parameters:
       ///   - description: Description of the link.
       ///   - url: Absolute URL of the documentation.
-      package init(description: String, url: String) {
+      public init(description: String, url: String) {
         self.description = description
         self.url = url
       }
     }
 
     /// Links to troubleshooting pages.
-    package let links: [Link]
+    public let links: [Link]
 
     enum CodingKeys: String, CodingKey {
       case typeURL = "@type"
@@ -333,16 +333,16 @@ extension GoogleCloudAPIError {
     ///
     /// - Parameters:
     ///   - links: Links to troubleshooting pages.
-    package init(links: [Link]) {
+    public init(links: [Link]) {
       self.links = links
     }
 
-    package init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       self.links = try container.decode([Link].self, forKey: .links)
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       try container.encode("type.googleapis.com/google.rpc.Help", forKey: .typeURL)
       try container.encode(links, forKey: .links)
@@ -350,12 +350,12 @@ extension GoogleCloudAPIError {
   }
 
   /// Information about when a client should retry a failed request.
-  package struct RetryInfo: Codable, Sendable, Equatable, Hashable {
+  public struct RetryInfo: Codable, Sendable, Equatable, Hashable {
     /// The delay duration string (e.g. `"45.5s"`).
-    package let retryDelay: String
+    public let retryDelay: String
 
     /// The delay converted to `Duration`, if parseable.
-    package var duration: Duration? {
+    public var duration: Duration? {
       var delayString = retryDelay.trimmingCharacters(in: .whitespaces)
       if delayString.hasSuffix("s") {
         delayString.removeLast()
@@ -372,16 +372,16 @@ extension GoogleCloudAPIError {
     /// Creates a new `RetryInfo`.
     ///
     /// - Parameter retryDelay: The delay duration string (e.g. `"45.5s"`).
-    package init(retryDelay: String) {
+    public init(retryDelay: String) {
       self.retryDelay = retryDelay
     }
 
-    package init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       self.retryDelay = try container.decode(String.self, forKey: .retryDelay)
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
       var container = encoder.container(keyedBy: CodingKeys.self)
       try container.encode("type.googleapis.com/google.rpc.RetryInfo", forKey: .typeURL)
       try container.encode(retryDelay, forKey: .retryDelay)
@@ -391,7 +391,7 @@ extension GoogleCloudAPIError {
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
 extension GoogleCloudAPIError.RPCErrorStatus: RawRepresentable {
-  package var rawValue: String {
+  public var rawValue: String {
     switch self {
     case .cancelled: "CANCELLED"
     case .unknown: "UNKNOWN"
@@ -413,7 +413,7 @@ extension GoogleCloudAPIError.RPCErrorStatus: RawRepresentable {
     }
   }
 
-  package init(rawValue: String) {
+  public init(rawValue: String) {
     switch rawValue {
     case "CANCELLED": self = .cancelled
     case "UNKNOWN": self = .unknown
@@ -438,7 +438,7 @@ extension GoogleCloudAPIError.RPCErrorStatus: RawRepresentable {
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
 extension GoogleCloudAPIError: LocalizedError {
-  package var errorDescription: String? {
+  public var errorDescription: String? {
     if let details {
       for detail in details {
         if case .localizedMessage(let localizedMessage) = detail {
@@ -449,7 +449,7 @@ extension GoogleCloudAPIError: LocalizedError {
     return message
   }
 
-  package var failureReason: String? {
+  public var failureReason: String? {
     if let details {
       for detail in details {
         if case .errorInfo(let errorInfo) = detail {
@@ -460,7 +460,7 @@ extension GoogleCloudAPIError: LocalizedError {
     return status?.rawValue
   }
 
-  package var helpAnchor: String? {
+  public var helpAnchor: String? {
     if let details {
       for detail in details {
         if case .help(let help) = detail, let firstLink = help.links.first {
@@ -474,11 +474,11 @@ extension GoogleCloudAPIError: LocalizedError {
 
 @available(macOS 15.0, iOS 18.0, tvOS 18.0, watchOS 11.0, visionOS 2.0, *)
 extension GoogleCloudAPIError: CustomNSError {
-  package static var errorDomain: String { "GoogleCloudAPIError" }
+  public static var errorDomain: String { "GoogleCloudAPIError" }
 
-  package var errorCode: Int { code }
+  public var errorCode: Int { code }
 
-  package var errorUserInfo: [String: Any] {
+  public var errorUserInfo: [String: Any] {
     var userInfo = [String: Any]()
 
     userInfo["code"] = code
@@ -510,7 +510,7 @@ extension GoogleCloudAPIError: CustomNSError {
         case .retryInfo(let retryInfo):
           userInfo["retryDelay"] = retryInfo.retryDelay
         case .unrecognized(let obj):
-          if var prevAdditional = userInfo["additionalDetails"] as? [JSONObject] {
+          if var prevAdditional = userInfo["additionalDetails"] as? [Core.JSONObject] {
             prevAdditional.append(obj)
             userInfo["additionalDetails"] = prevAdditional
           } else {

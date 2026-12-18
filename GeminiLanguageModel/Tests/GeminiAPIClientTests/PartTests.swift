@@ -14,7 +14,7 @@
 
 import Foundation
 import Testing
-import _GeminiGenerateContentWire
+@_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
 @Suite("Part Tests")
 struct PartTests {
@@ -35,7 +35,7 @@ struct PartTests {
       }
       """
 
-    let part = try JSONDecoder().decode(Part.self, from: Data(json.utf8))
+    let part = try JSONDecoder().decode(Shared.Part.self, from: Data(json.utf8))
 
     #expect(part.thought == true)
     #expect(part.thoughtSignature == "sig123")
@@ -63,7 +63,7 @@ struct PartTests {
       }
       """
 
-    let part = try JSONDecoder().decode(Part.self, from: Data(json.utf8))
+    let part = try JSONDecoder().decode(Shared.Part.self, from: Data(json.utf8))
 
     guard case .toolResponse(let toolResponse) = part.data else {
       Issue.record(
@@ -77,8 +77,8 @@ struct PartTests {
 
   @Test
   func roundTripToolCall() throws {
-    var original = Part()
-    var toolCall = ToolCall()
+    var original = Shared.Part()
+    var toolCall = Shared.ToolCall()
     toolCall.id = "call-42"
     toolCall.toolName = "google_search"
     toolCall.toolType = .googleSearchWeb
@@ -86,22 +86,22 @@ struct PartTests {
     original.thoughtSignature = "sig-abc"
 
     let data = try JSONEncoder().encode(original)
-    let decoded = try JSONDecoder().decode(Part.self, from: data)
+    let decoded = try JSONDecoder().decode(Shared.Part.self, from: data)
 
     #expect(decoded == original)
   }
 
   @Test
   func roundTripToolResponse() throws {
-    var original = Part()
-    var toolResponse = ToolResponse()
+    var original = Shared.Part()
+    var toolResponse = Shared.ToolResponse()
     toolResponse.id = "call-42"
     toolResponse.toolType = .googleSearchWeb
     toolResponse.response = ["output": .string("42")]
     original.data = .toolResponse(toolResponse)
 
     let data = try JSONEncoder().encode(original)
-    let decoded = try JSONDecoder().decode(Part.self, from: data)
+    let decoded = try JSONDecoder().decode(Shared.Part.self, from: data)
 
     #expect(decoded == original)
   }
@@ -115,9 +115,9 @@ struct PartTests {
       }
       """
 
-    let candidate = try JSONDecoder().decode(Candidate.self, from: Data(json.utf8))
+    let candidate = try JSONDecoder().decode(GenerateContent.Candidate.self, from: Data(json.utf8))
     let encodedData = try JSONEncoder().encode(candidate)
-    let roundTripped = try JSONDecoder().decode(Candidate.self, from: encodedData)
+    let roundTripped = try JSONDecoder().decode(GenerateContent.Candidate.self, from: encodedData)
 
     #expect(candidate.finishReason == .continuation)
     #expect(candidate.finishReason?.rawValue == "CONTINUATION")
@@ -127,15 +127,15 @@ struct PartTests {
 
   @Test
   func encodeGenerateContentRequestWithContinuationAndOutputConfig() throws {
-    var request = GenerateContentRequest()
+    var request = GenerateContent.Request()
     request.continuationToken = "opaque_url-safe_unpadded_token"
-    var outputConfig = GenerateContentRequestOutputConfig()
+    var outputConfig = GenerateContent.RequestOutputConfig()
     outputConfig.outputURIPrefix = "gs://my-bucket/outputs/"
     request.outputConfig = outputConfig
 
     let encodedData = try JSONEncoder().encode(request)
-    let jsonObject = try JSONDecoder().decode([String: JSONValue].self, from: encodedData)
-    let decoded = try JSONDecoder().decode(GenerateContentRequest.self, from: encodedData)
+    let jsonObject = try JSONDecoder().decode([String: Core.JSONValue].self, from: encodedData)
+    let decoded = try JSONDecoder().decode(GenerateContent.Request.self, from: encodedData)
 
     #expect(jsonObject["continuationToken"] == .string("opaque_url-safe_unpadded_token"))
     #expect(

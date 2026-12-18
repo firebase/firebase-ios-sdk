@@ -142,9 +142,9 @@ class TestTemplateRendering(unittest.TestCase):
         ' forKey: .kind)) ?? "OBJECT"',
         content,
     )
-    self.assertIn("try container.encode(kind, forKey: .kind)", content)
+    self.assertIn("try container.encode(self.kind, forKey: .kind)", content)
     self.assertIn(
-        "try container.encodeIfPresent(title, forKey: .title)", content
+        "try container.encodeIfPresent(self.title, forKey: .title)", content
     )
     self.assertNotIn("DynamicCodingKey", content)
     self.assertNotIn("unrecognized", content)
@@ -180,8 +180,15 @@ class TestTemplateRendering(unittest.TestCase):
         content,
     )
     self.assertIn("case activeCase", content)
-    self.assertIn("@available(*, deprecated)", content)
-    self.assertIn("case deprecatedCase", content)
+    # Deprecation markers are only emitted for compilers that can
+    # suppress them with `@diagnose`.
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @available(*, deprecated)\n"
+        "    #endif\n"
+        "    case deprecatedCase\n",
+        content,
+    )
     self.assertIn("case unrecognized(_ value: String)", content)
     self.assertIn("extension GoogleAI.TestEnum: RawRepresentable", content)
     self.assertIn('case .activeCase: "ACTIVE"', content)
@@ -210,6 +217,100 @@ class TestTemplateRendering(unittest.TestCase):
     self.assertIn("default: self = .unrecognized(rawValue)", content)
     self.assertNotIn("@diagnose", content)
     self.assertNotIn("hasAttribute", content)
+
+  def test_render_deprecated_enum_guards_raw_representable_extension(self):
+    et = models.SwiftType(
+        name="LegacyKind",
+        namespace="Shared",
+        kind="enum",
+        is_deprecated=True,
+    )
+    et.cases = [models.SwiftEnumCase(swift_name="one", raw_value="ONE")]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="public", root_namespace=""
+    )
+    _, content = _render(renderer, et)
+    self.assertIn(
+        "  #if hasAttribute(diagnose)\n"
+        "    @available(*, deprecated)\n"
+        "  #endif\n"
+        "  public enum LegacyKind:",
+        content,
+    )
+    self.assertIn(
+        "#if hasAttribute(diagnose)\n"
+        "  @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "#endif\n"
+        "extension Shared.LegacyKind: RawRepresentable {\n",
+        content,
+    )
+
+  def test_render_struct_guards_deprecation_markers(self):
+    st = models.SwiftType(
+        name="Legacy", namespace="", kind="struct", is_deprecated=True
+    )
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="oldField",
+            json_name="oldField",
+            swift_type="String",
+            is_deprecated=True,
+        )
+    ]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="package", root_namespace=""
+    )
+    _, content = _render(renderer, st)
+    self.assertIn(
+        "  #if hasAttribute(diagnose)\n"
+        "    @available(*, deprecated)\n"
+        "  #endif\n"
+        "  package struct Legacy:",
+        content,
+    )
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @available(*, deprecated)\n"
+        "    #endif\n"
+        "    package var oldField: String?\n",
+        content,
+    )
+
+  def test_render_struct_with_explicit_codable_guards_deprecated_props(self):
+    st = models.SwiftType(name="LegacyConst", namespace="", kind="struct")
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="kind",
+            json_name="kind",
+            swift_type="String",
+            is_const=True,
+            const_value='"LEGACY"',
+        ),
+        models.SwiftProperty(
+            swift_name="oldField",
+            json_name="oldField",
+            swift_type="String",
+            is_deprecated=True,
+        ),
+    ]
+    renderer = render.SwiftRenderer(
+        TEMPLATES_DIR, access_level="package", root_namespace=""
+    )
+    _, content = _render(renderer, st)
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "    #endif\n"
+        "    package init(from decoder: any Decoder) throws {\n",
+        content,
+    )
+    self.assertIn(
+        "    #if hasAttribute(diagnose)\n"
+        "      @diagnose(DeprecatedDeclaration, as: ignored)\n"
+        "    #endif\n"
+        "    package func encode(to encoder: any Encoder) throws {\n",
+        content,
+    )
 
   def test_render_unknown_kind_returns_none(self):
     st = models.SwiftType(name="Thing", namespace="", kind="class")
@@ -391,6 +492,34 @@ class TestSPIRendering(unittest.TestCase):
     )
     self.assertNotIn(" JSONValue", content)
 
+  def test_oneof_uses_custom_property_and_enum_names(self):
+    st = models.SwiftType(
+        name="ClientMessage", namespace="BidiGenerateContent", kind="struct"
+    )
+    st.has_oneof = True
+    st.oneof_name = "MessageType"
+    st.oneof_property_name = "messageType"
+    st.oneof_properties = [
+        models.SwiftProperty(
+            swift_name="setup", json_name="setup", swift_type="Setup"
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn(
+        "public enum MessageType: Sendable, Equatable, Hashable {", content
+    )
+    self.assertIn("public var messageType: MessageType?", content)
+    self.assertIn("self.messageType = .setup(setup)", content)
+    self.assertIn(
+        "self.messageType = unrecognizedFields.isEmpty ? nil :"
+        " .unrecognized(unrecognizedFields)",
+        content,
+    )
+    self.assertIn("switch self.messageType {", content)
+    self.assertNotIn("var data:", content)
+    self.assertNotIn("self.data", content)
+    self.assertNotIn("switch data", content)
+
   def test_render_namespace(self):
     filename, content = self.renderer.render_namespace(
         "Shared", "Types used by more than one surface."
@@ -408,3 +537,88 @@ class TestSPIRendering(unittest.TestCase):
     )
     _, content = renderer.render_namespace("Shared", "Shared types.")
     self.assertIn("package enum Shared {}", content)
+
+  def test_render_struct_with_backend_aliased_property(self):
+    st = models.SwiftType(
+        name="CitationMetadata",
+        namespace="GenerateContent",
+        kind="struct",
+    )
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="citations",
+            json_name="citationSources",
+            swift_type="[GenerateContent.Citation]",
+            developer_json_name="citationSources",
+            enterprise_json_name="citations",
+            developer_coding_key="citationSources",
+            enterprise_coding_key="citations",
+        ),
+        models.SwiftProperty(
+            swift_name="extra",
+            json_name="extra",
+            swift_type="String",
+        ),
+        models.SwiftProperty(
+            swift_name="backend",
+            json_name="backend",
+            swift_type="String",
+        ),
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn("public var citations: [GenerateContent.Citation]?", content)
+    self.assertIn("public var extra: String?", content)
+    self.assertIn("public var backend: String?", content)
+    self.assertIn("case citationSources\n", content)
+    self.assertIn("case citations\n", content)
+    self.assertIn(
+        "let backend = decoder.userInfo[.geminiWireBackend] as?"
+        " Core.WireBackend",
+        content,
+    )
+    self.assertIn("case .enterpriseAPI:", content)
+    self.assertIn(
+        "try container.decodeIfPresent([GenerateContent.Citation].self,"
+        " forKey: .citations)",
+        content,
+    )
+    self.assertIn(
+        "?? container.decodeIfPresent([GenerateContent.Citation].self,"
+        " forKey: .citationSources)",
+        content,
+    )
+    self.assertIn(
+        "let backend = encoder.userInfo[.geminiWireBackend] as?"
+        " Core.WireBackend ?? .developerAPI",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.citations, forKey:"
+        " .citationSources)",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.citations, forKey: .citations)",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.backend, forKey: .backend)",
+        content,
+    )
+
+  def test_render_struct_with_explicit_aliased_coding_keys(self):
+    st = models.SwiftType(name="Item", namespace="Shared", kind="struct")
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="value",
+            json_name="foo_bar",
+            swift_type="String",
+            developer_json_name="foo_bar",
+            enterprise_json_name="fooBar",
+            developer_coding_key="valueDeveloper",
+            enterprise_coding_key="valueEnterprise",
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn('case valueDeveloper = "foo_bar"', content)
+    self.assertIn('case valueEnterprise = "fooBar"', content)

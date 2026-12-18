@@ -25,7 +25,7 @@
     public import FoundationModels
   #endif
   package import GeminiAPIClient
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
 
   @available(iOS 27.0, macOS 27.0, watchOS 27.0, visionOS 27.0, *)
   @available(tvOS, unavailable)
@@ -135,7 +135,7 @@
           //
           // While streaming, the `appendText` token counts track Gemini's running output totals
           // instead (see `StreamedTokenCounter`); the final usage replaces them.
-          var latestUsage: UsageMetadata?
+          var latestUsage: GenerateContent.UsageMetadata?
           var responseTokenCounter = StreamedTokenCounter()
           var reasoningTokenCounter = StreamedTokenCounter()
 
@@ -201,7 +201,7 @@
                   let callID = call.id ?? UUID().uuidString
                   let argsString: String
                   if let args = call.args, !args.isEmpty {
-                    let data = try jsonEncoder.encode(JSONValue.object(args))
+                    let data = try jsonEncoder.encode(Core.JSONValue.object(args))
                     argsString = String(decoding: data, as: UTF8.self)
                   } else {
                     argsString = "{}"
@@ -267,7 +267,7 @@
       /// - Parameter chunk: A response chunk from Gemini.
       /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if the chunk's finish reason is
       ///   `UNEXPECTED_TOOL_CALL` or `MALFORMED_FUNCTION_CALL`.
-      static func validateFinishReason(of chunk: GenerateContentResponse) throws {
+      static func validateFinishReason(of chunk: GenerateContent.Response) throws {
         guard let finishReason = chunk.candidates?.first?.finishReason,
           finishReason == .unexpectedToolCall || finishReason == .malformedFunctionCall
         else {
@@ -293,7 +293,7 @@
       /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if a function call has no name or if
       ///   the request doesn't allow it (see `functionCallRejectionReason`).
       static func validateFunctionCalls(
-        in parts: [Part],
+        in parts: [Shared.Part],
         for request: LanguageModelExecutorGenerationRequest,
         isAtToolCallingTurnLimit: Bool
       ) throws {
@@ -318,7 +318,7 @@
       /// - Returns: The non-empty name of the function.
       /// - Throws: `GeminiLanguageModel.Error.invalidResponse` if the function call has no name or
       ///   an empty name.
-      static func functionName(of call: FunctionCall) throws -> String {
+      static func functionName(of call: Shared.FunctionCall) throws -> String {
         guard let name = call.name, !name.isEmpty else {
           throw GeminiLanguageModel.Error.invalidResponse(
             GeminiLanguageModel.Error.InvalidResponse(

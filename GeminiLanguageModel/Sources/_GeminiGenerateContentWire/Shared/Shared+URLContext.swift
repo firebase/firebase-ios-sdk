@@ -17,8 +17,10 @@
 
 import Foundation
 
-/// Tool to support URL context.
-package struct URLContext: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// Initializes a new `URLContext`.
-  package init() {}
+extension Shared {
+  /// Tool to support URL context.
+  public struct URLContext: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Initializes a new `URLContext`.
+    public init() {}
+  }
 }

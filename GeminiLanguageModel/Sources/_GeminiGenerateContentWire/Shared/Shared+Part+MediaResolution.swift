@@ -17,14 +17,14 @@
 
 import Foundation
 
-extension Part {
+extension Shared.Part {
   /// Per part media resolution. Media resolution for the input media.
-  package struct MediaResolution: Codable, Sendable, Equatable, Hashable, Buildable {
+  public struct MediaResolution: Codable, Sendable, Equatable, Hashable, Buildable {
     /// The tokenization quality used for given media.
-    package var level: Level?
+    public var level: Level?
 
     /// Initializes a new `MediaResolution`.
-    package init() {}
+    public init() {}
 
     enum CodingKeys: String, CodingKey {
       case level

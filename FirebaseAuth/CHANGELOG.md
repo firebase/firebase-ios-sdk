@@ -1,3 +1,27 @@
+# Unreleased
+- [fixed] Fixed parsing of out-of-band and email sign-in links in
+  `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`), `Auth.signIn(withEmail:link:)`, and, with an
+  email link credential, `Auth.signIn(with:)`, `User.reauthenticate(with:)`,
+  and `User.link(with:)`. Percent-encoded parameters inside `continueUrl` or
+  other query parameters can no longer override `mode` or `oobCode`, a
+  `continueUrl` is no longer cut at the first `=` in its query or
+  percent-decoded twice, and `ActionCodeURL.apiKey` (`APIKey`) is now
+  populated on wrapped links. (#17201)
+- [changed] Action code and email sign-in links are now unwrapped only from
+  the `link` parameter that Firebase Hosting uses for mobile apps. A link
+  wrapped in another parameter, such as the `deep_link_id` parameter of a
+  Firebase Dynamic Links custom URL scheme link, is no longer recognized. A
+  link that is not a valid URL, for example because it has a space that is
+  not percent-encoded, is no longer recognized either. This applies to
+  `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
+  (`isSignInWithEmailLink:`), and the sign-in, reauthentication, and link
+  methods that take an email link. Check a link with
+  `Auth.isSignIn(withEmailLink:)` before you pass it to those methods.
+  (#17203)
+- [changed] Firebase Auth no longer depends on `GTMSessionFetcher`. Apps that
+  import `GTMSessionFetcher` directly must declare it as a dependency. (#17065)
+
 # 13.3.0
 - [fixed] In SwiftUI apps that call `FirebaseApp.configure()` in their `App`
   initializer, `Auth.setAPNSToken(_:type:)`, `Auth.apnsToken`, and

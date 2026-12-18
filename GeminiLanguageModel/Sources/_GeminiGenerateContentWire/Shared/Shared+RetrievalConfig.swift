@@ -17,19 +17,21 @@
 
 import Foundation
 
-/// Retrieval config.
-package struct RetrievalConfig: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The language code of the user.
-  package var languageCode: String?
+extension Shared {
+  /// Retrieval config.
+  public struct RetrievalConfig: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The language code of the user.
+    public var languageCode: String?
 
-  /// The location of the user.
-  package var latLng: LatLng?
+    /// The location of the user.
+    public var latLng: Shared.LatLng?
 
-  /// Initializes a new `RetrievalConfig`.
-  package init() {}
+    /// Initializes a new `RetrievalConfig`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case languageCode
-    case latLng
+    enum CodingKeys: String, CodingKey {
+      case languageCode
+      case latLng
+    }
   }
 }

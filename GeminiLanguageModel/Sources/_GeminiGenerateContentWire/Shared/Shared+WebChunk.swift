@@ -17,28 +17,30 @@
 
 import Foundation
 
-/// A `Web` chunk is a piece of evidence that comes from a web page. It contains the URI of the web
-/// page, the title of the page, and the domain of the page. This is used to provide the user with a
-/// link to the source of the information.
-package struct WebChunk: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The domain of the web page that contains the evidence. This can be used to filter out
-  /// low-quality sources.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var domain: String?
+extension Shared {
+  /// A `Web` chunk is a piece of evidence that comes from a web page. It contains the URI of the
+  /// web page, the title of the page, and the domain of the page. This is used to provide the user
+  /// with a link to the source of the information.
+  public struct WebChunk: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The domain of the web page that contains the evidence. This can be used to filter out
+    /// low-quality sources.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var domain: String?
 
-  /// The title of the web page that contains the evidence.
-  package var title: String?
+    /// The title of the web page that contains the evidence.
+    public var title: String?
 
-  /// The URI of the web page that contains the evidence.
-  package var uri: String?
+    /// The URI of the web page that contains the evidence.
+    public var uri: String?
 
-  /// Initializes a new `WebChunk`.
-  package init() {}
+    /// Initializes a new `WebChunk`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case domain
-    case title
-    case uri
+    enum CodingKeys: String, CodingKey {
+      case domain
+      case title
+      case uri
+    }
   }
 }

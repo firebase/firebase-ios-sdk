@@ -21,7 +21,7 @@
   #else
     import FoundationModels
   #endif
-  import _GeminiGenerateContentWire
+  @_spi(GeminiWireTypes) import _GeminiGenerateContentWire
   import GeminiTestUtilities
   import ImageIO
   import Testing
@@ -620,7 +620,7 @@
     /// - Parameter partData: The translated part data.
     /// - Returns: The inline data blob's MIME type and data.
     /// - Throws: An error if `partData` isn't inline data or is missing its MIME type or data.
-    private static func inlineBlob(_ partData: Part.PartData) throws -> InlineBlob {
+    private static func inlineBlob(_ partData: Shared.Part.PartData) throws -> InlineBlob {
       guard case .inlineData(let blob) = partData else {
         throw TestImages.ImageError(description: "Expected inline data, got \(partData).")
       }

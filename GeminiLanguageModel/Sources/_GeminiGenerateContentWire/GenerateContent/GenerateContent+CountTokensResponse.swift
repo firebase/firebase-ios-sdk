@@ -17,37 +17,39 @@
 
 import Foundation
 
-/// Response message for PredictionService.CountTokens.
-package struct CountTokensResponse: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// List of modalities that were processed in the cached content.
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var cacheTokensDetails: [ModalityTokenCount]?
+extension GenerateContent {
+  /// Response message for PredictionService.CountTokens.
+  public struct CountTokensResponse: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// List of modalities that were processed in the cached content.
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var cacheTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// Number of tokens in the cached part of the prompt (the cached content).
-  ///
-  /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-  package var cachedContentTokenCount: Int?
+    /// Number of tokens in the cached part of the prompt (the cached content).
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var cachedContentTokenCount: Int?
 
-  /// List of modalities that were processed in the request input.
-  package var promptTokensDetails: [ModalityTokenCount]?
+    /// List of modalities that were processed in the request input.
+    public var promptTokensDetails: [Shared.ModalityTokenCount]?
 
-  /// The total number of billable characters counted across all instances from the request.
-  ///
-  /// > Important: This property is not supported in the Gemini Developer API.
-  package var totalBillableCharacters: Int?
+    /// The total number of billable characters counted across all instances from the request.
+    ///
+    /// > Important: This property is not supported in the Gemini Developer API.
+    public var totalBillableCharacters: Int?
 
-  /// The total number of tokens counted across all instances from the request.
-  package var totalTokens: Int?
+    /// The total number of tokens counted across all instances from the request.
+    public var totalTokens: Int?
 
-  /// Initializes a new `CountTokensResponse`.
-  package init() {}
+    /// Initializes a new `CountTokensResponse`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case cacheTokensDetails
-    case cachedContentTokenCount
-    case promptTokensDetails
-    case totalBillableCharacters
-    case totalTokens
+    enum CodingKeys: String, CodingKey {
+      case cacheTokensDetails
+      case cachedContentTokenCount
+      case promptTokensDetails
+      case totalBillableCharacters
+      case totalTokens
+    }
   }
 }

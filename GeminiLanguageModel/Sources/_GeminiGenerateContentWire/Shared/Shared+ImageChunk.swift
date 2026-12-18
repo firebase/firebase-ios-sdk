@@ -17,29 +17,31 @@
 
 import Foundation
 
-/// An `Image` chunk is a piece of evidence that comes from an image search result. It contains the
-/// URI of the image search result and the URI of the image. This is used to provide the user with a
-/// link to the source of the information.
-package struct ImageChunk: Codable, Sendable, Equatable, Hashable, Buildable {
-  /// The domain of the image search result page.
-  package var domain: String?
+extension Shared {
+  /// An `Image` chunk is a piece of evidence that comes from an image search result. It contains
+  /// the URI of the image search result and the URI of the image. This is used to provide the user
+  /// with a link to the source of the information.
+  public struct ImageChunk: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// The domain of the image search result page.
+    public var domain: String?
 
-  /// The URI of the image.
-  package var imageURI: String?
+    /// The URI of the image.
+    public var imageURI: String?
 
-  /// The URI of the image search result page.
-  package var sourceURI: String?
+    /// The URI of the image search result page.
+    public var sourceURI: String?
 
-  /// The title of the image search result page.
-  package var title: String?
+    /// The title of the image search result page.
+    public var title: String?
 
-  /// Initializes a new `ImageChunk`.
-  package init() {}
+    /// Initializes a new `ImageChunk`.
+    public init() {}
 
-  enum CodingKeys: String, CodingKey {
-    case domain
-    case imageURI = "imageUri"
-    case sourceURI = "sourceUri"
-    case title
+    enum CodingKeys: String, CodingKey {
+      case domain
+      case imageURI = "imageUri"
+      case sourceURI = "sourceUri"
+      case title
+    }
   }
 }

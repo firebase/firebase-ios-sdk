@@ -1553,13 +1553,7 @@ extension User: NSSecureCoding {}
       link(withEmail: emailCredential.email, password: password, authResult: result, completion)
     case let .link(link):
       internalGetToken(backend: backend) { accessToken, error in
-        var queryItems = AuthWebUtils.parseURL(link)
-        if link.count == 0 {
-          if let urlComponents = URLComponents(string: link),
-             let query = urlComponents.query {
-            queryItems = AuthWebUtils.parseURL(query)
-          }
-        }
+        let queryItems = AuthWebUtils.parseURL(link)
         guard let actionCode = queryItems["oobCode"],
               let requestConfiguration = self.auth?.requestConfiguration else {
           fatalError("Internal Auth Error: Missing oobCode or requestConfiguration")
