@@ -1,0 +1,56 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "AppDistributionUnit"
+    ],
+    "sources": [
+      "FirebaseAppDistribution/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseAppDistribution/Sources/FIRAppDistribution.m": {
+      "covered": 292,
+      "lines": 334,
+      "percent": 87.43
+    },
+    "FirebaseAppDistribution/Sources/FIRAppDistributionMachO.m": {
+      "covered": 85,
+      "lines": 86,
+      "percent": 98.84
+    },
+    "FirebaseAppDistribution/Sources/FIRAppDistributionMachOSlice.m": {
+      "covered": 14,
+      "lines": 14,
+      "percent": 100.0
+    },
+    "FirebaseAppDistribution/Sources/FIRAppDistributionRelease.m": {
+      "covered": 11,
+      "lines": 14,
+      "percent": 78.57
+    },
+    "FirebaseAppDistribution/Sources/FIRAppDistributionUIService.m": {
+      "covered": 20,
+      "lines": 163,
+      "percent": 12.27
+    },
+    "FirebaseAppDistribution/Sources/FIRFADApiService.m": {
+      "covered": 214,
+      "lines": 214,
+      "percent": 100.0
+    },
+    "FirebaseAppDistribution/Sources/FIRFADLogger.m": {
+      "covered": 15,
+      "lines": 20,
+      "percent": 75.0
+    }
+  },
+  "total": {
+    "covered": 651,
+    "lines": 845,
+    "percent": 77.04
+  },
+  "unmeasured": [],
+  "xcode": "Xcode 26.5 (17F42)"
+}
