@@ -111,6 +111,33 @@ class SignInWithGameCenterTests: RPCBaseTests {
     XCTAssertTrue(rpcResponse.isNewUser)
   }
 
+  /** @fn testProviderAlreadyLinkedError
+      @brief Tests that the backend error @c PROVIDER_ALREADY_LINKED is reported as
+          @c AuthErrorCode.providerAlreadyLinked. A link request can get this error when the
+          account already has a Game Center player ID that the cached user doesn't know about.
+   */
+  func testProviderAlreadyLinkedError() async throws {
+    let signature = try XCTUnwrap(Data(base64Encoded: kSignature))
+    let salt = try XCTUnwrap(Data(base64Encoded: kSalt))
+    let request = try SignInWithGameCenterRequest(playerID: kPlayerID,
+                                                  teamPlayerID: kTeamPlayerID,
+                                                  gamePlayerID: kGamePlayerID,
+                                                  publicKeyURL: XCTUnwrap(
+                                                    URL(string: kPublicKeyURL)
+                                                  ),
+                                                  signature: signature,
+                                                  salt: salt,
+                                                  timestamp: kTimestamp,
+                                                  displayName: kTestDisplayName,
+                                                  requestConfiguration: makeRequestConfiguration())
+    request.accessToken = kAccessToken
+    try await checkBackendError(
+      request: request,
+      message: "PROVIDER_ALREADY_LINKED",
+      errorCode: .providerAlreadyLinked
+    )
+  }
+
   #if !os(watchOS)
     /** @fn testGameCenterAuthCredentialCoding
         @brief Tests successful archiving and unarchiving of @c GameCenterAuthCredential.
