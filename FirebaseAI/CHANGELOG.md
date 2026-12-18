@@ -7,7 +7,7 @@
   `WordTimestamp`, and `GenerateContentResponse.audioTranscriptionParts`;
   `LiveAudioTranscription.languageCode`;
   `LiveServerContent.interimInputAudioTranscription`; and
-  `LiveSession.sendAudioStreamEndRealtime()`).
+  `LiveSession.sendAudioStreamEndRealtime()`). (#17274)
 - [feature] **Public Preview**: Added Live API support for extended thinking
   (`thinkingConfig` on `LiveGenerationConfig`), non-blocking function calling
   (`LiveFunctionBehavior` on `FunctionDeclaration` and
