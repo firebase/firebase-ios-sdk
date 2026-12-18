@@ -28,11 +28,17 @@ public final class LiveSession: Sendable {
 
   /// An asynchronous stream of messages from the server.
   ///
-  /// These messages are the incremental updates from the model for the current conversation.
+  /// These messages are the incremental updates from the model for the current conversation. During
+  /// multi-step asynchronous interactions (such as extended thinking or
+  /// ``LiveFunctionBehavior/nonBlocking`` tool calls), a message may set
+  /// ``LiveServerContent/isTurnComplete`` to `true` with ``LiveServerContent/interactionStatus``
+  /// (**Public Preview**) equal to ``InteractionStatus/inProgress`` before a later message reports
+  /// ``InteractionStatus/idle``.
   ///
-  /// The stream throws if the connection closes unexpectedly, and finishes, at the latest, shortly
-  /// after the session is deinitialized, so keep a reference to the ``LiveSession`` for as long as
-  /// you're consuming this stream.
+  /// Receiving ``LiveServerContent/isTurnComplete`` or ``InteractionStatus/idle`` does not finish
+  /// the stream. The stream throws if the connection closes unexpectedly, and finishes, at the
+  /// latest, shortly after the ``LiveSession`` is deinitialized, so keep a reference to the
+  /// ``LiveSession`` for as long as you're consuming this stream.
   public var responses: AsyncThrowingStream<LiveServerMessage, Error> { service.responses }
 
   init(service: LiveSessionService) {
@@ -51,7 +57,10 @@ public final class LiveSession: Sendable {
 
   /// Response to a ``LiveServerToolCall`` received from the server.
   ///
-  /// This method is used both for the realtime API and the incremental API.
+  /// This method is used both for the realtime API and the incremental API. For responses to
+  /// ``LiveFunctionBehavior/nonBlocking`` function calls, use
+  /// ``FunctionResponsePart/init(name:response:functionId:scheduling:)`` to control when the model
+  /// incorporates the result.
   ///
   /// - Parameters:
   ///   - responses: Client generated function results, matched to their respective

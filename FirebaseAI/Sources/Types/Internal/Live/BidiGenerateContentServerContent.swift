@@ -21,6 +21,21 @@ import Foundation
 /// may choose to buffer and play it out in realtime.
 @available(watchOS, unavailable)
 struct BidiGenerateContentServerContent: Decodable, Sendable {
+  /// Wire representation of the server's interaction status.
+  struct InteractionStatus: DecodableProtoEnum, Hashable, Sendable {
+    enum Kind: String {
+      case unspecified = "INTERACTION_STATUS_UNSPECIFIED"
+      case inProgress = "IN_PROGRESS"
+      case idle = "IDLE"
+      case requiresAction = "REQUIRES_ACTION"
+    }
+
+    let rawValue: String
+
+    static let unrecognizedValueMessageCode =
+      AILog.MessageCode.liveSessionUnrecognizedInteractionStatus
+  }
+
   /// The content that the model has generated as part of the current
   /// conversation with the user.
   let modelTurn: ModelContent?
@@ -54,4 +69,7 @@ struct BidiGenerateContentServerContent: Decodable, Sendable {
   let inputTranscription: BidiGenerateContentTranscription?
 
   let outputTranscription: BidiGenerateContentTranscription?
+
+  /// The overall state of the current interaction, if reported by the server.
+  let interactionStatus: InteractionStatus?
 }

@@ -102,4 +102,59 @@ final class LiveGenerationConfigTests: XCTestCase {
       """)
     }
   }
+
+  func testEncodeLiveGenerationConfig_thinkingConfig_inSetupMessage() throws {
+    let liveConfig = LiveGenerationConfig(
+      responseModalities: [.audio],
+      thinkingConfig: ThinkingConfig(thinkingLevel: .low, includeThoughts: true)
+    )
+    let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+      model: "models/gemini-3.8-live-extended-thinking",
+      generationConfig: liveConfig.bidiGenerationConfig
+    ))
+
+    let jsonData = try encoder.encode(setupMessage)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "setup" : {
+        "generationConfig" : {
+          "responseModalities" : [
+            "AUDIO"
+          ],
+          "thinkingConfig" : {
+            "includeThoughts" : true,
+            "thinkingLevel" : "LOW"
+          }
+        },
+        "model" : "models/gemini-3.8-live-extended-thinking"
+      }
+    }
+    """)
+  }
+
+  func testEncodeLiveGenerationConfig_nilThinkingConfig_isOmitted() throws {
+    let liveConfig = LiveGenerationConfig(responseModalities: [.audio], thinkingConfig: nil)
+    let setupMessage = BidiGenerateContentClientMessage.setup(BidiGenerateContentSetup(
+      model: "models/gemini-3.8-live",
+      generationConfig: liveConfig.bidiGenerationConfig
+    ))
+
+    let jsonData = try encoder.encode(setupMessage)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "setup" : {
+        "generationConfig" : {
+          "responseModalities" : [
+            "AUDIO"
+          ]
+        },
+        "model" : "models/gemini-3.8-live"
+      }
+    }
+    """)
+  }
 }
