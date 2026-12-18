@@ -582,7 +582,8 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
-        // TODO: The following tests run in CocoaPods only, until mixed language or separate target.
+        // Objective-C tests are in the target `AuthUnitObjC` since mixed language targets are
+        // not supported.
         "ObjCAPITests.m",
         "ObjCGlobalTests.m",
         "FIROAuthProviderTests.m",
@@ -607,6 +608,20 @@ func packageTargets() -> [Target] {
       path: "FirebaseTestingSupport/Auth/Tests",
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthUnitObjC",
+      dependencies: [
+        "FirebaseAuth",
+        "FirebaseAuthInternal",
+        "FirebaseCore",
+      ],
+      path: "FirebaseAuth/Tests/Unit",
+      sources: [
+        "ObjCAPITests.m",
+        "ObjCGlobalTests.m",
+        "FIROAuthProviderTests.m",
       ]
     ),
     .target(

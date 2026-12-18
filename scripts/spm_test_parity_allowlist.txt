@@ -40,9 +40,6 @@ FirebaseAppDistributionInternal/Tests/  # dead: no podspec, Package.swift target
 
 # Auth
 FirebaseAuth/Tests/SampleSwift/  # xcodeproj: AuthenticationExample.xcodeproj (sdk.auth.yml integration tests)
-FirebaseAuth/Tests/Unit/FIROAuthProviderTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
-FirebaseAuth/Tests/Unit/ObjCAPITests.m  # gap: excluded from AuthUnit; needs an ObjC test target
-FirebaseAuth/Tests/Unit/ObjCGlobalTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
 
 # Combine
 FirebaseCombineSwift/Tests/Unit/Credentials.swift  # not-ported: Combine support is ending
