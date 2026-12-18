@@ -19,13 +19,21 @@ import Foundation
 /// Both keep the property names as they are, so a property maps to the column with the same name;
 /// use `CodingKeys` to map other names, for example `isDone` to `is_done`. Dates are written as ISO
 /// 8601 timestamps in UTC with microseconds, and read from the formats that PostgreSQL returns for
-/// `timestamptz`, `timestamp`, and `date`. `Data` is written in the hex format of a PostgreSQL
+/// `timestamptz`, `timestamp`, and `date`. Like `JSONEncoder` with a number that isn't finite, the
+/// encoder throws for a date that isn't finite. `Data` is written in the hex format of a PostgreSQL
 /// `bytea`, such as `\x0102ff`, and read from that format or from base64.
 enum SQLJSONCoding {
   /// Returns a new encoder with the defaults of Firebase SQL.
   static func makeEncoder() -> JSONEncoder {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .custom { date, encoder in
+      guard date.timeIntervalSince1970.isFinite else {
+        throw EncodingError.invalidValue(date, EncodingError.Context(
+          codingPath: encoder.codingPath,
+          debugDescription: "A date must be finite, but its time interval since 1970 is " +
+            "\(date.timeIntervalSince1970)."
+        ))
+      }
       var container = encoder.singleValueContainer()
       try container.encode(SQLDateFormatting.string(from: date))
     }
@@ -101,13 +109,23 @@ enum SQLDateFormatting {
 
   /// Formats `date` as an ISO 8601 timestamp in UTC with microseconds, for example
   /// `2026-10-19T15:30:00.000000Z`.
+  ///
+  /// A date that isn't finite gives the text of PostgreSQL for it: `infinity` or `-infinity`, or
+  /// `NaN`, which PostgreSQL rejects, so that a request fails instead of the app.
   static func string(from date: Date) -> String {
-    let totalMicroseconds = (date.timeIntervalSince1970 * 1_000_000).rounded()
+    let interval = date.timeIntervalSince1970
+    guard interval.isFinite else {
+      return interval.isNaN ? "NaN" : (interval > 0 ? "infinity" : "-infinity")
+    }
+    let totalMicroseconds = (interval * 1_000_000).rounded()
     let seconds = (totalMicroseconds / 1_000_000).rounded(.down)
-    let microseconds = Int(totalMicroseconds - seconds * 1_000_000)
+    // From 0 to 999_999, except for dates so far from 1970 that a `Double` no longer holds their
+    // microseconds, or overflows when it counts them.
+    let fraction = totalMicroseconds - seconds * 1_000_000
+    let microseconds = fraction.isFinite ? Int(min(max(fraction, 0), 999_999)) : 0
     let components = gregorian.dateComponents(
       [.year, .month, .day, .hour, .minute, .second],
-      from: Date(timeIntervalSince1970: seconds)
+      from: Date(timeIntervalSince1970: seconds.isFinite ? seconds : interval)
     )
     return String(
       format: "%04d-%02d-%02dT%02d:%02d:%02d.%06dZ",
