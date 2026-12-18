@@ -1,3 +1,8 @@
+# Unreleased
+- [fixed] Fixed a `fatalError` crash when passing a database-less `Pipeline`
+  (such as `Subcollection`) to `Pipeline.union(with:)`, delegating validation to
+  the backend on `execute()`.
+
 # 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
