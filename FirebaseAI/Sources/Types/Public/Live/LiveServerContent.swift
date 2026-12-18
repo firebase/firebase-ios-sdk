@@ -89,10 +89,9 @@ public struct LiveServerContent: Sendable {
   /// **[Public Preview]** An interim (unfinalized) transcription of the client's input audio, if
   /// reported by the server.
   ///
-  /// > Warning: `interimInputAudioTranscription` is a **Public Preview** feature, which means that
-  /// > it is not subject to any SLA or deprecation policy and could change in
-  /// backwards-incompatible
-  /// > ways.
+  /// > Warning: `interimInputAudioTranscription` is a **Public Preview** feature, which means
+  /// > that it is not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
   ///
   /// Partial transcripts may be delivered here while input audio is still streaming, prior to the
   /// finalized transcript delivered in ``inputAudioTranscription``.

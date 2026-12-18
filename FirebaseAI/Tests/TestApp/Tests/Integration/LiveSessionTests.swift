@@ -830,6 +830,7 @@ struct LiveSessionTests {
       NSDataAsset(name: "hello"), "Missing audio file 'hello.wav' in Assets"
     )
     let session = try await model.connect()
+
     let result: LiveInputTranscriptionResult
     do {
       await session.sendAudioRealtime(audioFile.data)
@@ -869,6 +870,7 @@ struct LiveSessionTests {
       NSDataAsset(name: "hello"), "Missing audio file 'hello.wav' in Assets"
     )
     let session = try await model.connect()
+
     let result: LiveTranslationResult
     do {
       await session.sendAudioRealtime(audioFile.data)

@@ -27,6 +27,7 @@ struct BidiGenerationConfig: Encodable, Sendable {
   let responseModalities: [ResponseModality]?
   let speechConfig: ProtoSpeechConfig?
   let thinkingConfig: ThinkingConfig?
+  /// Speech-to-speech translation configuration for Live API sessions.
   let translationConfig: BidiTranslationConfig?
 
   init(temperature: Float? = nil, topP: Float? = nil, topK: Int? = nil,
@@ -53,6 +54,9 @@ struct BidiGenerationConfig: Encodable, Sendable {
 /// Wire representation of speech-to-speech translation configuration for Live API setup.
 @available(watchOS, unavailable)
 struct BidiTranslationConfig: Encodable, Sendable {
+  /// The target BCP-47 language code for translation output.
   let targetLanguageCode: String
+
+  /// Whether to echo input audio that is already in the target language.
   let echoTargetLanguage: Bool?
 }

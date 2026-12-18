@@ -86,12 +86,19 @@ struct BidiGenerateContentSetup: Encodable {
   }
 }
 
+/// Wire representation of audio transcription configuration for Live API setup messages.
 @available(watchOS, unavailable)
 struct BidiAudioTranscriptionConfig: Encodable, Sendable {
+  /// BCP-47 language codes to guide transcription, omitted when `nil` or empty.
   let languageCodes: [String]?
+
+  /// Custom vocabulary terms to bias recognition, omitted when `nil` or empty.
   let customVocabulary: [String]?
+
+  /// Wire value for the transcription mode (`"VERBATIM"` or `"SMART"`).
   let mode: ProtoEnumWireValue?
 
+  /// Creates a Live API audio transcription wire configuration.
   init(languageCodes: [String]? = nil,
        customVocabulary: [String]? = nil,
        mode: ProtoEnumWireValue? = nil) {

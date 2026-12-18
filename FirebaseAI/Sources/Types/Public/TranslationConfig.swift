@@ -25,9 +25,8 @@
 /// > Important: Speech-to-speech translation requires ``ResponseModality/audio`` in
 /// > `responseModalities`, is required by Live translation models on the Agent Platform Gemini API,
 /// > and requires a supported Live translation model and backend location (such as `"global"` on
-/// the
-/// > Agent Platform Gemini API). Omitting `translationConfig` when required or using unsupported
-/// > modalities or locations closes the session. See the
+/// > the Agent Platform Gemini API). Omitting `translationConfig` when required or using
+/// > unsupported modalities or locations closes the session. See the
 /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) and
 /// > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
 public struct TranslationConfig: Sendable, Equatable, Hashable {
@@ -56,6 +55,7 @@ public struct TranslationConfig: Sendable, Equatable, Hashable {
 
 @available(watchOS, unavailable)
 extension TranslationConfig {
+  /// Converts this configuration into its Live API wire representation.
   var bidiTranslationConfig: BidiTranslationConfig {
     BidiTranslationConfig(
       targetLanguageCode: targetLanguageCode,

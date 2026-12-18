@@ -491,8 +491,13 @@ public struct WordTimestamp: Sendable, Equatable, Hashable, Codable {
 /// segments, and ``GenerateContentResponse/text`` returns `nil` when no plain ``TextPart``s are
 /// present.
 public struct AudioTranscriptionPart: Part, Sendable, Equatable, Hashable {
+  /// The underlying wire representation of the audio transcription payload.
   let audioTranscription: AudioTranscription
+
+  /// Whether this part represents a model thought, or `nil` if unspecified.
   let _isThought: Bool?
+
+  /// The opaque thought signature associated with this part, if present.
   let thoughtSignature: String?
 
   /// **[Public Preview]** The transcribed text for this segment.
@@ -548,6 +553,7 @@ public struct AudioTranscriptionPart: Part, Sendable, Equatable, Hashable {
     )
   }
 
+  /// Creates an `AudioTranscriptionPart` from a decoded wire payload and thought metadata.
   init(_ audioTranscription: AudioTranscription, isThought: Bool?, thoughtSignature: String?) {
     self.audioTranscription = audioTranscription
     _isThought = isThought

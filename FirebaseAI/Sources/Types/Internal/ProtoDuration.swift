@@ -23,6 +23,7 @@ import Foundation
 struct ProtoDuration: Sendable, Equatable, Hashable {
   /// Maximum positive `seconds` value permitted by `google.protobuf.Duration`.
   static let maxSeconds: Int64 = 315_576_000_000
+
   /// Signed seconds of the span of time.
   ///
   /// Must be from -315,576,000,000 to +315,576,000,000 inclusive.

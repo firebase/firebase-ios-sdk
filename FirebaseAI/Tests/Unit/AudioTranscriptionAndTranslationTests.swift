@@ -349,6 +349,34 @@ struct AudioTranscriptionAndTranslationTests {
   }
 
   @Test
+  func `ModelContent omits empty words array when encoding diarization-only AudioTranscriptionPart`(
+  ) throws {
+    let part = AudioTranscriptionPart(text: "Hello there", speakerLabel: "Speaker 1")
+    let content = ModelContent(role: "model", parts: [part])
+
+    let encodedData = try encoder.encode(content)
+    let decoded = try decoder.decode(ModelContent.self, from: encodedData)
+
+    let json = try #require(String(data: encodedData, encoding: .utf8))
+    #expect(json == """
+    {
+      "parts" : [
+        {
+          "audioTranscription" : {
+            "speakerLabel" : "Speaker 1",
+            "text" : "Hello there"
+          }
+        }
+      ],
+      "role" : "model"
+    }
+    """)
+    let decodedPart = try #require(decoded.parts.first as? AudioTranscriptionPart)
+    #expect(decodedPart == part)
+    #expect(decodedPart.words.isEmpty)
+  }
+
+  @Test
   func `WordTimestamp omits out-of-range offsets on wire and tolerates malformed offsets`() throws {
     let invalidOffsetsPart = AudioTranscriptionPart(
       text: "bounds",

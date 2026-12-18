@@ -21,6 +21,7 @@
 /// Pass a `TranscriptionMode` to ``AudioTranscriptionConfig`` to choose between literal
 /// speech-to-text transcription (``verbatim``) and cleaned-up transcription (``smart``).
 public struct TranscriptionMode: InternalEncodableProtoEnum, Hashable, Sendable {
+  /// The valid protobuf enum values for ``TranscriptionMode``.
   enum Kind: String {
     case verbatim = "VERBATIM"
     case smart = "SMART"
@@ -61,10 +62,19 @@ public struct TranscriptionMode: InternalEncodableProtoEnum, Hashable, Sendable 
 /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) and
 /// > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
 public struct AudioTranscriptionConfig: Sendable, Equatable, Hashable {
+  /// BCP-47 language codes to guide transcription.
   let languageCodes: [String]?
+
+  /// Custom vocabulary terms to bias recognition toward.
   let customVocabulary: [String]?
+
+  /// The transcription style mode.
   let mode: TranscriptionMode?
+
+  /// Whether to label distinct speakers in unary transcription responses.
   let diarization: Bool?
+
+  /// Whether to include per-word timing offsets in unary transcription responses.
   let wordTimestamp: Bool?
 
   /// Creates a new `AudioTranscriptionConfig` value.
@@ -74,8 +84,7 @@ public struct AudioTranscriptionConfig: Sendable, Equatable, Hashable {
   ///
   /// > Warning: Passing non-`nil` arguments to `AudioTranscriptionConfig` is a **Public Preview**
   /// > feature, which means that it is not subject to any SLA or deprecation policy and could
-  /// change
-  /// > in backwards-incompatible ways.
+  /// > change in backwards-incompatible ways.
   ///
   /// - Parameters:
   ///   - languageCodes: Optional BCP-47 language codes (for example, `["en-US"]`) to guide audio
@@ -102,6 +111,8 @@ public struct AudioTranscriptionConfig: Sendable, Equatable, Hashable {
     self.wordTimestamp = wordTimestamp
   }
 
+  /// Converts this configuration into its unary wire representation, normalizing empty arrays to
+  /// `nil`.
   var protoAudioTranscriptionConfig: ProtoAudioTranscriptionConfig {
     ProtoAudioTranscriptionConfig(
       languageCodes: languageCodes.flatMap { $0.isEmpty ? nil : $0 },
@@ -115,6 +126,8 @@ public struct AudioTranscriptionConfig: Sendable, Equatable, Hashable {
 
 @available(watchOS, unavailable)
 extension AudioTranscriptionConfig {
+  /// Converts this configuration into its Live API wire representation, omitting unary-only
+  /// fields and normalizing empty arrays to `nil`.
   var bidiAudioTranscriptionConfig: BidiAudioTranscriptionConfig {
     BidiAudioTranscriptionConfig(
       languageCodes: languageCodes.flatMap { $0.isEmpty ? nil : $0 },
