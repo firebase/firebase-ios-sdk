@@ -19,6 +19,8 @@
 #import <GoogleUtilities/GULSwizzler.h>
 #ifdef UNSWIZZLE_AVAILABLE
 #import <GoogleUtilities/GULSwizzler+Unswizzle.h>
+#else
+#import <objc/message.h>
 #endif
 
 @implementation FPRSelectorInstrumentor {
@@ -79,7 +81,15 @@
 #ifdef UNSWIZZLE_AVAILABLE
   [GULSwizzler unswizzleClass:_class selector:_selector isClassSelector:_isClassSelector];
 #else
-  NSAssert(NO, @"Unswizzling is disabled.");
+  // When test targets link `GULSwizzlerTestHelpers` (e.g. under Swift Package Manager), the
+  // unswizzle category is loaded without adding a test-only dependency to `FirebasePerformance`.
+  SEL unswizzleSelector = NSSelectorFromString(@"unswizzleClass:selector:isClassSelector:");
+  if ([GULSwizzler respondsToSelector:unswizzleSelector]) {
+    ((void (*)(Class, SEL, Class, SEL, BOOL))objc_msgSend)([GULSwizzler class], unswizzleSelector,
+                                                           _class, _selector, _isClassSelector);
+  } else {
+    NSAssert(NO, @"Unswizzling is disabled.");
+  }
 #endif
 }
 
