@@ -58,9 +58,8 @@ jobs:
     with:
       product: InAppMessaging
       platform: ${{ matrix.platform }}
-      method: xcodebuild
+      method: spm
       xcode: ${{ matrix.xcode }}
-      setup_command: scripts/install_prereqs.sh InAppMessaging ${{ matrix.platform }} xcodebuild
 
   fiam-cron-only:
     needs: pod_lib_lint
