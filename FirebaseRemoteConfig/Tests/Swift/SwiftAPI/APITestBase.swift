@@ -71,6 +71,8 @@ class APITestBase: XCTestCase {
   override func setUpWithError() throws {
     try super.setUpWithError()
     #if USE_REAL_CONSOLE
+      // xcodebuild strips the `TEST_RUNNER_` prefix when forwarding
+      // `TEST_RUNNER_RC_INTEGRATION_TESTS_REQUIRED` to the test runner process.
       let requireRealConsole =
         ProcessInfo.processInfo.environment["RC_INTEGRATION_TESTS_REQUIRED"] == "1"
       if FirebaseApp.app() == nil || RemoteConfigConsole.accessTokenURL() == nil {
@@ -161,7 +163,7 @@ class APITestBase: XCTestCase {
 
   override func tearDown() {
     #if !USE_REAL_CONSOLE
-      fakeConsole.empty()
+      fakeConsole?.empty()
     #else
       if let console {
         console.removeRemoteConfigValue(forKey: Constants.sith)
