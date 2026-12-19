@@ -15,7 +15,7 @@
 import FirebaseCore
 import FirebaseRemoteConfig
 
-#if SWIFT_PACKAGE
+#if SWIFT_PACKAGE && !USE_REAL_CONSOLE
   import RemoteConfigFakeConsoleObjC
 #endif
 
@@ -31,15 +31,30 @@ class APITestBase: XCTestCase {
   /// reading `self.config`.
   var config: RemoteConfig!
   var console: RemoteConfigConsole!
-  var fakeConsole: FakeConsole!
+  #if !USE_REAL_CONSOLE
+    var fakeConsole: FakeConsole!
+  #endif
+
+  #if USE_REAL_CONSOLE
+    private static func googleServiceInfoPlistPath() -> String? {
+      Bundle(for: APITestBase.self).path(
+        forResource: "GoogleService-Info",
+        ofType: "plist"
+      ) ?? Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist")
+    }
+  #endif
 
   override class func setUp() {
     if FirebaseApp.app() == nil {
       #if USE_REAL_CONSOLE
         useFakeConfig = false
-        FirebaseApp.configure()
-        // Sleep for 1 minute between test files to avoid exceeding rate limit.
-        sleep(60)
+        if let plistPath = googleServiceInfoPlistPath(),
+           let options = FirebaseOptions(contentsOfFile: plistPath),
+           RemoteConfigConsole.accessTokenURL() != nil {
+          FirebaseApp.configure(options: options)
+          // Sleep for 1 minute between test files to avoid exceeding rate limit.
+          sleep(60)
+        }
       #else
         useFakeConfig = true
         let options = FirebaseOptions(googleAppID: "1:123:ios:123abc",
@@ -55,6 +70,19 @@ class APITestBase: XCTestCase {
 
   override func setUpWithError() throws {
     try super.setUpWithError()
+    #if USE_REAL_CONSOLE
+      let requireRealConsole =
+        ProcessInfo.processInfo.environment["RC_INTEGRATION_TESTS_REQUIRED"] == "1"
+      if FirebaseApp.app() == nil || RemoteConfigConsole.accessTokenURL() == nil {
+        let message =
+          "GoogleService-Info.plist and AccessToken.json are required for RemoteConfig " +
+          "real-console tests."
+        if requireRealConsole {
+          XCTFail(message)
+        }
+        throw XCTSkip(message)
+      }
+    #endif
     app = FirebaseApp.app()
     config = RemoteConfig.remoteConfig(app: app!)
     let settings = RemoteConfigSettings()
@@ -62,26 +90,26 @@ class APITestBase: XCTestCase {
     config.configSettings = settings
     config.settings.customSignals = [:]
 
-    let jsonData = try JSONSerialization.data(
-      withJSONObject: Constants.jsonValue
-    )
-    guard let jsonValue = String(data: jsonData, encoding: .ascii) else {
-      fatalError("Failed to make json Value from jsonData")
-    }
-    let arrayjsonData = try JSONSerialization.data(
-      withJSONObject: Constants.arrayValue
-    )
-    guard let arrayJsonValue = String(data: arrayjsonData, encoding: .ascii) else {
-      fatalError("Failed to make json Value from jsonData")
-    }
-    let dictJsonData = try JSONSerialization.data(
-      withJSONObject: Constants.dictValue
-    )
-    guard let dictJsonValue = String(data: dictJsonData, encoding: .ascii) else {
-      fatalError("Failed to make json Value from jsonData")
-    }
+    #if !USE_REAL_CONSOLE
+      let jsonData = try JSONSerialization.data(
+        withJSONObject: Constants.jsonValue
+      )
+      guard let jsonValue = String(data: jsonData, encoding: .ascii) else {
+        fatalError("Failed to make json Value from jsonData")
+      }
+      let arrayjsonData = try JSONSerialization.data(
+        withJSONObject: Constants.arrayValue
+      )
+      guard let arrayJsonValue = String(data: arrayjsonData, encoding: .ascii) else {
+        fatalError("Failed to make json Value from jsonData")
+      }
+      let dictJsonData = try JSONSerialization.data(
+        withJSONObject: Constants.dictValue
+      )
+      guard let dictJsonValue = String(data: dictJsonData, encoding: .ascii) else {
+        fatalError("Failed to make json Value from jsonData")
+      }
 
-    if APITests.useFakeConfig {
       if !APITests.mockedFetch {
         APITests.mockedFetch = true
         config.configFetch = FetchMocks.mockFetch(config.configFetch)
@@ -122,22 +150,24 @@ class APITestBase: XCTestCase {
                             Constants.dataKey: String(decoding: Constants.dataValue, as: UTF8.self),
                             Constants.arrayKey: arrayJsonValue,
                             Constants.dictKey: dictJsonValue]
-    } else {
+    #else
       console = RemoteConfigConsole()
       console.updateRemoteConfigValue(Constants.obiwan, forKey: Constants.jedi)
-    }
+    #endif
 
     // Uncomment for verbose debug logging.
     // FirebaseConfiguration.shared.setLoggerLevel(FirebaseLoggerLevel.debug)
   }
 
   override func tearDown() {
-    if APITests.useFakeConfig {
+    #if !USE_REAL_CONSOLE
       fakeConsole.empty()
-    } else {
-      console.removeRemoteConfigValue(forKey: Constants.sith)
-      console.removeRemoteConfigValue(forKey: Constants.jedi)
-    }
+    #else
+      if let console {
+        console.removeRemoteConfigValue(forKey: Constants.sith)
+        console.removeRemoteConfigValue(forKey: Constants.jedi)
+      }
+    #endif
     app = nil
     config = nil
     super.tearDown()

@@ -9,6 +9,8 @@ on:
     paths:
     - 'FirebaseRemoteConfig**'
     - 'Interop/Analytics/Public/*.h'
+    - 'IntegrationTesting/HostedTests/**'
+    - 'scripts/secrets/RemoteConfig.json'
     - '.github/workflows/sdk.remoteconfig.yml'
     - '.github/workflows/_spm.yml'
     - '.github/workflows/_spm_analyze.yml'
@@ -72,6 +74,55 @@ jobs:
         fi
     secrets:
       plist_secret: ${{ secrets.GHASecretsGPGPassphrase1 }}
+
+  # Real-console integration tests, in IntegrationTesting/HostedTests.
+  hosted-integration-tests:
+    # Serialize after the CocoaPods job while both run against the same live Remote Config project.
+    needs: remoteconfig-integration
+    if: ${{ !cancelled() && ((github.repository == 'firebase/firebase-ios-sdk' && github.event_name == 'schedule') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) || github.event_name == 'workflow_dispatch') }}
+    runs-on: macos-26
+    env:
+      secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
+      # Fail, rather than skip, if GoogleService-Info.plist or AccessToken.json is missing.
+      TEST_RUNNER_RC_INTEGRATION_TESTS_REQUIRED: 1
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+      - name: Setup simulator
+        uses: ./.github/actions/setup_simulator
+        with:
+          platform: iOS
+      - name: Decrypt secrets and generate access token
+        run: |
+          mkdir -p IntegrationTesting/HostedTests/TestConfig/RemoteConfigHostedTests
+          scripts/repo.sh decrypt --json scripts/secrets/RemoteConfig.json
+          touch IntegrationTesting/HostedTests/TestConfig/RemoteConfigHostedTests/AccessToken.json
+          scripts/generate_access_token.sh "$secrets_passphrase" \
+            scripts/gha-encrypted/RemoteConfigSwiftAPI/ServiceAccount.json.gpg \
+            IntegrationTesting/HostedTests/TestConfig/RemoteConfigHostedTests/AccessToken.json
+      - name: Run RemoteConfigHostedTests
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          timeout_minutes: 20
+          max_attempts: 3
+          retry_wait_seconds: 120
+          command: scripts/build.sh HostedTests-RemoteConfigHostedTests iOS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcodebuild-logs-RemoteConfigHostedTests-iOS
+          path: xcodebuild-*.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcresults-RemoteConfigHostedTests-iOS
+          path: xcresults/*
+          # If the build failed, there is no xcresult. Warn for visibility.
+          if-no-files-found: warn
 
   # Replaces the `--analyze` step of `pod lib lint`.
   spm-analyze:
