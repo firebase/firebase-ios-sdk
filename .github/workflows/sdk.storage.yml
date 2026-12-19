@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
     - 'FirebaseStorage**'
+    - 'IntegrationTesting/HostedTests/**'
+    - 'scripts/secrets/Storage.json'
     - 'FirebaseAuth/Interop/*.h'
     # The wire compatibility unit tests use the shared HTTPWireRecorder.
     - 'FirebaseTestingSupport/WireCompatibility/**'
@@ -35,6 +37,95 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: FirebaseStorageUnit
+
+  # Swift and Objective-C Storage integration tests in IntegrationTesting/HostedTests
+  # against the Storage and Auth emulators. Needs no secrets, so it runs on all PRs
+  # including forks.
+  hosted-emulator-tests:
+    if: (github.repository == 'firebase/firebase-ios-sdk' && github.event_name == 'schedule') || contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
+    runs-on: macos-26
+    env:
+      FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+      - name: Setup simulator
+        uses: ./.github/actions/setup_simulator
+        with:
+          platform: iOS
+      - name: Start Storage and Auth emulators
+        run: |
+          mkdir -p IntegrationTesting/HostedTests/TestConfig/StorageHostedTests
+          cp FirebaseStorage/Tests/Integration/Emulator/GoogleService-Info.plist \
+            IntegrationTesting/HostedTests/TestConfig/StorageHostedTests/GoogleService-Info.plist
+          FirebaseStorage/Tests/Integration/Emulator/start.sh synchronous
+      - name: Run StorageHostedTests (emulator)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        env:
+          TEST_RUNNER_FIREBASE_STORAGE_EMULATOR_HOST: 127.0.0.1:9199
+          TEST_RUNNER_FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+        with:
+          timeout_minutes: 25
+          max_attempts: 3
+          retry_wait_seconds: 120
+          command: scripts/build.sh HostedTests-StorageHostedTests iOS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcodebuild-logs-StorageHostedTests-emulator-iOS
+          path: xcodebuild-*.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcresults-StorageHostedTests-emulator-iOS
+          path: xcresults/*
+          if-no-files-found: warn
+
+  # Swift and Objective-C Storage integration tests against the real Storage backend
+  # on nightly schedules and manual dispatches.
+  hosted-integration-tests:
+    if: github.repository == 'firebase/firebase-ios-sdk' && contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
+    runs-on: macos-26
+    env:
+      FIREBASECI_USE_LATEST_GOOGLEAPPMEASUREMENT: 1
+      secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+      - name: Setup simulator
+        uses: ./.github/actions/setup_simulator
+        with:
+          platform: iOS
+      - name: Decrypt Storage integration secrets
+        run: |
+          mkdir -p IntegrationTesting/HostedTests/TestConfig/StorageHostedTests
+          scripts/repo.sh decrypt --json scripts/secrets/Storage.json
+      - name: Run StorageHostedTests (real backend)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          timeout_minutes: 25
+          max_attempts: 3
+          retry_wait_seconds: 120
+          command: scripts/build.sh HostedTests-StorageHostedTests iOS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcodebuild-logs-StorageHostedTests-real-iOS
+          path: xcodebuild-*.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcresults-StorageHostedTests-real-iOS
+          path: xcresults/*
+          if-no-files-found: warn
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml

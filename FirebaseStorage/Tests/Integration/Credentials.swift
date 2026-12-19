@@ -30,6 +30,6 @@ import Foundation
  */
 
 enum Credentials {
-  static let kUserName = KUSER_NAME
-  static let kPassword = KPASSWORD
+  static let kUserName = ""
+  static let kPassword = ""
 }

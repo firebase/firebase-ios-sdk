@@ -66,12 +66,20 @@ class StorageIntegrationCommon: XCTestCase {
   override class func setUp() {
     if !StorageIntegrationCommon.configured {
       StorageIntegrationCommon.configured = true
-      FirebaseApp.configure()
-      if let storageEmulator {
-        Storage.storage().useEmulator(withHost: storageEmulator.host, port: storageEmulator.port)
-      }
-      if let authEmulator {
-        Auth.auth().useEmulator(withHost: authEmulator.host, port: authEmulator.port)
+      if FirebaseApp.app() == nil {
+        if let plistPath = Bundle(for: StorageIntegrationCommon.self)
+          .path(forResource: "GoogleService-Info", ofType: "plist"),
+          let options = FirebaseOptions(contentsOfFile: plistPath) {
+          FirebaseApp.configure(options: options)
+        } else {
+          FirebaseApp.configure()
+        }
+        if let storageEmulator {
+          Storage.storage().useEmulator(withHost: storageEmulator.host, port: storageEmulator.port)
+        }
+        if let authEmulator {
+          Auth.auth().useEmulator(withHost: authEmulator.host, port: authEmulator.port)
+        }
       }
     }
   }

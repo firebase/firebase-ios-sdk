@@ -66,8 +66,51 @@ NSString *const kTestPassword = KPASSWORD;
 
 @implementation FIRStorageIntegrationTests
 
+static BOOL FIRStorageEmulatorHostAndPort(NSString *envVar,
+                                          NSString **outHost,
+                                          NSInteger *outPort) {
+  NSString *value = NSProcessInfo.processInfo.environment[envVar];
+  if (value.length == 0) {
+    return NO;
+  }
+  NSRange colon = [value rangeOfString:@":" options:NSBackwardsSearch];
+  if (colon.location == NSNotFound) {
+    return NO;
+  }
+  NSString *portString = [value substringFromIndex:colon.location + 1];
+  NSInteger port = [portString integerValue];
+  if (port <= 0) {
+    return NO;
+  }
+  if (outHost) {
+    *outHost = [value substringToIndex:colon.location];
+  }
+  if (outPort) {
+    *outPort = port;
+  }
+  return YES;
+}
+
 + (void)setUp {
-  [FIRApp configure];
+  if ([FIRApp defaultApp] == nil) {
+    NSString *plistPath =
+        [[NSBundle bundleForClass:[self class]] pathForResource:@"GoogleService-Info"
+                                                         ofType:@"plist"];
+    FIROptions *options = plistPath ? [[FIROptions alloc] initWithContentsOfFile:plistPath] : nil;
+    if (options) {
+      [FIRApp configureWithOptions:options];
+    } else {
+      [FIRApp configure];
+    }
+    NSString *host = nil;
+    NSInteger port = 0;
+    if (FIRStorageEmulatorHostAndPort(@"FIREBASE_STORAGE_EMULATOR_HOST", &host, &port)) {
+      [[FIRStorage storage] useEmulatorWithHost:host port:port];
+    }
+    if (FIRStorageEmulatorHostAndPort(@"FIREBASE_AUTH_EMULATOR_HOST", &host, &port)) {
+      [[FIRAuth auth] useEmulatorWithHost:host port:port];
+    }
+  }
 }
 
 - (void)setUp {
@@ -80,12 +123,20 @@ NSString *const kTestPassword = KPASSWORD;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     XCTestExpectation *signInExpectation = [self expectationWithDescription:@"signIn"];
-    [self.auth signInWithEmail:kTestUser
-                      password:kTestPassword
-                    completion:^(FIRAuthDataResult *result, NSError *error) {
-                      XCTAssertNil(error);
-                      [signInExpectation fulfill];
-                    }];
+    if (FIRStorageEmulatorHostAndPort(@"FIREBASE_AUTH_EMULATOR_HOST", NULL, NULL)) {
+      [self.auth signOut:nil];
+      [self.auth signInAnonymouslyWithCompletion:^(FIRAuthDataResult *result, NSError *error) {
+        XCTAssertNil(error);
+        [signInExpectation fulfill];
+      }];
+    } else {
+      [self.auth signInWithEmail:kTestUser
+                        password:kTestPassword
+                      completion:^(FIRAuthDataResult *result, NSError *error) {
+                        XCTAssertNil(error);
+                        [signInExpectation fulfill];
+                      }];
+    }
     [self waitForExpectations];
 
     XCTestExpectation *setUpExpectation = [self expectationWithDescription:@"setUp"];
@@ -155,8 +206,8 @@ NSString *const kTestPassword = KPASSWORD;
 }
 
 - (void)testName {
-  NSString *aGSURI = [NSString
-      stringWithFormat:@"gs://%@.appspot.com/path/to", [[FIRApp defaultApp] options].projectID];
+  NSString *aGSURI =
+      [NSString stringWithFormat:@"gs://%@/path/to", [[FIRApp defaultApp] options].storageBucket];
   FIRStorageReference *ref = [self.storage referenceForURL:aGSURI];
   XCTAssertEqualObjects(ref.description, aGSURI);
 }
@@ -546,10 +597,19 @@ NSString *const kTestPassword = KPASSWORD;
   FIRStorageReference *ref = [self.storage referenceWithPath:@"ios/public/1mb"];
 
   // Download URL format is
-  // "https://firebasestorage.googleapis.com:443/v0/b/{bucket}/o/{path}?alt=media&token={token}"
-  NSString *downloadURLPattern =
-      @"^https:\\/\\/firebasestorage.googleapis.com:443\\/v0\\/b\\/[^\\/]*\\/o\\/"
-      @"ios%2Fpublic%2F1mb\\?alt=media&token=[a-z0-9-]*$";
+  // "{origin}/v0/b/{bucket}/o/{path}?alt=media&token={token}"
+  NSString *origin = @"https://firebasestorage.googleapis.com:443";
+  NSString *emulatorHost = nil;
+  NSInteger emulatorPort = 0;
+  if (FIRStorageEmulatorHostAndPort(@"FIREBASE_STORAGE_EMULATOR_HOST", &emulatorHost,
+                                    &emulatorPort)) {
+    origin = [NSString stringWithFormat:@"http://%@:%ld", emulatorHost, (long)emulatorPort];
+  }
+  NSString *escapedOrigin = [NSRegularExpression escapedPatternForString:origin];
+  NSString *downloadURLPattern = [NSString
+      stringWithFormat:
+          @"^%@\\/v0\\/b\\/[^\\/]*\\/o\\/ios%%2Fpublic%%2F1mb\\?alt=media&token=[a-z0-9-]*$",
+          escapedOrigin];
 
   [ref downloadURLWithCompletion:^(NSURL *downloadURL, NSError *error) {
     XCTAssertNil(error);
@@ -632,6 +692,7 @@ NSString *const kTestPassword = KPASSWORD;
               handler:^(FIRStorageTaskSnapshot *_Nonnull snapshot) {
                 [task cancel];
               }];
+  [task cancel];
 
   [self waitForExpectations];
 }
@@ -661,6 +722,7 @@ NSString *const kTestPassword = KPASSWORD;
               handler:^(FIRStorageTaskSnapshot *_Nonnull snapshot) {
                 [task cancel];
               }];
+  [task cancel];
 
   [self waitForExpectations];
 }
@@ -692,6 +754,10 @@ NSString *const kTestPassword = KPASSWORD;
 }
 
 - (void)testUpdateMetadata {
+  if (FIRStorageEmulatorHostAndPort(@"FIREBASE_STORAGE_EMULATOR_HOST", NULL, NULL)) {
+    XCTSkip(@"The Storage emulator labels metadata responses with the object's gzip "
+            @"Content-Encoding");
+  }
   XCTestExpectation *expectation = [self expectationWithDescription:@"testUpdateMetadata"];
 
   FIRStorageReference *ref = [self.storage referenceWithPath:@"ios/public/1mb"];
@@ -831,6 +897,9 @@ NSString *const kTestPassword = KPASSWORD;
   [task observeStatus:FIRStorageTaskStatusPause
               handler:^(FIRStorageTaskSnapshot *snapshot) {
                 XCTAssertEqualObjects([snapshot description], @"<State: Paused>");
+                // The resumed download continues from the data saved when it paused, which can be
+                // less than it had reported.
+                downloadedBytes = 0;
                 NSLog(@"Resuming");
                 [task resume];
               }];
@@ -880,6 +949,9 @@ NSString *const kTestPassword = KPASSWORD;
   [task observeStatus:FIRStorageTaskStatusPause
               handler:^(FIRStorageTaskSnapshot *snapshot) {
                 XCTAssertEqualObjects([snapshot description], @"<State: Paused>");
+                // The resumed download continues from the data saved when it paused, which can be
+                // less than it had reported.
+                downloadedBytes = 0;
                 NSLog(@"Resuming");
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                   [task resume];
@@ -891,6 +963,9 @@ NSString *const kTestPassword = KPASSWORD;
 }
 
 - (void)testPagedListFiles {
+  if (FIRStorageEmulatorHostAndPort(@"FIREBASE_STORAGE_EMULATOR_HOST", NULL, NULL)) {
+    XCTSkip(@"The Storage emulator doesn't count prefixes toward maxResults");
+  }
   XCTestExpectation *expectation = [self expectationWithDescription:@"testPagedListFiles"];
 
   FIRStorageReference *ref = [self.storage referenceWithPath:@"ios/public/list"];
