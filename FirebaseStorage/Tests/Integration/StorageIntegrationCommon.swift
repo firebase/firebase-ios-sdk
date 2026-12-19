@@ -52,10 +52,15 @@ class StorageIntegrationCommon: XCTestCase {
   private static func emulator(fromVariable name: String) -> (host: String, port: Int)? {
     guard let value = ProcessInfo.processInfo.environment[name],
           let separator = value.lastIndex(of: ":"),
-          let port = Int(value[value.index(after: separator)...]) else {
+          let port = Int(value[value.index(after: separator)...]),
+          port > 0 else {
       return nil
     }
-    return (String(value[..<separator]), port)
+    let host = String(value[..<separator])
+    guard !host.isEmpty else {
+      return nil
+    }
+    return (host, port)
   }
 
   /// Skips a test of production behavior that the Storage emulator doesn't have.
@@ -92,6 +97,9 @@ class StorageIntegrationCommon: XCTestCase {
 
     if !StorageIntegrationCommon.signedIn {
       signInAndWait()
+    }
+    guard StorageIntegrationCommon.signedIn else {
+      return
     }
 
     if !StorageIntegrationCommon.once {
@@ -138,6 +146,11 @@ class StorageIntegrationCommon: XCTestCase {
   }
 
   private func signInAndWait() {
+    if StorageIntegrationCommon.authEmulator == nil,
+       Credentials.kUserName.isEmpty || Credentials.kPassword.isEmpty {
+      XCTFail("Real backend credentials are empty. Decrypt secrets or run against the emulator.")
+      return
+    }
     let expectation = self.expectation(description: #function)
     let completion = { (result: AuthDataResult?, error: Error?) in
       XCTAssertNil(error)

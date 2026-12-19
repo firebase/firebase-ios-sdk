@@ -82,8 +82,12 @@ static BOOL FIRStorageEmulatorHostAndPort(NSString *envVar,
   if (port <= 0) {
     return NO;
   }
+  NSString *host = [value substringToIndex:colon.location];
+  if (host.length == 0) {
+    return NO;
+  }
   if (outHost) {
-    *outHost = [value substringToIndex:colon.location];
+    *outHost = host;
   }
   if (outPort) {
     *outPort = port;
@@ -122,8 +126,14 @@ static BOOL FIRStorageEmulatorHostAndPort(NSString *envVar,
 
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    BOOL useAuthEmulator =
+        FIRStorageEmulatorHostAndPort(@"FIREBASE_AUTH_EMULATOR_HOST", NULL, NULL);
+    if (!useAuthEmulator && (kTestUser.length == 0 || kTestPassword.length == 0)) {
+      XCTFail(@"Real backend credentials are empty. Decrypt secrets or run against the emulator.");
+      return;
+    }
     XCTestExpectation *signInExpectation = [self expectationWithDescription:@"signIn"];
-    if (FIRStorageEmulatorHostAndPort(@"FIREBASE_AUTH_EMULATOR_HOST", NULL, NULL)) {
+    if (useAuthEmulator) {
       [self.auth signOut:nil];
       [self.auth signInAnonymouslyWithCompletion:^(FIRAuthDataResult *result, NSError *error) {
         XCTAssertNil(error);
