@@ -42,13 +42,7 @@ class UserTests: RPCBaseTests {
     options.apiKey = Self.kFakeAPIKey
     options.projectID = "myUserProjectID"
     FirebaseApp.configure(name: "test-UserTests", options: options)
-    #if (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
-      FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
-      let keychainStorageProvider = FakeAuthKeychainStorage()
-    #else
-      let keychainStorageProvider = AuthKeychainStorageReal.shared
-    #endif // (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
-    // FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
+    let keychainStorageProvider = makeTestAuthKeychainStorage()
     auth = Auth(
       app: FirebaseApp.app(name: "test-UserTests")!,
       keychainStorageProvider: keychainStorageProvider,

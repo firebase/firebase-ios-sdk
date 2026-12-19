@@ -34,12 +34,7 @@ class AuthStateChangesAsyncTests: RPCBaseTests {
     FirebaseApp.configure(name: name, options: options)
     let app = FirebaseApp.app(name: name)!
 
-    #if (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
-      FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
-      let keychainStorageProvider = FakeAuthKeychainStorage()
-    #else
-      let keychainStorageProvider = AuthKeychainStorageReal.shared
-    #endif
+    let keychainStorageProvider = makeTestAuthKeychainStorage()
 
     auth = Auth(
       app: app,

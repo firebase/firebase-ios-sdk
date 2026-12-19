@@ -32,13 +32,7 @@ class AuthKeychainServicesTests: XCTestCase {
   }
 
   var keychain: AuthKeychainServices!
-  #if (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
-    FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
-    let storage: AuthKeychainStorage = FakeAuthKeychainStorage()
-  #else
-    let storage: AuthKeychainStorage = AuthKeychainStorageReal.shared
-  #endif // (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
-  // FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
+  let storage: AuthKeychainStorage = makeTestAuthKeychainStorage()
 
   override func setUp() {
     super.setUp()
