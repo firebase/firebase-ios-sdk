@@ -1,0 +1,681 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "AuthUnit"
+    ],
+    "sources": [
+      "FirebaseAuth/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseAuth/Sources/Swift/ActionCode/ActionCodeInfo.swift": {
+      "covered": 21,
+      "lines": 21,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/ActionCode/ActionCodeSettings.swift": {
+      "covered": 43,
+      "lines": 56,
+      "percent": 76.79
+    },
+    "FirebaseAuth/Sources/Swift/ActionCode/ActionCodeURL.swift": {
+      "covered": 28,
+      "lines": 28,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AppCheckInterop+FirebaseAuth.swift": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Auth/Auth+Async.swift": {
+      "covered": 80,
+      "lines": 80,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Auth/Auth.swift": {
+      "covered": 1887,
+      "lines": 2500,
+      "percent": 75.48
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AuthComponent.swift": {
+      "covered": 16,
+      "lines": 72,
+      "percent": 22.22
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AuthDataResult.swift": {
+      "covered": 21,
+      "lines": 22,
+      "percent": 95.45
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AuthDispatcher.swift": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AuthSettings.swift": {
+      "covered": 11,
+      "lines": 14,
+      "percent": 78.57
+    },
+    "FirebaseAuth/Sources/Swift/Auth/AuthTokenResult.swift": {
+      "covered": 62,
+      "lines": 85,
+      "percent": 72.94
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/AuthCredential.swift": {
+      "covered": 3,
+      "lines": 7,
+      "percent": 42.86
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/AuthProviderID.swift": {
+      "covered": 24,
+      "lines": 27,
+      "percent": 88.89
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/EmailAuthProvider.swift": {
+      "covered": 35,
+      "lines": 37,
+      "percent": 94.59
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/FacebookAuthProvider.swift": {
+      "covered": 17,
+      "lines": 17,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/GameCenterAuthProvider.swift": {
+      "covered": 41,
+      "lines": 118,
+      "percent": 34.75
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/GitHubAuthProvider.swift": {
+      "covered": 17,
+      "lines": 17,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/GoogleAuthProvider.swift": {
+      "covered": 21,
+      "lines": 21,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/OAuthCredential.swift": {
+      "covered": 65,
+      "lines": 74,
+      "percent": 87.84
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/OAuthProvider.swift": {
+      "covered": 333,
+      "lines": 422,
+      "percent": 78.91
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/PhoneAuthCredential.swift": {
+      "covered": 34,
+      "lines": 35,
+      "percent": 97.14
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/PhoneAuthProvider.swift": {
+      "covered": 375,
+      "lines": 575,
+      "percent": 65.22
+    },
+    "FirebaseAuth/Sources/Swift/AuthProvider/TwitterAuthProvider.swift": {
+      "covered": 21,
+      "lines": 21,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/AuthBackend.swift": {
+      "covered": 418,
+      "lines": 463,
+      "percent": 90.28
+    },
+    "FirebaseAuth/Sources/Swift/Backend/AuthBackendRPCIssuer.swift": {
+      "covered": 47,
+      "lines": 47,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/AuthRPCRequest.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/AuthRPCResponse.swift": {
+      "covered": 0,
+      "lines": 3,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/AuthRequestConfiguration.swift": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/IdentityToolkitRequest.swift": {
+      "covered": 51,
+      "lines": 57,
+      "percent": 89.47
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/CreateAuthURIRequest.swift": {
+      "covered": 24,
+      "lines": 36,
+      "percent": 66.67
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/CreateAuthURIResponse.swift": {
+      "covered": 14,
+      "lines": 14,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/DeleteAccountRequest.swift": {
+      "covered": 11,
+      "lines": 11,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/DeleteAccountResponse.swift": {
+      "covered": 1,
+      "lines": 1,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/EmailLinkSignInRequest.swift": {
+      "covered": 16,
+      "lines": 18,
+      "percent": 88.89
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/EmailLinkSignInResponse.swift": {
+      "covered": 13,
+      "lines": 20,
+      "percent": 65.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetAccountInfoRequest.swift": {
+      "covered": 7,
+      "lines": 7,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetAccountInfoResponse.swift": {
+      "covered": 65,
+      "lines": 66,
+      "percent": 98.48
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetOOBConfirmationCodeRequest.swift": {
+      "covered": 112,
+      "lines": 126,
+      "percent": 88.89
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetOOBConfirmationCodeResponse.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetProjectConfigRequest.swift": {
+      "covered": 6,
+      "lines": 6,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetProjectConfigResponse.swift": {
+      "covered": 8,
+      "lines": 14,
+      "percent": 57.14
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetRecaptchaConfigRequest.swift": {
+      "covered": 15,
+      "lines": 17,
+      "percent": 88.24
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/GetRecaptchaConfigResponse.swift": {
+      "covered": 14,
+      "lines": 14,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Enroll/FinalizeMFAEnrollmentRequest.swift": {
+      "covered": 37,
+      "lines": 49,
+      "percent": 75.51
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Enroll/FinalizeMFAEnrollmentResponse.swift": {
+      "covered": 6,
+      "lines": 10,
+      "percent": 60.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Enroll/StartMFAEnrollmentRequest.swift": {
+      "covered": 50,
+      "lines": 52,
+      "percent": 96.15
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Enroll/StartMFAEnrollmentResponse.swift": {
+      "covered": 8,
+      "lines": 10,
+      "percent": 80.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/SignIn/FinalizeMFASignInRequest.swift": {
+      "covered": 21,
+      "lines": 25,
+      "percent": 84.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/SignIn/FinalizeMFASignInResponse.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/SignIn/StartMFASignInRequest.swift": {
+      "covered": 34,
+      "lines": 36,
+      "percent": 94.44
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/SignIn/StartMFASignInResponse.swift": {
+      "covered": 7,
+      "lines": 7,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Unenroll/WithdrawMFARequest.swift": {
+      "covered": 0,
+      "lines": 20,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/MultiFactor/Unenroll/WithdrawMFAResponse.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/AuthProtoMFAEnrollment.swift": {
+      "covered": 11,
+      "lines": 11,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/AuthProtoTimestamp.swift": {
+      "covered": 21,
+      "lines": 21,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/Phone/AuthProtoFinalizeMFAPhoneRequestInfo.swift": {
+      "covered": 0,
+      "lines": 17,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/Phone/AuthProtoFinalizeMFAPhoneResponseInfo.swift": {
+      "covered": 0,
+      "lines": 3,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/Phone/AuthProtoStartMFAPhoneRequestInfo.swift": {
+      "covered": 32,
+      "lines": 37,
+      "percent": 86.49
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/Phone/AuthProtoStartMFAPhoneResponseInfo.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/TOTP/AuthProtoFinalizeMFATOTPEnrollmentRequestInfo.swift": {
+      "covered": 9,
+      "lines": 12,
+      "percent": 75.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/TOTP/AuthProtoFinalizeMFATOTPEnrollmentResponseInfo.swift": {
+      "covered": 13,
+      "lines": 13,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/TOTP/AuthProtoFinalizeMFATOTPSignInRequestInfo.swift": {
+      "covered": 14,
+      "lines": 17,
+      "percent": 82.35
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/TOTP/AuthProtoStartMFATOTPEnrollmentRequestInfo.swift": {
+      "covered": 11,
+      "lines": 14,
+      "percent": 78.57
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/TOTP/AuthProtoStartMFATOTPEnrollmentResponseInfo.swift": {
+      "covered": 0,
+      "lines": 1,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/ResetPasswordRequest.swift": {
+      "covered": 15,
+      "lines": 17,
+      "percent": 88.24
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/ResetPasswordResponse.swift": {
+      "covered": 5,
+      "lines": 5,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/RevokeTokenRequest.swift": {
+      "covered": 20,
+      "lines": 20,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/RevokeTokenResponse.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SecureTokenRequest.swift": {
+      "covered": 47,
+      "lines": 65,
+      "percent": 72.31
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SecureTokenResponse.swift": {
+      "covered": 14,
+      "lines": 16,
+      "percent": 87.5
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SendVerificationTokenRequest.swift": {
+      "covered": 33,
+      "lines": 35,
+      "percent": 94.29
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SendVerificationTokenResponse.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SetAccountInfoRequest.swift": {
+      "covered": 64,
+      "lines": 66,
+      "percent": 96.97
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SetAccountInfoResponse.swift": {
+      "covered": 18,
+      "lines": 18,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SignInWithGameCenterRequest.swift": {
+      "covered": 38,
+      "lines": 38,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SignInWithGameCenterResponse.swift": {
+      "covered": 14,
+      "lines": 14,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SignUpNewUserRequest.swift": {
+      "covered": 42,
+      "lines": 44,
+      "percent": 95.45
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/SignUpNewUserResponse.swift": {
+      "covered": 5,
+      "lines": 5,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyAssertionRequest.swift": {
+      "covered": 134,
+      "lines": 141,
+      "percent": 95.04
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyAssertionResponse.swift": {
+      "covered": 66,
+      "lines": 77,
+      "percent": 85.71
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyCustomTokenRequest.swift": {
+      "covered": 15,
+      "lines": 17,
+      "percent": 88.24
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyCustomTokenResponse.swift": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyPasswordRequest.swift": {
+      "covered": 36,
+      "lines": 36,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyPasswordResponse.swift": {
+      "covered": 16,
+      "lines": 16,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyPhoneNumberRequest.swift": {
+      "covered": 66,
+      "lines": 70,
+      "percent": 94.29
+    },
+    "FirebaseAuth/Sources/Swift/Backend/RPC/VerifyPhoneNumberResponse.swift": {
+      "covered": 11,
+      "lines": 14,
+      "percent": 78.57
+    },
+    "FirebaseAuth/Sources/Swift/Backend/VerifyClientRequest.swift": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Backend/VerifyClientResponse.swift": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Base64URLEncodedStringExtension.swift": {
+      "covered": 6,
+      "lines": 6,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/MultiFactor.swift": {
+      "covered": 37,
+      "lines": 330,
+      "percent": 11.21
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/MultiFactorAssertion.swift": {
+      "covered": 0,
+      "lines": 3,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/MultiFactorInfo.swift": {
+      "covered": 39,
+      "lines": 40,
+      "percent": 97.5
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/MultiFactorResolver.swift": {
+      "covered": 6,
+      "lines": 102,
+      "percent": 5.88
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/MultiFactorSession.swift": {
+      "covered": 25,
+      "lines": 28,
+      "percent": 89.29
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/Phone/PhoneMultiFactorAssertion.swift": {
+      "covered": 0,
+      "lines": 3,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/Phone/PhoneMultiFactorGenerator.swift": {
+      "covered": 0,
+      "lines": 5,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/Phone/PhoneMultiFactorInfo.swift": {
+      "covered": 19,
+      "lines": 21,
+      "percent": 90.48
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/TOTP/TOTPMultFactorAssertion.swift": {
+      "covered": 0,
+      "lines": 5,
+      "percent": 0.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/TOTP/TOTPMultiFactorGenerator.swift": {
+      "covered": 71,
+      "lines": 92,
+      "percent": 77.17
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/TOTP/TOTPMultiFactorInfo.swift": {
+      "covered": 9,
+      "lines": 9,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/MultiFactor/TOTP/TOTPSecret.swift": {
+      "covered": 11,
+      "lines": 39,
+      "percent": 28.21
+    },
+    "FirebaseAuth/Sources/Swift/Storage/AuthKeychainServices.swift": {
+      "covered": 162,
+      "lines": 212,
+      "percent": 76.42
+    },
+    "FirebaseAuth/Sources/Swift/Storage/AuthKeychainStorageReal.swift": {
+      "covered": 4,
+      "lines": 13,
+      "percent": 30.77
+    },
+    "FirebaseAuth/Sources/Swift/Storage/AuthUserDefaults.swift": {
+      "covered": 25,
+      "lines": 26,
+      "percent": 96.15
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthAPNSToken.swift": {
+      "covered": 12,
+      "lines": 12,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthAPNSTokenManager.swift": {
+      "covered": 182,
+      "lines": 259,
+      "percent": 70.27
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthAppCredential.swift": {
+      "covered": 17,
+      "lines": 18,
+      "percent": 94.44
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthAppCredentialManager.swift": {
+      "covered": 88,
+      "lines": 88,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthNotificationManager.swift": {
+      "covered": 145,
+      "lines": 161,
+      "percent": 90.06
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/AuthStoredUserManager.swift": {
+      "covered": 40,
+      "lines": 164,
+      "percent": 24.39
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/SecureTokenService.swift": {
+      "covered": 155,
+      "lines": 163,
+      "percent": 95.09
+    },
+    "FirebaseAuth/Sources/Swift/SystemService/TokenRefreshCoalescer.swift": {
+      "covered": 37,
+      "lines": 37,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/User/AdditionalUserInfo.swift": {
+      "covered": 34,
+      "lines": 40,
+      "percent": 85.0
+    },
+    "FirebaseAuth/Sources/Swift/User/User.swift": {
+      "covered": 1752,
+      "lines": 2565,
+      "percent": 68.3
+    },
+    "FirebaseAuth/Sources/Swift/User/UserInfoImpl.swift": {
+      "covered": 61,
+      "lines": 64,
+      "percent": 95.31
+    },
+    "FirebaseAuth/Sources/Swift/User/UserMetadata.swift": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/User/UserProfileChangeRequest.swift": {
+      "covered": 134,
+      "lines": 174,
+      "percent": 77.01
+    },
+    "FirebaseAuth/Sources/Swift/User/UserProfileUpdate.swift": {
+      "covered": 128,
+      "lines": 147,
+      "percent": 87.07
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthCondition.swift": {
+      "covered": 16,
+      "lines": 16,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthDefaultUIDelegate.swift": {
+      "covered": 15,
+      "lines": 47,
+      "percent": 31.91
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthErrorUtils.swift": {
+      "covered": 400,
+      "lines": 472,
+      "percent": 84.75
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthErrors.swift": {
+      "covered": 313,
+      "lines": 375,
+      "percent": 83.47
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthLog.swift": {
+      "covered": 15,
+      "lines": 18,
+      "percent": 83.33
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthRecaptchaVerifier.swift": {
+      "covered": 106,
+      "lines": 189,
+      "percent": 56.08
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthTokenLifetime.swift": {
+      "covered": 27,
+      "lines": 27,
+      "percent": 100.0
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthUIDelegate.swift": {
+      "covered": 3,
+      "lines": 6,
+      "percent": 50.0
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthURLPresenter.swift": {
+      "covered": 58,
+      "lines": 153,
+      "percent": 37.91
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthWebUtils.swift": {
+      "covered": 204,
+      "lines": 224,
+      "percent": 91.07
+    },
+    "FirebaseAuth/Sources/Swift/Utilities/AuthWebViewController.swift": {
+      "covered": 0,
+      "lines": 69,
+      "percent": 0.0
+    }
+  },
+  "total": {
+    "covered": 9357,
+    "lines": 12763,
+    "percent": 73.31
+  },
+  "unmeasured": [
+    "FirebaseAuth/Sources/ObjC/FIRAuth.m",
+    "FirebaseAuth/Sources/ObjC/FIRAuthErrorUtils.m",
+    "FirebaseAuth/Sources/ObjC/FIRAuthProvider.m",
+    "FirebaseAuth/Sources/ObjC/FIRMultiFactorConstants.m",
+    "FirebaseAuth/Sources/Swift/ActionCode/ActionCodeOperation.swift",
+    "FirebaseAuth/Sources/Swift/Auth/AuthGlobalWorkQueue.swift",
+    "FirebaseAuth/Sources/Swift/Auth/AuthOperationType.swift",
+    "FirebaseAuth/Sources/Swift/AuthProvider/FederatedAuthProvider.swift",
+    "FirebaseAuth/Sources/Swift/Backend/RPC/AuthMFAResponse.swift",
+    "FirebaseAuth/Sources/Swift/Backend/RPC/Proto/AuthProto.swift",
+    "FirebaseAuth/Sources/Swift/Storage/AuthKeychainStorage.swift",
+    "FirebaseAuth/Sources/Swift/SystemService/AuthAPNSTokenType.swift",
+    "FirebaseAuth/Sources/Swift/User/UserInfo.swift",
+    "FirebaseAuth/Sources/Swift/Utilities/AuthInternalErrors.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

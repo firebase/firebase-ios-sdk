@@ -41,11 +41,13 @@ class AuthTests: RPCBaseTests {
     let name = "test-AuthTests\(AuthTests.testNum)"
     AuthTests.testNum = AuthTests.testNum + 1
     FirebaseApp.configure(name: name, options: options)
-    #if (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) || SWIFT_PACKAGE
+    #if (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
+      FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
       let keychainStorageProvider = FakeAuthKeychainStorage()
     #else
       let keychainStorageProvider = AuthKeychainStorageReal.shared
-    #endif // (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) || SWIFT_PACKAGE
+    #endif // (os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN) ||
+    // FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
 
     // Stub the implementation to save the token refresh task for later execution.
     let authDispatcher = AuthDispatcher { delay, queue, task in
