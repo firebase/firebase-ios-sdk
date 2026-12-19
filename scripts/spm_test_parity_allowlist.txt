@@ -56,7 +56,7 @@ FirebaseDatabase/Tests/Integration/*.m  # gap: FirebaseDatabase Objective-C inte
 FirebaseDatabase/Tests/Integration/AppHost/  # gap: app host for the FirebaseDatabase integration test spec
 
 # Functions
-FirebaseFunctions/Tests/ObjCIntegration/ObjCPPAPITests.mm  # gap: excluded from FirebaseFunctionsObjCIntegration; compile-only ObjC++ API test
+FirebaseFunctions/Tests/ObjCIntegration/ObjCPPFunctionsAPITests.mm  # xcodeproj: ClientApp.xcodeproj (compiled with -fcxx-modules; SwiftPM targets can't pass unsafeFlags)
 
 # In-App Messaging
 FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp/  # gap: Podfile UI test app; to be revived on the local package
@@ -81,7 +81,7 @@ FirebaseSessions/Tests/TestApp/  # gap: AppQualityDevApp Podfile app (sdk.sessio
 # Storage
 FirebaseStorage/Tests/Integration/  # gap: FirebaseStorage integration test spec
 FirebaseStorage/Tests/ObjCIntegration/FIRStorageIntegrationTests.m  # gap: excluded from StorageObjCIntegration; FirebaseStorage ObjC integration test spec
-FirebaseStorage/Tests/ObjCIntegration/ObjCPPAPITests.mm  # gap: excluded from StorageObjCIntegration; compile-only ObjC++ API test
+FirebaseStorage/Tests/ObjCIntegration/ObjCPPStorageAPITests.mm  # xcodeproj: ClientApp.xcodeproj (compiled with -fcxx-modules; SwiftPM targets can't pass unsafeFlags)
 
 # Firestore
 Firestore/Example/  # phase6: Firestore/Example/Firestore.xcodeproj via CocoaPods; scripts/check_test_inclusion.py checks Tests membership
