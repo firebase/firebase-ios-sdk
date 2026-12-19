@@ -590,6 +590,10 @@ func packageTargets() -> [Target] {
       ],
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
+        // Hostless SPM unit tests lack a keychain entitlement (-34018 on simulators).
+        // Opt into FakeAuthKeychainStorage explicitly rather than keying off SWIFT_PACKAGE,
+        // so hosted SPM suites can test AuthKeychainStorageReal.
+        .define("FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN"),
       ]
     ),
     // Fakes for testing code that uses FirebaseAuth. `PhoneAuthProviderFake` is iOS only, like
