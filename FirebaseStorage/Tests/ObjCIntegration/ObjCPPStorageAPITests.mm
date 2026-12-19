@@ -12,16 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#import <XCTest/XCTest.h>
+#import <Foundation/Foundation.h>
 
+#if __has_feature(modules)
+@import FirebaseCore;
+@import FirebaseStorage;
+#else
 #import "FirebaseCore/FirebaseCore.h"
 #import "FirebaseStorage/FIRStorageTypedefs.h"
 #import "FirebaseStorage/FirebaseStorage-Swift.h"
+#endif
 
-@interface ObjCPPAPICoverage : XCTestCase
+@interface FIRStorageObjCPPAPICoverage : NSObject
 @end
 
-@implementation ObjCPPAPICoverage
+@implementation FIRStorageObjCPPAPICoverage
 
 - (void)FIRStorageApis {
   FIRApp *app = [FIRApp defaultApp];

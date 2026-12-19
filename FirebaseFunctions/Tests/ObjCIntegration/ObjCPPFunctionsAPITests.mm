@@ -12,15 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#import <XCTest/XCTest.h>
+#import <Foundation/Foundation.h>
 
+#if __has_feature(modules)
+@import FirebaseCore;
+@import FirebaseFunctions;
+#else
 #import <FirebaseFunctions/FirebaseFunctions-Swift.h>
 #import "FirebaseCore/FirebaseCore.h"
+#endif
 
-@interface ObjCPPAPICoverage : XCTestCase
+@interface FIRFunctionsObjCPPAPICoverage : NSObject
 @end
 
-@implementation ObjCPPAPICoverage
+@implementation FIRFunctionsObjCPPAPICoverage
 
 - (void)apis {
 #pragma mark - Functions

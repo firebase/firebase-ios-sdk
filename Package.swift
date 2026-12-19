@@ -823,9 +823,10 @@ func packageTargets() -> [Target] {
       dependencies: ["FirebaseFunctions",
                      "SharedTestUtilities"],
       path: "FirebaseFunctions/Tests/ObjCIntegration",
-      // See https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730
+      // Compiled by IntegrationTesting/ClientApp/ClientApp.xcodeproj with -fcxx-modules
+      // (see https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730).
       exclude: [
-        "ObjCPPAPITests.mm",
+        "ObjCPPFunctionsAPITests.mm",
       ],
       cSettings: [
         .headerSearchPath("../../.."),
@@ -1297,9 +1298,10 @@ func packageTargets() -> [Target] {
       dependencies: ["FirebaseStorage"],
       path: "FirebaseStorage/Tests/ObjCIntegration",
       exclude: [
-        // See https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730
         "FIRStorageIntegrationTests.m",
-        "ObjCPPAPITests.mm",
+        // Compiled by IntegrationTesting/ClientApp/ClientApp.xcodeproj with -fcxx-modules
+        // (see https://forums.swift.org/t/importing-swift-libraries-from-objective-c/56730).
+        "ObjCPPStorageAPITests.mm",
         "Credentials.h",
       ],
       cSettings: [
