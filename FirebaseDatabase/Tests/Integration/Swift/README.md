@@ -2,8 +2,6 @@
 
 The `DatabaseIntegration` Swift Package Manager test target runs these tests
 against the [Realtime Database emulator](https://firebase.google.com/docs/emulator-suite/connect_rtdb).
-They cover the same behavior as the Objective-C integration tests in
-`FirebaseDatabase/Tests/Integration/*.m`, which run through CocoaPods.
 
 ## Running the tests
 

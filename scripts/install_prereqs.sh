@@ -78,9 +78,6 @@ case "$project-$platform-$method" in
   CombineSwift-*)
     ;;
 
-  Database-*)
-    ;;
-
   Functions-*)
     # Start server for Functions integration tests.
     ./FirebaseFunctions/Backend/start.sh synchronous
