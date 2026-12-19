@@ -112,10 +112,9 @@ jobs:
     with:
       product: ${{ matrix.target }}
       platform: ${{ matrix.platform }}
-      method: xcodebuild
+      method: spm
       setup_command: |
         scripts/decrypt_gha_secret.sh scripts/gha-encrypted/messaging-sample-plist.gpg \
           FirebaseMessaging/Apps/Shared/GoogleService-Info.plist "$plist_secret"
-        scripts/install_prereqs.sh ${{ matrix.target }} ${{ matrix.platform }}
     secrets:
       plist_secret: ${{ secrets.GHASecretsGPGPassphrase1 }}
