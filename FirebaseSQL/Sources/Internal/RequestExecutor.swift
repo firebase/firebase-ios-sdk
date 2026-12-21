@@ -42,6 +42,10 @@ struct ExecutedResponse: Sendable {
 ///   token when App Check fails, so that the server decides whether App Check is enforced.
 /// - The tokens are never sent over plain HTTP to a host other than a loopback host: such a
 ///   request fails instead, like the callable functions of Cloud Functions for Firebase.
+/// - The telemetry headers (`x-goog-api-client`, `x-client-version`, and `x-firebase-gmpid`) are
+///   sent only while the app allows data collection (`isDataCollectionDefaultEnabled` of the
+///   `FirebaseApp`), as Firebase Data Connect does. The flag is read for each request, so that a
+///   change applies to the next request. The tokens don't depend on it.
 /// - When the server answers `401` because it rejects a token, the tokens are refreshed and the
 ///   request is sent once more, even a write: the server rejects a token before it runs the
 ///   request. When the refresh of the Firebase Authentication token fails, the request fails with
@@ -63,6 +67,7 @@ final class RequestExecutor: Sendable {
 
   private let schemaName: String?
   private let appID: String?
+  private let isDataCollectionEnabled: @Sendable () -> Bool
   private let tokenProvider: TokenProvider
   private let transport: any HTTPTransport
   private let instanceHeaders: HTTPHeaders
@@ -103,6 +108,8 @@ final class RequestExecutor: Sendable {
   ///   - schemaName: The schema of the requests, sent in `Accept-Profile` or `Content-Profile`, or
   ///     `nil` to send no header, so that the server uses the default schema of the service.
   ///   - appID: The Firebase app ID, sent in `x-firebase-gmpid`.
+  ///   - isDataCollectionEnabled: Returns whether the app allows data collection, without which
+  ///     the telemetry headers aren't sent.
   ///   - tokenProvider: Gets the tokens of the requests.
   ///   - transport: Sends the requests.
   ///   - instanceHeaders: The headers of the settings of the instance, which every request sends.
@@ -110,6 +117,7 @@ final class RequestExecutor: Sendable {
   init(serviceURL: URL,
        schemaName: String?,
        appID: String?,
+       isDataCollectionEnabled: @escaping @Sendable () -> Bool,
        tokenProvider: TokenProvider,
        transport: any HTTPTransport,
        instanceHeaders: HTTPHeaders,
@@ -117,6 +125,7 @@ final class RequestExecutor: Sendable {
     self.serviceURL = serviceURL
     self.schemaName = schemaName
     self.appID = appID
+    self.isDataCollectionEnabled = isDataCollectionEnabled
     self.tokenProvider = tokenProvider
     self.transport = transport
     self.instanceHeaders = instanceHeaders
@@ -349,11 +358,14 @@ final class RequestExecutor: Sendable {
     if let token = tokens.appCheck {
       urlRequest.setValue(token, forHTTPHeaderField: "X-Firebase-AppCheck")
     }
-    urlRequest.setValue(SQLConstants.apiClientHeaderValue, forHTTPHeaderField: "x-goog-api-client")
-    urlRequest.setValue(SQLConstants.clientVersionHeaderValue,
-                        forHTTPHeaderField: "x-client-version")
-    if let appID, !appID.isEmpty {
-      urlRequest.setValue(appID, forHTTPHeaderField: "x-firebase-gmpid")
+    if isDataCollectionEnabled() {
+      urlRequest.setValue(SQLConstants.apiClientHeaderValue,
+                          forHTTPHeaderField: "x-goog-api-client")
+      urlRequest.setValue(SQLConstants.clientVersionHeaderValue,
+                          forHTTPHeaderField: "x-client-version")
+      if let appID, !appID.isEmpty {
+        urlRequest.setValue(appID, forHTTPHeaderField: "x-firebase-gmpid")
+      }
     }
     if attempt > 0 {
       urlRequest.setValue(String(attempt), forHTTPHeaderField: "X-Retry-Count")

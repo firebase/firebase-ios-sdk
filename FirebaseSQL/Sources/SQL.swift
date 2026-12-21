@@ -395,6 +395,7 @@ public final class SQL: Sendable {
       serviceURL: serviceURL,
       schemaName: config.schemaName,
       appID: app.options.googleAppID,
+      isDataCollectionEnabled: { app.isDataCollectionDefaultEnabled },
       tokenProvider: TokenProvider(auth: auth, appCheck: appCheck),
       transport: transport,
       instanceHeaders: HTTPHeaders(settings.headers),
