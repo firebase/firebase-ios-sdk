@@ -392,10 +392,7 @@ final class SQLTests: XCTestCase {
 
       XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
       XCTAssertEqual(error?.category, .client)
-      XCTAssertEqual(
-        error?.message,
-        "The header '\(name)' is reserved by the SDK and cannot be set with SQLSettings.headers."
-      )
+      XCTAssertEqual(error?.message, "The header '\(name)' is reserved by the SDK.")
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
     // No call created the instance.

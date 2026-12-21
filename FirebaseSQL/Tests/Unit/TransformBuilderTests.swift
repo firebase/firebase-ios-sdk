@@ -434,10 +434,7 @@ final class TransformBuilderTests: XCTestCase {
         code: FirebaseSQLError.Code.reservedHeader
       )
 
-      XCTAssertEqual(
-        error?.message,
-        "The header '\(name)' is reserved by the SDK and cannot be set with setHeader()."
-      )
+      XCTAssertEqual(error?.message, "The header '\(name)' is reserved by the SDK.")
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
   }

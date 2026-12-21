@@ -106,13 +106,14 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
   /// Returns why a header can't be set, or `nil` when it can: a name that is reserved or that is
   /// not a valid header name, or a value with a line break, which would start another header.
   ///
-  /// - Parameter source: Where the header comes from, for the message, for example `setHeader()`.
+  /// - Parameter source: Where the header comes from, for the message of an invalid name or value,
+  ///   for example `setHeader()`.
   static func validationError(name: String, value: String, source: String) -> FirebaseSQLError? {
     let lowercaseName = name.lowercased()
     if reserved.contains(lowercaseName) {
       return .client(
         FirebaseSQLError.Code.reservedHeader,
-        "The header '\(name)' is reserved by the SDK and cannot be set with \(source)."
+        "The header '\(name)' is reserved by the SDK."
       )
     }
     if name.isEmpty || !name.unicodeScalars.allSatisfy({ tokenCharacters.contains($0) }) {
