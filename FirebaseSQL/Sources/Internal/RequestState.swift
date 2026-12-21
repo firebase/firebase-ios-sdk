@@ -362,26 +362,16 @@ struct RequestState: Sendable {
 
   /// The headers of the request, without the headers that the executor adds: the `Accept` and
   /// `Prefer` headers that the calls compute, and the headers of `setHeader(name:value:)`, which
-  /// win over the computed ones, except `Prefer`, whose preferences are merged.
+  /// can't have the names of the computed headers, because they are reserved.
   func requestHeaders() -> HTTPHeaders {
     var headers = HTTPHeaders()
     if let accept = acceptHeader() {
       headers["Accept"] = accept
     }
-    var customPreferences: [String] = []
     for header in customHeaders {
-      if HTTPHeaders.isPrefer(header.name) {
-        if !header.value.isEmpty {
-          customPreferences.append(header.value)
-        }
-      } else {
-        headers[header.name] = header.value
-      }
+      headers[header.name] = header.value
     }
-    // PostgREST uses the first value of each preference. The preferences that keep a write safe go
-    // first, so that a custom `Prefer` can't turn them off, and the custom preferences go next, so
-    // that they win over the other preferences of the SDK.
-    let preferences = safetyPreferences() + customPreferences + otherPreferences()
+    let preferences = self.preferences()
     if !preferences.isEmpty {
       headers["Prefer"] = preferences.joined(separator: ",")
     }
@@ -474,15 +464,13 @@ struct RequestState: Sendable {
     }
   }
 
-  /// The preferences that keep a write safe: `max-affected`, with `handling=strict`, so that a
+  /// The preferences of the `Prefer` header. `max-affected` comes with `handling=strict`, so that a
   /// server that can't apply it rejects the request with `PGRST122` instead of running it.
-  private func safetyPreferences() -> [String] {
-    guard let maxAffected else { return [] }
-    return ["handling=strict", "max-affected=\(maxAffected)"]
-  }
-
-  private func otherPreferences() -> [String] {
+  private func preferences() -> [String] {
     var preferences: [String] = []
+    if let maxAffected {
+      preferences += ["handling=strict", "max-affected=\(maxAffected)"]
+    }
     if let returning { preferences.append("return=\(returning.rawValue)") }
     if let count { preferences.append("count=\(count.rawValue)") }
     if missingDefault { preferences.append("missing=default") }

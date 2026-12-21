@@ -32,8 +32,8 @@ struct ExecutedResponse: Sendable {
 ///
 /// Every request gets the headers that the SDK owns: the headers of the ``SQLSettings`` of the
 /// instance, the `Content-Type` of a write, the header of the schema, the tokens, and the
-/// telemetry headers. A header of the request wins over a header of the instance, except
-/// `Prefer`, whose preferences are merged, the request's first.
+/// telemetry headers. A header of the request wins over the header of the instance with the same
+/// name.
 ///
 /// - The Firebase Authentication token of the signed-in user is sent in the `x-firebase-auth-token`
 ///   header. Without a signed-in user, the request is sent without a token, and the server decides
@@ -183,18 +183,11 @@ final class RequestExecutor: Sendable {
 
   func prepare(_ requestState: RequestState) throws -> PreparedRequest {
     var headers = requestState.requestHeaders()
-    for header in instanceHeaders {
-      if let requestValue = headers[header.name] {
-        if HTTPHeaders.isPrefer(header.name) {
-          // PostgREST uses the first value of each preference, so the request's preferences win.
-          headers[header.name] = "\(requestValue),\(header.value)"
-        }
-      } else {
-        headers[header.name] = header.value
-      }
+    for header in instanceHeaders where headers[header.name] == nil {
+      headers[header.name] = header.value
     }
     let isWrite = !requestState.isRead
-    if isWrite, headers["Content-Type"] == nil {
+    if isWrite {
       headers["Content-Type"] = "application/json"
     }
     if let schemaName {

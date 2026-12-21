@@ -63,17 +63,14 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
 
   // MARK: - Names
 
-  /// Whether `name` is `Prefer`, ignoring case.
-  static func isPrefer(_ name: String) -> Bool {
-    name.caseInsensitiveCompare("Prefer") == .orderedSame
-  }
-
   /// The headers that the SDK reserves, in lowercase: the headers that it sets itself,
   /// `Authorization`, which the server also reads as a credential, `X-Firebase-Auth-Impersonate`,
-  /// with which the Admin SDKs run a request as another user, and the routing and heartbeat
-  /// headers that Firebase reserves. An app can't set them, so that the tokens and the schema of a
-  /// request always come from the app and the config, the server records the real versions and app
-  /// ID, and a request reaches the service of its URL.
+  /// with which the Admin SDKs run a request as another user, the routing and heartbeat headers
+  /// that Firebase reserves, and the headers of the PostgREST options, which the methods of the
+  /// builders control. An app can't set them, so that the tokens and the schema of a request always
+  /// come from the app and the config, the server records the real versions and app ID, a request
+  /// reaches the service of its URL, and PostgREST applies the options that the methods of the
+  /// request set.
   static let reserved: Set<String> = [
     "x-firebase-auth-token",
     // The server rejects a request with both this header and the token of a signed-in user, and
@@ -90,6 +87,13 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
     "content-profile",
     // The SDK numbers the retries itself.
     "x-retry-count",
+    // PostgREST reads these headers for the options that calls such as `count`, `single()`,
+    // `csv()`, and `range(from:to:)` set, so a custom value would conflict with them.
+    "prefer",
+    "accept",
+    "content-type",
+    "range",
+    "range-unit",
     // The SDK sends none of these headers: the load balancer reads the service from the path of the
     // URL instead of the routing headers, and the heartbeat headers are for the Firebase platform.
     "x-firebase-sqlconnect-affinity",
