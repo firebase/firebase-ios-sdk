@@ -74,18 +74,26 @@ import Foundation
               let application = rawApplication.takeUnretainedValue() as? UIApplication else {
           return
         }
-        if let url = URL(string: qrCodeURL), application.canOpenURL(url) {
+        guard let url = URL(string: qrCodeURL) else {
+          AuthLog.logError(code: "I-AUT000019",
+                           message: "Cannot open TOTP QR code URL: malformed URL.")
+          return
+        }
+        if application.canOpenURL(url) {
           application.open(url, options: [:], completionHandler: nil)
         } else {
-          AuthLog.logError(code: "I-AUT000019",
-                           message: "URL: \(qrCodeURL) cannot be opened")
+          AuthLog.logError(
+            code: "I-AUT000019",
+            message: "Cannot open TOTP QR code URL: no compatible OTP app available or " +
+              "'otpauth' missing from LSApplicationQueriesSchemes."
+          )
         }
       #elseif os(macOS)
         if let url = URL(string: qrCodeURL) {
           NSWorkspace.shared.open(url)
         } else {
           AuthLog.logError(code: "I-AUT000019",
-                           message: "URL: \(qrCodeURL) cannot be opened")
+                           message: "Cannot open TOTP QR code URL: malformed URL.")
         }
       #endif
     }

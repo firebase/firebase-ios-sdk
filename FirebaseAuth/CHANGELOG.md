@@ -1,4 +1,6 @@
 # Unreleased
+- [fixed] Avoid logging TOTP URL in error message when unable to open OTP app
+  in `TOTPSecret.openInOTPApp(withQRCodeURL:)`.
 - [fixed] Fixed parsing of out-of-band and email sign-in links in
   `ActionCodeURL` (`FIRActionCodeURL`), `Auth.isSignIn(withEmailLink:)`
   (`isSignInWithEmailLink:`), `Auth.signIn(withEmail:link:)`, and, with an
