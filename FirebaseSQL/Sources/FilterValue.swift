@@ -146,7 +146,8 @@ extension UUID: FilterValue {
 
 extension Date: FilterValue {
   /// The date as an ISO 8601 timestamp in UTC, with microseconds, for example
-  /// `2026-10-19T15:30:00.000000Z`, which PostgreSQL reads as a `timestamptz`.
+  /// `2026-10-19T15:30:00.000000Z`, which PostgreSQL reads as a `timestamptz`. An infinite date is
+  /// `infinity` or `-infinity`, like in PostgreSQL. A NaN date is `NaN`, which PostgreSQL rejects.
   public var filterValue: String { SQLDateFormatting.string(from: self) }
 }
 

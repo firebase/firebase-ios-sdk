@@ -341,6 +341,26 @@ final class SyntaxTests: XCTestCase {
     }
   }
 
+  func testADateThatIsNotFiniteIsNeverWrittenAndDoesNotCrash() {
+    XCTAssertEqual(Date(timeIntervalSince1970: .infinity).filterValue, "infinity")
+    XCTAssertEqual(Date(timeIntervalSince1970: -.infinity).filterValue, "-infinity")
+    XCTAssertEqual(Date(timeIntervalSince1970: .nan).filterValue, "NaN")
+    for interval in [Double.nan, .infinity, -.infinity] {
+      let date = Date(timeIntervalSince1970: interval)
+
+      XCTAssertThrowsError(try SQLJSONCoding.makeEncoder().encode([date]), "\(interval)") { error in
+        guard case EncodingError.invalidValue = error else {
+          return XCTFail("\(error)")
+        }
+      }
+    }
+    // So far from 1970 that a `Double` no longer holds the microseconds, or overflows counting
+    // them.
+    for interval in [1e300, -1e300, .greatestFiniteMagnitude, -.greatestFiniteMagnitude] {
+      XCTAssertFalse(SQLDateFormatting.string(from: Date(timeIntervalSince1970: interval)).isEmpty)
+    }
+  }
+
   // MARK: - Options
 
   func testTheOptionsSendTheirRawValues() {
