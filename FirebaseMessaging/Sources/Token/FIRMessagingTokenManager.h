@@ -183,6 +183,11 @@ typedef NS_OPTIONS(NSUInteger, FIRMessagingInvalidTokenReason) {
 - (BOOL)hasValidCheckinInfo;
 
 /*
+ * Gets the current cached default token without requesting a new one from the server.
+ */
+- (nullable NSString *)cachedDefaultFCMToken;
+
+/*
  * Gets the current default token, if not exist, request a new one from server.
  */
 - (nullable NSString *)tokenAndRequestIfNotExist;

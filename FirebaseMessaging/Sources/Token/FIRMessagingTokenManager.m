@@ -68,7 +68,7 @@
   [self stopAllTokenOperations];
 }
 
-- (NSString *)tokenAndRequestIfNotExist {
+- (nullable NSString *)cachedDefaultFCMToken {
   if (!self.fcmSenderID.length) {
     return nil;
   }
@@ -86,15 +86,27 @@
   if (cachedTokenInfo.token.length > 0 &&
       [cachedTokenInfo.tokenType isEqualToString:expectedTokenType]) {
     return cachedTokenInfo.token;
-  } else {
-    [self tokenWithAuthorizedEntity:self.fcmSenderID
-                              scope:kFIRMessagingDefaultTokenScope
-                            options:[self tokenOptions]
-                            handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
+  }
+  return nil;
+}
 
-                            }];
+- (nullable NSString *)tokenAndRequestIfNotExist {
+  if (!self.fcmSenderID.length) {
     return nil;
   }
+
+  NSString *cachedToken = [self cachedDefaultFCMToken];
+  if (cachedToken.length > 0) {
+    return cachedToken;
+  }
+
+  [self tokenWithAuthorizedEntity:self.fcmSenderID
+                            scope:kFIRMessagingDefaultTokenScope
+                          options:[self tokenOptions]
+                          handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
+
+                          }];
+  return nil;
 }
 
 - (NSString *)defaultFCMToken {

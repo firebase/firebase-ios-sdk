@@ -268,6 +268,32 @@
   OCMVerifyAll(_mockTokenManager);
 }
 
+- (void)testCachedDefaultFCMTokenReturnsNilWithoutRequestingWhenTokenTypeMismatches {
+  OCMStub([_mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  _messaging.tokenManager.fcmSenderID = @"123456789123";
+
+  FIRMessagingTokenInfo *cachedTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"old-v4-token"
+                                                   appVersion:@"1.0"
+                                                firebaseAppID:@"app-id"
+                                                    tokenType:@"V4"];
+  OCMStub([_mockTokenManager cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                                           scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(cachedTokenInfo);
+
+  [[_mockTokenManager reject] tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                  scope:OCMOCK_ANY
+                                                options:OCMOCK_ANY
+                                                handler:OCMOCK_ANY];
+
+  NSString *token = [_messaging.tokenManager cachedDefaultFCMToken];
+
+  XCTAssertNil(token);
+  OCMVerifyAll(_mockTokenManager);
+}
+
 #pragma mark - setAPNSToken:withUserInfo:
 
 - (FIRMessagingTokenStore *)tokenStore {

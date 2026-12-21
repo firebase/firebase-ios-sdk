@@ -1,3 +1,6 @@
+# Unreleased
+- [fixed] Fixed `Messaging.fcmToken` to respect `isAutoInitEnabled`.
+
 # 13.3.0
 - [fixed] Fixed a potential crash when
   `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`

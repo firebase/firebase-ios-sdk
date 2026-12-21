@@ -546,6 +546,9 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
         @"FirebaseMessagingInstallationIdEnabled is set to YES, token is not available.");
     return nil;
   }
+  if (!self.isAutoInitEnabled) {
+    return [self.tokenManager cachedDefaultFCMToken];
+  }
   // Gets the current default token, and requests a new one if it doesn't exist.
   NSString *token = [self.tokenManager tokenAndRequestIfNotExist];
   return token;

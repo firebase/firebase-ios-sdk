@@ -28,6 +28,7 @@
 #import "FirebaseMessaging/Sources/NSError+FIRMessaging.h"
 #import "FirebaseMessaging/Sources/Public/FirebaseMessaging/FIRMessaging.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingAPNSInfo.h"
+#import "FirebaseMessaging/Sources/Token/FIRMessagingAuthService.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingFIDRegisterOperation.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingFIDUnregisterOperation.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingTokenInfo.h"
@@ -50,6 +51,8 @@
 @end
 
 @interface FIRMessagingTokenManager (ExposedForTest)
+@property(nonatomic, readonly, strong) NSOperationQueue *tokenOperations;
+@property(nonatomic, readwrite, strong) FIRMessagingAPNSInfo *currentAPNSInfo;
 - (void)deleteAllTokensLocallyWithHandler:(void (^)(NSError *error))handler;
 @end
 
@@ -211,6 +214,216 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
 #pragma mark - FCM Token Fetching and Deleting
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+- (void)setFakeAPNSToken {
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  self.messaging.apnsTokenData = apnsToken;
+  self.messaging.tokenManager.currentAPNSInfo =
+      [[FIRMessagingAPNSInfo alloc] initWithDeviceToken:apnsToken isSandbox:YES];
+  XCTAssertNotNil(self.messaging.tokenManager.currentAPNSInfo.deviceToken);
+}
+
+- (void)cacheDefaultV4Token:(NSString *)token {
+  FIRMessagingTokenInfo *cachedTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:token
+                                                   appVersion:@"1.0"
+                                                firebaseAppID:@"app-id"
+                                                    tokenType:@"V4"];
+  FIRMessagingTokenStore *tokenStore = [self.messaging.tokenManager valueForKey:@"_tokenStore"];
+  [tokenStore saveTokenInfo:cachedTokenInfo handler:nil];
+}
+
+- (void)assertFCMTokenReturnsNilWithoutRegistering {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  [self setFakeAPNSToken];
+  [self.messaging.tokenManager deleteAllTokensLocallyWithHandler:nil];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenAutoInitDisabled {
+  self.messaging.autoInitEnabled = NO;
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenAutoInitDisabledViaInfoPlist {
+  [self.messaging.messagingUserDefaults
+      removeObjectForKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenDataCollectionDisabled {
+  [self.messaging.messagingUserDefaults
+      removeObjectForKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(nil);
+  OCMStub([self.mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringAfterDeleteDataWhenAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.messaging.autoInitEnabled = NO;
+  [self setFakeAPNSToken];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:@"cached-v4-token" forKey:@"defaultFCMToken"];
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+  OCMStub([mockAuthService checkinPreferences]).andReturn(nil);
+  OCMStub([mockAuthService resetCheckinWithHandler:OCMOCK_ANY]).andDo(^(NSInvocation *invocation) {
+    __unsafe_unretained void (^resetHandler)(NSError *error) = nil;
+    [invocation getArgument:&resetHandler atIndex:2];
+    if (resetHandler) {
+      resetHandler(nil);
+    }
+  });
+
+  __block NSInteger installationIDCallCount = 0;
+  OCMStub(
+      [(FIRInstallations *)self.testUtil.mockInstallations installationIDWithCompletion:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        installationIDCallCount += 1;
+        __unsafe_unretained FIRInstallationsIDHandler handler = nil;
+        [invocation getArgument:&handler atIndex:2];
+        if (handler) {
+          handler(@"fake-fid", nil);
+        }
+      });
+
+  XCTestExpectation *deleteExpectation =
+      [self expectationWithDescription:@"deleteDataWithCompletion finished"];
+  [self.messaging deleteDataWithCompletion:^(NSError *_Nullable error) {
+    XCTAssertNil(error);
+    [deleteExpectation fulfill];
+  }];
+  [self waitForExpectations:@[ deleteExpectation ] timeout:5.0];
+
+  NSInteger callsDuringDelete = installationIDCallCount;
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  XCTAssertEqual(installationIDCallCount, callsDuringDelete);
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsCachedTokenWithoutNetworkRefreshWhenAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.messaging.autoInitEnabled = NO;
+  [self setFakeAPNSToken];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+
+  [self.messaging.tokenManager setValue:@"cached-memory-token" forKey:@"defaultFCMToken"];
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-memory-token");
+
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenRequestsNewTokenWhenAutoInitEnabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  [self.messaging.messagingUserDefaults setObject:@YES
+                                           forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  XCTAssertTrue(self.messaging.isAutoInitEnabled);
+
+  [self setFakeAPNSToken];
+  [self.messaging.tokenManager deleteAllTokensLocallyWithHandler:nil];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  OCMExpect([self.mockTokenManager tokenWithAuthorizedEntity:@"123456789123"
+                                                       scope:kFIRMessagingDefaultTokenScope
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsCachedTokenWithoutRequestingWhenAutoInitEnabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  [self.messaging.messagingUserDefaults setObject:@YES
+                                           forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+  OCMVerifyAll(self.mockTokenManager);
+}
+
 // TODO(chliang) mock tokenManager
 - (void)x_testAPNSTokenIncludedInOptionsIfAvailableDuringTokenFetch {
   self.messaging.apnsTokenData =
