@@ -16,6 +16,10 @@
 
 #include "Firestore/core/src/bundle/bundle_serializer.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "Firestore/Protos/cpp/firestore/bundle.pb.h"
 #include "Firestore/Protos/cpp/firestore/local/maybe_document.pb.h"
 #include "Firestore/Protos/cpp/google/firestore/v1/document.pb.h"
@@ -797,7 +801,7 @@ TEST_F(BundleSerializerTest, DecodeQueriesFromOtherProjectsFails) {
 }
 
 TEST_F(BundleSerializerTest, DecodesCollectionGroupQuery) {
-  core::Query original = testutil::CollectionGroupQuery("bundles/docs/colls");
+  core::Query original = testutil::CollectionGroupQuery("colls");
   VerifyNamedQueryRoundtrip(original);
 }
 
@@ -1378,6 +1382,141 @@ TEST_F(BundleSerializerTest, DecodeReferenceValueMissingDocumentsSegmentFails) {
   ProtoValue value;
   value.set_reference_value("projects/p/databases/default");
   VerifyFieldValueDecodeFails(value);
+}
+
+TEST_F(BundleSerializerTest, DecodeMalformedReferenceValuesFails) {
+  const std::vector<std::string> bad_refs = {
+      "projects/p/databases/default/documents",
+      "projects/p/databases/default/documents/coll",
+      "projects/p/databases/default/documents/coll//doc",
+      "//projects/p/databases/default/documents/coll/doc",
+  };
+  for (const auto& ref : bad_refs) {
+    ProtoValue value;
+    value.set_reference_value(ref);
+    VerifyFieldValueDecodeFails(value);
+  }
+}
+
+TEST_F(BundleSerializerTest, DecodeInvalidCollectionIdFails) {
+  const std::vector<std::string> bad_collection_ids = {
+      "", "/", "/foo", "foo/", "foo/bar", "foo//bar"};
+  for (const auto& collection_id : bad_collection_ids) {
+    for (bool all_descendants : {false, true}) {
+      json named_query_json = {
+          {"name", "q"},
+          {"readTime", {{"seconds", "1"}, {"nanos", 0}}},
+          {"bundledQuery",
+           {{"parent", "projects/p/databases/default/documents"},
+            {"structuredQuery",
+             {{"from", json::array({{{"collectionId", collection_id},
+                                     {"allDescendants", all_descendants}}})}}},
+            {"limitType", "FIRST"}}}};
+      JsonReader reader;
+      bundle_serializer.DecodeNamedQuery(reader, named_query_json);
+      EXPECT_NOT_OK(reader.status()) << "collectionId=" << collection_id
+                                     << ", allDescendants=" << all_descendants;
+    }
+  }
+}
+
+TEST_F(BundleSerializerTest, DecodeMalformedBundledQueryParentFails) {
+  const std::vector<std::string> bad_parents = {
+      "projects/p/databases/default/documents//bad",
+      "projects/p/databases/default/documents/coll",
+      "projects/p/databases/default/documents/coll/doc/subcoll",
+      "projects/p/databases/default/documents/coll//doc",
+  };
+  for (const auto& parent : bad_parents) {
+    json named_query_json = {
+        {"name", "q"},
+        {"readTime", {{"seconds", "1"}, {"nanos", 0}}},
+        {"bundledQuery",
+         {{"parent", parent},
+          {"structuredQuery",
+           {{"from", json::array({{{"collectionId", "foo"}}})}}},
+          {"limitType", "FIRST"}}}};
+    JsonReader reader;
+    bundle_serializer.DecodeNamedQuery(reader, named_query_json);
+    EXPECT_NOT_OK(reader.status()) << "parent=" << parent;
+  }
+}
+
+TEST_F(BundleSerializerTest, DecodeInvalidFiltersFails) {
+  auto make_named_query = [](json where_clause) {
+    return json{{"name", "q"},
+                {"readTime", {{"seconds", "1"}, {"nanos", 0}}},
+                {"bundledQuery",
+                 {{"parent", "projects/p/databases/default/documents"},
+                  {"structuredQuery",
+                   {{"from", json::array({{{"collectionId", "foo"}}})},
+                    {"where", std::move(where_clause)}}},
+                  {"limitType", "FIRST"}}}};
+  };
+
+  const std::string valid_ref =
+      "projects/p/databases/default/documents/foo/bar";
+  const std::vector<std::pair<std::string, json>> invalid_filters = {
+      {"__name__ IS_NULL",
+       {{"unaryFilter",
+         {{"field", {{"fieldPath", "__name__"}}}, {"op", "IS_NULL"}}}}},
+      {"__name__ IS_NAN",
+       {{"unaryFilter",
+         {{"field", {{"fieldPath", "__name__"}}}, {"op", "IS_NAN"}}}}},
+      {"__name__ ARRAY_CONTAINS",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "__name__"}}},
+          {"op", "ARRAY_CONTAINS"},
+          {"value", {{"referenceValue", valid_ref}}}}}}},
+      {"__name__ ARRAY_CONTAINS_ANY",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "__name__"}}},
+          {"op", "ARRAY_CONTAINS_ANY"},
+          {"value",
+           {{"arrayValue",
+             {{"values",
+               json::array({{{"referenceValue", valid_ref}}})}}}}}}}}},
+      {"__name__ EQUAL non-reference",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "__name__"}}},
+          {"op", "EQUAL"},
+          {"value", {{"stringValue", "foo/bar"}}}}}}},
+      {"__name__ IN non-reference element",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "__name__"}}},
+          {"op", "IN"},
+          {"value",
+           {{"arrayValue",
+             {{"values", json::array({{{"stringValue", "foo/bar"}}})}}}}}}}}},
+      {"__name__ NOT_IN non-reference element",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "__name__"}}},
+          {"op", "NOT_IN"},
+          {"value",
+           {{"arrayValue",
+             {{"values", json::array({{{"integerValue", "1"}}})}}}}}}}}},
+      {"IN non-array",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "a"}}},
+          {"op", "IN"},
+          {"value", {{"stringValue", "not-an-array"}}}}}}},
+      {"NOT_IN non-array",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "a"}}},
+          {"op", "NOT_IN"},
+          {"value", {{"integerValue", "42"}}}}}}},
+      {"ARRAY_CONTAINS_ANY non-array",
+       {{"fieldFilter",
+         {{"field", {{"fieldPath", "a"}}},
+          {"op", "ARRAY_CONTAINS_ANY"},
+          {"value", {{"booleanValue", true}}}}}}},
+  };
+
+  for (const auto& [label, where_clause] : invalid_filters) {
+    JsonReader reader;
+    bundle_serializer.DecodeNamedQuery(reader, make_named_query(where_clause));
+    EXPECT_NOT_OK(reader.status()) << label;
+  }
 }
 
 }  //  namespace

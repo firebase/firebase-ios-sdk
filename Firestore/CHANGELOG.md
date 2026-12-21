@@ -1,3 +1,10 @@
+# Unreleased
+
+- [fixed] Fixed crashes when `loadBundle` parses malformed bundles containing
+  `"//"` in resource paths or incompatible filter operator/value types, and
+  fixed `loadBundle` error reporting to propagate the underlying error code
+  instead of `unknown`.
+
 # 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
