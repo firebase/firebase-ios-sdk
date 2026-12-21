@@ -226,14 +226,21 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 }
 
 - (void)didCompleteConfigure {
-  NSString *cachedToken =
+  FIRMessagingTokenInfo *cachedTokenInfo =
       [self.tokenManager cachedTokenInfoWithAuthorizedEntity:self.tokenManager.fcmSenderID
-                                                       scope:kFIRMessagingDefaultTokenScope]
-          .token;
+                                                       scope:kFIRMessagingDefaultTokenScope];
+  NSString *cachedToken = cachedTokenInfo.token;
   // When there is a cached token, do the token refresh.
   // Before fetching FCM token, confirm there is an APNS token to avoid validation error
   // This error is innocuous since we refetch after APNS token is set but it can seem alarming
   if (cachedToken) {
+    if (!self.isAutoInitEnabled) {
+      NSString *expectedTokenType = self.isInstallationIdEnabled ? @"FID" : @"V4";
+      if ([cachedTokenInfo.tokenType isEqualToString:expectedTokenType]) {
+        [self.tokenManager updateDefaultFCMTokenInMemory:cachedToken];
+      }
+      return;
+    }
     // Clean up expired tokens by checking the token refresh policy.
     [self.installations
         installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
@@ -276,8 +283,12 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   [self setupFileManagerSubDirectory];
   [self setupNotificationListeners];
 
-  self.tokenManager =
-      [[FIRMessagingTokenManager alloc] initWithHeartbeatLogger:self.heartbeatLogger];
+  FIRMessaging_WEAKIFY(self);
+  self.tokenManager = [[FIRMessagingTokenManager alloc] initWithHeartbeatLogger:self.heartbeatLogger
+                                                           autoInitEnabledBlock:^BOOL {
+                                                             FIRMessaging_STRONGIFY(self);
+                                                             return self.isAutoInitEnabled;
+                                                           }];
   self.installations = [FIRInstallations installations];
   [self setupTopics];
 
@@ -529,7 +540,21 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   [_messagingUserDefaults setBool:autoInitEnabled
                            forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
   if (!isFCMAutoInitEnabled && autoInitEnabled) {
-    [self.tokenManager tokenAndRequestIfNotExist];
+    FIRMessaging_WEAKIFY(self);
+    [self.tokenManager resetCredentialsIfNeededWithCompletion:^{
+      FIRMessaging_STRONGIFY(self);
+      if (!self) {
+        return;
+      }
+      FIRMessagingTokenInfo *cachedTokenInfo =
+          [self.tokenManager cachedTokenInfoWithAuthorizedEntity:self.tokenManager.fcmSenderID
+                                                           scope:kFIRMessagingDefaultTokenScope];
+      if (cachedTokenInfo.token.length > 0) {
+        [self didCompleteConfigure];
+      } else {
+        [self.tokenManager tokenAndRequestIfNotExist];
+      }
+    }];
   }
 }
 
