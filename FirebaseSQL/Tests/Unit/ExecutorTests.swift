@@ -63,6 +63,32 @@ final class ExecutorTests: XCTestCase {
     XCTAssertNil(request.header("x-firebase-gmpid"))
   }
 
+  func testTheTelemetryHeadersAreNotSentWhileTheAppDisallowsDataCollection() async throws {
+    let app = SQLTestValues.makeApp()
+    app.isDataCollectionDefaultEnabled = false
+    let fixture = SQLFixture(app: app, auth: AuthInteropFake(token: "auth-token"),
+                             appCheck: AppCheckInteropFake(token: "app-check-token"))
+
+    let request = try await fixture.send(fixture.sql.from("todos").select())
+
+    // The tokens don't depend on data collection.
+    XCTAssertEqual(request.headerNames, ["x-firebase-appcheck", "x-firebase-auth-token"])
+  }
+
+  func testEachRequestReadsWhetherTheAppAllowsDataCollection() async throws {
+    let app = SQLTestValues.makeApp()
+    let fixture = SQLFixture(app: app)
+
+    app.isDataCollectionDefaultEnabled = false
+    let disallowed = try await fixture.send(fixture.sql.from("todos").select())
+    app.isDataCollectionDefaultEnabled = true
+    let allowed = try await fixture.send(fixture.sql.from("todos").select())
+
+    XCTAssertEqual(disallowed.headerNames, [])
+    XCTAssertEqual(allowed.headerNames,
+                   ["x-client-version", "x-firebase-gmpid", "x-goog-api-client"])
+  }
+
   func testEachAttemptHasTheTimeoutAndIgnoresTheCache() async throws {
     let fixture = SQLFixture()
 
