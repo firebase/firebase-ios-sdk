@@ -36,7 +36,7 @@ struct LiveService: Sendable {
   let projectNumber: String
 
   /// The ID of the iOS app, which FirebaseCore requires, and which the SDK sends in the
-  /// `x-firebase-gmpid` header.
+  /// `x-firebase-gmpid` header while the app allows data collection.
   let googleAppID: String
 
   /// The ID of the Firebase SQL service.
