@@ -1,3 +1,8 @@
+# Unreleased
+
+- [fixed] Preserve pending document overlays for indexed queries after the
+  mutation queue becomes empty and is recreated. (#17240)
+
 # 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
