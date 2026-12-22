@@ -77,9 +77,10 @@ enum SQLLog {
   }
 
   /// Logs a message that only an app with the debug logs of Firebase sees, for example with the
-  /// `-FIRDebugEnabled` launch argument.
-  static func debug(_ code: MessageCode, _ message: String) {
-    log(.debug, code, message)
+  /// `-FIRDebugEnabled` launch argument. The message is built only when those logs are on.
+  static func debug(_ code: MessageCode, _ message: @autoclosure () -> String) {
+    guard FIRIsLoggableLevelDebug() else { return }
+    log(.debug, code, message())
   }
 
   private static func log(_ level: FirebaseLoggerLevel, _ code: MessageCode, _ message: String) {
