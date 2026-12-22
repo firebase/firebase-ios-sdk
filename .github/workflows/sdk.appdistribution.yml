@@ -11,10 +11,6 @@ on:
     - '.github/workflows/sdk.appdistribution.yml'
     - '.github/workflows/_spm.yml'
     - '.github/workflows/_spm_analyze.yml'
-    - '.github/workflows/_cocoapods.yml'
-    - '.github/workflows/_catalyst.yml'
-    - '.github/workflows/_cocoapods.cron.yml'
-    - 'Gemfile*'
     - '!**/CHANGELOG.md'
   schedule:
     # Run every day at 2am (PDT) / 5am (EDT) - cron uses UTC times
@@ -30,12 +26,7 @@ jobs:
     with:
       target: AppDistributionUnit
       platforms: '["iOS", "catalyst"]'
-
-  catalyst:
-    uses: ./.github/workflows/_catalyst.yml
-    with:
-      product: FirebaseAppDistribution
-      target: FirebaseAppDistribution-Unit-unit
+      xcode27_required: true
 
   # Replaces the `--analyze` step of `pod lib lint`.
   spm-analyze:
@@ -44,17 +35,3 @@ jobs:
       scheme: FirebaseAppDistribution-Beta
       platforms: '["iOS"]'
       source_paths: FirebaseAppDistribution/Sources
-
-  pod_lib_lint:
-    uses: ./.github/workflows/_cocoapods.yml
-    with:
-      product: FirebaseAppDistribution
-      platforms: '["iOS"]' # App Distro only supports iOS.
-
-  appdistribution-cron-only:
-    needs: pod_lib_lint
-    uses: ./.github/workflows/_cocoapods.cron.yml
-    with:
-      product: FirebaseAppDistribution
-      platforms: '[ "ios" ]'
-      flags: '[ "--use-static-frameworks" ]'
