@@ -434,13 +434,12 @@ public struct FilterBuilder: Sendable {
   }
 
   /// Sets the header `name` of this request. It wins over a header with the same name, in any
-  /// case, of the ``SQLSettings`` of the instance or of the SDK, except `Prefer`, whose preferences
-  /// are added before those of the SDK, after the preferences of ``maxAffected(_:)``, which it
-  /// can't override.
+  /// case, of the ``SQLSettings`` of the instance.
   ///
   /// The headers that the SDK reserves, such as `Authorization`, `Accept-Profile`, and
   /// `x-firebase-auth-token`, are rejected: `execute()` throws a ``FirebaseSQLError`` with the code
-  /// `RESERVED_HEADER`.
+  /// `RESERVED_HEADER`. They include the headers of the PostgREST options, such as `Prefer` and
+  /// `Accept`: choose those options with the calls of the builder, such as `single()` or `csv()`.
   public func setHeader(name: String, value: String) -> FilterBuilder {
     with { $0.setHeader(name: name, value: value) }
   }

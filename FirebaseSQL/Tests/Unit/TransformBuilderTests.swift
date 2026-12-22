@@ -368,17 +368,6 @@ final class TransformBuilderTests: XCTestCase {
     XCTAssertEqual(request.header("x-trace-id"), "abc 123")
   }
 
-  func testSetHeaderReplacesTheComputedAcceptInAnyCase() async throws {
-    let fixture = SQLFixture()
-
-    let request = try await fixture.send(
-      fixture.sql.from("todos").select().single().setHeader(name: "accept", value: "text/plain")
-    )
-
-    XCTAssertEqual(request.header("Accept"), "text/plain")
-    XCTAssertEqual(request.headerNames.filter { $0 == "accept" }.count, 1)
-  }
-
   func testSetHeaderReplacesAnEarlierValueInAnyCase() async throws {
     let fixture = SQLFixture()
 
@@ -391,32 +380,17 @@ final class TransformBuilderTests: XCTestCase {
     XCTAssertEqual(request.headerNames.filter { $0 == "x-a" }.count, 1)
   }
 
-  func testACustomPreferIsMergedBeforeTheComputedPreferences() async throws {
+  func testSetHeaderKeepsTheComputedHeaders() async throws {
     let fixture = SQLFixture()
     let insert = try fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
 
-    let merged = try await fixture.send(
-      insert.select().setHeader(name: "prefer", value: "timezone=UTC")
-    )
-    let alone = try await fixture.send(insert.setHeader(name: "Prefer", value: "timezone=UTC"))
-
-    XCTAssertEqual(merged.header("Prefer"), "timezone=UTC,return=representation")
-    XCTAssertEqual(alone.header("Prefer"), "timezone=UTC")
-  }
-
-  func testACustomPreferCannotOverrideTheSafetyPreferences() async throws {
-    let fixture = SQLFixture(responses: [.status(204)])
-
     let request = try await fixture.send(
-      fixture.sql.from("todos").delete(returning: .minimal).eq("id", value: 1).maxAffected(1)
-        .setHeader(name: "Prefer", value: "handling=lenient,max-affected=9")
+      insert.select().single().setHeader(name: "X-Request-Id", value: "42")
     )
 
-    // PostgREST uses the first value of each preference.
-    XCTAssertEqual(
-      request.header("Prefer"),
-      "handling=strict,max-affected=1,handling=lenient,max-affected=9,return=minimal"
-    )
+    XCTAssertEqual(request.header("Accept"), "application/vnd.pgrst.object+json")
+    XCTAssertEqual(request.header("Prefer"), "return=representation")
+    XCTAssertEqual(request.header("X-Request-Id"), "42")
   }
 
   func testSetHeaderRejectsTheReservedHeadersInAnyCase() async throws {
@@ -426,6 +400,7 @@ final class TransformBuilderTests: XCTestCase {
       "X-Client-Version", "x-firebase-gmpid", "Accept-Profile", "content-profile",
       "X-Retry-Count", "x-firebase-sqlconnect-affinity", "x-goog-request-params",
       "X-Firebase-Client", "x-firebase-client-log-type", "x-firebase-auth-impersonate",
+      "Prefer", "accept", "Content-Type", "RANGE", "Range-Unit",
     ]
 
     for name in names {
@@ -434,10 +409,7 @@ final class TransformBuilderTests: XCTestCase {
         code: FirebaseSQLError.Code.reservedHeader
       )
 
-      XCTAssertEqual(
-        error?.message,
-        "The header '\(name)' is reserved by the SDK and cannot be set with setHeader()."
-      )
+      XCTAssertEqual(error?.message, "The header '\(name)' is reserved by the SDK.")
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
   }
