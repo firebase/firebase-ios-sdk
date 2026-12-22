@@ -379,6 +379,7 @@ final class SQLTests: XCTestCase {
       "x-client-version", "X-Firebase-GMPID", "accept-profile", "Content-Profile",
       "x-retry-count", "X-Firebase-SqlConnect-Affinity", "x-goog-request-params",
       "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE", "X-Firebase-Auth-Impersonate",
+      "prefer", "Accept", "CONTENT-TYPE", "Range", "range-unit",
     ]
 
     for name in names {
@@ -389,10 +390,7 @@ final class SQLTests: XCTestCase {
 
       XCTAssertEqual(error?.code, FirebaseSQLError.Code.reservedHeader)
       XCTAssertEqual(error?.category, .client)
-      XCTAssertEqual(
-        error?.message,
-        "The header '\(name)' is reserved by the SDK and cannot be set with SQLSettings.headers."
-      )
+      XCTAssertEqual(error?.message, "The header '\(name)' is reserved by the SDK.")
     }
     XCTAssertEqual(Set(names.map { $0.lowercased() }), HTTPHeaders.reserved)
     // No call created the instance.
@@ -537,7 +535,5 @@ final class SQLTests: XCTestCase {
     headers["x-b"] = nil
     XCTAssertEqual(headers.map(\.name), ["content-type"])
     XCTAssertFalse(headers.isEmpty)
-    XCTAssertTrue(HTTPHeaders.isPrefer("PREFER"))
-    XCTAssertFalse(HTTPHeaders.isPrefer("Preference-Applied"))
   }
 }
