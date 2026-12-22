@@ -322,14 +322,15 @@ final class RpcTests: XCTestCase {
     XCTAssertEqual(getMaybeSingle.header("Accept"), "application/json")
   }
 
-  func testACustomPreferIsMergedWithTheCount() async throws {
+  func testACustomHeaderIsSentWithTheCount() async throws {
     let fixture = SQLFixture()
 
     let request = try await fixture.send(
-      fixture.sql.rpc("f", count: .exact).setHeader(name: "Prefer", value: "tx=commit")
+      fixture.sql.rpc("f", count: .exact).setHeader(name: "X-Request-Id", value: "42")
     )
 
-    XCTAssertEqual(request.header("Prefer"), "tx=commit,count=exact")
+    XCTAssertEqual(request.header("Prefer"), "count=exact")
+    XCTAssertEqual(request.header("X-Request-Id"), "42")
   }
 
   func testTheSchemaIsSentInTheProfileHeaderOfTheMethod() async throws {
