@@ -379,6 +379,7 @@ final class SQLTests: XCTestCase {
       "x-client-version", "X-Firebase-GMPID", "accept-profile", "Content-Profile",
       "x-retry-count", "X-Firebase-SqlConnect-Affinity", "x-goog-request-params",
       "x-firebase-client", "X-FIREBASE-CLIENT-LOG-TYPE", "X-Firebase-Auth-Impersonate",
+      "prefer", "Accept", "CONTENT-TYPE", "Range", "range-unit",
     ]
 
     for name in names {
@@ -534,7 +535,5 @@ final class SQLTests: XCTestCase {
     headers["x-b"] = nil
     XCTAssertEqual(headers.map(\.name), ["content-type"])
     XCTAssertFalse(headers.isEmpty)
-    XCTAssertTrue(HTTPHeaders.isPrefer("PREFER"))
-    XCTAssertFalse(HTTPHeaders.isPrefer("Preference-Applied"))
   }
 }

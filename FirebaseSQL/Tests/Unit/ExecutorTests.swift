@@ -169,18 +169,6 @@ final class ExecutorTests: XCTestCase {
     }
   }
 
-  func testTheContentTypeOfTheRequestIsKept() async throws {
-    let fixture = SQLFixture()
-
-    let request = try await fixture.send(
-      fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
-        .setHeader(name: "content-type", value: "application/json; charset=utf-8")
-    )
-
-    XCTAssertEqual(request.header("Content-Type"), "application/json; charset=utf-8")
-    XCTAssertEqual(request.headerNames.filter { $0 == "content-type" }.count, 1)
-  }
-
   // MARK: - Headers of the instance
 
   func testTheHeadersOfTheInstanceAreSentWithEveryRequest() async throws {
@@ -210,37 +198,6 @@ final class ExecutorTests: XCTestCase {
     XCTAssertEqual(request.header("x-source"), "request")
     XCTAssertEqual(request.headerNames.filter { $0 == "x-source" }.count, 1)
     XCTAssertEqual(request.header("X-Other"), "kept")
-  }
-
-  func testThePreferencesOfTheInstanceComeAfterThoseOfTheRequest() async throws {
-    let fixture = SQLFixture(settings: SQLSettings(headers: ["Prefer": "timezone=UTC"]))
-    let insert = try fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
-
-    let computed = try await fixture.send(insert.select())
-    let custom = try await fixture.send(
-      insert.select().setHeader(name: "prefer", value: "tx=commit")
-    )
-    let instanceOnly = try await fixture.send(fixture.sql.from("todos").select())
-
-    XCTAssertEqual(computed.header("Prefer"), "return=representation,timezone=UTC")
-    XCTAssertEqual(custom.header("Prefer"), "tx=commit,return=representation,timezone=UTC")
-    XCTAssertEqual(instanceOnly.header("Prefer"), "timezone=UTC")
-  }
-
-  func testTheAcceptHeaderOfTheSDKWinsOverThatOfTheInstance() async throws {
-    let fixture = SQLFixture(settings: SQLSettings(headers: [
-      "Accept": "text/plain", "Content-Type": "text/csv",
-    ]))
-
-    let single = try await fixture.send(fixture.sql.from("todos").select().single())
-    let plain = try await fixture.send(fixture.sql.from("todos").select())
-    let insert = try await fixture.send(
-      fixture.sql.from("todos").insert(NewTodo(title: "a", done: false))
-    )
-
-    XCTAssertEqual(single.header("Accept"), "application/vnd.pgrst.object+json")
-    XCTAssertEqual(plain.header("Accept"), "text/plain")
-    XCTAssertEqual(insert.header("Content-Type"), "text/csv")
   }
 
   // MARK: - Tokens
