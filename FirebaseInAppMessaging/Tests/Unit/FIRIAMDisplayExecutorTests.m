@@ -25,6 +25,7 @@
 #import "FirebaseInAppMessaging/Sources/RenderingObjects/FIRInAppMessagingRenderingPrivate.h"
 
 #import "FirebaseABTesting/Sources/Private/ABTExperimentPayload.h"
+#import "FirebaseABTesting/Sources/Private/FirebaseABTestingInternal.h"
 
 // A class implementing protocol FIRIAMMessageContentData to be used for unit testing
 @interface FIRIAMMessageContentDataForTesting : NSObject <FIRIAMMessageContentData>
@@ -459,6 +460,7 @@ NSTimeInterval DISPLAY_MIN_INTERVALS = 1;
   self.mockActivityLogger = OCMClassMock([FIRIAMActivityLogger class]);
   self.mockAnalyticsEventLogger = OCMProtocolMock(@protocol(FIRIAMAnalyticsEventLogger));
   self.mockInAppMessaging = OCMClassMock([FIRInAppMessaging class]);
+  OCMStub([self.mockInAppMessaging automaticDataCollectionEnabled]).andReturn(YES);
   self.mockActionURLFollower = OCMClassMock([FIRIAMActionURLFollower class]);
 
   self.displayExecutor =
@@ -1225,5 +1227,177 @@ NSTimeInterval DISPLAY_MIN_INTERVALS = 1;
   XCTAssertEqual(imageOnlyMessage.type, FIRInAppMessagingDisplayMessageTypeImageOnly);
   XCTAssertEqual(modalMessage.type, FIRInAppMessagingDisplayMessageTypeModal);
   XCTAssertEqual(cardMessage.type, FIRInAppMessagingDisplayMessageTypeCard);
+}
+
+- (void)testContextualDisplayAndCallbacksBlockedWhenDataCollectionDisabled {
+  __block BOOL enabled = NO;
+  self.mockInAppMessaging = OCMClassMock([FIRInAppMessaging class]);
+  OCMStub([self.mockInAppMessaging automaticDataCollectionEnabled])
+      .andDo(^(NSInvocation *invocation) {
+        [invocation setReturnValue:&enabled];
+      });
+  self.displayExecutor =
+      [[FIRIAMDisplayExecutor alloc] initWithInAppMessaging:self.mockInAppMessaging
+                                                    setting:self.displaySetting
+                                               messageCache:self.clientMessageCache
+                                                timeFetcher:self.mockTimeFetcher
+                                                 bookKeeper:self.mockBookkeeper
+                                          actionURLFollower:self.mockActionURLFollower
+                                             activityLogger:self.mockActivityLogger
+                                       analyticsEventLogger:self.mockAnalyticsEventLogger];
+
+  id<FIRInAppMessagingDisplay> mockDisplay = OCMProtocolMock(@protocol(FIRInAppMessagingDisplay));
+  OCMReject([mockDisplay displayMessage:[OCMArg any] displayDelegate:[OCMArg any]]);
+  self.displayExecutor.messageDisplayComponent = mockDisplay;
+
+  // Reject image loading and analytics logging while disabled.
+  id<FIRIAMMessageContentData> mockContent = OCMProtocolMock(@protocol(FIRIAMMessageContentData));
+  OCMReject([mockContent loadImageDataWithBlock:[OCMArg any]]);
+  FIRIAMMessageRenderData *renderData = [[FIRIAMMessageRenderData alloc]
+      initWithMessageID:@"m_disabled"
+            messageName:@"name"
+            contentData:mockContent
+        renderingEffect:self.m1.renderData.renderingEffectSettings];
+  FIRIAMMessageDefinition *msg = [[FIRIAMMessageDefinition alloc]
+      initWithRenderData:renderData
+               startTime:0
+                 endTime:[[NSDate date] timeIntervalSince1970] + 10000
+       triggerDefinition:self.m1.renderTriggers];
+  [self.clientMessageCache setMessageData:@[ msg ]];
+
+  [self.displayExecutor checkAndDisplayNextContextualMessageForAnalyticsEvent:@"test_event"];
+  OCMVerifyAll((id)mockContent);
+  OCMVerifyAll((id)mockDisplay);
+
+  // Display a message while enabled so _currentMsgBeingDisplayed is populated, then disable and
+  // verify callbacks still notify app-side delegate and follow action URLs while blocking all
+  // telemetry, experiment activation, impression recording, and cache removal.
+  __block NSTimeInterval now = DISPLAY_MIN_INTERVALS * 60 + 100;
+  OCMStub([self.mockTimeFetcher currentTimestampInSeconds]).andDo(^(NSInvocation *invocation) {
+    [invocation setReturnValue:&now];
+  });
+  FIRInAppMessagingDisplayTestDelegate *appDelegate =
+      [[FIRInAppMessagingDisplayTestDelegate alloc] init];
+  OCMStub(self.mockInAppMessaging.delegate).andReturn(appDelegate);
+
+  id mockExperimentController = OCMClassMock([FIRExperimentController class]);
+  OCMStub([mockExperimentController sharedInstance]).andReturn(mockExperimentController);
+  OCMReject([mockExperimentController activateExperiment:[OCMArg any]
+                                        forServiceOrigin:[OCMArg any]]);
+
+  __block FIRInAppMessagingDisplayMessage *displayedMsg = nil;
+  __block id<FIRInAppMessagingDisplayDelegate> capturedDelegate = nil;
+  id<FIRInAppMessagingDisplay> captureDisplay =
+      OCMProtocolMock(@protocol(FIRInAppMessagingDisplay));
+  OCMStub([captureDisplay displayMessage:[OCMArg any] displayDelegate:[OCMArg any]])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained FIRInAppMessagingDisplayMessage *m = nil;
+        __unsafe_unretained id<FIRInAppMessagingDisplayDelegate> d = nil;
+        [invocation getArgument:&m atIndex:2];
+        [invocation getArgument:&d atIndex:3];
+        displayedMsg = m;
+        capturedDelegate = d;
+      });
+
+  OCMReject([self.mockBookkeeper recordNewImpressionForMessage:[OCMArg any]
+                                   withStartTimestampInSeconds:0])
+      .ignoringNonObjectArgs();
+  OCMReject([self.mockAnalyticsEventLogger
+      logAnalyticsEventForType:FIRIAMAnalyticsEventMessageImpression
+                 forCampaignID:[OCMArg any]
+              withCampaignName:[OCMArg any]
+                 eventTimeInMs:[OCMArg any]
+                    completion:[OCMArg any]]);
+  OCMReject([self.mockAnalyticsEventLogger
+      logAnalyticsEventForType:FIRIAMAnalyticsEventActionURLFollow
+                 forCampaignID:[OCMArg any]
+              withCampaignName:[OCMArg any]
+                 eventTimeInMs:[OCMArg any]
+                    completion:[OCMArg any]]);
+  OCMReject([self.mockAnalyticsEventLogger
+      logAnalyticsEventForType:FIRIAMAnalyticsEventMessageDismissAuto
+                 forCampaignID:[OCMArg any]
+              withCampaignName:[OCMArg any]
+                 eventTimeInMs:[OCMArg any]
+                    completion:[OCMArg any]]);
+  OCMReject([self.mockAnalyticsEventLogger
+      logAnalyticsEventForType:FIRIAMAnalyticsEventImageFetchError
+                 forCampaignID:[OCMArg any]
+              withCampaignName:[OCMArg any]
+                 eventTimeInMs:[OCMArg any]
+                    completion:[OCMArg any]]);
+  OCMReject([self.mockAnalyticsEventLogger logConversionTrackingEventForCampaignID:[OCMArg any]]);
+
+  FIRInAppMessagingAction *action = [[FIRInAppMessagingAction alloc]
+      initWithActionText:@"Tap"
+               actionURL:[NSURL URLWithString:@"https://example.com"]];
+  OCMExpect([self.mockActionURLFollower followActionURL:[OCMArg isEqual:action.actionURL]
+                                    withCompletionBlock:[OCMArg any]]);
+
+  // 1. Impression (no actionURL on m5 -> would track conversion if ungated) followed by click.
+  enabled = YES;
+  self.displayExecutor.messageDisplayComponent = captureDisplay;
+  [self.clientMessageCache setMessageData:@[ self.m5 ]];
+  [self.displayExecutor checkAndDisplayNextAppForegroundMessage];
+  XCTAssertNotNil(displayedMsg);
+
+  enabled = NO;
+  [capturedDelegate impressionDetectedForMessage:displayedMsg];
+  [capturedDelegate messageClicked:displayedMsg withAction:action];
+  XCTAssertTrue(appDelegate.receivedMessageImpressionCallback);
+  XCTAssertTrue(appDelegate.receivedMessageClickedCallback);
+  XCTAssertEqual(self.clientMessageCache.allRegularMessages.count, 1);
+
+  // 2. Impression on m4 (has experimentPayload -> would activate experiment if ungated) + dismiss.
+  now += DISPLAY_MIN_INTERVALS * 60 + 100;
+  displayedMsg = nil;
+  enabled = YES;
+  [self.clientMessageCache setMessageData:@[ self.m4 ]];
+  [self.displayExecutor checkAndDisplayNextAppForegroundMessage];
+  XCTAssertNotNil(displayedMsg);
+
+  enabled = NO;
+  [capturedDelegate impressionDetectedForMessage:displayedMsg];
+  [capturedDelegate messageDismissed:displayedMsg dismissType:FIRInAppMessagingDismissTypeAuto];
+  XCTAssertTrue(appDelegate.receivedMessageDismissedCallback);
+  XCTAssertEqual(self.clientMessageCache.allRegularMessages.count, 1);
+
+  // 3. Display error callback while disabled.
+  now += DISPLAY_MIN_INTERVALS * 60 + 100;
+  displayedMsg = nil;
+  enabled = YES;
+  [self.clientMessageCache setMessageData:@[ self.m5 ]];
+  [self.displayExecutor checkAndDisplayNextAppForegroundMessage];
+  XCTAssertNotNil(displayedMsg);
+
+  enabled = NO;
+  [capturedDelegate displayErrorForMessage:displayedMsg
+                                     error:[NSError errorWithDomain:NSURLErrorDomain
+                                                               code:NSURLErrorTimedOut
+                                                           userInfo:nil]];
+  XCTAssertTrue(appDelegate.receivedMessageErrorCallback);
+  XCTAssertEqual(self.clientMessageCache.allRegularMessages.count, 1);
+
+  OCMVerifyAll((id)self.mockBookkeeper);
+  OCMVerifyAll((id)self.mockAnalyticsEventLogger);
+  OCMVerifyAll((id)self.mockActionURLFollower);
+  OCMVerifyAll(mockExperimentController);
+  [mockExperimentController stopMocking];
+
+  // Mid-flight async image load (m6) aborted if disabled before load completes.
+  now += DISPLAY_MIN_INTERVALS * 60 + 100;
+  enabled = YES;
+  self.displayExecutor.messageDisplayComponent = mockDisplay;
+  [self.clientMessageCache setMessageData:@[ self.m6 ]];
+  [self.displayExecutor checkAndDisplayNextAppForegroundMessage];
+  enabled = NO;
+
+  XCTestExpectation *imageWait = [self expectationWithDescription:@"Async image load settled"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [imageWait fulfill];
+                 });
+  [self waitForExpectations:@[ imageWait ] timeout:2.0];
+  OCMVerifyAll((id)mockDisplay);
 }
 @end

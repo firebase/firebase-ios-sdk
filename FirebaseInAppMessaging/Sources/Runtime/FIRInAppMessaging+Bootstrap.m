@@ -99,9 +99,8 @@ static NSString *_fiamServerHostName = @"firebaseinappmessaging.googleapis.com";
                                                           // app-foreground trigger every 24 hours
   _sdkSetting.loggerInVerboseMode = NO;
 
-  // TODO: once Firebase Core supports sending notifications at global Firebase level setting
-  // change, FIAM SDK would listen to it and respond to it. Until then, FIAM SDK only checks
-  // the setting once upon App/SDK startup.
+  // Capture initial global setting for diagnostics/settings logging; runtime checks read
+  // `FIRApp.defaultApp.isDataCollectionDefaultEnabled` dynamically.
   _sdkSetting.firebaseAutoDataCollectionEnabled = app.isDataCollectionDefaultEnabled;
 
   if ([GULAppEnvironmentUtil isSimulator]) {

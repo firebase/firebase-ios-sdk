@@ -23,6 +23,7 @@
 
 #import "FirebaseInAppMessaging/Sources/FIRCore+InAppMessaging.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutUploader.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 #import "FirebaseInAppMessaging/Sources/Private/Util/FIRIAMTimeFetcher.h"
 
 #import "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutHttpRequestSender.h"
@@ -143,6 +144,15 @@ static NSString *FIRIAM_UserDefaultsKeyForNextValidClearcutUploadTimeInMills =
 }
 
 - (void)attemptUploading {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM260012",
+                @"Automatic data collection is disabled; skip uploading clearcut records.");
+    @synchronized(self) {
+      _nextSendScheduled = NO;
+    }
+    return;
+  }
+
   NSArray<FIRIAMClearcutLogRecord *> *availableLogs =
       [self.logStorage popStillValidRecordsForUpTo:self.strategy.batchSendSize];
 
@@ -215,10 +225,17 @@ static NSString *FIRIAM_UserDefaultsKeyForNextValidClearcutUploadTimeInMills =
 }
 
 - (void)scheduleNextSend {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM260013",
+                @"Automatic data collection is disabled; skip scheduling clearcut upload.");
+    return;
+  }
+
   @synchronized(self) {
     if (_nextSendScheduled) {
       return;
     }
+    _nextSendScheduled = YES;
   }
 
   int64_t delayTimeInMills =
@@ -235,9 +252,6 @@ static NSString *FIRIAM_UserDefaultsKeyForNextValidClearcutUploadTimeInMills =
                  _queue, ^{
                    [self attemptUploading];
                  });
-  @synchronized(self) {
-    _nextSendScheduled = YES;
-  }
 }
 
 @end

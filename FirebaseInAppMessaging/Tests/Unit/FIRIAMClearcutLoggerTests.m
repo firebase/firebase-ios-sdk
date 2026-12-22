@@ -21,6 +21,7 @@
 #import "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutLogStorage.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutLogger.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutUploader.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 
 @interface FIRIAMClearcutLoggerTests : XCTestCase
 @property(nonatomic) FIRIAMClientInfoFetcher *mockClientInfoFetcher;
@@ -141,5 +142,68 @@ NSString *sdkVersion = @"SDK version";
                         }];
 
   OCMVerifyAll((id)self.mockCtUploader);
+}
+
+- (void)testSkipsFIDAndClearcutRecordWhenDataCollectionDisabled {
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  @try {
+    // 1. Uncached FID path: skips both FID fetch and Clearcut uploader when disabled.
+    runtimeManager.automaticDataCollectionEnabled = NO;
+    FIRIAMClientInfoFetcher *strictFetcher = OCMClassMock(FIRIAMClientInfoFetcher.class);
+    OCMReject([strictFetcher fetchFirebaseInstallationDataWithProjectNumber:[OCMArg any]
+                                                             withCompletion:[OCMArg any]]);
+    OCMReject([self.mockCtUploader addNewLogRecord:[OCMArg any]]);
+
+    FIRIAMClearcutLogger *logger =
+        [[FIRIAMClearcutLogger alloc] initWithFBProjectNumber:@"clearcutserver"
+                                                      fbAppId:@"test Firebase app"
+                                            clientInfoFetcher:strictFetcher
+                                             usingTimeFetcher:self.mockTimeFetcher
+                                                usingUploader:self.mockCtUploader];
+    __block BOOL successResult = YES;
+    [logger logAnalyticsEventForType:FIRIAMAnalyticsEventMessageImpression
+                       forCampaignID:@"test campaign"
+                    withCampaignName:@"name"
+                       eventTimeInMs:nil
+                          completion:^(BOOL success) {
+                            successResult = success;
+                          }];
+    XCTAssertFalse(successResult);
+    OCMVerifyAll((id)strictFetcher);
+    OCMVerifyAll((id)self.mockCtUploader);
+
+    // 2. Cached FID path: populate _FID while enabled, then disable and verify no record enqueued.
+    [runtimeManager clearProgrammaticAutoDataCollectionSetting];
+    FIRIAMClearcutUploader *secondUploader = OCMClassMock(FIRIAMClearcutUploader.class);
+    FIRIAMClearcutLogger *cachedFIDLogger =
+        [[FIRIAMClearcutLogger alloc] initWithFBProjectNumber:@"clearcutserver"
+                                                      fbAppId:@"test Firebase app"
+                                            clientInfoFetcher:self.mockClientInfoFetcher
+                                             usingTimeFetcher:self.mockTimeFetcher
+                                                usingUploader:secondUploader];
+    OCMExpect([secondUploader addNewLogRecord:[OCMArg any]]);
+    [cachedFIDLogger logAnalyticsEventForType:FIRIAMAnalyticsEventMessageImpression
+                                forCampaignID:@"c1"
+                             withCampaignName:@"n1"
+                                eventTimeInMs:@(1000)
+                                   completion:^(BOOL success){
+                                   }];
+    OCMVerifyAll((id)secondUploader);
+
+    runtimeManager.automaticDataCollectionEnabled = NO;
+    OCMReject([secondUploader addNewLogRecord:[OCMArg any]]);
+    successResult = YES;
+    [cachedFIDLogger logAnalyticsEventForType:FIRIAMAnalyticsEventActionURLFollow
+                                forCampaignID:@"c1"
+                             withCampaignName:@"n1"
+                                eventTimeInMs:@(2000)
+                                   completion:^(BOOL success) {
+                                     successResult = success;
+                                   }];
+    XCTAssertFalse(successResult);
+    OCMVerifyAll((id)secondUploader);
+  } @finally {
+    [runtimeManager clearProgrammaticAutoDataCollectionSetting];
+  }
 }
 @end

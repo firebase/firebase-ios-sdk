@@ -17,6 +17,8 @@
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
 
+#import <stdatomic.h>
+
 #import <GoogleUtilities/GULUserDefaults.h>
 
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
@@ -65,6 +67,7 @@ typedef NS_ENUM(NSInteger, FIRIAMAutoDataCollectionSetting) {
 @property(nonatomic, nonnull) FIRIAMFetchOnAppForegroundFlow *fetchOnAppForegroundFlow;
 @property(nonatomic, nonnull) FIRIAMClientInfoFetcher *clientInfoFetcher;
 @property(nonatomic, nonnull) FIRIAMFetchResponseParser *responseParser;
+@property(nonatomic, nullable) FIRIAMSDKModeManager *sdkModeManager;
 @end
 
 static NSString *const _userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting =
@@ -73,7 +76,9 @@ static NSString *const _userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSett
 @implementation FIRIAMRuntimeManager {
   // since we allow the SDK feature to be disabled/enabled at runtime, we need a field to track
   // its state on this
-  BOOL _running;
+  atomic_bool _running;
+  BOOL _runtimeInitialized;
+  NSUInteger _startupGeneration;
 }
 + (FIRIAMRuntimeManager *)getSDKRuntimeInstance {
   static FIRIAMRuntimeManager *managerInstance = nil;
@@ -86,13 +91,66 @@ static NSString *const _userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSett
   return managerInstance;
 }
 
+- (instancetype)init {
+  if (self = [super init]) {
+    atomic_init(&_running, NO);
+    _runtimeInitialized = NO;
+    _startupGeneration = 0;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidDelete:)
+                                                 name:kFIRAppDeleteNotification
+                                               object:nil];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (BOOL)isRunning {
+  return atomic_load(&_running);
+}
+
+- (void)appDidDelete:(NSNotification *)notification {
+  NSString *appName = notification.userInfo[kFIRAppNameKey];
+  if (![appName isEqualToString:kFIRDefaultAppName]) {
+    return;
+  }
+
+  @synchronized(self) {
+    _startupGeneration += 1;
+    _runtimeInitialized = NO;
+    self.messageCache.analyticsEventDisplayCheckFlow = nil;
+    self.displayExecutor.messageDisplayComponent = nil;
+    if (atomic_load(&_running)) {
+      atomic_store(&_running, NO);
+      [self.fetchOnAppForegroundFlow stop];
+      [self.displayOnAppForegroundFlow stop];
+      [self.displayOnFetchDoneFlow stop];
+      [self.displayOnFIRAnalyticEventsFlow stop];
+    }
+  }
+}
+
+- (void)clearProgrammaticAutoDataCollectionSetting {
+  @synchronized(self) {
+    [[GULUserDefaults standardUserDefaults]
+        removeObjectForKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
+  }
+}
+
 // For protocol FIRIAMTestingModeListener.
 - (void)testingModeSwitchedOn {
   FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180015",
               @"Dynamically switch to the display flow for testing mode instance.");
 
-  [self.displayOnAppForegroundFlow stop];
-  [self.displayOnFetchDoneFlow start];
+  @synchronized(self) {
+    [self.displayOnAppForegroundFlow stop];
+    if (atomic_load(&_running) && [self automaticDataCollectionEnabled]) {
+      [self.displayOnFetchDoneFlow start];
+    }
+  }
 }
 
 - (FIRIAMAutoDataCollectionSetting)FIAMProgrammaticAutoDataCollectionSetting {
@@ -100,9 +158,6 @@ static NSString *const _userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSett
       objectForKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
 
   if (![settingEntry isKindOfClass:[NSNumber class]]) {
-    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180014",
-                @"No auto data collection enable setting entry detected."
-                 "So no FIAM programmatic setting from the app.");
     return FIRIAMAutoDataCollectionSettingNone;
   } else {
     if ([(NSNumber *)settingEntry boolValue]) {
@@ -126,12 +181,8 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
         [(NSNumber *)fiamAutoDataCollectionPlistEntry boolValue];
 
     if (fiamDataCollectionEnabledPlistSetting) {
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180011",
-                  @"Auto data collection is explicitly enabled in FIAM plist entry.");
       return FIRIAMAutoDataCollectionSettingEnabled;
     } else {
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180012",
-                  @"Auto data collection is explicitly disabled in FIAM plist entry.");
       return FIRIAMAutoDataCollectionSettingDisabled;
     }
   } else {
@@ -139,10 +190,29 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
   }
 }
 
-// Whether data collection is enabled by FIAM programmatic flag.
+// Evaluates automatic data collection using 3-tier descending priority:
+//   1. Programmatic runtime setting persisted in UserDefaults.
+//   2. FIAM-specific Info.plist setting (`FirebaseInAppMessagingAutomaticDataCollectionEnabled`).
+//   3. Live global Firebase setting (`FIRApp.defaultApp.isDataCollectionDefaultEnabled`),
+//      defaulting to YES.
 - (BOOL)automaticDataCollectionEnabled {
-  return
-      [self FIAMProgrammaticAutoDataCollectionSetting] != FIRIAMAutoDataCollectionSettingDisabled;
+  FIRIAMAutoDataCollectionSetting programmaticSetting =
+      [self FIAMProgrammaticAutoDataCollectionSetting];
+
+  if (programmaticSetting != FIRIAMAutoDataCollectionSettingNone) {
+    return programmaticSetting == FIRIAMAutoDataCollectionSettingEnabled;
+  }
+
+  FIRIAMAutoDataCollectionSetting fiamPlistDataCollectionSetting =
+      [self FIAMPlistAutoDataCollectionSetting];
+  if (fiamPlistDataCollectionSetting != FIRIAMAutoDataCollectionSettingNone) {
+    return fiamPlistDataCollectionSetting == FIRIAMAutoDataCollectionSettingEnabled;
+  }
+
+  if ([FIRApp isDefaultAppConfigured]) {
+    return [FIRApp defaultApp].isDataCollectionDefaultEnabled;
+  }
+  return YES;
 }
 
 // Sets FIAM's programmatic flag for auto data collection.
@@ -155,53 +225,38 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
 }
 
 - (BOOL)shouldRunSDKFlowsOnStartup {
-  // This can be controlled at 3 different levels in descending priority. If a higher-priority
-  // setting exists, the lower level settings are ignored.
-  //   1. Setting made by the app by setting FIAM SDK's automaticDataCollectionEnabled flag.
-  //   2. FIAM specific data collection setting in plist file.
-  //   3. Global Firebase auto data collecting setting (carried over by currentSetting property).
-
-  FIRIAMAutoDataCollectionSetting programmaticSetting =
-      [self FIAMProgrammaticAutoDataCollectionSetting];
-
-  if (programmaticSetting == FIRIAMAutoDataCollectionSettingEnabled) {
+  BOOL enabled = [self automaticDataCollectionEnabled];
+  if (enabled) {
     FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180010",
-                @"FIAM auto data-collection is explicitly enabled, start SDK flows.");
-    return true;
-  } else if (programmaticSetting == FIRIAMAutoDataCollectionSettingDisabled) {
-    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180013",
-                @"FIAM auto data-collection is explicitly disabled, do not start SDK flows.");
-    return false;
+                @"FIAM auto data-collection is enabled, start SDK flows.");
   } else {
-    // No explicit setting from fiam's programmatic setting. Checking next level down.
-    FIRIAMAutoDataCollectionSetting fiamPlistDataCollectionSetting =
-        [self FIAMPlistAutoDataCollectionSetting];
-
-    if (fiamPlistDataCollectionSetting == FIRIAMAutoDataCollectionSettingNone) {
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180018",
-                  @"No programmatic or plist setting at FIAM level. Fallback to global Firebase "
-                   "level setting.");
-      return self.currentSetting.isFirebaseAutoDataCollectionEnabled;
-    } else {
-      return fiamPlistDataCollectionSetting == FIRIAMAutoDataCollectionSettingEnabled;
-    }
+    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180013",
+                @"FIAM auto data-collection is disabled, do not start SDK flows.");
   }
+  return enabled;
 }
 
 - (void)resume {
-  // persist the setting
-  [[GULUserDefaults standardUserDefaults]
-      setObject:@(YES)
-         forKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
-
   @synchronized(self) {
-    if (!_running) {
-      [self.fetchOnAppForegroundFlow start];
-      [self.displayOnAppForegroundFlow start];
-      [self.displayOnFIRAnalyticEventsFlow start];
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180019",
-                  @"Start Firebase In-App Messaging flows from inactive.");
-      _running = YES;
+    // persist the setting
+    [[GULUserDefaults standardUserDefaults]
+        setObject:@(YES)
+           forKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
+
+    if (!atomic_load(&_running)) {
+      if (_runtimeInitialized) {
+        atomic_store(&_running, YES);
+        self.messageCache.analyticsEventDisplayCheckFlow = self.displayOnFIRAnalyticEventsFlow;
+        [self.fetchOnAppForegroundFlow start];
+        if (self.sdkModeManager.currentMode == FIRIAMSDKModeTesting) {
+          [self.displayOnFetchDoneFlow start];
+        } else {
+          [self.displayOnAppForegroundFlow start];
+        }
+        [self.messageCache setupAnalyticsEventListening];
+        FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180019",
+                    @"Start Firebase In-App Messaging flows from inactive.");
+      }
     } else {
       FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM180004",
                     @"Runtime is already active, resume is just a no-op");
@@ -210,19 +265,21 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
 }
 
 - (void)pause {
-  // persist the setting
-  [[GULUserDefaults standardUserDefaults]
-      setObject:@(NO)
-         forKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
-
   @synchronized(self) {
-    if (_running) {
+    // persist the setting
+    [[GULUserDefaults standardUserDefaults]
+        setObject:@(NO)
+           forKey:_userDefaultsKeyForFIAMProgrammaticAutoDataCollectionSetting];
+
+    self.messageCache.analyticsEventDisplayCheckFlow = nil;
+    if (atomic_load(&_running)) {
+      atomic_store(&_running, NO);
       [self.fetchOnAppForegroundFlow stop];
       [self.displayOnAppForegroundFlow stop];
+      [self.displayOnFetchDoneFlow stop];
       [self.displayOnFIRAnalyticEventsFlow stop];
       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180006",
                   @"Shutdown Firebase In-App Messaging flows.");
-      _running = NO;
     } else {
       FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM180005",
                     @"No runtime active yet, pause is just a no-op");
@@ -243,46 +300,45 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
 }
 
 - (void)internalStartRuntimeWithSDKSettings:(FIRIAMSDKSettings *)settings {
-  if (_running) {
-    // Runtime has been started previously. Stop all the flows first.
-    [self.fetchOnAppForegroundFlow stop];
-    [self.displayOnAppForegroundFlow stop];
-    [self.displayOnFIRAnalyticEventsFlow stop];
-  }
+  [self internalStartRuntimeWithSDKSettings:settings completion:nil];
+}
 
-  self.currentSetting = settings;
-
+- (void)internalStartRuntimeWithSDKSettings:(FIRIAMSDKSettings *)settings
+                                 completion:(nullable void (^)(void))completion {
   FIRIAMTimerWithNSDate *timeFetcher = [[FIRIAMTimerWithNSDate alloc] init];
   NSTimeInterval start = [timeFetcher currentTimestampInSeconds];
 
-  self.activityLogger =
+  FIRIAMActivityLogger *activityLogger =
       [[FIRIAMActivityLogger alloc] initWithMaxCountBeforeReduce:settings.loggerMaxCountBeforeReduce
                                              withSizeAfterReduce:settings.loggerSizeAfterReduce
                                                      verboseMode:settings.loggerInVerboseMode
                                                    loadFromCache:YES];
 
-  self.responseParser = [[FIRIAMFetchResponseParser alloc] initWithTimeFetcher:timeFetcher];
+  FIRIAMFetchResponseParser *responseParser =
+      [[FIRIAMFetchResponseParser alloc] initWithTimeFetcher:timeFetcher];
 
-  self.bookKeeper = [[FIRIAMBookKeeperViaUserDefaults alloc]
+  FIRIAMBookKeeperViaUserDefaults *bookKeeper = [[FIRIAMBookKeeperViaUserDefaults alloc]
       initWithUserDefaults:[GULUserDefaults standardUserDefaults]];
 
-  self.messageCache = [[FIRIAMMessageClientCache alloc] initWithBookkeeper:self.bookKeeper
-                                                       usingResponseParser:self.responseParser];
-  self.fetchResultStorage = [[FIRIAMServerMsgFetchStorage alloc] init];
+  FIRIAMMessageClientCache *messageCache =
+      [[FIRIAMMessageClientCache alloc] initWithBookkeeper:bookKeeper
+                                       usingResponseParser:responseParser];
+  FIRIAMServerMsgFetchStorage *fetchResultStorage = [[FIRIAMServerMsgFetchStorage alloc] init];
 
-  self.clientInfoFetcher = [[FIRIAMClientInfoFetcher alloc]
-      initWithFirebaseInstallations:[FIRInAppMessaging inAppMessaging].installations];
+  FIRInAppMessaging *inAppMessaging = [FIRInAppMessaging inAppMessaging];
+  FIRIAMClientInfoFetcher *clientInfoFetcher =
+      [[FIRIAMClientInfoFetcher alloc] initWithFirebaseInstallations:inAppMessaging.installations];
 
-  self.restfulFetcher =
+  FIRIAMMsgFetcherUsingRestful *restfulFetcher =
       [[FIRIAMMsgFetcherUsingRestful alloc] initWithHost:settings.apiServerHost
                                             HTTPProtocol:settings.apiHttpProtocol
                                                  project:settings.firebaseProjectNumber
                                              firebaseApp:settings.firebaseAppId
                                                   APIKey:settings.apiKey
-                                            fetchStorage:self.fetchResultStorage
-                                       instanceIDFetcher:self.clientInfoFetcher
+                                            fetchStorage:fetchResultStorage
+                                       instanceIDFetcher:clientInfoFetcher
                                          usingURLSession:nil
-                                          responseParser:self.responseParser];
+                                          responseParser:responseParser];
 
   // start fetch on app foreground flow
   FIRIAMFetchSetting *fetchSetting = [[FIRIAMFetchSetting alloc] init];
@@ -303,7 +359,7 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
   FIRIAMClearcutHttpRequestSender *clearcutRequestSender = [[FIRIAMClearcutHttpRequestSender alloc]
       initWithClearcutHost:settings.clearcutServerHost
           usingTimeFetcher:timeFetcher
-        withOSMajorVersion:[self.clientInfoFetcher getOSMajorVersion]];
+        withOSMajorVersion:[clientInfoFetcher getOSMajorVersion]];
 
   FIRIAMClearcutUploader *ctUploader =
       [[FIRIAMClearcutUploader alloc] initWithRequestSender:clearcutRequestSender
@@ -315,15 +371,15 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
   FIRIAMClearcutLogger *clearcutLogger =
       [[FIRIAMClearcutLogger alloc] initWithFBProjectNumber:settings.firebaseProjectNumber
                                                     fbAppId:settings.firebaseAppId
-                                          clientInfoFetcher:self.clientInfoFetcher
+                                          clientInfoFetcher:clientInfoFetcher
                                            usingTimeFetcher:timeFetcher
                                               usingUploader:ctUploader];
 
-  FIRIAMAnalyticsEventLoggerImpl *analyticsEventLogger = [[FIRIAMAnalyticsEventLoggerImpl alloc]
-      initWithClearcutLogger:clearcutLogger
-            usingTimeFetcher:timeFetcher
-           usingUserDefaults:nil
-                   analytics:[FIRInAppMessaging inAppMessaging].analytics];
+  FIRIAMAnalyticsEventLoggerImpl *analyticsEventLogger =
+      [[FIRIAMAnalyticsEventLoggerImpl alloc] initWithClearcutLogger:clearcutLogger
+                                                    usingTimeFetcher:timeFetcher
+                                                   usingUserDefaults:nil
+                                                           analytics:inAppMessaging.analytics];
 
   FIRIAMSDKModeManager *sdkModeManager =
       [[FIRIAMSDKModeManager alloc] initWithUserDefaults:GULUserDefaults.standardUserDefaults
@@ -331,60 +387,119 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
 
   FIRIAMActionURLFollower *actionFollower = [FIRIAMActionURLFollower actionURLFollower];
 
-  self.displayExecutor =
-      [[FIRIAMDisplayExecutor alloc] initWithInAppMessaging:[FIRInAppMessaging inAppMessaging]
+  FIRIAMDisplayExecutor *displayExecutor =
+      [[FIRIAMDisplayExecutor alloc] initWithInAppMessaging:inAppMessaging
                                                     setting:appForegroundDisplaysetting
-                                               messageCache:self.messageCache
+                                               messageCache:messageCache
                                                 timeFetcher:timeFetcher
-                                                 bookKeeper:self.bookKeeper
+                                                 bookKeeper:bookKeeper
                                           actionURLFollower:actionFollower
-                                             activityLogger:self.activityLogger
+                                             activityLogger:activityLogger
                                        analyticsEventLogger:analyticsEventLogger];
 
-  self.fetchOnAppForegroundFlow =
+  FIRIAMFetchOnAppForegroundFlow *fetchOnAppForegroundFlow =
       [[FIRIAMFetchOnAppForegroundFlow alloc] initWithSetting:fetchSetting
-                                                 messageCache:self.messageCache
-                                               messageFetcher:self.restfulFetcher
+                                                 messageCache:messageCache
+                                               messageFetcher:restfulFetcher
                                                   timeFetcher:timeFetcher
-                                                   bookKeeper:self.bookKeeper
-                                               activityLogger:self.activityLogger
+                                                   bookKeeper:bookKeeper
+                                               activityLogger:activityLogger
                                          analyticsEventLogger:analyticsEventLogger
                                          FIRIAMSDKModeManager:sdkModeManager
-                                              displayExecutor:self.displayExecutor];
+                                              displayExecutor:displayExecutor];
 
   // Setting the message display component and suppression. It's needed in case
   // headless SDK is initialized after the these properties are already set on FIRInAppMessaging.
-  self.displayExecutor.messageDisplayComponent =
-      FIRInAppMessaging.inAppMessaging.messageDisplayComponent;
-  self.displayExecutor.suppressMessageDisplay =
-      FIRInAppMessaging.inAppMessaging.messageDisplaySuppressed;
+  displayExecutor.messageDisplayComponent = inAppMessaging.messageDisplayComponent;
+  displayExecutor.suppressMessageDisplay = inAppMessaging.messageDisplaySuppressed;
 
   // Both display flows are created on startup. But they would only be turned on (started) based on
   // the sdk mode for the current instance
-  self.displayOnFetchDoneFlow = [[FIRIAMDisplayCheckOnFetchDoneNotificationFlow alloc]
-      initWithDisplayFlow:self.displayExecutor];
-  self.displayOnAppForegroundFlow =
-      [[FIRIAMDisplayCheckOnAppForegroundFlow alloc] initWithDisplayFlow:self.displayExecutor];
+  FIRIAMDisplayCheckOnFetchDoneNotificationFlow *displayOnFetchDoneFlow =
+      [[FIRIAMDisplayCheckOnFetchDoneNotificationFlow alloc] initWithDisplayFlow:displayExecutor];
+  FIRIAMDisplayCheckOnAppForegroundFlow *displayOnAppForegroundFlow =
+      [[FIRIAMDisplayCheckOnAppForegroundFlow alloc] initWithDisplayFlow:displayExecutor];
+  FIRIAMDisplayCheckOnAnalyticEventsFlow *displayOnFIRAnalyticEventsFlow =
+      [[FIRIAMDisplayCheckOnAnalyticEventsFlow alloc] initWithDisplayFlow:displayExecutor];
 
-  self.displayOnFIRAnalyticEventsFlow =
-      [[FIRIAMDisplayCheckOnAnalyticEventsFlow alloc] initWithDisplayFlow:self.displayExecutor];
+  NSUInteger generation;
+  @synchronized(self) {
+    self.messageCache.analyticsEventDisplayCheckFlow = nil;
+    if (atomic_load(&_running)) {
+      // Runtime has been started previously. Stop all the flows first.
+      atomic_store(&_running, NO);
+      [self.fetchOnAppForegroundFlow stop];
+      [self.displayOnAppForegroundFlow stop];
+      [self.displayOnFetchDoneFlow stop];
+      [self.displayOnFIRAnalyticEventsFlow stop];
+    }
 
-  self.messageCache.analyticsEventDisplayCheckFlow = self.displayOnFIRAnalyticEventsFlow;
-  [self.messageCache
-      loadMessageDataFromServerFetchStorage:self.fetchResultStorage
+    self.currentSetting = settings;
+    self.activityLogger = activityLogger;
+    self.responseParser = responseParser;
+    self.bookKeeper = bookKeeper;
+    self.messageCache = messageCache;
+    self.fetchResultStorage = fetchResultStorage;
+    self.clientInfoFetcher = clientInfoFetcher;
+    self.restfulFetcher = restfulFetcher;
+    self.sdkModeManager = sdkModeManager;
+    self.displayExecutor = displayExecutor;
+    self.fetchOnAppForegroundFlow = fetchOnAppForegroundFlow;
+    self.displayOnFetchDoneFlow = displayOnFetchDoneFlow;
+    self.displayOnAppForegroundFlow = displayOnAppForegroundFlow;
+    self.displayOnFIRAnalyticEventsFlow = displayOnFIRAnalyticEventsFlow;
+    _runtimeInitialized = YES;
+    _startupGeneration += 1;
+    generation = _startupGeneration;
+  }
+
+  [messageCache
+      loadMessageDataFromServerFetchStorage:fetchResultStorage
                              withCompletion:^(BOOL success) {
                                // start flows regardless whether we can load messages from fetch
                                // storage successfully
                                FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180001",
                                            @"Message loading from fetch storage was done.");
 
-                               if ([self shouldRunSDKFlowsOnStartup]) {
-                                 FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180008",
-                                             @"Start SDK runtime components.");
+                               BOOL stale = NO;
+                               BOOL shouldStart = NO;
+                               @synchronized(self) {
+                                 if (generation != self->_startupGeneration) {
+                                   stale = YES;
+                                 } else if ([self shouldRunSDKFlowsOnStartup]) {
+                                   messageCache.analyticsEventDisplayCheckFlow =
+                                       displayOnFIRAnalyticEventsFlow;
+                                   if (!atomic_load(&self->_running)) {
+                                     FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180008",
+                                                 @"Start SDK runtime components.");
+                                     atomic_store(&self->_running, YES);
+                                     shouldStart = YES;
+                                     [fetchOnAppForegroundFlow start];
+                                     if (sdkModeManager.currentMode == FIRIAMSDKModeTesting) {
+                                       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180007",
+                                                   @"InAppMessaging testing mode enabled. App "
+                                                    "foreground messages will be displayed "
+                                                    "following fetch");
+                                       [displayOnFetchDoneFlow start];
+                                     } else {
+                                       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180020",
+                                                   @"Start regular display flow for non-testing "
+                                                    "instance mode");
+                                       [displayOnAppForegroundFlow start];
+                                     }
+                                   }
+                                   [messageCache setupAnalyticsEventListening];
+                                 } else {
+                                   FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180009",
+                                               @"No FIAM SDK startup due to settings.");
+                                 }
+                               }
 
-                                 [self.clientInfoFetcher
+                               if (!stale && shouldStart && atomic_load(&self->_running) &&
+                                   [self automaticDataCollectionEnabled]) {
+                                 [clientInfoFetcher
                                      fetchFirebaseInstallationDataWithProjectNumber:
-                                         self.currentSetting.firebaseProjectNumber
+                                         settings.firebaseProjectNumber
                                                                      withCompletion:^(
                                                                          NSString *_Nullable FID,
                                                                          NSString
@@ -407,41 +522,25 @@ static NSString *const kFirebaseInAppMessagingAutoDataCollectionKey =
                                                                            FID);
                                                                      }];
 
-                                 [self.fetchOnAppForegroundFlow start];
-                                 [self.displayOnFIRAnalyticEventsFlow start];
-
-                                 self->_running = YES;
-
-                                 if (sdkModeManager.currentMode == FIRIAMSDKModeTesting) {
-                                   FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180007",
-                                               @"InAppMessaging testing mode enabled. App "
-                                                "foreground messages will be displayed following "
-                                                "fetch");
-                                   [self.displayOnFetchDoneFlow start];
-                                 } else {
-                                   FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180020",
-                                               @"Start regular display flow for non-testing "
-                                                "instance mode");
-                                   [self.displayOnAppForegroundFlow start];
-
+                                 if (sdkModeManager.currentMode != FIRIAMSDKModeTesting) {
                                    // Simulate app going into foreground on startup
-                                   [self.displayExecutor checkAndDisplayNextAppForegroundMessage];
+                                   [displayExecutor checkAndDisplayNextAppForegroundMessage];
                                  }
 
                                  // One-time triggering of checks for both fetch flow
                                  // upon SDK/app startup.
-                                 [self.fetchOnAppForegroundFlow
-                                     checkAndFetchForInitialAppLaunch:YES];
-                               } else {
-                                 FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180009",
-                                             @"No FIAM SDK startup due to settings.");
+                                 [fetchOnAppForegroundFlow checkAndFetchForInitialAppLaunch:YES];
+                               }
+
+                               if (completion) {
+                                 completion();
                                }
                              }];
 
   FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM180002",
               @"Firebase In-App Messaging SDK version %@ finished startup in %lf seconds "
                "with these settings: %@",
-              [self.clientInfoFetcher getIAMSDKVersion],
+              [clientInfoFetcher getIAMSDKVersion],
               (double)([timeFetcher currentTimestampInSeconds] - start), settings);
 }
 @end

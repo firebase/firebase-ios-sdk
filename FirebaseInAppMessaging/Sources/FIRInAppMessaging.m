@@ -134,8 +134,15 @@ static BOOL _autoBootstrapOnFIRAppInit = YES;
 }
 
 - (void)triggerEvent:(NSString *)eventName {
-  [[FIRIAMRuntimeManager getSDKRuntimeInstance].displayExecutor
-      checkAndDisplayNextContextualMessageForAnalyticsEvent:eventName];
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  if (!self.automaticDataCollectionEnabled || !runtimeManager.isRunning) {
+    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM290005",
+                @"Automatic data collection is disabled or runtime is not active. "
+                 "Ignoring triggerEvent:%@.",
+                eventName);
+    return;
+  }
+  [runtimeManager.displayExecutor checkAndDisplayNextContextualMessageForAnalyticsEvent:eventName];
 }
 
 #pragma mark - Force Category Linking

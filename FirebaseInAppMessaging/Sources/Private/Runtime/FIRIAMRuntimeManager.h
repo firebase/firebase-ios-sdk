@@ -43,9 +43,16 @@ NS_EXTENSION_UNAVAILABLE("Firebase In App Messaging is not supported for iOS ext
 // Resume runtime flows/functions.
 - (void)resume;
 
+// Indicates whether runtime flows are currently active.
+@property(nonatomic, readonly, getter=isRunning) BOOL running;
+
 // allows app to programmatically turn on/off auto data collection for fiam, which also implies
 // running/stopping fiam functionalities
 @property(nonatomic) BOOL automaticDataCollectionEnabled;
+
+// Clears any persisted programmatic override for automaticDataCollectionEnabled so evaluation
+// falls back to Info.plist and FirebaseApp.isDataCollectionDefaultEnabled.
+- (void)clearProgrammaticAutoDataCollectionSetting;
 
 // Get the global singleton instance
 + (FIRIAMRuntimeManager *)getSDKRuntimeInstance;

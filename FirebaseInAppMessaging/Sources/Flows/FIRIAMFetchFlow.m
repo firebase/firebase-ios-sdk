@@ -132,6 +132,12 @@ NSString *const kFIRIAMFetchIsDoneNotification = @"FIRIAMFetchIsDoneNotification
 }
 
 - (void)checkAndFetchForInitialAppLaunch:(BOOL)forInitialAppLaunch {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM700009",
+                @"Automatic data collection is disabled. Skip checking/fetching messages.");
+    return;
+  }
+
   NSTimeInterval intervalFromLastFetchInSeconds =
       [self.timeFetcher currentTimestampInSeconds] - self.fetchBookKeeper.lastFetchTime;
 
@@ -178,6 +184,13 @@ NSString *const kFIRIAMFetchIsDoneNotification = @"FIRIAMFetchIsDoneNotification
                                           NSNumber *_Nullable nextFetchWaitTime,
                                           NSInteger discardedMessageCount,
                                           NSError *_Nullable error) {
+                           if (![FIRIAMRuntimeManager getSDKRuntimeInstance]
+                                    .automaticDataCollectionEnabled) {
+                             FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM700010",
+                                         @"Automatic data collection disabled during fetch. "
+                                          "Ignoring fetch completion.");
+                             return;
+                           }
                            if (error) {
                              FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM700002",
                                            @"Error happened during message fetching %@", error);

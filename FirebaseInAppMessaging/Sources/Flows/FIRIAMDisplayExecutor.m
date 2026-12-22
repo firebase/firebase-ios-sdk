@@ -25,6 +25,7 @@
 #import "FirebaseInAppMessaging/Sources/Private/Data/FIRIAMMessageDefinition.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMActivityLogger.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMDisplayExecutor.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 #import "FirebaseInAppMessaging/Sources/Private/Util/UIApplication+FIRForegroundWindowScene.h"
 #import "FirebaseInAppMessaging/Sources/Public/FirebaseInAppMessaging/FIRInAppMessaging.h"
 #import "FirebaseInAppMessaging/Sources/RenderingObjects/FIRInAppMessagingRenderingPrivate.h"
@@ -67,6 +68,13 @@
 #endif
 }
 
+- (BOOL)isAutomaticDataCollectionEnabled {
+  if (self.inAppMessaging) {
+    return self.inAppMessaging.automaticDataCollectionEnabled;
+  }
+  return [FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled;
+}
+
 #pragma mark - FIRInAppMessagingDisplayDelegate methods
 - (void)messageClicked:(FIRInAppMessagingDisplayMessage *)inAppMessage
             withAction:(FIRInAppMessagingAction *)action {
@@ -84,52 +92,56 @@
     return;
   }
 
-  if (_currentMsgBeingDisplayed.isTestMessage) {
-    FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400031",
-                @"A test message clicked. Do test event impression/click analytics logging");
+  if ([self isAutomaticDataCollectionEnabled]) {
+    if (_currentMsgBeingDisplayed.isTestMessage) {
+      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400031",
+                  @"A test message clicked. Do test event impression/click analytics logging");
 
-    [self.analyticsEventLogger
-        logAnalyticsEventForType:FIRIAMAnalyticsEventTestMessageImpression
-                   forCampaignID:_currentMsgBeingDisplayed.renderData.messageID
-                withCampaignName:_currentMsgBeingDisplayed.renderData.name
-                   eventTimeInMs:nil
-                      completion:^(BOOL success) {
-                        FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400036",
-                                    @"Logging analytics event for url following %@",
-                                    success ? @"succeeded" : @"failed");
-                      }];
-
-    [self.analyticsEventLogger
-        logAnalyticsEventForType:FIRIAMAnalyticsEventTestMessageClick
-                   forCampaignID:_currentMsgBeingDisplayed.renderData.messageID
-                withCampaignName:_currentMsgBeingDisplayed.renderData.name
-                   eventTimeInMs:nil
-                      completion:^(BOOL success) {
-                        FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400039",
-                                    @"Logging analytics event for url following %@",
-                                    success ? @"succeeded" : @"failed");
-                      }];
-  } else {
-    // Logging the impression
-    [self recordValidImpression:_currentMsgBeingDisplayed.renderData.messageID
-                withMessageName:_currentMsgBeingDisplayed.renderData.name];
-
-    if (action.actionURL) {
       [self.analyticsEventLogger
-          logAnalyticsEventForType:FIRIAMAnalyticsEventActionURLFollow
+          logAnalyticsEventForType:FIRIAMAnalyticsEventTestMessageImpression
                      forCampaignID:_currentMsgBeingDisplayed.renderData.messageID
                   withCampaignName:_currentMsgBeingDisplayed.renderData.name
                      eventTimeInMs:nil
                         completion:^(BOOL success) {
-                          FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400032",
+                          FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400036",
                                       @"Logging analytics event for url following %@",
                                       success ? @"succeeded" : @"failed");
                         }];
 
-      // Also start tracking conversions.
       [self.analyticsEventLogger
-          logConversionTrackingEventForCampaignID:_currentMsgBeingDisplayed.renderData.messageID];
+          logAnalyticsEventForType:FIRIAMAnalyticsEventTestMessageClick
+                     forCampaignID:_currentMsgBeingDisplayed.renderData.messageID
+                  withCampaignName:_currentMsgBeingDisplayed.renderData.name
+                     eventTimeInMs:nil
+                        completion:^(BOOL success) {
+                          FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400039",
+                                      @"Logging analytics event for url following %@",
+                                      success ? @"succeeded" : @"failed");
+                        }];
+    } else {
+      // Logging the impression
+      [self recordValidImpression:_currentMsgBeingDisplayed.renderData.messageID
+                  withMessageName:_currentMsgBeingDisplayed.renderData.name];
+
+      if (action.actionURL) {
+        [self.analyticsEventLogger
+            logAnalyticsEventForType:FIRIAMAnalyticsEventActionURLFollow
+                       forCampaignID:_currentMsgBeingDisplayed.renderData.messageID
+                    withCampaignName:_currentMsgBeingDisplayed.renderData.name
+                       eventTimeInMs:nil
+                          completion:^(BOOL success) {
+                            FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400032",
+                                        @"Logging analytics event for url following %@",
+                                        success ? @"succeeded" : @"failed");
+                          }];
+
+        // Also start tracking conversions.
+        [self.analyticsEventLogger
+            logConversionTrackingEventForCampaignID:_currentMsgBeingDisplayed.renderData.messageID];
+      }
     }
+  } else {
+    _currentMsgBeingDisplayed = nil;
   }
 
   NSURL *actionURL = action.actionURL;
@@ -169,6 +181,10 @@
   }
 
   self.isMsgBeingDisplayed = NO;
+  if (![self isAutomaticDataCollectionEnabled]) {
+    _currentMsgBeingDisplayed = nil;
+    return;
+  }
   if (!_currentMsgBeingDisplayed.renderData.messageID) {
     FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM400014",
                   @"messageDismissedWithType called but "
@@ -219,6 +235,10 @@
     [appSideDelegate impressionDetectedForMessage:inAppMessage];
   }
 
+  if (![self isAutomaticDataCollectionEnabled]) {
+    return;
+  }
+
   if (!_currentMsgBeingDisplayed.renderData.messageID) {
     FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM400022",
                   @"impressionDetected called but "
@@ -264,6 +284,10 @@
   }
 
   self.isMsgBeingDisplayed = NO;
+  if (![self isAutomaticDataCollectionEnabled]) {
+    _currentMsgBeingDisplayed = nil;
+    return;
+  }
 
   if (!_currentMsgBeingDisplayed.renderData.messageID) {
     FIRLogWarning(kFIRLoggerInAppMessaging, @"I-IAM400017",
@@ -316,6 +340,10 @@
 }
 
 - (void)recordValidImpression:(NSString *)messageID withMessageName:(NSString *)messageName {
+  if (![self isAutomaticDataCollectionEnabled]) {
+    return;
+  }
+
   if (!self.impressionRecorded) {
     [self.displayBookKeeper
         recordNewImpressionForMessage:messageID
@@ -397,6 +425,12 @@
   // threads: example like showing analytics triggered message and a regular app open
   // triggered message
   @synchronized(self) {
+    if (![self isAutomaticDataCollectionEnabled]) {
+      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400044",
+                  @"Automatic data collection is disabled. No contextual message rendering.");
+      return;
+    }
+
     if (self.suppressMessageDisplay) {
       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400015",
                   @"Message display is being suppressed. No contextual message rendering.");
@@ -605,12 +639,22 @@
 
 - (void)displayForMessage:(FIRIAMMessageDefinition *)message
               triggerType:(FIRInAppMessagingDisplayTriggerType)triggerType {
+  if (![self isAutomaticDataCollectionEnabled]) {
+    return;
+  }
+
   _currentMsgBeingDisplayed = message;
   self.isMsgBeingDisplayed = YES;
 
   [message.renderData.contentData
       loadImageDataWithBlock:^(NSData *_Nullable standardImageRawData,
                                NSData *_Nullable landscapeImageRawData, NSError *_Nullable error) {
+        if (![self isAutomaticDataCollectionEnabled]) {
+          self.isMsgBeingDisplayed = NO;
+          self->_currentMsgBeingDisplayed = nil;
+          return;
+        }
+
         FIRInAppMessagingImageData *imageData = nil;
         FIRInAppMessagingImageData *landscapeImageData = nil;
 
@@ -690,6 +734,10 @@
   // synchronizing on self so that we won't potentially enter the render flow from two
   // threads.
   @synchronized(self) {
+    if (![self isAutomaticDataCollectionEnabled]) {
+      return;
+    }
+
     if (!self.messageDisplayComponent) {
       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400028", @"%@",
                   [[self class] logStringForNilMessageDisplayComponent]);
@@ -734,6 +782,10 @@
   // threads: example like showing analytics triggered message and a regular app open
   // triggered message concurrently
   @synchronized(self) {
+    if (![self isAutomaticDataCollectionEnabled]) {
+      return;
+    }
+
     if (!self.messageDisplayComponent) {
       FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM400027", @"%@",
                   [[self class] logStringForNilMessageDisplayComponent]);

@@ -17,6 +17,7 @@
 #import <XCTest/XCTest.h>
 
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMActivityLogger.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 @interface FIRIAMActivityLogger ()
 - (void)loadFromCachePath:(NSString *)cacheFilePath;
 - (BOOL)saveIntoCacheWithPath:(NSString *)cacheFilePath;
@@ -181,5 +182,25 @@
   [logger2 loadFromCachePath:cacheFilePath];
 
   XCTAssertEqual(3, [[logger2 readRecords] count]);
+}
+
+- (void)testDoesNotAddRecordWhenDataCollectionDisabled {
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  runtimeManager.automaticDataCollectionEnabled = NO;
+  @try {
+    FIRIAMActivityLogger *logger = [[FIRIAMActivityLogger alloc] initWithMaxCountBeforeReduce:100
+                                                                          withSizeAfterReduce:50
+                                                                                  verboseMode:YES
+                                                                                loadFromCache:NO];
+    FIRIAMActivityRecord *record =
+        [[FIRIAMActivityRecord alloc] initWithActivityType:FIRIAMActivityTypeRenderMessage
+                                              isSuccessful:YES
+                                                withDetail:@"skipped"
+                                                 timestamp:nil];
+    [logger addLogRecord:record];
+    XCTAssertEqual(0, [[logger readRecords] count]);
+  } @finally {
+    [runtimeManager clearProgrammaticAutoDataCollectionSetting];
+  }
 }
 @end

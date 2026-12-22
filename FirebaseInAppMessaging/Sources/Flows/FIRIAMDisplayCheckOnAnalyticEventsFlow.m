@@ -25,16 +25,22 @@
 #import "FirebaseInAppMessaging/Sources/FIRInAppMessagingPrivate.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMDisplayCheckOnAnalyticEventsFlow.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMDisplayExecutor.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 
 @interface FIRIAMDisplayCheckOnAnalyticEventsFlow () <FIRAnalyticsInteropListener>
 @end
 
 @implementation FIRIAMDisplayCheckOnAnalyticEventsFlow {
   dispatch_queue_t eventListenerQueue;
+  __weak id<FIRAnalyticsInterop> _registeredAnalytics;
 }
 
 - (void)start {
   @synchronized(self) {
+    if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+      return;
+    }
+
     if (eventListenerQueue == nil) {
       eventListenerQueue =
           dispatch_queue_create("com.google.firebase.inappmessage.firevent_listener", NULL);
@@ -43,8 +49,10 @@
     FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM140002",
                 @"Start observing Firebase Analytics events for rendering messages.");
 
-    [[FIRInAppMessaging inAppMessaging].analytics registerAnalyticsListener:self
-                                                                 withOrigin:@"fiam"];
+    id<FIRAnalyticsInterop> analytics =
+        [FIRApp isDefaultAppConfigured] ? [FIRInAppMessaging inAppMessaging].analytics : nil;
+    _registeredAnalytics = analytics;
+    [analytics registerAnalyticsListener:self withOrigin:@"fiam"];
   }
 }
 
@@ -62,7 +70,12 @@
               @"Stop observing Firebase Analytics events for display check.");
 
   @synchronized(self) {
-    [[FIRInAppMessaging inAppMessaging].analytics unregisterAnalyticsListenerWithOrigin:@"fiam"];
+    id<FIRAnalyticsInterop> analytics = _registeredAnalytics;
+    if (!analytics && [FIRApp isDefaultAppConfigured]) {
+      analytics = [FIRInAppMessaging inAppMessaging].analytics;
+    }
+    _registeredAnalytics = nil;
+    [analytics unregisterAnalyticsListenerWithOrigin:@"fiam"];
   }
 }
 

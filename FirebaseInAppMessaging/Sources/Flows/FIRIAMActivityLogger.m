@@ -23,6 +23,7 @@
 
 #import "FirebaseInAppMessaging/Sources/FIRCore+InAppMessaging.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMActivityLogger.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 @implementation FIRIAMActivityRecord
 
 static NSString *const kActiveTypeArchiveKey = @"type";
@@ -213,6 +214,10 @@ static NSString *const kDetailArchiveKey = @"detail";
 }
 
 - (void)addLogRecord:(FIRIAMActivityRecord *)newRecord {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    return;
+  }
+
   if (self.verboseMode || [FIRIAMActivityLogger isMandatoryType:newRecord.activityType]) {
     @synchronized(self) {
       [self.activityRecords insertObject:newRecord atIndex:0];

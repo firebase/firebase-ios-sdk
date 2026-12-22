@@ -1,3 +1,6 @@
+# Unreleased
+- [fixed] Improved consistency of In-App Messaging runtime configuration checks.
+
 # 13.2.0
 - [fixed] Improved robustness when parsing malformed in-app messaging campaign
   fetch responses, cached campaigns, and persisted impressions. (#16728)

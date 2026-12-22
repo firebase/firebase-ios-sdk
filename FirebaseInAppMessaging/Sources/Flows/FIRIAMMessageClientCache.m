@@ -25,6 +25,7 @@
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMDisplayCheckOnAnalyticEventsFlow.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMMessageClientCache.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMServerMsgFetchStorage.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 
 @interface FIRIAMMessageClientCache ()
 
@@ -41,7 +42,22 @@
 
 // Methods doing read and write operations on messages field is synchronized to avoid
 // race conditions like change the array while iterating through it
-@implementation FIRIAMMessageClientCache
+@implementation FIRIAMMessageClientCache {
+  __weak FIRIAMDisplayCheckOnAnalyticEventsFlow *_analyticsEventDisplayCheckFlow;
+}
+
+- (nullable FIRIAMDisplayCheckOnAnalyticEventsFlow *)analyticsEventDisplayCheckFlow {
+  @synchronized(self) {
+    return _analyticsEventDisplayCheckFlow;
+  }
+}
+
+- (void)setAnalyticsEventDisplayCheckFlow:
+    (nullable FIRIAMDisplayCheckOnAnalyticEventsFlow *)analyticsEventDisplayCheckFlow {
+  @synchronized(self) {
+    _analyticsEventDisplayCheckFlow = analyticsEventDisplayCheckFlow;
+  }
+}
 - (instancetype)initWithBookkeeper:(id<FIRIAMBookKeeper>)bookKeeper
                usingResponseParser:(FIRIAMFetchResponseParser *)responseParser {
   if (self = [super init]) {
@@ -98,32 +114,42 @@
 // triggered after self.messages are updated so that we can correctly enable/disable listening
 // on analytics event based on current fiam message set
 - (void)setupAnalyticsEventListening {
-  self.firebaseAnalyticEventsToWatch = [[NSMutableSet alloc] init];
-  for (FIRIAMMessageDefinition *nextMessage in self.regularMessages) {
-    // if it's event based triggering, add it to the watch set
-    for (FIRIAMDisplayTriggerDefinition *nextTrigger in nextMessage.renderTriggers) {
-      if (nextTrigger.triggerType == FIRIAMRenderTriggerOnFirebaseAnalyticsEvent &&
-          nextTrigger.firebaseEventName) {
-        [self.firebaseAnalyticEventsToWatch addObject:nextTrigger.firebaseEventName];
+  @synchronized(self) {
+    self.firebaseAnalyticEventsToWatch = [[NSMutableSet alloc] init];
+    for (FIRIAMMessageDefinition *nextMessage in self.regularMessages) {
+      // if it's event based triggering, add it to the watch set
+      for (FIRIAMDisplayTriggerDefinition *nextTrigger in nextMessage.renderTriggers) {
+        if (nextTrigger.triggerType == FIRIAMRenderTriggerOnFirebaseAnalyticsEvent &&
+            nextTrigger.firebaseEventName) {
+          [self.firebaseAnalyticEventsToWatch addObject:nextTrigger.firebaseEventName];
+        }
       }
     }
-  }
 
-  if (self.analyticsEventDisplayCheckFlow) {
-    if ([self.firebaseAnalyticEventsToWatch count] > 0) {
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM160010",
-                  @"There are analytics event trigger based messages, enable listening");
-      [self.analyticsEventDisplayCheckFlow start];
-    } else {
-      FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM160011",
-                  @"No analytics event trigger based messages, disable listening");
-      [self.analyticsEventDisplayCheckFlow stop];
+    FIRIAMDisplayCheckOnAnalyticEventsFlow *analyticsFlow = self.analyticsEventDisplayCheckFlow;
+    if (analyticsFlow) {
+      if ([self.firebaseAnalyticEventsToWatch count] > 0) {
+        if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+          FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM160012",
+                      @"Automatic data collection is disabled, skip enabling analytics listening");
+          return;
+        }
+        FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM160010",
+                    @"There are analytics event trigger based messages, enable listening");
+        [analyticsFlow start];
+      } else {
+        FIRLogDebug(kFIRLoggerInAppMessaging, @"I-IAM160011",
+                    @"No analytics event trigger based messages, disable listening");
+        [analyticsFlow stop];
+      }
     }
   }
 }
 
 - (NSArray<FIRIAMMessageDefinition *> *)allRegularMessages {
-  return [self.regularMessages copy];
+  @synchronized(self) {
+    return [self.regularMessages copy];
+  }
 }
 
 - (BOOL)hasTestMessage {

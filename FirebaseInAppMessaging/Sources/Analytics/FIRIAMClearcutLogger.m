@@ -23,6 +23,7 @@
 #import "FirebaseInAppMessaging/Sources/FIRCore+InAppMessaging.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutLogger.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutUploader.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 
 @interface FIRIAMClearcutLogger ()
 
@@ -147,6 +148,13 @@
                withEventTimeInMs:(nullable NSNumber *)eventTimeInMs
                              FID:(NSString *)FID
                       completion:(void (^)(BOOL success))completion {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    if (completion) {
+      completion(NO);
+    }
+    return;
+  }
+
   NSTimeInterval nowInMs = [self.timeFetcher currentTimestampInSeconds] * 1000;
   if (eventTimeInMs == nil) {
     eventTimeInMs = @((long)nowInMs);
@@ -180,6 +188,13 @@
                 withCampaignName:(NSString *)campaignName
                    eventTimeInMs:(nullable NSNumber *)eventTimeInMs
                       completion:(void (^)(BOOL success))completion {
+  if (![FIRIAMRuntimeManager getSDKRuntimeInstance].automaticDataCollectionEnabled) {
+    if (completion) {
+      completion(NO);
+    }
+    return;
+  }
+
   if (!_FID) {
     [self.clientInfoFetcher
         fetchFirebaseInstallationDataWithProjectNumber:self.fbProjectNumber

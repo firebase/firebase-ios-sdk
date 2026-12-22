@@ -23,6 +23,7 @@
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMDisplayCheckOnAnalyticEventsFlow.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMMessageClientCache.h"
 #import "FirebaseInAppMessaging/Sources/Private/Flows/FIRIAMServerMsgFetchStorage.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 #import "FirebaseInAppMessaging/Sources/Private/Util/FIRIAMTimeFetcher.h"
 
 @interface FIRIAMMessageClientCacheTests : XCTestCase
@@ -443,6 +444,45 @@
                                              }];
     XCTAssertTrue(completionCalled, @"%@", cachedResponse);
     XCTAssertEqual(0, self.clientCache.allRegularMessages.count, @"%@", cachedResponse);
+  }
+}
+
+- (void)testSetupAnalyticsEventListeningSkippedWhenDataCollectionDisabled {
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  runtimeManager.automaticDataCollectionEnabled = NO;
+  @try {
+    FIRIAMDisplayCheckOnAnalyticEventsFlow *mockFlow =
+        OCMClassMock(FIRIAMDisplayCheckOnAnalyticEventsFlow.class);
+    self.clientCache.analyticsEventDisplayCheckFlow = mockFlow;
+    OCMReject([mockFlow start]);
+
+    FIRIAMServerMsgFetchStorage *mockStorage = OCMClassMock([FIRIAMServerMsgFetchStorage class]);
+    NSDictionary *cached = @{
+      @"messages" : @[
+        [self messageNodeWithID:@"c1" eventName:@"test_event"],
+        [self messageNodeWithID:@"c2" eventName:@"test_event"]
+      ]
+    };
+    OCMStub([mockStorage readResponseDictionary:([OCMArg invokeBlockWithArgs:cached, @YES, nil])]);
+
+    [self.clientCache loadMessageDataFromServerFetchStorage:mockStorage
+                                             withCompletion:^(BOOL success){
+                                             }];
+    [self.clientCache removeMessageWithId:@"c1"];
+    XCTAssertEqual(1, self.clientCache.allRegularMessages.count);
+    XCTAssertTrue([self.clientCache.firebaseAnalyticEventsToWatch containsObject:@"test_event"]);
+    OCMVerifyAll((id)mockFlow);
+
+    // Once re-enabled, setupAnalyticsEventListening starts the flow for remaining cached events.
+    [runtimeManager clearProgrammaticAutoDataCollectionSetting];
+    FIRIAMDisplayCheckOnAnalyticEventsFlow *resumedFlow =
+        OCMClassMock(FIRIAMDisplayCheckOnAnalyticEventsFlow.class);
+    self.clientCache.analyticsEventDisplayCheckFlow = resumedFlow;
+    OCMExpect([resumedFlow start]);
+    [self.clientCache setupAnalyticsEventListening];
+    OCMVerifyAll((id)resumedFlow);
+  } @finally {
+    [runtimeManager clearProgrammaticAutoDataCollectionSetting];
   }
 }
 @end

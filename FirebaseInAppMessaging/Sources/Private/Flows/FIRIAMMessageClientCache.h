@@ -90,5 +90,8 @@ NS_EXTENSION_UNAVAILABLE("Firebase In App Messaging is not supported for iOS ext
 // load messages from persistent storage
 - (void)loadMessageDataFromServerFetchStorage:(FIRIAMServerMsgFetchStorage *)fetchStorage
                                withCompletion:(void (^)(BOOL success))completion;
+
+// Updates analytics event listening state based on cached messages and data collection status.
+- (void)setupAnalyticsEventListening;
 @end
 NS_ASSUME_NONNULL_END

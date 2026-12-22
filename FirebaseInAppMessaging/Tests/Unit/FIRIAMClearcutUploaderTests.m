@@ -14,13 +14,17 @@
  * limitations under the License.
  */
 
+#import <stdatomic.h>
+
 #import <GoogleUtilities/GULUserDefaults.h>
 #import <OCMock/OCMock.h>
+#import <UIKit/UIKit.h>
 #import <XCTest/XCTest.h>
 
 #import "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutHttpRequestSender.h"
 #import "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutLogStorage.h"
 #import "FirebaseInAppMessaging/Sources/Private/Analytics/FIRIAMClearcutUploader.h"
+#import "FirebaseInAppMessaging/Sources/Private/Runtime/FIRIAMRuntimeManager.h"
 #import "FirebaseInAppMessaging/Sources/Private/Util/FIRIAMTimeFetcher.h"
 
 @interface FIRIAMClearcutUploaderTests : XCTestCase
@@ -72,6 +76,7 @@
 }
 
 - (void)tearDown {
+  [[FIRIAMRuntimeManager getSDKRuntimeInstance] clearProgrammaticAutoDataCollectionSetting];
   [[NSFileManager defaultManager] removeItemAtPath:self.cachePath error:NULL];
   [super tearDown];
 }
@@ -437,6 +442,146 @@
   XCTAssertEqual(sentLogs.count, 1);
   XCTAssertEqualObjects(sentLogs.firstObject.eventExtensionJsonString, @"cached");
   // The upload consumed the record, so it isn't left in the storage to be sent again.
+  XCTAssertEqual([logStorage popStillValidRecordsForUpTo:10].count, 0);
+}
+
+- (void)testStartupAndForegroundSkipUploadWithoutPurgingWhenDataCollectionDisabled {
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  runtimeManager.automaticDataCollectionEnabled = NO;
+
+  NSTimeInterval currentMoment = 10000;
+  OCMStub([self.mockTimeFetcher currentTimestampInSeconds]).andReturn(currentMoment);
+
+  FIRIAMClearcutLogStorage *logStorage =
+      [[FIRIAMClearcutLogStorage alloc] initWithExpireAfterInSeconds:1000
+                                                     withTimeFetcher:self.mockTimeFetcher
+                                                           cachePath:self.cachePath];
+  FIRIAMClearcutLogRecord *cachedRecord =
+      [[FIRIAMClearcutLogRecord alloc] initWithExtensionJsonString:@"cached"
+                                           eventTimestampInSeconds:currentMoment];
+  [logStorage pushRecords:@[ cachedRecord ]];
+
+  __block atomic_int sendCount = ATOMIC_VAR_INIT(0);
+  __block atomic_bool expectUpload = ATOMIC_VAR_INIT(false);
+  __block NSString *sentJson = nil;
+  XCTestExpectation *uploadAfterEnable =
+      [self expectationWithDescription:@"Uploads preserved record after re-enabling"];
+
+  OCMStub([self.mockRequestSender sendClearcutHttpRequestForLogs:[OCMArg any]
+                                                  withCompletion:[OCMArg any]])
+      .andDo(^(NSInvocation *invocation) {
+        atomic_fetch_add(&sendCount, 1);
+        __unsafe_unretained NSArray<FIRIAMClearcutLogRecord *> *logs = nil;
+        [invocation getArgument:&logs atIndex:2];
+        sentJson = logs.firstObject.eventExtensionJsonString;
+        if (atomic_load(&expectUpload)) {
+          [uploadAfterEnable fulfill];
+        }
+      });
+
+  FIRIAMClearcutUploader *uploader =
+      [[FIRIAMClearcutUploader alloc] initWithRequestSender:self.mockRequestSender
+                                                timeFetcher:self.mockTimeFetcher
+                                                 logStorage:logStorage
+                                              usingStrategy:self.defaultStrategy
+                                          usingUserDefaults:self.mockUserDefaults];
+  XCTAssertNotNil(uploader);
+
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillEnterForegroundNotification
+                    object:nil];
+
+  XCTestExpectation *settle = [self expectationWithDescription:@"Disabled upload check settled"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [settle fulfill];
+                 });
+  [self waitForExpectations:@[ settle ] timeout:2.0];
+
+  XCTAssertEqual(atomic_load(&sendCount), 0);
+  XCTAssertTrue([logStorage hasStillValidRecords]);
+
+  // Re-enabling and foregrounding uploads the preserved record.
+  atomic_store(&expectUpload, true);
+  runtimeManager.automaticDataCollectionEnabled = YES;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillEnterForegroundNotification
+                    object:nil];
+
+  [self waitForExpectations:@[ uploadAfterEnable ] timeout:2.0];
+  XCTAssertEqual(atomic_load(&sendCount), 1);
+  XCTAssertEqualObjects(sentJson, @"cached");
+  XCTAssertEqual([logStorage popStillValidRecordsForUpTo:10].count, 0);
+}
+
+- (void)testScheduledUploadAbortsWhenDisabledAndResumesAfterReenabling {
+  FIRIAMRuntimeManager *runtimeManager = [FIRIAMRuntimeManager getSDKRuntimeInstance];
+  runtimeManager.automaticDataCollectionEnabled = YES;
+
+  NSTimeInterval currentMoment = 10000;
+  OCMStub([self.mockTimeFetcher currentTimestampInSeconds]).andReturn(currentMoment);
+
+  FIRIAMClearcutLogStorage *logStorage =
+      [[FIRIAMClearcutLogStorage alloc] initWithExpireAfterInSeconds:1000
+                                                     withTimeFetcher:self.mockTimeFetcher
+                                                           cachePath:self.cachePath];
+
+  __block atomic_int sendCount = ATOMIC_VAR_INIT(0);
+  __block atomic_bool expectUpload = ATOMIC_VAR_INIT(false);
+  __block NSString *sentJson = nil;
+  XCTestExpectation *uploadAfterEnable =
+      [self expectationWithDescription:@"Uploads after re-enabling without being wedged"];
+
+  OCMStub([self.mockRequestSender sendClearcutHttpRequestForLogs:[OCMArg any]
+                                                  withCompletion:[OCMArg any]])
+      .andDo(^(NSInvocation *invocation) {
+        atomic_fetch_add(&sendCount, 1);
+        __unsafe_unretained NSArray<FIRIAMClearcutLogRecord *> *logs = nil;
+        [invocation getArgument:&logs atIndex:2];
+        sentJson = logs.firstObject.eventExtensionJsonString;
+        if (atomic_load(&expectUpload)) {
+          [uploadAfterEnable fulfill];
+        }
+      });
+
+  FIRIAMClearcutUploader *uploader =
+      [[FIRIAMClearcutUploader alloc] initWithRequestSender:self.mockRequestSender
+                                                timeFetcher:self.mockTimeFetcher
+                                                 logStorage:logStorage
+                                              usingStrategy:self.defaultStrategy
+                                          usingUserDefaults:self.mockUserDefaults];
+  // Schedule upload 100ms in the future so we can disable collection before attemptUploading fires.
+  uploader.nextValidSendTimeInMills = (int64_t)currentMoment * 1000 + 100;
+
+  FIRIAMClearcutLogRecord *record =
+      [[FIRIAMClearcutLogRecord alloc] initWithExtensionJsonString:@"scheduled"
+                                           eventTimestampInSeconds:currentMoment];
+  [uploader addNewLogRecord:record];
+
+  // Disable before the scheduled dispatch_after block runs.
+  runtimeManager.automaticDataCollectionEnabled = NO;
+
+  XCTestExpectation *timerFired =
+      [self expectationWithDescription:@"Scheduled timer ran while disabled"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [timerFired fulfill];
+                 });
+  [self waitForExpectations:@[ timerFired ] timeout:2.0];
+
+  XCTAssertEqual(atomic_load(&sendCount), 0);
+  XCTAssertTrue([logStorage hasStillValidRecords]);
+
+  // Re-enabling and foregrounding must schedule and upload (proving _nextSendScheduled was reset).
+  atomic_store(&expectUpload, true);
+  runtimeManager.automaticDataCollectionEnabled = YES;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillEnterForegroundNotification
+                    object:nil];
+
+  [self waitForExpectations:@[ uploadAfterEnable ] timeout:2.0];
+  XCTAssertEqual(atomic_load(&sendCount), 1);
+  XCTAssertEqualObjects(sentJson, @"scheduled");
   XCTAssertEqual([logStorage popStillValidRecordsForUpTo:10].count, 0);
 }
 @end
