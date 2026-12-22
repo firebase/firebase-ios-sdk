@@ -21,8 +21,10 @@ import XCTest
 final class InstanceTests: LiveServiceTestCase {
   /// The number of concurrent inserts, and then of concurrent reads. `URLSession` sends them
   /// all at once over HTTP/2, and at 50 the database of the test service runs out of
-  /// connections and fails some inserts with `PGRST000` (503).
-  private static let concurrentRequests = 20
+  /// connections and fails some inserts with `PGRST000` (503). 8 is enough to test concurrent
+  /// requests, below the 10 connections of the default pool of PostgREST, so that the test
+  /// doesn't depend on the size of the pool, or on the other test runs that share the database.
+  private static let concurrentRequests = 8
 
   /// Two apps get two instances, which read the rows that the other wrote.
   func testTwoAppsReadTheRowsThatTheOtherWrote() async throws {
