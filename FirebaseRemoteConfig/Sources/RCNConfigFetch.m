@@ -448,6 +448,17 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
       NSInteger statusCode = [((NSHTTPURLResponse *)response) statusCode];
 
       if (error || (statusCode != kRCNFetchResponseHTTPStatusCodeOK)) {
+        // Response error codes 429, 500, 503 and 504 trigger exponential backoff mode.
+        BOOL isBackoffStatusCode =
+            statusCode == kRCNFetchResponseHTTPStatusTooManyRequests ||
+            statusCode == kRCNFetchResponseHTTPStatusCodeInternalError ||
+            statusCode == kRCNFetchResponseHTTPStatusCodeServiceUnavailable ||
+            statusCode == kRCNFetchResponseHTTPStatusCodeGatewayTimeout;
+        // Update the backoff time before recording the failure: it uses the previous fetch status
+        // to decide whether backoff mode is starting or continuing.
+        if (isBackoffStatusCode) {
+          [strongSelf->_settings updateExponentialBackoffTime];
+        }
         // Update metadata about fetch failure.
         [strongSelf->_settings updateMetadataWithFetchSuccessStatus:NO templateVersion:nil];
         if (error) {
@@ -462,13 +473,7 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
         if (statusCode != kRCNFetchResponseHTTPStatusCodeOK) {
           FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000026",
                       @"RCN Fetch failure. Response http error code: %ld", (long)statusCode);
-          // Response error code 429, 500, 503 will trigger exponential backoff mode.
-          // TODO: check error code in helper
-          if (statusCode == kRCNFetchResponseHTTPStatusTooManyRequests ||
-              statusCode == kRCNFetchResponseHTTPStatusCodeInternalError ||
-              statusCode == kRCNFetchResponseHTTPStatusCodeServiceUnavailable ||
-              statusCode == kRCNFetchResponseHTTPStatusCodeGatewayTimeout) {
-            [strongSelf->_settings updateExponentialBackoffTime];
+          if (isBackoffStatusCode) {
             if ([strongSelf->_settings shouldThrottle]) {
               // Must set lastFetchStatus before FailReason.
               strongSelf->_settings.lastFetchStatus = FIRRemoteConfigFetchStatusThrottled;
