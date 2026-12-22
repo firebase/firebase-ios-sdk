@@ -94,6 +94,12 @@ public struct ServiceConfig: Sendable, Hashable {
 }
 
 extension ServiceConfig {
+  /// The characters of a host name or an IPv4 address: ASCII letters and digits, `-`, `.`, and `_`,
+  /// which local host names can have.
+  private static let hostNameCharacters = CharacterSet(
+    charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._"
+  )
+
   /// Returns the URL of the service in the project `projectID`, or the reason why the config does
   /// not name a valid service.
   func serviceURL(projectID: String) -> Result<URL, FirebaseSQLError> {
@@ -121,15 +127,36 @@ extension ServiceConfig {
           "\(SQLConstants.productionHost), such as a local server."
       ))
     }
-    var components = URLComponents()
-    components.scheme = isSSLEnabled ? "https" : "http"
-    // URLComponents rejects a host with a scheme, a port, or a path. The host is in lowercase, so
-    // that hosts that differ only in case give the same URL, and so the same instance.
-    let isIPv6 = host.hasPrefix("[") && host.hasSuffix("]")
-    if isIPv6 {
-      components.percentEncodedHost = host.lowercased()
+    let hostError = FirebaseSQLError.invalidArgument(
+      "ServiceConfig.host must be a host name or an IP address, for example " +
+        "\(SQLConstants.productionHost) or 127.0.0.1, without a scheme, a port, or a path, but " +
+        "is \"\(host)\"; set the port with ServiceConfig.port, and choose between https " +
+        "and http with ServiceConfig.isSSLEnabled."
+    )
+    // The host is in lowercase, so that hosts that differ only in case give the same URL, and so
+    // the same instance. Its characters are checked, and it is parsed from the text of a URL rather
+    // than set on `URLComponents`, which percent-encodes characters that a host can't have instead
+    // of rejecting them, and raises an exception that Swift can't catch for an invalid IP address
+    // in brackets, such as `[::1/x]`.
+    let hasValidCharacters: Bool
+    if host.hasPrefix("["), host.hasSuffix("]") {
+      // An IPv6 address, which `URLComponents` checks.
+      hasValidCharacters = host.contains(":")
     } else {
-      components.host = host.lowercased()
+      // The characters are checked before the host is lowercased: some characters that aren't
+      // ASCII become ASCII letters in lowercase, such as the Kelvin sign.
+      hasValidCharacters = !host.isEmpty
+        && host.unicodeScalars.allSatisfy { Self.hostNameCharacters.contains($0) }
+    }
+    let lowercasedHost = host.lowercased()
+    let scheme = isSSLEnabled ? "https" : "http"
+    guard hasValidCharacters,
+          var components = URLComponents(string: "\(scheme)://\(lowercasedHost)"),
+          components.percentEncodedHost == lowercasedHost, components.port == nil,
+          components.user == nil, components.password == nil,
+          components.percentEncodedPath.isEmpty, components.query == nil,
+          components.fragment == nil else {
+      return .failure(hostError)
     }
     let isDefaultPort = (isSSLEnabled && port == 443) || (!isSSLEnabled && port == 80)
     components.port = isDefaultPort ? nil : port
@@ -140,16 +167,8 @@ extension ServiceConfig {
         CharacterSet(charactersIn: "/")
       )) ?? segment
     }.joined(separator: "/")
-    let hostCharacters = CharacterSet(charactersIn: ":/?#@ ").union(.whitespacesAndNewlines)
-    guard !host.isEmpty,
-          isIPv6 || host.rangeOfCharacter(from: hostCharacters) == nil,
-          let url = components.url else {
-      return .failure(.invalidArgument(
-        "ServiceConfig.host must be a host name or an IP address, for example " +
-          "\(SQLConstants.productionHost) or 127.0.0.1, without a scheme, a port, or a path, but " +
-          "is \"\(host)\"; set the port with ServiceConfig.port, and choose between https " +
-          "and http with ServiceConfig.isSSLEnabled."
-      ))
+    guard let url = components.url else {
+      return .failure(hostError)
     }
     return .success(url)
   }

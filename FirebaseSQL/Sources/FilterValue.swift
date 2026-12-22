@@ -139,8 +139,8 @@ extension Decimal: FilterValue {
 extension UUID: FilterValue {
   /// The `uuidString` of the UUID, in uppercase, for example
   /// `E621E1F8-C36C-495A-93FC-0C247A3E6E5F`: the text that `Codable` writes in the body of a
-  /// request, and that supabase-swift sends. A `uuid` column compares UUIDs in any case; a `text`
-  /// column compares the text exactly.
+  /// request. A `uuid` column compares UUIDs in any case; a `text` column compares the text
+  /// exactly.
   public var filterValue: String { uuidString }
 }
 

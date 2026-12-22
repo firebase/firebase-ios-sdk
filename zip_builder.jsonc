@@ -129,10 +129,11 @@
       "FIREBASE_BUILD_ZIP_FILE=1"
     ],
     "swiftConditions": ["COCOAPODS"],
-    // Podspecs build in Swift 5 mode, except FirebaseAILogic.
+    // Podspecs build in Swift 5 mode, except FirebaseAILogic and FirebaseSQL.
     "swiftVersion": {
       "*": "5.0",
-      "FirebaseAILogic": "6.0"
+      "FirebaseAILogic": "6.0",
+      "FirebaseSQL": "6.0"
     },
     "versionMacro": "Firebase_VERSION"
   },
