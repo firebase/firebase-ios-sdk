@@ -14,7 +14,8 @@
 
 import Foundation
 
-/// The JSON encoder and decoder that Firebase SQL uses when the app doesn't pass its own.
+/// The JSON encoder and decoder that Firebase SQL uses when the app doesn't pass its own: the
+/// coders of `JSONEncoder.firebaseSQL()` and `JSONDecoder.firebaseSQL()`.
 ///
 /// Both keep the property names as they are, so a property maps to the column with the same name;
 /// use `CodingKeys` to map other names, for example `isDone` to `is_done`. Dates are written as ISO

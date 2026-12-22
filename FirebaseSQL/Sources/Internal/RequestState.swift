@@ -513,22 +513,27 @@ struct RequestState: Sendable {
 
 /// The rows of the body of an insert or an upsert: one JSON object, or an array of objects.
 struct JSONRows: Sendable {
-  /// The keys of the objects of an array, in the order in which they first appear, for the
-  /// `columns` parameter; `nil` for a single object.
+  /// The keys of the objects of an array, sorted, for the `columns` parameter; `nil` for a single
+  /// object.
   let columns: [String]?
 
   /// Checks that `body` is a JSON object or an array of objects.
   ///
+  /// The body is scanned rather than parsed, so that a large insert isn't processed twice: the
+  /// encoder wrote valid JSON, so its first byte tells an object from an array, and only the keys
+  /// of the objects of an array are read.
+  ///
   /// - Throws: An `INVALID_ARGUMENT` client error for another value, for example a
   ///   string, which PostgREST rejects.
   init(body: Data) throws {
-    let json = try JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])
-    if json is [String: Any] {
+    let first = JSONText.firstByte(of: body)
+    if first == UInt8(ascii: "{") {
       columns = nil
       return
     }
-    guard let rows = json as? [Any], rows.allSatisfy({ $0 is [String: Any] }) else {
-      let kind = json is [Any] ? "an array of other values" : "a single value"
+    guard first == UInt8(ascii: "["), let names = JSONText.memberNames(ofObjectsInArray: body)
+    else {
+      let kind = first == UInt8(ascii: "[") ? "an array of other values" : "a single value"
       throw FirebaseSQLError.invalidArgument(
         "The data of an insert or an upsert must be an object or an array of objects, like a " +
           "struct or a dictionary, but is \(kind)."
@@ -537,10 +542,6 @@ struct JSONRows: Sendable {
     // A key that is missing from an object is inserted as `NULL`, or as the default value of the
     // column with `defaultToNull: false`. The keys are sorted, so that the request doesn't depend
     // on the order in which the encoder writes them.
-    var names = Set<String>()
-    for case let row as [String: Any] in rows {
-      names.formUnion(row.keys)
-    }
     columns = names.isEmpty ? nil : names.sorted()
   }
 }

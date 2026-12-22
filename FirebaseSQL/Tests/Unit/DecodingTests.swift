@@ -79,7 +79,7 @@ final class DecodingTests: XCTestCase {
     XCTAssertEqual(result.status, 201)
     XCTAssertTrue(result.data.isEmpty)
     XCTAssertNil(result.count)
-    XCTAssertEqual(result.response?.statusCode, 201)
+    XCTAssertEqual(result.response.statusCode, 201)
   }
 
   func testMaybeSinglePreservesExactDecimalPrecision() async throws {
@@ -202,9 +202,9 @@ final class DecodingTests: XCTestCase {
 
     let result = try await fixture.sql.from("todos").select(count: .exact).execute()
 
-    XCTAssertEqual(result.response?.value(forHTTPHeaderField: "preference-applied"),
+    XCTAssertEqual(result.response.value(forHTTPHeaderField: "preference-applied"),
                    "count=exact")
-    XCTAssertEqual(result.response?.value(forHTTPHeaderField: "x-request-id"), "abc")
+    XCTAssertEqual(result.response.value(forHTTPHeaderField: "x-request-id"), "abc")
   }
 }
 

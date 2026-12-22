@@ -538,8 +538,10 @@ public struct FilterBuilder: Sendable {
   ///
   /// - Parameters:
   ///   - options: Controls whether to send HTTP `HEAD` and whether to request a row count.
-  ///   - decoder: The decoder of the body, or `nil`, the default, for the decoder of Firebase SQL,
-  ///     which reads the dates and the `bytea` values of PostgreSQL.
+  ///   - decoder: The decoder of the body, or `nil`, the default, for `JSONDecoder.firebaseSQL()`,
+  ///     which reads the dates and the `bytea` values of PostgreSQL, but not the `NaN` and
+  ///     `Infinity` values of a floating-point column. To change a setting, start from that
+  ///     decoder.
   /// - Returns: The response of the request, with the decoded ``OperationResult/value``.
   /// - Throws: The errors of ``execute(options:)``, or the `DecodingError` of the decoder.
   @discardableResult
