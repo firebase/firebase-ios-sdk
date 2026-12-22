@@ -21,8 +21,7 @@ import Foundation
 /// of the instance, which identify it: ``SQL/sql(app:config:)`` returns the same instance for
 /// configs that give the same URL and schema. The headers that every request sends are not part of
 /// the config: they are in the ``SQLSettings`` that ``SQL/initialize(app:config:settings:)``
-/// creates
-/// the instance with.
+/// creates the instance with.
 ///
 /// Only ``serviceID`` and ``location`` are required. With the defaults, the requests go to
 /// `https://firebasedataconnect.googleapis.com/v1/` followed by
@@ -32,17 +31,7 @@ import Foundation
 /// `GoogleService-Info.plist` file of the app.
 ///
 /// ```swift
-/// // The production service.
 /// let sql = SQL.sql(config: ServiceConfig(serviceID: "my-service", location: "us-central1"))
-///
-/// // A server on the development machine, from the iOS simulator.
-/// let local = SQL.sql(config: ServiceConfig(
-///   serviceID: "my-service",
-///   location: "us-central1",
-///   host: "127.0.0.1",
-///   port: 9399,
-///   isSSLEnabled: false
-/// ))
 /// ```
 public struct ServiceConfig: Sendable, Hashable {
   /// The ID of the Firebase SQL service. It must not be empty.
