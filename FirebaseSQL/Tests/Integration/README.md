@@ -69,6 +69,9 @@ requests from forks can't read the secret, so they skip the job.
   the errors, and pass any other error through `LiveService.masking(_:)` before printing it.
 - **Generate every ID with `generateID()`.** `tearDown()` deletes the rows with these IDs. They are
   above 2⁴⁰, and the IDs of the Android tests are below 2³¹, so the two never write the same row,
-  even when they run at the same time.
+  even when they run at the same time. An ID also tells when its run started, so that each run
+  first deletes the rows that runs started more than an hour ago left behind, for example when CI
+  cancelled them before `tearDown()`. For a row that is never inserted, use an ID from
+  `generateID()` too, rather than a constant such as `-1`.
 - **Filter by the IDs of the test,** as `idsMatching(_:_:)` and `namesMatching(_:_:)` do, since
   other runs write to the same tables.

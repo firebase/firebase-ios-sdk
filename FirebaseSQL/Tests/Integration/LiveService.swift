@@ -183,18 +183,38 @@ struct MaskedError: Error, Sendable, CustomStringConvertible, LocalizedError {
   }
 }
 
-/// Hands out the IDs of the rows that the tests write: a random base, chosen once per test run,
-/// plus a counter.
+/// Hands out the IDs of the rows that the tests write: a base, chosen once per test run, plus a
+/// counter.
 ///
-/// The tests share the tables of the Android tests, whose IDs are below 2³¹. The base is above
-/// 2⁴⁰, and the `id` columns are `bigint`, so the IDs of the two never collide, even when both run
-/// at the same time, and neither do the IDs of two runs of these tests.
+/// The tests share the tables of the Android tests, whose IDs are below 2³¹. The base is
+/// `2⁴⁰ + minute × 2²⁸ + slot × 2¹⁶`, where `minute` counts the minutes from the start of 2026 to
+/// the start of the run, and `slot` is random, from 0 to 4095. So the IDs of the two never
+/// collide, even when both run at the same time; two runs that start in the same minute get
+/// different slots, except with a chance of 1 in 4096; and a run can write 65,535 rows. The IDs
+/// also tell when their run started, so that a later run can delete the rows that a cancelled run
+/// left behind: see ``LiveServiceTestCase``.
 final class RowIDs: @unchecked Sendable {
   static let shared = RowIDs()
 
-  private let base = Int64.random(in: (Int64(1) << 40) ..< (Int64(1) << 52))
+  /// The lowest ID of these tests.
+  static let lowestID = Int64(1) << 40
+
+  /// The start of 2026, from which `minute` counts.
+  private static let epoch = Date(timeIntervalSince1970: 1_767_225_600)
+
+  private let base = RowIDs.base(minute: RowIDs.minute(of: Date()), slot: .random(in: 0 ..< 4096))
   private let lock = NSLock()
   private var count: Int64 = 0
+
+  /// Returns the lowest ID of a run that started in `minute`, with `slot`.
+  static func base(minute: Int64, slot: Int64) -> Int64 {
+    lowestID + (minute << 28) + (slot << 16)
+  }
+
+  /// Returns the minute of `date`, counted from the start of 2026.
+  static func minute(of date: Date) -> Int64 {
+    Int64(date.timeIntervalSince(epoch) / 60)
+  }
 
   /// Returns the next ID of this run.
   func next() -> Int64 {

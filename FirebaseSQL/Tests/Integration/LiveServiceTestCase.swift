@@ -47,6 +47,7 @@ class LiveServiceTestCase: XCTestCase {
   override func setUp() async throws {
     try await super.setUp()
     _ = try LiveService.require()
+    await Self.leftoverRowsDeletion.value
   }
 
   override func tearDown() async throws {
@@ -132,6 +133,34 @@ class LiveServiceTestCase: XCTestCase {
   }
 
   // MARK: - Cleanup
+
+  /// Deletes, once per run, before the first test, the rows that earlier runs left behind when
+  /// they were cancelled before their `tearDown()`.
+  private static let leftoverRowsDeletion = Task {
+    if case let .success(service) = LiveService.current {
+      await deleteLeftoverRows(of: service.sql())
+    }
+  }
+
+  /// Deletes the rows of the runs of these tests that started more than an hour ago, which their
+  /// IDs tell (see ``RowIDs``), and the rows of an earlier format of these IDs, which was random
+  /// up to 2⁵², above the IDs of the next day. The rows of the runs in progress, including runs on
+  /// other machines, are kept, and so are the rows of the Android tests, whose IDs are below 2³¹. A
+  /// delete that fails is printed, masked, and doesn't change the result of the tests.
+  private static func deleteLeftoverRows(of sql: SQL) async {
+    let now = RowIDs.minute(of: Date())
+    let hourAgo = RowIDs.base(minute: now - 60, slot: 0)
+    let nextDay = RowIDs.base(minute: now + 24 * 60, slot: 0)
+    let leftovers = "and(id.gte.\(RowIDs.lowestID),id.lt.\(hourAgo)),id.gte.\(nextDay)"
+    // `products.category_id` references `categories`, so the products are deleted first.
+    for table in ["products", "categories"] {
+      do {
+        try await sql.from(table).delete().or(leftovers).execute()
+      } catch {
+        print("Could not delete the leftover rows of \(table): \(LiveService.masking(error))")
+      }
+    }
+  }
 
   /// Deletes the rows with `ids` from the tables of the tests, so that rows don't pile up in the
   /// shared database from one run to the next. Other rows are never deleted. A delete that fails is
