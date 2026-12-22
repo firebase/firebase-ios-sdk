@@ -69,16 +69,18 @@ private final class CancellableDataTask: Sendable {
 
   private let state = UnfairLock(State())
 
-  /// Starts `task`, or cancels it if ``cancel()`` was called first, in which case it completes
-  /// with `URLError.cancelled`.
+  /// Starts `task`, or, if ``cancel()`` was called first, cancels it without starting it, so that
+  /// the request never reaches the network. Either way, the task calls its completion handler: a
+  /// task that is cancelled before it starts completes with `URLError.cancelled`.
   func start(_ task: URLSessionDataTask) {
     let isCancelled = state.withLock { state in
       state.task = task
       return state.isCancelled
     }
-    task.resume()
     if isCancelled {
       task.cancel()
+    } else {
+      task.resume()
     }
   }
 

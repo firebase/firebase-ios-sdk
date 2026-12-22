@@ -97,6 +97,26 @@ final class TransportTests: XCTestCase {
     XCTAssertEqual((error as? URLError)?.code, .cancelled)
   }
 
+  func testARequestThatIsCancelledBeforeItStartsNeverReachesTheNetwork() async throws {
+    let transport = try Self.makeTransport()
+
+    // The data task used to start and then be cancelled, which let a few requests out of
+    // thousands reach the network, so many requests are tried.
+    for _ in 0 ..< 100 {
+      let request = Self.request("unstarted-\(UUID().uuidString)/hang")
+      let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        _ = try await transport.send(request)
+      }
+
+      let error = await thrownError { try await task.value }
+
+      XCTAssertEqual((error as? URLError)?.code, .cancelled)
+      XCTAssertFalse(StubURLProtocol.startedPaths(contains: request.url!.path),
+                     "The cancelled request reached the URL protocol")
+    }
+  }
+
   func testTheSharedSessionKeepsNoCookiesAndCachesNoResponses() {
     let configuration = URLSessionTransport.shared.session.configuration
 
@@ -132,8 +152,33 @@ final class TransportTests: XCTestCase {
 /// Answers the requests of a `URLSession` without network, according to the last component of the
 /// path of their URL: `fail` fails with `URLError.cannotFindHost`, `hang` never answers, and any
 /// other path is answered with a JSON object with the URL, the method, and the headers of the
-/// request.
+/// request. It records the path of each request that it starts.
 private final class StubURLProtocol: URLProtocol {
+  /// The paths of the requests that started, from any thread.
+  private final class StartedPaths: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths = Set<String>()
+
+    func insert(_ path: String) {
+      lock.lock()
+      defer { lock.unlock() }
+      paths.insert(path)
+    }
+
+    func contains(_ path: String) -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return paths.contains(path)
+    }
+  }
+
+  private static let started = StartedPaths()
+
+  /// Whether a request with `path` started.
+  static func startedPaths(contains path: String) -> Bool {
+    started.contains(path)
+  }
+
   override class func canInit(with request: URLRequest) -> Bool {
     true
   }
@@ -144,6 +189,7 @@ private final class StubURLProtocol: URLProtocol {
 
   override func startLoading() {
     guard let url = request.url else { return }
+    Self.started.insert(url.path)
     switch url.lastPathComponent {
     case "fail":
       client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
