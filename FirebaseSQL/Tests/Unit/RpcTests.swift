@@ -159,6 +159,26 @@ final class RpcTests: XCTestCase {
     XCTAssertNil(request.header("Content-Type"))
   }
 
+  func testGetKeepsTheDigitsOfTheNumbers() async throws {
+    struct Bounds: Encodable {
+      let min: Double
+    }
+    let fixture = SQLFixture()
+    let params: [String: any Encodable] = [
+      "sum": 0.1 + 0.2,
+      "bounds": Bounds(min: 0.1),
+      "big": Decimal(string: "123456789012345678901234567890")!,
+      "list": [0.1, 0.2],
+    ]
+
+    let request = try await fixture.send(fixture.sql.rpc("f", params: params, get: true))
+
+    XCTAssertEqual(request.query, [
+      "big=123456789012345678901234567890", #"bounds={"min":0.1}"#, "list={0.1,0.2}",
+      "sum=0.30000000000000004",
+    ])
+  }
+
   func testGetSendsArraysAsArrayLiteralsAndObjectsAsJSON() async throws {
     let fixture = SQLFixture()
     let arguments = Arguments(
