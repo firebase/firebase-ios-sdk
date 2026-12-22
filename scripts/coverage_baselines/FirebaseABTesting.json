@@ -1,0 +1,41 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "ABTestingUnit"
+    ],
+    "sources": [
+      "FirebaseABTesting/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseABTesting/Sources/ABTConditionalUserPropertyController.m": {
+      "covered": 190,
+      "lines": 206,
+      "percent": 92.23
+    },
+    "FirebaseABTesting/Sources/ABTExperimentPayload.m": {
+      "covered": 112,
+      "lines": 114,
+      "percent": 98.25
+    },
+    "FirebaseABTesting/Sources/FIRExperimentController.m": {
+      "covered": 202,
+      "lines": 215,
+      "percent": 93.95
+    },
+    "FirebaseABTesting/Sources/FIRLifecycleEvents.m": {
+      "covered": 47,
+      "lines": 47,
+      "percent": 100.0
+    }
+  },
+  "total": {
+    "covered": 551,
+    "lines": 582,
+    "percent": 94.67
+  },
+  "unmeasured": [],
+  "xcode": "Xcode 26.5 (17F42)"
+}
