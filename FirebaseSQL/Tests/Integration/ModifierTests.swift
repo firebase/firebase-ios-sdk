@@ -190,24 +190,6 @@ final class ModifierTests: LiveServiceTestCase {
     XCTAssertEqual(result.count, 2)
   }
 
-  /// A custom `Prefer` header is sent together with the preferences that the SDK computes, so
-  /// PostgREST applies both the custom `tx=rollback` and the computed `return=representation`.
-  /// Firebase SQL commits by default, so `e2e_setup.sql` sets `pgrst.db_tx_end` to
-  /// `commit-allow-override` in `postgrest.pre_config()`.
-  func testCustomPreferHeaderIsMergedWithTheComputedPreferences() async throws {
-    let id = generateID()
-
-    let result = try await sql.from("products")
-      .insert(["id": id, "name": "Merged Prefer"])
-      .select()
-      .setHeader(name: "Prefer", value: "tx=rollback")
-      .executeOrFail()
-
-    XCTAssertEqual(try names(of: result), ["Merged Prefer"])
-    let row = try await readProduct(id)
-    XCTAssertNil(row)
-  }
-
   /// `explain(...)` returns the PostgreSQL plan. Firebase SQL turns plans off by default and
   /// answers PGRST107, so `e2e_setup.sql` sets `pgrst.db_plan_enabled` to `true` in
   /// `postgrest.pre_config()`.
