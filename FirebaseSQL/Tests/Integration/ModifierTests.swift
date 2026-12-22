@@ -77,9 +77,10 @@ final class ModifierTests: LiveServiceTestCase {
     XCTAssertEqual(result.count, 2)
 
     // PostgREST sends `Content-Range: */0` when no row matches.
+    let missingID = generateID() // Not inserted.
     let empty = try await sql.from("products")
       .select(head: true, count: .exact)
-      .eq("id", value: -1)
+      .eq("id", value: missingID)
       .executeOrFail()
     XCTAssertEqual(empty.count, 0)
   }
@@ -107,9 +108,10 @@ final class ModifierTests: LiveServiceTestCase {
   /// `maybeSingle()` on an update that matches no row returns null. For a write, the SDK asks
   /// PostgREST for a single object, and PostgREST answers 406 (PGRST116) when no row is affected.
   func testMaybeSingleUpdateWithoutMatchingRowReturnsNull() async throws {
+    let missingID = generateID() // Not inserted.
     let result = try await sql.from("products")
       .update(["name": "Nobody"])
-      .eq("id", value: -1)
+      .eq("id", value: missingID)
       .select()
       .maybeSingle()
       .executeOrFail()
@@ -194,14 +196,15 @@ final class ModifierTests: LiveServiceTestCase {
   /// answers PGRST107, so `e2e_setup.sql` sets `pgrst.db_plan_enabled` to `true` in
   /// `postgrest.pre_config()`.
   func testExplainReturnsThePlan() async throws {
+    let missingID = generateID() // Not inserted.
     let json = try await sql.from("products")
       .select()
-      .eq("id", value: -1)
+      .eq("id", value: missingID)
       .explain(format: .json)
       .executeOrFail()
     let text = try await sql.from("products")
       .select()
-      .eq("id", value: -1)
+      .eq("id", value: missingID)
       .single()
       .explain(verbose: true)
       .executeOrFail()
