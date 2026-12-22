@@ -54,8 +54,11 @@ final class PublicAPITests: XCTestCase {
 
   func testTheCodersOfFirebaseSQLWriteAndReadDatesAndBytes() throws {
     let row = Row(at: Date(timeIntervalSince1970: 1.5), bytes: Data([1, 2, 255]))
+    // JSONEncoder doesn't keep the order of the properties.
+    let encoder = JSONEncoder.firebaseSQL()
+    encoder.outputFormatting = .sortedKeys
 
-    let json = try JSONEncoder.firebaseSQL().encode(row)
+    let json = try encoder.encode(row)
 
     XCTAssertEqual(String(data: json, encoding: .utf8),
                    #"{"at":"1970-01-01T00:00:01.500000Z","bytes":"\\x0102ff"}"#)
