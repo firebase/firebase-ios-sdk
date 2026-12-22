@@ -33,19 +33,17 @@ import Foundation
 public struct SQLSettings: Hashable, Sendable {
   /// The custom headers that every request of the instance sends, by name.
   ///
-  /// A header of a request wins over the header with the same name here, in any case: a header
-  /// set with `setHeader(name:value:)`, and the `Accept` header that the SDK computes, for example
-  /// for `single()`. `Prefer` is merged instead: its preferences here come after those of the
-  /// request, so that the preferences of the request win. Two names here that differ only in case
-  /// give one header.
+  /// A header that a request sets with `setHeader(name:value:)` wins over the header with the same
+  /// name here, in any case. Two names here that differ only in case give one header.
   ///
   /// The headers that the SDK reserves are not allowed, in any case: `Authorization`,
   /// `X-Firebase-Auth-Impersonate`, the tokens (`x-firebase-auth-token` and
   /// `X-Firebase-AppCheck`), the schema (`Accept-Profile` and `Content-Profile`; choose the schema
   /// with ``ServiceConfig/schemaName``), the telemetry headers (`x-goog-api-client`,
   /// `x-client-version`, and `x-firebase-gmpid`), `X-Retry-Count`, the routing headers
-  /// (`x-firebase-sqlconnect-affinity` and `x-goog-request-params`), and the heartbeat headers
-  /// (`x-firebase-client` and `x-firebase-client-log-type`).
+  /// (`x-firebase-sqlconnect-affinity` and `x-goog-request-params`), the heartbeat headers
+  /// (`x-firebase-client` and `x-firebase-client-log-type`), and the headers of the PostgREST
+  /// options (`Prefer`, `Accept`, `Content-Type`, `Range`, and `Range-Unit`).
   /// ``SQL/initialize(app:config:settings:)`` throws a ``FirebaseSQLError`` for them, and for a
   /// name or a value that HTTP doesn't allow.
   public let headers: [String: String]
