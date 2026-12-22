@@ -110,38 +110,27 @@ enum PostgrestSyntax {
   ///
   /// A `null` argument is left out, so that the function uses the default value of the parameter. A
   /// list is sent as a PostgreSQL array literal, an object as its JSON text, and a string as it is.
-  static func functionArgument(_ value: Any) -> String? {
+  /// Numbers keep the digits that the encoder wrote.
+  static func functionArgument(_ value: JSONText.Value) -> String? {
     switch value {
-    case is NSNull:
+    case .null:
       return nil
-    case let array as [Any]:
-      return "{" + array.map(jsonArrayElement).joined(separator: ",") + "}"
+    case let .array(elements):
+      return "{" + elements.map(jsonArrayElement).joined(separator: ",") + "}"
     default:
       return jsonText(value)
     }
   }
 
-  /// The text of a JSON value, without the quotes of a JSON string.
-  static func jsonText(_ value: Any) -> String {
-    if let string = value as? String {
+  /// The text of a JSON value, without the quotes of a JSON string, and with the members of an
+  /// object sorted by name.
+  static func jsonText(_ value: JSONText.Value) -> String {
+    switch value {
+    case let .string(string):
       return string
+    default:
+      return JSONText.sortedText(of: value)
     }
-    if let number = value as? NSNumber {
-      if CFGetTypeID(number) == CFBooleanGetTypeID() {
-        return number.boolValue ? "true" : "false"
-      }
-      return number.stringValue
-    }
-    if value is NSNull {
-      return "null"
-    }
-    let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes,
-                                                     .fragmentsAllowed]
-    guard let data = try? JSONSerialization.data(withJSONObject: value, options: options),
-          let text = String(data: data, encoding: .utf8) else {
-      return "\(value)"
-    }
-    return text
   }
 
   // MARK: - Private
@@ -165,13 +154,13 @@ enum PostgrestSyntax {
     return quotedArrayElement(value.filterValue)
   }
 
-  private static func jsonArrayElement(_ value: Any) -> String {
+  private static func jsonArrayElement(_ value: JSONText.Value) -> String {
     switch value {
-    case is NSNull:
+    case .null:
       return "NULL"
-    case let array as [Any]:
-      return "{" + array.map(jsonArrayElement).joined(separator: ",") + "}"
-    case is [String: Any]:
+    case let .array(elements):
+      return "{" + elements.map(jsonArrayElement).joined(separator: ",") + "}"
+    case .object:
       return quote(jsonText(value))
     default:
       return quotedArrayElement(jsonText(value))
