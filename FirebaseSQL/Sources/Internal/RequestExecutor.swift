@@ -363,10 +363,14 @@ final class RequestExecutor: Sendable {
     if attempt > 0 {
       urlRequest.setValue(String(attempt), forHTTPHeaderField: "X-Retry-Count")
     }
-    let description = "\(request.method.rawValue) \(Self.redactedURL(urlRequest.url))"
-    SQLLog.debug(.request, "Sending \(description)" + (attempt > 0 ? " (retry \(attempt))" : ""))
+    // The descriptions are built only when debug logging is on: redacting the URL parses it.
+    let method = request.method.rawValue
+    let url = urlRequest.url
+    SQLLog.debug(.request, "Sending \(method) \(Self.redactedURL(url))" +
+      (attempt > 0 ? " (retry \(attempt))" : ""))
     let (data, response) = try await transport.send(urlRequest)
-    SQLLog.debug(.response, "Received \(response.statusCode) for \(description)")
+    SQLLog.debug(.response,
+                 "Received \(response.statusCode) for \(method) \(Self.redactedURL(url))")
     return (RawResponse(data: data, response: response), tokens)
   }
 

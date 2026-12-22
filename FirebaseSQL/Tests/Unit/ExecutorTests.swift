@@ -89,6 +89,24 @@ final class ExecutorTests: XCTestCase {
                    ["x-client-version", "x-firebase-gmpid", "x-goog-api-client"])
   }
 
+  func testADebugMessageIsBuiltOnlyWhileTheDebugLogsAreOn() {
+    var builtMessages = 0
+    func message() -> String {
+      builtMessages += 1
+      return "A message"
+    }
+    defer { FirebaseConfiguration.shared.setLoggerLevel(.notice) }
+
+    FirebaseConfiguration.shared.setLoggerLevel(.notice)
+    SQLLog.debug(.request, message())
+    let builtWhileOff = builtMessages
+    FirebaseConfiguration.shared.setLoggerLevel(.debug)
+    SQLLog.debug(.request, message())
+
+    XCTAssertEqual(builtWhileOff, 0)
+    XCTAssertEqual(builtMessages, 1)
+  }
+
   func testEachAttemptHasTheTimeoutAndIgnoresTheCache() async throws {
     let fixture = SQLFixture()
 
@@ -873,8 +891,8 @@ final class ExecutorTests: XCTestCase {
     XCTAssertEqual(result.value, [
       Todo(id: 1, title: "a", done: false), Todo(id: 2, title: "b", done: true),
     ])
-    XCTAssertEqual(result.response?.statusCode, 206)
-    XCTAssertEqual(result.response?.value(forHTTPHeaderField: "x-custom"), "1")
+    XCTAssertEqual(result.response.statusCode, 206)
+    XCTAssertEqual(result.response.value(forHTTPHeaderField: "x-custom"), "1")
   }
 
   func testTheCountComesFromTheContentRangeHeader() async throws {

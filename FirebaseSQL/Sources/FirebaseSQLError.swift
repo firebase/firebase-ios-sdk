@@ -21,6 +21,9 @@ import Foundation
 /// and `hint` works with the codes of PostgREST (`PGRST116`) and the SQLSTATEs of PostgreSQL
 /// (`23505`). ``category`` tells where the error comes from.
 ///
+/// For an error that the SDK finds itself, ``code`` is one of the constants of ``Code``, such as
+/// ``Code/invalidArgument``.
+///
 /// Firebase SQL throws other errors as they are: a `URLError` when no response arrives, the error
 /// of Firebase Authentication when the token of the signed-in user can't be retrieved or
 /// refreshed, a `DecodingError` or an `EncodingError` from `JSONDecoder` or `JSONEncoder`, and a
@@ -31,6 +34,9 @@ import Foundation
 ///   let todos: [Todo] = try await sql.from("todos").select().execute().value
 /// } catch let error as FirebaseSQLError where error.code == "42501" {
 ///   // The database doesn't allow the signed-in user to read the table.
+/// } catch let error as FirebaseSQLError where error.code == FirebaseSQLError.Code.invalidArgument
+/// {
+///   // The SDK rejected an argument before sending the request.
 /// } catch let error as URLError {
 ///   // No response.
 /// }
@@ -44,8 +50,9 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
 
   /// The code of the error: a PostgREST code (`PGRST116`), a PostgreSQL SQLSTATE (`23505`), a
   /// status of the Firebase SQL service (`PERMISSION_DENIED`), or, for the
-  /// ``FirebaseSQLErrorCategory/client`` category, a client code such as `INVALID_ARGUMENT` or
-  /// `RESERVED_HEADER`. An HTTP error response that gives no code, for example the error page of a
+  /// ``FirebaseSQLErrorCategory/client`` category, one of the constants of ``Code``, such as
+  /// `INVALID_ARGUMENT` or `RESERVED_HEADER`. An HTTP error response that gives no code, for
+  /// example the error page of a
   /// proxy, gets the code of its HTTP status, as in the other Firebase SQL SDKs: `INVALID_ARGUMENT`
   /// for 400, `UNAUTHENTICATED` for 401, `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404,
   /// `RESOURCE_EXHAUSTED` for 429, `INTERNAL` for 500, `UNIMPLEMENTED` for 501, `UNAVAILABLE` for
@@ -64,13 +71,30 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
   /// A hint from the server about how to fix the error, or `nil`.
   public let hint: String?
 
-  /// Creates an error.
-  init(message: String,
-       category: FirebaseSQLErrorCategory,
-       code: String? = nil,
-       status: Int? = nil,
-       details: String? = nil,
-       hint: String? = nil) {
+  /// Creates an error, for example to stand in for the error of a request in a test.
+  ///
+  /// ```swift
+  /// let duplicate = FirebaseSQLError(
+  ///   message: "duplicate key value violates unique constraint \"todos_pkey\"",
+  ///   category: .postgrest,
+  ///   code: "23505",
+  ///   status: 409
+  /// )
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - message: A human-readable description of the error.
+  ///   - category: Where the error comes from.
+  ///   - code: The code of the error, or `nil`.
+  ///   - status: The HTTP status of the response, or `nil`.
+  ///   - details: The details of the error, or `nil`.
+  ///   - hint: A hint about how to fix the error, or `nil`.
+  public init(message: String,
+              category: FirebaseSQLErrorCategory,
+              code: String? = nil,
+              status: Int? = nil,
+              details: String? = nil,
+              hint: String? = nil) {
     self.message = message
     self.category = category
     self.code = code
@@ -82,23 +106,24 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
 
 extension FirebaseSQLError {
   /// The codes of the errors that the SDK reports itself, in the
-  /// ``FirebaseSQLErrorCategory/client`` category.
+  /// ``FirebaseSQLErrorCategory/client`` category, which are the same in every Firebase SQL SDK.
   ///
   /// The other categories carry the codes of the server, which Firebase SQL passes on as they are.
-  enum Code {
+  /// Later versions can add codes.
+  public enum Code {
     /// An argument that Firebase SQL rejects, for example an empty table name, `limit(-1)`, or a
     /// modifier that the request can't use, such as `maxAffected(_:)` on a `select()`.
-    static let invalidArgument = "INVALID_ARGUMENT"
+    public static let invalidArgument = "INVALID_ARGUMENT"
 
     /// A custom header that Firebase SQL reserves for itself.
-    static let reservedHeader = "RESERVED_HEADER"
+    public static let reservedHeader = "RESERVED_HEADER"
 
     /// A call of ``SQL/initialize(app:config:settings:)`` with other settings than those of the
     /// instance that already exists.
-    static let alreadyInitialized = "ALREADY_INITIALIZED"
+    public static let alreadyInitialized = "ALREADY_INITIALIZED"
 
     /// A request of a terminated ``SQL`` instance.
-    static let terminated = "TERMINATED"
+    public static let terminated = "TERMINATED"
   }
 
   /// Returns an error that the SDK found itself, in the ``FirebaseSQLErrorCategory/client``

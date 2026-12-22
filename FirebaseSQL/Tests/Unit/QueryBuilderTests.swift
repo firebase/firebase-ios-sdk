@@ -184,6 +184,18 @@ final class QueryBuilderTests: XCTestCase {
     XCTAssertEqual(request.query, [#"columns=$x,"a\"b","first name",id"#])
   }
 
+  func testTheColumnsOfAnInsertSkipTheValuesOfItsRows() async throws {
+    let fixture = SQLFixture()
+    let rows: [[String: any Encodable]] = [
+      ["note": #"},{"a":1}],["#, "tags": ["x,y", "]"], "meta": ["deep": [["k": 1]]]],
+      ["caf\u{e9}": 0.1, "id": 2],
+    ]
+
+    let request = try await fixture.send(fixture.sql.from("todos").insert(rows))
+
+    XCTAssertEqual(request.query, ["columns=\"caf\u{e9}\",id,meta,note,tags"])
+  }
+
   func testInsertOfAnEmptyArraySendsNoColumns() async throws {
     let fixture = SQLFixture()
 

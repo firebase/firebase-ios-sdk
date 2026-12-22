@@ -190,7 +190,22 @@ enum ResponseErrorParser {
   /// a missing field or `null`.
   private static func text(_ value: Any?) -> String? {
     guard let value, !(value is NSNull) else { return nil }
-    return PostgrestSyntax.jsonText(value)
+    if let string = value as? String {
+      return string
+    }
+    if let number = value as? NSNumber {
+      if CFGetTypeID(number) == CFBooleanGetTypeID() {
+        return number.boolValue ? "true" : "false"
+      }
+      return number.stringValue
+    }
+    let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes,
+                                                     .fragmentsAllowed]
+    guard let data = try? JSONSerialization.data(withJSONObject: value, options: options),
+          let text = String(data: data, encoding: .utf8) else {
+      return "\(value)"
+    }
+    return text
   }
 
   /// The `status` of an error body, such as `PERMISSION_DENIED`, without the whitespace around it,

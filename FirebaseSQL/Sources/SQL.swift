@@ -49,7 +49,10 @@ private import FirebaseCoreInternal
 /// Authentication instead, and the next request refreshes the token again before it is sent.
 ///
 /// An instance can be used from any task or thread. To cancel a request, cancel the task that
-/// calls `execute()`.
+/// calls `execute()`. The SDK doesn't limit how many requests run at the same time: many writes at
+/// once can use up the connections of the database of the service, which then rejects some of them,
+/// for example with `PGRST000` and the status `503`. Send many rows in one `insert(_:)` of an array
+/// instead, or limit how many requests the app runs at once.
 ///
 /// ```swift
 /// import FirebaseCore
@@ -295,7 +298,7 @@ public final class SQL: Sendable {
   ///     default.
   ///   - count: The algorithm with which PostgREST counts the rows that the function returns, or
   ///     `nil`, the default, to count nothing.
-  ///   - encoder: The encoder of `params`, or `nil` for the encoder of Firebase SQL.
+  ///   - encoder: The encoder of `params`, or `nil` for `JSONEncoder.firebaseSQL()`.
   /// - Returns: A ``FilterBuilder`` for the result of the function.
   /// - Throws: The `EncodingError` of the encoder, or a ``FirebaseSQLError`` with the code
   ///   `INVALID_ARGUMENT` when `params` doesn't encode to a JSON object.
@@ -486,24 +489,38 @@ public final class SQL: Sendable {
   private static func functionCall(_ function: String, arguments: Data, head: Bool, get: Bool,
                                    count: CountOption?) throws -> RequestState {
     var state = functionCall(function, head: head, get: get, count: count)
-    let json = try JSONSerialization.jsonObject(with: arguments, options: [.fragmentsAllowed])
-    if json is NSNull {
+    // PostgREST calls the function with the keys of an object as its arguments. The encoder wrote
+    // valid JSON, so its first byte tells an object from the other values.
+    switch JSONText.firstByte(of: arguments) {
+    case UInt8(ascii: "{"):
+      break
+    case UInt8(ascii: "n"):
+      // `null`: the function is called without arguments.
       return state
-    }
-    // PostgREST calls the function with the keys of an object as its arguments.
-    guard let object = json as? [String: Any] else {
+    case let first:
       throw FirebaseSQLError.invalidArgument(
         "The arguments of a function must be an object, like a struct or a dictionary, but are " +
-          "\(json is [Any] ? "an array" : "a single value")."
+          "\(first == UInt8(ascii: "[") ? "an array" : "a single value")."
       )
     }
     if state.method == .post {
       state.body = arguments
-    } else {
-      for name in object.keys.sorted() {
-        if let value = PostgrestSyntax.functionArgument(object[name]!) {
-          state.appendParameter(name, value)
-        }
+      return state
+    }
+    // Each argument is formatted from the text that the encoder wrote, so that numbers keep their
+    // digits. The last of the members with the same name wins, as with `JSONSerialization`.
+    guard case let .object(members) = JSONText.value(of: arguments) else {
+      throw FirebaseSQLError.invalidArgument(
+        "The arguments of a function must be an object, like a struct or a dictionary."
+      )
+    }
+    var values: [String: JSONText.Value] = [:]
+    for member in members {
+      values[member.name] = member.value
+    }
+    for name in values.keys.sorted() {
+      if let value = PostgrestSyntax.functionArgument(values[name]!) {
+        state.appendParameter(name, value)
       }
     }
     return state

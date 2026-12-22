@@ -127,8 +127,9 @@ public struct QueryBuilder: Sendable {
   ///   - defaultToNull: Whether a column that an object leaves out, among the keys of the other
   ///     objects of the array, gets `NULL` (`true`, the default) or its default value (`false`,
   ///     sent as `Prefer: missing=default`).
-  ///   - encoder: The encoder of `values`, or `nil`, the default, for the encoder of Firebase SQL,
-  ///     which writes dates as ISO 8601 timestamps, and `Data` in the hex format of a `bytea`.
+  ///   - encoder: The encoder of `values`, or `nil`, the default, for `JSONEncoder.firebaseSQL()`,
+  ///     which writes dates as ISO 8601 timestamps, and `Data` in the hex format of a `bytea`. To
+  ///     change a setting, start from that encoder.
   /// - Returns: A ``FilterBuilder`` for the request.
   /// - Throws: The `EncodingError` of the encoder, or a ``FirebaseSQLError`` with the code
   ///   `INVALID_ARGUMENT` when `values` doesn't encode to an object or an array of objects.
@@ -195,7 +196,7 @@ public struct QueryBuilder: Sendable {
   ///     `false` by default.
   ///   - defaultToNull: Whether a missing column gets `NULL` (`true`, the default) or its default
   ///     value (`false`).
-  ///   - encoder: The encoder of `values`, or `nil` for the encoder of Firebase SQL.
+  ///   - encoder: The encoder of `values`, or `nil` for `JSONEncoder.firebaseSQL()`.
   /// - Returns: A ``FilterBuilder`` for the request.
   /// - Throws: The `EncodingError` of the encoder, or a ``FirebaseSQLError`` with the code
   ///   `INVALID_ARGUMENT` when `values` doesn't encode to an object or an array of objects.
@@ -263,7 +264,7 @@ public struct QueryBuilder: Sendable {
   ///   - values: A value that encodes to a JSON object, whose keys are the columns to set.
   ///   - returning: What the response returns, or `nil`, the default, to return no rows.
   ///   - count: The algorithm with which PostgREST counts the updated rows, or `nil`.
-  ///   - encoder: The encoder of `values`, or `nil` for the encoder of Firebase SQL.
+  ///   - encoder: The encoder of `values`, or `nil` for `JSONEncoder.firebaseSQL()`.
   /// - Returns: A ``FilterBuilder`` for the request.
   /// - Throws: The `EncodingError` of the encoder, or a ``FirebaseSQLError`` with the code
   ///   `INVALID_ARGUMENT` when `values` doesn't encode to a JSON object.
@@ -272,9 +273,9 @@ public struct QueryBuilder: Sendable {
                      count: CountOption? = nil,
                      encoder: JSONEncoder? = nil) throws -> FilterBuilder {
     let body = try SQLJSONCoding.encode(values, encoder: encoder)
-    // PostgREST sets the columns of the object in the matched rows, and rejects other values.
-    guard (try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) is
-      [String: Any] else {
+    // PostgREST sets the columns of the object in the matched rows, and rejects other values. The
+    // encoder wrote valid JSON, so its first byte tells an object from the other values.
+    guard JSONText.firstByte(of: body) == UInt8(ascii: "{") else {
       throw FirebaseSQLError.invalidArgument(
         "The data of an update must be an object, like a struct or a dictionary."
       )

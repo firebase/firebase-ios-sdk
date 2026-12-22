@@ -199,13 +199,13 @@ final class SyntaxTests: XCTestCase {
   func testTheArgumentsOfAGetFunctionCallAreTheirText() throws {
     let json = #"{"null": null, "text": "a b", "flag": true, "number": 1.5, "int": 7, "# +
       #""list": [1, "a b", null, true], "nested": [[1], [2, 3]], "# +
-      #""object": {"b": 1, "a": "x/y"}, "objects": [{"a": 1}], "empty": [], "emptyText": ""}"#
-    let arguments = try XCTUnwrap(
-      JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
-    )
+      #""object": {"b": 1, "a": "x\/y"}, "objects": [{"a": 1}], "empty": [], "emptyText": ""}"#
+    guard case let .object(members) = JSONText.value(of: Data(json.utf8)) else {
+      return XCTFail("The arguments are an object")
+    }
 
     func argument(_ name: String) -> String? {
-      PostgrestSyntax.functionArgument(arguments[name] as Any)
+      members.first { $0.name == name }.flatMap { PostgrestSyntax.functionArgument($0.value) }
     }
 
     XCTAssertNil(argument("null"))
@@ -221,15 +221,35 @@ final class SyntaxTests: XCTestCase {
     XCTAssertEqual(argument("emptyText"), "")
   }
 
+  func testTheArgumentsOfAGetFunctionCallKeepTheDigitsOfTheirNumbers() {
+    XCTAssertEqual(PostgrestSyntax.functionArgument(.number("0.30000000000000004")),
+                   "0.30000000000000004")
+    XCTAssertEqual(PostgrestSyntax.functionArgument(.number("123456789012345678901234567890")),
+                   "123456789012345678901234567890")
+    XCTAssertEqual(
+      PostgrestSyntax.functionArgument(.array([.number("0.1"), .number("1e+20")])),
+      "{0.1,1e+20}"
+    )
+    XCTAssertEqual(
+      PostgrestSyntax.functionArgument(.object([JSONText.Member(name: "min",
+                                                                value: .number("0.1"))])),
+      #"{"min":0.1}"#
+    )
+  }
+
   func testJSONTextKeepsStringsAndTellsBooleansFromNumbers() {
-    XCTAssertEqual(PostgrestSyntax.jsonText("x"), "x")
-    XCTAssertEqual(PostgrestSyntax.jsonText(NSNumber(value: true)), "true")
-    XCTAssertEqual(PostgrestSyntax.jsonText(false), "false")
-    XCTAssertEqual(PostgrestSyntax.jsonText(NSNumber(value: 1)), "1")
-    XCTAssertEqual(PostgrestSyntax.jsonText(NSNumber(value: 2.5)), "2.5")
-    XCTAssertEqual(PostgrestSyntax.jsonText(NSNull()), "null")
-    XCTAssertEqual(PostgrestSyntax.jsonText(["b": 1, "a": "x/y"]), #"{"a":"x/y","b":1}"#)
-    XCTAssertEqual(PostgrestSyntax.jsonText([1, "two"] as [Any]), #"[1,"two"]"#)
+    XCTAssertEqual(PostgrestSyntax.jsonText(.string("x")), "x")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.bool(true)), "true")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.bool(false)), "false")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.number("1")), "1")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.number("2.5")), "2.5")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.null), "null")
+    XCTAssertEqual(PostgrestSyntax.jsonText(.object([
+      JSONText.Member(name: "b", value: .number("1")),
+      JSONText.Member(name: "a", value: .string("x/y")),
+    ])), #"{"a":"x/y","b":1}"#)
+    XCTAssertEqual(PostgrestSyntax.jsonText(.array([.number("1"), .string("two")])),
+                   #"[1,"two"]"#)
   }
 
   // MARK: - Dates
