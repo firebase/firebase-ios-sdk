@@ -49,6 +49,7 @@ public let shared = Manifest(
     Pod("FirebaseInAppMessaging", isBeta: true, platforms: ["ios"], zip: true),
     Pod("FirebaseMessaging", zip: true),
     Pod("FirebasePerformance", platforms: ["ios", "tvos"], zip: true),
+    Pod("FirebaseSQL", zip: true),
     Pod("FirebaseStorage", zip: true),
     Pod("Firebase", allowWarnings: true, platforms: ["ios", "tvos", "macos"], zip: true),
     Pod("FirebaseCombineSwift", releasing: false, zip: false),

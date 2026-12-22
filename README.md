@@ -53,6 +53,7 @@ The following products are open-source and included in this repository:
 *   [Performance Monitoring](https://firebase.google.com/docs/perf-mon) (`FirebasePerformance`)
 *   [Realtime Database](https://firebase.google.com/docs/database) (`FirebaseDatabase`)
 *   [Remote Config](https://firebase.google.com/docs/remote-config) (`FirebaseRemoteConfig`)
+*   Firebase SQL (`FirebaseSQL`)
 *   [Storage](https://firebase.google.com/docs/storage) (`FirebaseStorage`)
 
 > [!NOTE]

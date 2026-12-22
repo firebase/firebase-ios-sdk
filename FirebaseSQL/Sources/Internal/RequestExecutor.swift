@@ -44,8 +44,8 @@ struct ExecutedResponse: Sendable {
 ///   request fails instead, like the callable functions of Cloud Functions for Firebase.
 /// - The telemetry headers (`x-goog-api-client`, `x-client-version`, and `x-firebase-gmpid`) are
 ///   sent only while the app allows data collection (`isDataCollectionDefaultEnabled` of the
-///   `FirebaseApp`), as Firebase Data Connect does. The flag is read for each request, so that a
-///   change applies to the next request. The tokens don't depend on it.
+///   `FirebaseApp`). The flag is read for each request, so that a change applies to the next
+///   request. The tokens don't depend on it.
 /// - When the server answers `401` because it rejects a token, the tokens are refreshed and the
 ///   request is sent once more, even a write: the server rejects a token before it runs the
 ///   request. When the refresh of the Firebase Authentication token fails, the request fails with

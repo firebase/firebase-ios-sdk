@@ -52,9 +52,8 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
   /// status of the Firebase SQL service (`PERMISSION_DENIED`), or, for the
   /// ``FirebaseSQLErrorCategory/client`` category, one of the constants of ``Code``, such as
   /// `INVALID_ARGUMENT` or `RESERVED_HEADER`. An HTTP error response that gives no code, for
-  /// example the error page of a
-  /// proxy, gets the code of its HTTP status, as in the other Firebase SQL SDKs: `INVALID_ARGUMENT`
-  /// for 400, `UNAUTHENTICATED` for 401, `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404,
+  /// example the error page of a proxy, gets the code of its HTTP status: `INVALID_ARGUMENT` for
+  /// 400, `UNAUTHENTICATED` for 401, `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404,
   /// `RESOURCE_EXHAUSTED` for 429, `INTERNAL` for 500, `UNIMPLEMENTED` for 501, `UNAVAILABLE` for
   /// 503, `DEADLINE_EXCEEDED` for 504, and `OTHER` for the other statuses.
   public let code: String?
@@ -106,7 +105,7 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
 
 extension FirebaseSQLError {
   /// The codes of the errors that the SDK reports itself, in the
-  /// ``FirebaseSQLErrorCategory/client`` category, which are the same in every Firebase SQL SDK.
+  /// ``FirebaseSQLErrorCategory/client`` category.
   ///
   /// The other categories carry the codes of the server, which Firebase SQL passes on as they are.
   /// Later versions can add codes.
@@ -173,8 +172,7 @@ public struct FirebaseSQLErrorCategory: Sendable, Hashable, CustomStringConverti
   /// ``FirebaseSQLError/Code``.
   public static let client = FirebaseSQLErrorCategory(rawValue: "sql-client")
 
-  /// The category as text, for example `sql-postgrest`, which is the same in every Firebase SQL
-  /// SDK.
+  /// The category as text, for example `sql-postgrest`.
   public let rawValue: String
 
   private init(rawValue: String) {

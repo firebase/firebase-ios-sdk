@@ -120,6 +120,7 @@ def product_relative_locations():
       'Messaging',
       'Storage',
       'RemoteConfig',
+      'SQL',
       # Note: Data Connect must be generated manually.
   ]
   # Most products follow the format Product/_product(-version.md)
