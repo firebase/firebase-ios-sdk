@@ -117,6 +117,12 @@ final class ServiceConfigTests: XCTestCase {
     let hosts = [
       "", "https://example.com", "example.com:443", "example.com/path", "two words",
       "example.com?x", "example.com#x", "user@example.com", "[::1", "exa\nmple.com",
+      // Brackets that don't hold an IPv6 address. Foundation raised an exception that Swift can't
+      // catch for some of them, such as `[::1/foo]` and `[%ZZ]`.
+      "[::1/foo]", "[%ZZ]", "[]", "[v1.x]", "[::1]:80", "[::1]x", "a]b",
+      // Characters that a host name can't have, which `URLComponents` percent-encoded, and a
+      // Kelvin sign, which is `k` in lowercase.
+      "%41", "a%2Fb", "exa\\mple.com", "b\u{FC}cher.example", "\u{212A}.example",
     ]
 
     for host in hosts {
