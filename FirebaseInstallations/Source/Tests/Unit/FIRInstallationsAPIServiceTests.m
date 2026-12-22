@@ -368,10 +368,11 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
       [FIRHeartbeatLoggingTestUtils nonEmptyHeartbeatsPayload];
   // When
   self.heartbeatLoggerFake.onFlushHeartbeatsIntoPayloadHandler = ^FIRHeartbeatsPayload * {
+    XCTFail(@"Heartbeats should not be flushed on installation delete requests.");
     return nonEmptyHeartbeatsPayload;
   };
   // Then
-  [self assertDeleteInstallationSuccessWhenSendingHeartbeatsPayload:nonEmptyHeartbeatsPayload];
+  [self assertDeleteInstallationSuccess];
 }
 
 - (void)testDeleteInstallationSuccessWhenNoHeartbeatsNeedSending {
@@ -380,10 +381,11 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
       [FIRHeartbeatLoggingTestUtils emptyHeartbeatsPayload];
   // When
   self.heartbeatLoggerFake.onFlushHeartbeatsIntoPayloadHandler = ^FIRHeartbeatsPayload * {
+    XCTFail(@"Heartbeats should not be flushed on installation delete requests.");
     return emptyHeartbeatsPayload;
   };
   // Then
-  [self assertDeleteInstallationSuccessWhenSendingHeartbeatsPayload:emptyHeartbeatsPayload];
+  [self assertDeleteInstallationSuccess];
 }
 
 - (void)testDeleteInstallationErrorNotFound {
@@ -392,8 +394,7 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
   // 1. Stub URL session:
 
   // 1.1. URL request validation.
-  id URLRequestValidation = [self deleteInstallationRequestValidationWithInstallation:installation
-                                                                    heartbeatsPayload:nil];
+  id URLRequestValidation = [self deleteInstallationRequestValidationWithInstallation:installation];
 
   // 1.2. Capture completion to call it later.
   __block void (^taskCompletion)(NSData *, NSURLResponse *, NSError *);
@@ -437,8 +438,7 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
   // 1. Stub URL session:
 
   // 1.1. URL request validation.
-  id URLRequestValidation = [self deleteInstallationRequestValidationWithInstallation:installation
-                                                                    heartbeatsPayload:nil];
+  id URLRequestValidation = [self deleteInstallationRequestValidationWithInstallation:installation];
 
   // 1.2. Capture completion to call it later.
   __block void (^taskCompletion)(NSData *, NSURLResponse *, NSError *);
@@ -556,16 +556,13 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
       isApproximatelyEqualCurrentPlusTimeInterval:3987465];
 }
 
-- (void)assertDeleteInstallationSuccessWhenSendingHeartbeatsPayload:
-    (FIRHeartbeatsPayload *)heartbeatsPayload {
+- (void)assertDeleteInstallationSuccess {
   FIRInstallationsItem *installation = [FIRInstallationsItem createRegisteredInstallationItem];
 
   // 1. Stub URL session:
 
   // 1.1. URL request validation.
-  id URLRequestValidation =
-      [self deleteInstallationRequestValidationWithInstallation:installation
-                                              heartbeatsPayload:heartbeatsPayload];
+  id URLRequestValidation = [self deleteInstallationRequestValidationWithInstallation:installation];
 
   // 1.2. Capture completion to call it later.
   __block void (^taskCompletion)(NSData *, NSURLResponse *, NSError *);
@@ -676,9 +673,7 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
   }];
 }
 
-- (id)deleteInstallationRequestValidationWithInstallation:(FIRInstallationsItem *)installation
-                                        heartbeatsPayload:
-                                            (FIRHeartbeatsPayload *)heartbeatsPayload {
+- (id)deleteInstallationRequestValidationWithInstallation:(FIRInstallationsItem *)installation {
   return [OCMArg checkWithBlock:^BOOL(NSURLRequest *request) {
     XCTAssert([request isKindOfClass:[NSURLRequest class]], @"Unexpected class: %@",
               [request class]);
@@ -689,21 +684,15 @@ typedef FBLPromise * (^FIRInstallationsAPIServiceTask)(void);
             self.projectID, installation.firebaseInstallationID];
     XCTAssertEqualObjects(request.URL.absoluteString, expectedURL);
 
-    NSMutableDictionary<NSString *, NSString *> *expectedHTTPHeaderFields = @{
+    NSDictionary<NSString *, NSString *> *expectedHTTPHeaderFields = @{
       @"Content-Type" : @"application/json",
       @"X-Goog-Api-Key" : self.APIKey,
       @"X-Ios-Bundle-Identifier" : [[NSBundle mainBundle] bundleIdentifier],
       @"Authorization" : [NSString stringWithFormat:@"FIS_v2 %@", installation.refreshToken],
-    }
-                                                                                .mutableCopy;
-
-    NSString *_Nullable heartbeatHeaderValue =
-        FIRHeaderValueFromHeartbeatsPayload(heartbeatsPayload);
-    if (heartbeatHeaderValue) {
-      expectedHTTPHeaderFields[@"X-firebase-client"] = heartbeatHeaderValue;
-    }
+    };
 
     XCTAssertEqualObjects([request allHTTPHeaderFields], expectedHTTPHeaderFields);
+    XCTAssertNil(request.allHTTPHeaderFields[@"X-firebase-client"]);
 
     NSString *expectedAuthHeader =
         [NSString stringWithFormat:@"FIS_v2 %@", installation.refreshToken];

@@ -1,3 +1,7 @@
+# Unreleased
+- [fixed] Stopped attaching the `X-firebase-client` header on installation
+  delete requests.
+
 # 13.3.0
 - [changed] When a stored installation can't be used and a new Firebase
   installation ID is created, the reason is now logged: a missing user defaults

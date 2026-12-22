@@ -162,7 +162,8 @@ NS_ASSUME_NONNULL_END
                    HTTPMethod:@"POST"
                      bodyDict:bodyDict
                  refreshToken:nil
-            additionalHeaders:headers];
+            additionalHeaders:headers
+       includeHeartbeatHeader:YES];
 }
 
 - (FBLPromise<FIRInstallationsItem *> *)
@@ -204,7 +205,8 @@ NS_ASSUME_NONNULL_END
   return [self requestWithURL:URL
                    HTTPMethod:@"POST"
                      bodyDict:bodyDict
-                 refreshToken:installation.refreshToken];
+                 refreshToken:installation.refreshToken
+       includeHeartbeatHeader:YES];
 }
 
 - (FBLPromise<FIRInstallationsStoredAuthToken *> *)authTokenWithServerResponse:
@@ -243,27 +245,31 @@ NS_ASSUME_NONNULL_END
   return [self requestWithURL:URL
                    HTTPMethod:@"DELETE"
                      bodyDict:@{}
-                 refreshToken:installation.refreshToken];
+                 refreshToken:installation.refreshToken
+       includeHeartbeatHeader:NO];
 }
 
 #pragma mark - URL Request
 - (FBLPromise<NSURLRequest *> *)requestWithURL:(NSURL *)requestURL
                                     HTTPMethod:(NSString *)HTTPMethod
                                       bodyDict:(NSDictionary *)bodyDict
-                                  refreshToken:(nullable NSString *)refreshToken {
+                                  refreshToken:(nullable NSString *)refreshToken
+                        includeHeartbeatHeader:(BOOL)includeHeartbeatHeader {
   return [self requestWithURL:requestURL
                    HTTPMethod:HTTPMethod
                      bodyDict:bodyDict
                  refreshToken:refreshToken
-            additionalHeaders:nil];
+            additionalHeaders:nil
+       includeHeartbeatHeader:includeHeartbeatHeader];
 }
 
 - (FBLPromise<NSURLRequest *> *)requestWithURL:(NSURL *)requestURL
                                     HTTPMethod:(NSString *)HTTPMethod
                                       bodyDict:(NSDictionary *)bodyDict
                                   refreshToken:(nullable NSString *)refreshToken
-                             additionalHeaders:(nullable NSDictionary<NSString *, NSString *> *)
-                                                   additionalHeaders {
+                             additionalHeaders:
+                                 (nullable NSDictionary<NSString *, NSString *> *)additionalHeaders
+                        includeHeartbeatHeader:(BOOL)includeHeartbeatHeader {
   return [FBLPromise
       onQueue:dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)
            do:^id _Nullable {
@@ -277,9 +283,11 @@ NS_ASSUME_NONNULL_END
                NSString *authHeader = [NSString stringWithFormat:@"FIS_v2 %@", refreshToken];
                [request setValue:authHeader forHTTPHeaderField:@"Authorization"];
              }
-             // Heartbeat Header.
-             [request setValue:[self.heartbeatLogger headerValue]
-                 forHTTPHeaderField:kFIRInstallationsHeartbeatKey];
+             if (includeHeartbeatHeader) {
+               // Heartbeat Header.
+               [request setValue:[self.heartbeatLogger headerValue]
+                   forHTTPHeaderField:kFIRInstallationsHeartbeatKey];
+             }
 
              [additionalHeaders
                  enumerateKeysAndObjectsUsingBlock:^(NSString *_Nonnull key, NSString *_Nonnull obj,
