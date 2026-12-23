@@ -506,7 +506,7 @@ TEST(PipelineUtilTest, ToPipelineStagesDirectedCursorsMatchQuerySemantics) {
 TEST(PipelineUtilTest, ToPipelineStagesCursorsWithLimits) {
   PipelineInputOutputVector docs = CursorTestDocs();
 
-  for (const std::string& direction : {"asc", "desc"}) {
+  for (const char* direction : {"asc", "desc"}) {
     core::Query query =
         testutil::Query("k").AddingOrderBy(testutil::OrderBy("a", direction));
     for (bool inclusive : {true, false}) {
