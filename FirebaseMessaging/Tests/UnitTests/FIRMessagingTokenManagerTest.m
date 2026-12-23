@@ -41,7 +41,7 @@
 @interface FIRMessagingTokenManager (ExposedForTest)
 
 @property(nonatomic, readonly, strong) NSOperationQueue *tokenOperations;
-@property(atomic, readonly) BOOL hasPendingDefaultTokenRequest;
+@property(nonatomic, readonly) BOOL hasPendingDefaultTokenRequest;
 @property(nonatomic, readonly, strong) FIRMessagingAPNSInfo *currentAPNSInfo;
 
 - (void)didDeleteFCMScopedTokensForCheckin:(FIRMessagingCheckinPreferences *)checkin;

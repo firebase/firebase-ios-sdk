@@ -38,6 +38,8 @@
   NSString *_defaultFCMToken;
   BOOL _hasPendingCredentialsReset;
   BOOL _isCredentialsResetInProgress;
+  // Guarded by @synchronized(self). See `hasPendingDefaultTokenRequest`.
+  BOOL _hasPendingDefaultTokenRequest;
   NSMutableArray<void (^)(void)> *_credentialsResetCompletions;
 }
 
@@ -55,7 +57,9 @@
 /// declined because no APNs token was available yet. The request is retried once the APNs token is
 /// set, even if auto-init is disabled. This is not persisted, so an app that unregistered isn't
 /// registered again on its next launch.
-@property(atomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
+/// The accessors are synchronized on `self`. Use `consumePendingDefaultTokenRequest` to read and
+/// clear it in one step.
+@property(nonatomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
 
 @end
 
@@ -992,10 +996,16 @@
   // the APNs token wasn't available yet (for example, `register()` called at launch). As when
   // auto-init is enabled, the default token is only fetched if no tokens are cached.
   BOOL isTokenStoreEmpty = invalidatedTokens.count == cachedTokenInfos.count;
-  if (![self isAutoInitEnabled] && !(self.hasPendingDefaultTokenRequest && isTokenStoreEmpty)) {
-    // Requests made from now on include the APNs token, so they won't be declined.
-    self.hasPendingDefaultTokenRequest = NO;
-    return;
+  if (![self isAutoInitEnabled]) {
+    if (!isTokenStoreEmpty) {
+      // A pending request isn't retried because other tokens are cached. Requests made from now on
+      // include the APNs token, so they won't be declined.
+      self.hasPendingDefaultTokenRequest = NO;
+      return;
+    }
+    if (!self.hasPendingDefaultTokenRequest) {
+      return;
+    }
   }
 
   // Re-fetch any invalidated tokens automatically, this time with the current APNs token, so that
@@ -1021,8 +1031,7 @@
         }
         // Check again, since the app may have unregistered or disabled auto-init in the meantime.
         BOOL autoInitEnabled = [self isAutoInitEnabled];
-        BOOL retryDefaultTokenRequest = self.hasPendingDefaultTokenRequest;
-        self.hasPendingDefaultTokenRequest = NO;
+        BOOL retryDefaultTokenRequest = [self consumePendingDefaultTokenRequest];
         if (!autoInitEnabled && !retryDefaultTokenRequest) {
           return;
         }
@@ -1075,6 +1084,28 @@
 /// Whether tokens may be fetched when the APNs token is set.
 - (BOOL)shouldFetchTokensForAPNSToken {
   return self.hasPendingDefaultTokenRequest || [self isAutoInitEnabled];
+}
+
+- (BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    return _hasPendingDefaultTokenRequest;
+  }
+}
+
+- (void)setHasPendingDefaultTokenRequest:(BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    _hasPendingDefaultTokenRequest = hasPendingDefaultTokenRequest;
+  }
+}
+
+/// Clears `hasPendingDefaultTokenRequest` and returns its previous value, in one step, so that a
+/// request declined at the same time on another thread isn't lost.
+- (BOOL)consumePendingDefaultTokenRequest {
+  @synchronized(self) {
+    BOOL hasPendingDefaultTokenRequest = _hasPendingDefaultTokenRequest;
+    _hasPendingDefaultTokenRequest = NO;
+    return hasPendingDefaultTokenRequest;
+  }
 }
 
 #pragma mark - checkin
