@@ -1,0 +1,39 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "DatabaseUnitSwift"
+    ],
+    "sources": [
+      "FirebaseDatabase/Swift/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseDatabase/Swift/Sources/Codable/DataSnapshot+ReadDecodable.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Swift/Sources/Codable/DatabaseReference+WriteEncodable.swift": {
+      "covered": 0,
+      "lines": 9,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Swift/Sources/Codable/ServerTimestamp.swift": {
+      "covered": 21,
+      "lines": 24,
+      "percent": 87.5
+    }
+  },
+  "total": {
+    "covered": 21,
+    "lines": 37,
+    "percent": 56.76
+  },
+  "unmeasured": [
+    "FirebaseDatabase/Swift/Sources/Codable/EncoderDecoder.swift",
+    "FirebaseDatabase/Swift/Sources/SPMSwiftHeaderWorkaround.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}
