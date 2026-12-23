@@ -582,7 +582,8 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
-        // TODO: The following tests run in CocoaPods only, until mixed language or separate target.
+        // Objective-C tests are in the target `AuthUnitObjC` since mixed language targets are
+        // not supported.
         "ObjCAPITests.m",
         "ObjCGlobalTests.m",
         "FIROAuthProviderTests.m",
@@ -607,6 +608,20 @@ func packageTargets() -> [Target] {
       path: "FirebaseTestingSupport/Auth/Tests",
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthUnitObjC",
+      dependencies: [
+        "FirebaseAuth",
+        "FirebaseAuthInternal",
+        "FirebaseCore",
+      ],
+      path: "FirebaseAuth/Tests/Unit",
+      sources: [
+        "ObjCAPITests.m",
+        "ObjCGlobalTests.m",
+        "FIROAuthProviderTests.m",
       ]
     ),
     .target(
@@ -1099,14 +1114,6 @@ func packageTargets() -> [Target] {
       name: "RemoteConfigUnit",
       dependencies: ["FirebaseRemoteConfigInternal", .product(name: "OCMock", package: "ocmock")],
       path: "FirebaseRemoteConfig/Tests/Unit",
-      exclude: [
-        // Need to be evaluated/ported to RC V2.
-        "RCNConfigAnalyticsTest.m",
-        "RCNConfigSettingsTest.m",
-        "RCNConfigTest.m",
-        "RCNRemoteConfig+FIRAppTest.m",
-        "RCNThrottlingTests.m",
-      ],
       resources: [
         .process("SecondApp-GoogleService-Info.plist"),
         .process("Defaults-testInfo.plist"),
@@ -1417,6 +1424,21 @@ func packageTargets() -> [Target] {
       publicHeadersPath: "Public",
       cSettings: [
         .headerSearchPath("../../"),
+      ]
+    ),
+    // Build-only tests of the FirebaseAppCheckInterop API. They're run by the
+    // `FirebaseAppCheckUnit` and `FirebaseAppCheckUnitSwift` schemes.
+    .testTarget(
+      name: "AppCheckInteropObjCAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/ObjC"
+    ),
+    .testTarget(
+      name: "AppCheckInteropSwiftAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/Swift",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
     .testTarget(

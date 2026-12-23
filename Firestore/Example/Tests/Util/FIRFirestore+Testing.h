@@ -20,6 +20,7 @@
 
 #include <memory>
 
+#include "Firestore/core/src/credentials/credentials_fwd.h"
 #include "Firestore/core/src/util/async_queue.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -29,5 +30,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (const std::shared_ptr<firebase::firestore::util::AsyncQueue> &)workerQueue;
 
 @end
+
+/**
+ * Returns an AuthCredentialsProvider backed by the FIRESTORE_ACCESS_TOKEN environment variable
+ * when set, or an unauthenticated provider otherwise.
+ */
+std::shared_ptr<firebase::firestore::credentials::AuthCredentialsProvider>
+FSTTestAuthCredentialsProvider();
 
 NS_ASSUME_NONNULL_END
