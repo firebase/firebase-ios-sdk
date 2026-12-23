@@ -1,6 +1,6 @@
 # Unreleased
 - [fixed] Fixed `Messaging.fcmToken`, `setAPNSToken:`, startup token refresh,
-  and reinstall credential reset to respect `isAutoInitEnabled`.
+  and reinstall credential reset to respect `isAutoInitEnabled`. (#17287)
 
 # 13.3.0
 - [fixed] Fixed a potential crash when
