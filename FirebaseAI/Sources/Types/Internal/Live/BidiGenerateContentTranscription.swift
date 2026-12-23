@@ -15,4 +15,7 @@
 @available(watchOS, unavailable)
 struct BidiGenerateContentTranscription: Decodable, Sendable {
   let text: String?
+
+  /// The BCP-47 language code detected for the transcribed audio, if reported by the server.
+  let languageCode: String?
 }

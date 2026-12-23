@@ -86,6 +86,19 @@ public struct LiveServerContent: Sendable {
     serverContent.outputTranscription.map { LiveAudioTranscription($0) }
   }
 
+  /// **[Public Preview]** An interim (unfinalized) transcription of the client's input audio, if
+  /// reported by the server.
+  ///
+  /// > Warning: `interimInputAudioTranscription` is a **Public Preview** feature, which means
+  /// > that it is not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  ///
+  /// Partial transcripts may be delivered here while input audio is still streaming, prior to the
+  /// finalized transcript delivered in ``inputAudioTranscription``.
+  public var interimInputAudioTranscription: LiveAudioTranscription? {
+    serverContent.interimInputTranscription.map { LiveAudioTranscription($0) }
+  }
+
   /// Voice activity detected in the input audio stream.
   ///
   /// This is set when the server's automatic activity detection (enabled by default, see
@@ -131,7 +144,8 @@ public struct LiveServerContent: Sendable {
       groundingMetadata: nil,
       inputTranscription: nil,
       outputTranscription: nil,
-      interactionStatus: nil
+      interactionStatus: nil,
+      interimInputTranscription: nil
     )
     bidiVoiceActivity = voiceActivity
   }

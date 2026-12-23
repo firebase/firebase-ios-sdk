@@ -20,7 +20,10 @@ import Foundation
 ///
 /// This represents a
 /// [`google.protobuf.duration`](https://protobuf.dev/reference/protobuf/google.protobuf/#duration).
-struct ProtoDuration {
+struct ProtoDuration: Sendable, Equatable, Hashable {
+  /// Maximum positive `seconds` value permitted by `google.protobuf.Duration`.
+  static let maxSeconds: Int64 = 315_576_000_000
+
   /// Signed seconds of the span of time.
   ///
   /// Must be from -315,576,000,000 to +315,576,000,000 inclusive.
@@ -42,6 +45,31 @@ struct ProtoDuration {
   /// Returns a `TimeInterval` representation of the `ProtoDuration`.
   var timeInterval: TimeInterval {
     return TimeInterval(seconds) + TimeInterval(nanos) / 1_000_000_000
+  }
+
+  /// Formats a non-negative `TimeInterval` as a `google.protobuf.Duration` JSON string
+  /// (`"<seconds>.<9-digit nanos>s"`), returning `nil` if the value is non-finite, negative, or
+  /// exceeds ``maxSeconds`` after nanosecond rounding.
+  static func encodedString(from timeInterval: TimeInterval) -> String? {
+    guard timeInterval.isFinite, timeInterval >= 0 else {
+      return nil
+    }
+    let wholeSeconds = timeInterval.rounded(.towardZero)
+    guard wholeSeconds <= Double(maxSeconds) else {
+      return nil
+    }
+    var seconds = Int64(wholeSeconds)
+    var nanos = Int32(((timeInterval - wholeSeconds) * 1_000_000_000).rounded())
+    if nanos >= 1_000_000_000 {
+      seconds += 1
+      nanos -= 1_000_000_000
+    }
+    guard seconds <= maxSeconds else {
+      return nil
+    }
+    let nanosString = String(nanos)
+    let paddedNanos = String(repeating: "0", count: max(0, 9 - nanosString.count)) + nanosString
+    return "\(seconds).\(paddedNanos)s"
   }
 }
 

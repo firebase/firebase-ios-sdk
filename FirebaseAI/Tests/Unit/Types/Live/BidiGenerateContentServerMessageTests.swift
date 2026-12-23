@@ -363,6 +363,67 @@ final class BidiGenerateContentServerMessageTests: XCTestCase {
     #endif
   }
 
+  func testDecodeBidiGenerateContentServerMessage_transcriptionLanguageCode() throws {
+    let serverContent = try decodeServerContent("""
+    {
+      "serverContent" : {
+        "inputTranscription" : {
+          "text" : "Hello there",
+          "languageCode" : "en-US"
+        },
+        "outputTranscription" : {
+          "text" : "Hola",
+          "languageCode" : "es-US"
+        }
+      }
+    }
+    """)
+
+    let content = LiveServerContent(serverContent)
+
+    XCTAssertEqual(content.inputAudioTranscription?.text, "Hello there")
+    XCTAssertEqual(content.inputAudioTranscription?.languageCode, "en-US")
+    XCTAssertEqual(content.outputAudioTranscription?.text, "Hola")
+    XCTAssertEqual(content.outputAudioTranscription?.languageCode, "es-US")
+    XCTAssertNil(content.interimInputAudioTranscription)
+  }
+
+  func testDecodeBidiGenerateContentServerMessage_transcriptionLanguageCodeOmitted_isNil() throws {
+    let serverContent = try decodeServerContent("""
+    {
+      "serverContent" : {
+        "inputTranscription" : {
+          "text" : "Hello there"
+        }
+      }
+    }
+    """)
+
+    let content = LiveServerContent(serverContent)
+
+    XCTAssertEqual(content.inputAudioTranscription?.text, "Hello there")
+    XCTAssertNil(content.inputAudioTranscription?.languageCode)
+  }
+
+  func testDecodeBidiGenerateContentServerMessage_interimInputTranscription() throws {
+    let serverContent = try decodeServerContent("""
+    {
+      "serverContent" : {
+        "interimInputTranscription" : {
+          "text" : "Hel",
+          "languageCode" : "en-US"
+        }
+      }
+    }
+    """)
+
+    let content = LiveServerContent(serverContent)
+
+    XCTAssertEqual(content.interimInputAudioTranscription?.text, "Hel")
+    XCTAssertEqual(content.interimInputAudioTranscription?.languageCode, "en-US")
+    XCTAssertNil(content.inputAudioTranscription)
+  }
+
   private func decodeServerContent(_ json: String) throws -> BidiGenerateContentServerContent {
     let jsonData = try XCTUnwrap(json.data(using: .utf8))
     let serverMessage = try decoder.decode(BidiGenerateContentServerMessage.self, from: jsonData)

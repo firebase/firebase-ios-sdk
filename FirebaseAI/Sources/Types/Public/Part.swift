@@ -430,3 +430,133 @@ public struct CodeExecutionResultPart: Part {
     self.thoughtSignature = thoughtSignature
   }
 }
+
+/// **[Public Preview]** A single transcribed word along with its optional timing offsets in the
+/// source audio.
+///
+/// > Warning: Word-level audio transcription timestamps are a **Public Preview** feature, which
+/// > means that they are not subject to any SLA or deprecation policy and could change in
+/// > backwards-incompatible ways.
+public struct WordTimestamp: Sendable, Equatable, Hashable, Codable {
+  /// **[Public Preview]** The transcribed word.
+  ///
+  /// > Warning: Word-level audio transcription timestamps are a **Public Preview** feature, which
+  /// > means that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public let word: String
+
+  /// **[Public Preview]** The start offset of the word relative to the beginning of the audio, in
+  /// seconds, if provided by the server.
+  ///
+  /// > Warning: Word-level audio transcription timestamps are a **Public Preview** feature, which
+  /// > means that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public let startOffset: TimeInterval?
+
+  /// **[Public Preview]** The end offset of the word relative to the beginning of the audio, in
+  /// seconds, if provided by the server.
+  ///
+  /// > Warning: Word-level audio transcription timestamps are a **Public Preview** feature, which
+  /// > means that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public let endOffset: TimeInterval?
+
+  /// **[Public Preview]** Creates a new `WordTimestamp` value.
+  ///
+  /// > Warning: Word-level audio transcription timestamps are a **Public Preview** feature, which
+  /// > means that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  ///
+  /// - Parameters:
+  ///   - word: The transcribed word.
+  ///   - startOffset: The start offset of the word relative to the beginning of the audio, in
+  ///     seconds.
+  ///   - endOffset: The end offset of the word relative to the beginning of the audio, in seconds.
+  public init(word: String, startOffset: TimeInterval? = nil, endOffset: TimeInterval? = nil) {
+    self.word = word
+    self.startOffset = startOffset
+    self.endOffset = endOffset
+  }
+}
+
+/// **[Public Preview]** A structured audio transcription part containing transcribed text along
+/// with optional speaker diarization and word-level timing metadata.
+///
+/// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+/// > that they are not subject to any SLA or deprecation policy and could change in
+/// > backwards-incompatible ways.
+///
+/// Responses with speaker diarization or word timestamps enabled via ``AudioTranscriptionConfig``
+/// populate ``GenerateContentResponse/audioTranscriptionParts`` with `AudioTranscriptionPart`
+/// segments, and ``GenerateContentResponse/text`` returns `nil` when no plain ``TextPart``s are
+/// present.
+public struct AudioTranscriptionPart: Part, Sendable, Equatable, Hashable {
+  /// The underlying wire representation of the audio transcription payload.
+  let audioTranscription: AudioTranscription
+
+  /// Whether this part represents a model thought, or `nil` if unspecified.
+  let _isThought: Bool?
+
+  /// The opaque thought signature associated with this part, if present.
+  let thoughtSignature: String?
+
+  /// **[Public Preview]** The transcribed text for this segment.
+  ///
+  /// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+  /// > that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public var text: String { audioTranscription.text }
+
+  /// **[Public Preview]** The speaker label assigned to this segment when speaker diarization is
+  /// enabled, if provided by the server.
+  ///
+  /// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+  /// > that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public var speakerLabel: String? { audioTranscription.speakerLabel }
+
+  /// **[Public Preview]** Per-word timing metadata for this segment when word timestamps are
+  /// enabled, or an empty array if unavailable.
+  ///
+  /// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+  /// > that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  public var words: [WordTimestamp] {
+    audioTranscription.words.map {
+      WordTimestamp(word: $0.word, startOffset: $0.startOffset, endOffset: $0.endOffset)
+    }
+  }
+
+  public var isThought: Bool { _isThought ?? false }
+
+  /// **[Public Preview]** Creates a new `AudioTranscriptionPart`.
+  ///
+  /// > Warning: Structured audio transcription parts are a **Public Preview** feature, which means
+  /// > that they are not subject to any SLA or deprecation policy and could change in
+  /// > backwards-incompatible ways.
+  ///
+  /// - Parameters:
+  ///   - text: The transcribed text for this segment.
+  ///   - speakerLabel: An optional speaker label identifying who spoke this segment.
+  ///   - words: Optional per-word timing entries for this segment.
+  public init(text: String, speakerLabel: String? = nil, words: [WordTimestamp] = []) {
+    self.init(
+      AudioTranscription(
+        text: text,
+        speakerLabel: speakerLabel,
+        words: words.map {
+          WordInfo(word: $0.word, startOffset: $0.startOffset, endOffset: $0.endOffset)
+        }
+      ),
+      isThought: nil,
+      thoughtSignature: nil
+    )
+  }
+
+  /// Creates an `AudioTranscriptionPart` from a decoded wire payload and thought metadata.
+  init(_ audioTranscription: AudioTranscription, isThought: Bool?, thoughtSignature: String?) {
+    self.audioTranscription = audioTranscription
+    _isThought = isThought
+    self.thoughtSignature = thoughtSignature
+  }
+}
