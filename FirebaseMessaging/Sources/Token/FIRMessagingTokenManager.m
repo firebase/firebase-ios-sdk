@@ -51,6 +51,12 @@
 @property(readonly) id<FIRHeartbeatLoggerProtocol> heartbeatLogger;
 @property(nonatomic, readonly, copy, nullable) BOOL (^autoInitEnabledBlock)(void);
 
+/// Whether a request for the default token (for example, from `register()` or `token()`) was
+/// declined because no APNs token was available yet. The request is retried once the APNs token is
+/// set, even if auto-init is disabled. This is not persisted, so an app that unregistered isn't
+/// registered again on its next launch.
+@property(atomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
+
 @end
 
 @implementation FIRMessagingTokenManager
@@ -227,6 +233,10 @@
   // ensure we have an APNS Token
   if (tokenOptions[kFIRMessagingTokenOptionsAPNSKey] == nil) {
     // we don't have an APNS token. Don't fetch or return a FCM Token
+    if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+      // Retry the request once the APNs token is set.
+      self.hasPendingDefaultTokenRequest = YES;
+    }
     FIRMessagingLoggerWarn(kFIRMessagingMessageCodeAPNSTokenNotAvailableDuringTokenFetch,
                            @"Declining request for FCM Token since no APNS Token specified");
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -497,6 +507,10 @@
                                   scope:(NSString *)scope
                              instanceID:(NSString *)instanceID
                                 handler:(void (^)(NSError *_Nullable error))handler {
+  if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+    // Don't register again when the APNs token is set.
+    self.hasPendingDefaultTokenRequest = NO;
+  }
   if ([_tokenStore tokenInfoWithAuthorizedEntity:authorizedEntity scope:scope]) {
     [_tokenStore removeTokenWithAuthorizedEntity:authorizedEntity scope:scope];
   }
@@ -542,6 +556,8 @@
 }
 
 - (void)deleteAllTokensWithHandler:(void (^)(NSError *))handler {
+  // Don't register again when the APNs token is set.
+  self.hasPendingDefaultTokenRequest = NO;
   FIRMessaging_WEAKIFY(self);
   [self performDeferredCredentialsResetIfNeededWithCompletion:^{
     FIRMessaging_STRONGIFY(self);
@@ -972,7 +988,13 @@
   self.currentAPNSInfo = [[FIRMessagingAPNSInfo alloc] initWithDeviceToken:[APNSToken copy]
                                                                  isSandbox:isSandboxApp];
 
-  if (![self isAutoInitEnabled]) {
+  // With auto-init disabled, only retry a request for the default token that was declined because
+  // the APNs token wasn't available yet (for example, `register()` called at launch). As when
+  // auto-init is enabled, the default token is only fetched if no tokens are cached.
+  BOOL isTokenStoreEmpty = invalidatedTokens.count == cachedTokenInfos.count;
+  if (![self isAutoInitEnabled] && !(self.hasPendingDefaultTokenRequest && isTokenStoreEmpty)) {
+    // Requests made from now on include the APNs token, so they won't be declined.
+    self.hasPendingDefaultTokenRequest = NO;
     return;
   }
 
@@ -984,7 +1006,7 @@
     FIRMessaging_WEAKIFY(self);
     [self performDeferredCredentialsResetIfNeededWithCompletion:^{
       FIRMessaging_STRONGIFY(self);
-      if (self == nil || ![self isAutoInitEnabled]) {
+      if (self == nil || ![self shouldFetchTokensForAPNSToken]) {
         return;
       }
 
@@ -997,7 +1019,11 @@
                                   @"Instance ID shut down during token reset. Aborting");
           return;
         }
-        if (![self isAutoInitEnabled]) {
+        // Check again, since the app may have unregistered or disabled auto-init in the meantime.
+        BOOL autoInitEnabled = [self isAutoInitEnabled];
+        BOOL retryDefaultTokenRequest = self.hasPendingDefaultTokenRequest;
+        self.hasPendingDefaultTokenRequest = NO;
+        if (!autoInitEnabled && !retryDefaultTokenRequest) {
           return;
         }
         if (self.currentAPNSInfo == nil) {
@@ -1014,7 +1040,10 @@
           tokenOptions[kFIRMessagingTokenOptionsFirebaseAppIDKey] = self.firebaseAppID;
         }
 
-        for (FIRMessagingTokenInfo *tokenInfo in invalidatedTokens) {
+        // Without auto-init, only the declined request for the default token is retried.
+        NSArray<FIRMessagingTokenInfo *> *tokensToRefetch =
+            autoInitEnabled ? invalidatedTokens : @[];
+        for (FIRMessagingTokenInfo *tokenInfo in tokensToRefetch) {
           [self fetchNewTokenWithAuthorizedEntity:tokenInfo.authorizedEntity
                                             scope:tokenInfo.scope
                                        instanceID:identifier
@@ -1036,7 +1065,16 @@
         }
       }];
     }];
+  } else {
+    // Nothing needs to be fetched. Requests made from now on include the APNs token, so they won't
+    // be declined.
+    self.hasPendingDefaultTokenRequest = NO;
   }
+}
+
+/// Whether tokens may be fetched when the APNs token is set.
+- (BOOL)shouldFetchTokensForAPNSToken {
+  return self.hasPendingDefaultTokenRequest || [self isAutoInitEnabled];
 }
 
 #pragma mark - checkin

@@ -943,6 +943,44 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
   [self waitForExpectationsWithTimeout:30.0 handler:nil];
 }
 
+- (void)testRegisterBeforeAPNSTokenRegistersWhenAPNSTokenArrivesWithAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  OCMStub([self.mockMessaging isAutoInitEnabled]).andReturn(NO);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  // The app registers before the APNs token is available, so the request fails.
+  XCTestExpectation *registerCompleted = [self expectationWithDescription:@"Register completed"];
+  [self.messaging registerWithCompletion:^(NSError *error) {
+    XCTAssertEqual(error.code, kFIRMessagingErrorCodeMissingDeviceToken);
+    [registerCompleted fulfill];
+  }];
+  [self waitForExpectations:@[ registerCompleted ] timeout:5.0];
+
+  // Once the APNs token arrives, the registration is retried even though auto-init is disabled.
+  NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  id installationIDArg = [OCMArg invokeBlockWithArgs:@"fake-fid", [NSNull null], nil];
+  OCMStub([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:installationIDArg]);
+  OCMExpect([self.mockTokenManager
+                tokenWithAuthorizedEntity:@"123456789123"
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:[OCMArg checkWithBlock:^BOOL(NSDictionary *options) {
+                                    return [options[kFIRMessagingTokenOptionsAPNSKey]
+                                        isEqual:APNSToken];
+                                  }]
+                                  handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  self.messaging.APNSToken = APNSToken;
+
+  OCMVerifyAll(self.mockTokenManager);
+}
+
 - (void)testAppStartNotifiesDelegateWhenCachedV4TokenExists {
   // FirebaseMessaging.isInstallationIdEnabled should return NO.
   OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
