@@ -28,6 +28,9 @@
 #import "FirebaseMessaging/Sources/NSError+FIRMessaging.h"
 #import "FirebaseMessaging/Sources/Public/FirebaseMessaging/FIRMessaging.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingAPNSInfo.h"
+#import "FirebaseMessaging/Sources/Token/FIRMessagingAuthService.h"
+#import "FirebaseMessaging/Sources/Token/FIRMessagingCheckinPreferences.h"
+#import "FirebaseMessaging/Sources/Token/FIRMessagingCheckinStore.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingFIDRegisterOperation.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingFIDUnregisterOperation.h"
 #import "FirebaseMessaging/Sources/Token/FIRMessagingTokenInfo.h"
@@ -50,7 +53,16 @@
 @end
 
 @interface FIRMessagingTokenManager (ExposedForTest)
+@property(nonatomic, readonly, strong) NSOperationQueue *tokenOperations;
+@property(nonatomic, readonly) BOOL hasPendingDefaultTokenRequest;
+@property(nonatomic, readwrite, strong) FIRMessagingAPNSInfo *currentAPNSInfo;
 - (void)deleteAllTokensLocallyWithHandler:(void (^)(NSError *error))handler;
+- (void)didDeleteFCMScopedTokensForCheckin:(FIRMessagingCheckinPreferences *)checkin;
+- (void)resetCredentialsIfNeeded;
+@end
+
+@interface FIRMessagingAuthService (ExposedForMessagingTest)
+@property(nonatomic, readwrite, strong) FIRMessagingCheckinStore *checkinStore;
 @end
 
 extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
@@ -211,6 +223,216 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
 #pragma mark - FCM Token Fetching and Deleting
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+- (void)setFakeAPNSToken {
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  self.messaging.apnsTokenData = apnsToken;
+  self.messaging.tokenManager.currentAPNSInfo =
+      [[FIRMessagingAPNSInfo alloc] initWithDeviceToken:apnsToken isSandbox:YES];
+  XCTAssertNotNil(self.messaging.tokenManager.currentAPNSInfo.deviceToken);
+}
+
+- (void)cacheDefaultV4Token:(NSString *)token {
+  FIRMessagingTokenInfo *cachedTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:token
+                                                   appVersion:@"1.0"
+                                                firebaseAppID:@"app-id"
+                                                    tokenType:@"V4"];
+  FIRMessagingTokenStore *tokenStore = [self.messaging.tokenManager valueForKey:@"_tokenStore"];
+  [tokenStore saveTokenInfo:cachedTokenInfo handler:nil];
+}
+
+- (void)assertFCMTokenReturnsNilWithoutRegistering {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  [self setFakeAPNSToken];
+  [self.messaging.tokenManager deleteAllTokensLocallyWithHandler:nil];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenAutoInitDisabled {
+  self.messaging.autoInitEnabled = NO;
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenAutoInitDisabledViaInfoPlist {
+  [self.messaging.messagingUserDefaults
+      removeObjectForKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringWhenDataCollectionDisabled {
+  [self.messaging.messagingUserDefaults
+      removeObjectForKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(nil);
+  OCMStub([self.mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  [self assertFCMTokenReturnsNilWithoutRegistering];
+}
+
+- (void)testFCMTokenReturnsNilWithoutRegisteringAfterDeleteDataWhenAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.messaging.autoInitEnabled = NO;
+  [self setFakeAPNSToken];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:@"cached-v4-token" forKey:@"defaultFCMToken"];
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+  OCMStub([mockAuthService checkinPreferences]).andReturn(nil);
+  OCMStub([mockAuthService resetCheckinWithHandler:OCMOCK_ANY]).andDo(^(NSInvocation *invocation) {
+    __unsafe_unretained void (^resetHandler)(NSError *error) = nil;
+    [invocation getArgument:&resetHandler atIndex:2];
+    if (resetHandler) {
+      resetHandler(nil);
+    }
+  });
+
+  __block NSInteger installationIDCallCount = 0;
+  OCMStub(
+      [(FIRInstallations *)self.testUtil.mockInstallations installationIDWithCompletion:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        installationIDCallCount += 1;
+        __unsafe_unretained FIRInstallationsIDHandler handler = nil;
+        [invocation getArgument:&handler atIndex:2];
+        if (handler) {
+          handler(@"fake-fid", nil);
+        }
+      });
+
+  XCTestExpectation *deleteExpectation =
+      [self expectationWithDescription:@"deleteDataWithCompletion finished"];
+  [self.messaging deleteDataWithCompletion:^(NSError *_Nullable error) {
+    XCTAssertNil(error);
+    [deleteExpectation fulfill];
+  }];
+  [self waitForExpectations:@[ deleteExpectation ] timeout:5.0];
+
+  NSInteger callsDuringDelete = installationIDCallCount;
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  XCTAssertEqual(installationIDCallCount, callsDuringDelete);
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsCachedTokenWithoutNetworkRefreshWhenAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.messaging.autoInitEnabled = NO;
+  [self setFakeAPNSToken];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  [self addTeardownBlock:^{
+    [mockAuthService stopMocking];
+  }];
+
+  OCMReject([mockAuthService fetchCheckinInfoWithHandler:OCMOCK_ANY]);
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager fetchNewTokenWithAuthorizedEntity:OCMOCK_ANY
+                                                               scope:OCMOCK_ANY
+                                                          instanceID:OCMOCK_ANY
+                                                             options:OCMOCK_ANY
+                                                             handler:OCMOCK_ANY]);
+
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+
+  [self.messaging.tokenManager setValue:@"cached-memory-token" forKey:@"defaultFCMToken"];
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-memory-token");
+
+  XCTAssertEqual(self.messaging.tokenManager.tokenOperations.operationCount, 0);
+  OCMVerifyAll(mockAuthService);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenRequestsNewTokenWhenAutoInitEnabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  [self.messaging.messagingUserDefaults setObject:@YES
+                                           forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  XCTAssertTrue(self.messaging.isAutoInitEnabled);
+
+  [self setFakeAPNSToken];
+  [self.messaging.tokenManager deleteAllTokensLocallyWithHandler:nil];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  OCMExpect([self.mockTokenManager tokenWithAuthorizedEntity:@"123456789123"
+                                                       scope:kFIRMessagingDefaultTokenScope
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  XCTAssertNil(self.messaging.FCMToken);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testFCMTokenReturnsCachedTokenWithoutRequestingWhenAutoInitEnabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  [self.messaging.messagingUserDefaults setObject:@YES
+                                           forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
+  [self cacheDefaultV4Token:@"cached-v4-token"];
+  [self.messaging.tokenManager setValue:nil forKey:@"defaultFCMToken"];
+
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+
+  XCTAssertEqualObjects(self.messaging.FCMToken, @"cached-v4-token");
+  OCMVerifyAll(self.mockTokenManager);
+}
+
 // TODO(chliang) mock tokenManager
 - (void)x_testAPNSTokenIncludedInOptionsIfAvailableDuringTokenFetch {
   self.messaging.apnsTokenData =
@@ -722,9 +944,48 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
   [self waitForExpectationsWithTimeout:30.0 handler:nil];
 }
 
+- (void)testRegisterBeforeAPNSTokenRegistersWhenAPNSTokenArrivesWithAutoInitDisabled {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  OCMStub([self.mockMessaging isAutoInitEnabled]).andReturn(NO);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  // The app registers before the APNs token is available, so the request fails.
+  XCTestExpectation *registerCompleted = [self expectationWithDescription:@"Register completed"];
+  [self.messaging registerWithCompletion:^(NSError *error) {
+    XCTAssertEqual(error.code, kFIRMessagingErrorCodeMissingDeviceToken);
+    [registerCompleted fulfill];
+  }];
+  [self waitForExpectations:@[ registerCompleted ] timeout:5.0];
+
+  // Once the APNs token arrives, the registration is retried even though auto-init is disabled.
+  NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  id installationIDArg = [OCMArg invokeBlockWithArgs:@"fake-fid", [NSNull null], nil];
+  OCMStub([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:installationIDArg]);
+  OCMExpect([self.mockTokenManager
+                tokenWithAuthorizedEntity:@"123456789123"
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:[OCMArg checkWithBlock:^BOOL(NSDictionary *options) {
+                                    return [options[kFIRMessagingTokenOptionsAPNSKey]
+                                        isEqual:APNSToken];
+                                  }]
+                                  handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  self.messaging.APNSToken = APNSToken;
+
+  OCMVerifyAll(self.mockTokenManager);
+}
+
 - (void)testAppStartNotifiesDelegateWhenCachedV4TokenExists {
   // FirebaseMessaging.isInstallationIdEnabled should return NO.
   OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  OCMStub([self.mockMessaging isAutoInitEnabled]).andReturn(YES);
 
   id mockOptions = OCMClassMock([FIROptions class]);
   OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
@@ -773,6 +1034,7 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
 - (void)testAppStartNotifiesDelegateWhenCachedFidExists {
   // FirebaseMessaging.isInstallationIdEnabled should return YES.
   OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  OCMStub([self.mockMessaging isAutoInitEnabled]).andReturn(YES);
 
   id mockOptions = OCMClassMock([FIROptions class]);
   OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
@@ -1058,6 +1320,617 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
                                                     object:nil]];
 
   [self waitForExpectationsWithTimeout:30 handler:nil];
+}
+
+#pragma mark - Auto-Init Gating
+
+- (void)testDidCompleteConfigureWithStaleCachedV4TokenAndAutoInitDisabledDoesNotRefresh {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  // Stale cached token (cacheTime is nil / expired).
+  FIRMessagingTokenInfo *staleTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"stale-cached-v4-token"
+                                                   appVersion:@"0.1"
+                                                firebaseAppID:@"test-app-id"
+                                                    tokenType:@"V4"];
+  OCMStub([self.mockTokenManager
+              cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                            scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(staleTokenInfo);
+  self.messaging.apnsTokenData = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockMessaging retrieveTokenOrFidForSenderID:OCMOCK_ANY completion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenAndRequestIfNotExist]);
+  OCMReject([self.mockTokenManager checkTokenRefreshPolicyWithIID:OCMOCK_ANY]);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  XCTAssertEqualObjects(self.messaging.tokenManager.defaultFCMToken, @"stale-cached-v4-token");
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockMessaging);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testDidCompleteConfigureWithStaleCachedFIDTokenAndAutoInitDisabledDoesNotRefresh {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  OCMStub([self.mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(nil);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  FIRMessagingTokenInfo *staleTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"stale-cached-fid"
+                                                   appVersion:@"0.1"
+                                                firebaseAppID:@"test-app-id"
+                                                    tokenType:@"FID"];
+  OCMStub([self.mockTokenManager
+              cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                            scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(staleTokenInfo);
+  self.messaging.apnsTokenData = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockMessaging retrieveTokenOrFidForSenderID:OCMOCK_ANY completion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenAndRequestIfNotExist]);
+  OCMReject([self.mockTokenManager checkTokenRefreshPolicyWithIID:OCMOCK_ANY]);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  XCTAssertEqualObjects(self.messaging.tokenManager.defaultFCMToken, @"stale-cached-fid");
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockMessaging);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testDidCompleteConfigureWithMismatchedCachedTokenTypeAndAutoInitDisabledDoesNotRefresh {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  self.messaging.autoInitEnabled = NO;
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  FIRMessagingTokenInfo *legacyTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"legacy-v4-token"
+                                                   appVersion:@"1.0"
+                                                firebaseAppID:@"test-app-id"
+                                                    tokenType:@"V4"];
+  OCMStub([self.mockTokenManager
+              cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                            scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(legacyTokenInfo);
+
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockMessaging retrieveTokenOrFidForSenderID:OCMOCK_ANY completion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenAndRequestIfNotExist]);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  XCTAssertNil(self.messaging.tokenManager.defaultFCMToken);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockMessaging);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testSetAPNSTokenWhenDataCollectionDefaultDisabledTriggersNoNetwork {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  OCMStub([self.mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(nil);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+
+  XCTAssertEqualObjects(self.messaging.APNSToken, apnsToken);
+  XCTAssertEqualObjects(self.messaging.tokenManager.currentAPNSInfo.deviceToken, apnsToken);
+  XCTAssertTrue(self.messaging.tokenManager.currentAPNSInfo.isSandbox);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testLateOptInAfterSetAPNSTokenTriggersRegistrationInLegacyMode {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+
+  // APNs token is cached in memory with zero FIS calls while auto-init is disabled.
+  XCTAssertEqualObjects(self.messaging.tokenManager.currentAPNSInfo.deviceToken, apnsToken);
+  OCMVerify(never(), [(FIRInstallations *)self.testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+
+  // Enabling auto-init at runtime triggers registration using the cached APNs token.
+  OCMExpect([self.mockTokenManager
+                tokenWithAuthorizedEntity:@"123456789123"
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:[OCMArg checkWithBlock:^BOOL(NSDictionary *options) {
+                                    return [options[kFIRMessagingTokenOptionsAPNSKey]
+                                               isEqual:apnsToken] &&
+                                           [options[kFIRMessagingTokenOptionsAPNSIsSandboxKey]
+                                               isEqual:@YES];
+                                  }]
+                                  handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  self.messaging.autoInitEnabled = YES;
+
+  XCTAssertTrue(self.messaging.isAutoInitEnabled);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testLateOptInAfterSetAPNSTokenTriggersRegistrationInFIDMode {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions projectID]).andReturn(@"test-project-id");
+  OCMStub([mockOptions APIKey]).andReturn(@"test-api-key");
+  OCMStub([mockOptions bundleID]).andReturn(@"com.google.FirebaseMessagingTest");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+
+  // Zero FIS or network calls while auto-init is disabled.
+  XCTAssertEqualObjects(self.messaging.tokenManager.currentAPNSInfo.deviceToken, apnsToken);
+  OCMVerify(never(), [(FIRInstallations *)self.testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+  OCMVerify(never(), [(FIRInstallations *)self.testUtil.mockInstallations
+                         authTokenWithCompletion:OCMOCK_ANY]);
+
+  // Now stub the V1 FID registration network call and opt in at runtime.
+  NSData *responseBody = [@"{\"name\":\"projects/test-project-id/registrations/fake-fid\"}"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  [self setupV1RegistrationHttpCallWithMethod:@"POST"
+                                 responseBody:responseBody
+                       requestValidationBlock:^BOOL(NSURLRequest *_Nonnull sentRequest) {
+                         NSDictionary *body =
+                             [NSJSONSerialization JSONObjectWithData:sentRequest.HTTPBody
+                                                             options:0
+                                                               error:nil];
+                         XCTAssertEqualObjects(body[@"ios"][@"apns_token"],
+                                               FIRMessagingStringForAPNSDeviceToken(apnsToken));
+                         XCTAssertEqualObjects(body[@"ios"][@"apns_environment"], @"SANDBOX");
+                         return YES;
+                       }];
+
+  id mockDelegate = OCMProtocolMock(@protocol(FIRMessagingDelegate));
+  self.messaging.delegate = mockDelegate;
+
+  XCTestExpectation *expectation =
+      [self expectationWithDescription:@"Delegate received registration after late opt-in."];
+  OCMStub([mockDelegate messaging:OCMOCK_ANY didReceiveRegistration:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained NSString *installationId;
+        [invocation getArgument:&installationId atIndex:3];
+        XCTAssertEqualObjects(installationId, @"fake-fid");
+        [expectation fulfill];
+      });
+
+  self.messaging.autoInitEnabled = YES;
+
+  [self waitForExpectationsWithTimeout:10.0 handler:nil];
+}
+
+- (void)testLateOptInTriggersDeferredReinstallResetBeforeRegistration {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  OCMStub([self.mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(nil);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  FIRMessagingCheckinPreferences *oldCheckin =
+      [[FIRMessagingCheckinPreferences alloc] initWithDeviceID:@"old-device-id"
+                                                   secretToken:@"old-secret"];
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  id mockCheckinStore = OCMPartialMock(self.messaging.tokenManager.authService.checkinStore);
+  [self addTeardownBlock:^{
+    [mockCheckinStore stopMocking];
+    [mockAuthService stopMocking];
+  }];
+  OCMStub([mockAuthService checkinPreferences]).andReturn(oldCheckin);
+  OCMStub([mockCheckinStore hasCheckinPlist]).andReturn(NO);
+
+  // Startup reinstall reset is deferred while auto-init is disabled.
+  [self.messaging.tokenManager resetCredentialsIfNeeded];
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+  OCMVerify(never(), [mockCheckinStore removeCheckinPreferencesWithHandler:OCMOCK_ANY]);
+  OCMVerify(never(), [(FIRInstallations *)self.testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+
+  __block NSInteger step = 0;
+  __block NSInteger resetStep = 0;
+  __block NSInteger deleteOpStep = 0;
+  __block NSInteger registerStep = 0;
+
+  OCMExpect([mockCheckinStore removeCheckinPreferencesWithHandler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        resetStep = ++step;
+        __unsafe_unretained void (^handler)(NSError *error) = nil;
+        [invocation getArgument:&handler atIndex:2];
+        handler(nil);
+      });
+  OCMExpect([self.mockTokenManager didDeleteFCMScopedTokensForCheckin:[OCMArg isEqual:oldCheckin]])
+      .andDo(^(NSInvocation *invocation) {
+        deleteOpStep = ++step;
+      });
+  OCMExpect([self.mockTokenManager
+                tokenWithAuthorizedEntity:@"123456789123"
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:[OCMArg checkWithBlock:^BOOL(NSDictionary *options) {
+                                    return [options[kFIRMessagingTokenOptionsAPNSKey]
+                                        isEqual:apnsToken];
+                                  }]
+                                  handler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        registerStep = ++step;
+      });
+
+  self.messaging.autoInitEnabled = YES;
+
+  OCMVerifyAll(mockCheckinStore);
+  OCMVerifyAll(self.mockTokenManager);
+  XCTAssertEqual(resetStep, 1);
+  XCTAssertEqual(deleteOpStep, 2);
+  XCTAssertEqual(registerStep, 3);
+}
+
+- (void)testLateOptInWithStaleCachedTokenTriggersRefresh {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  FIRMessagingTokenInfo *staleTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"stale-cached-v4-token"
+                                                   appVersion:@"0.1"
+                                                firebaseAppID:@"test-app-id"
+                                                    tokenType:@"V4"];
+  staleTokenInfo.APNSInfo = [[FIRMessagingAPNSInfo alloc] initWithDeviceToken:apnsToken
+                                                                    isSandbox:YES];
+  OCMStub([self.mockTokenManager
+              cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                            scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(staleTokenInfo);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+  OCMVerify(never(), [(FIRInstallations *)self.testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+
+  id installationIDArg = [OCMArg invokeBlockWithArgs:@"fake-iid", [NSNull null], nil];
+  OCMStub([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:installationIDArg]);
+  OCMStub([self.mockTokenManager checkTokenRefreshPolicyWithIID:@"fake-iid"]).andReturn(YES);
+
+  OCMExpect([self.mockMessaging retrieveTokenOrFidForSenderID:@"123456789123" completion:nil])
+      .andDo(nil);
+
+  self.messaging.autoInitEnabled = YES;
+
+  OCMVerifyAll(self.mockMessaging);
+}
+
+- (void)testAutoInitToggleYesThenNoBeforeAPNSTokenDoesNotRegister {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+  XCTAssertNil(self.messaging.APNSToken);
+
+  // Toggling auto-init YES then NO before APNs arrives must not mark a pending explicit request.
+  self.messaging.autoInitEnabled = YES;
+  XCTAssertFalse(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+  self.messaging.autoInitEnabled = NO;
+
+  OCMReject([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+
+  XCTAssertFalse(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+  OCMVerifyAll(self.testUtil.mockInstallations);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testAutoInitDisabledDuringDeferredResetSkipsRegistration {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  FIRMessagingCheckinPreferences *oldCheckin =
+      [[FIRMessagingCheckinPreferences alloc] initWithDeviceID:@"old-device-id"
+                                                   secretToken:@"old-secret"];
+  id mockAuthService = OCMPartialMock(self.messaging.tokenManager.authService);
+  id mockCheckinStore = OCMPartialMock(self.messaging.tokenManager.authService.checkinStore);
+  [self addTeardownBlock:^{
+    [mockCheckinStore stopMocking];
+    [mockAuthService stopMocking];
+  }];
+  OCMStub([mockAuthService checkinPreferences]).andReturn(oldCheckin);
+  OCMStub([mockCheckinStore hasCheckinPlist]).andReturn(NO);
+
+  [self.messaging.tokenManager resetCredentialsIfNeeded];
+  [self.messaging configureMessagingWithOptions:mockOptions];
+  NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self.messaging setAPNSToken:apnsToken type:FIRMessagingAPNSTokenTypeSandbox];
+
+  __block void (^removeCheckinHandler)(NSError *error) = nil;
+  OCMExpect([mockCheckinStore removeCheckinPreferencesWithHandler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained void (^handler)(NSError *error) = nil;
+        [invocation getArgument:&handler atIndex:2];
+        removeCheckinHandler = [handler copy];
+      });
+  OCMStub([self.mockTokenManager didDeleteFCMScopedTokensForCheckin:[OCMArg isEqual:oldCheckin]])
+      .andDo(nil);
+  OCMReject([self.mockTokenManager tokenAndRequestIfNotExist]);
+
+  self.messaging.autoInitEnabled = YES;
+  XCTAssertNotNil(removeCheckinHandler);
+
+  // Disable auto-init again before the deferred reset completes.
+  self.messaging.autoInitEnabled = NO;
+  removeCheckinHandler(nil);
+
+  OCMVerifyAll(mockCheckinStore);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testUnregisterBeforeAPNSTokenCancelsPendingRequestEvenIfInstallationIDFails {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(YES);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  XCTestExpectation *registerExpectation =
+      [self expectationWithDescription:@"Register declined without APNs token"];
+  [self.messaging registerWithCompletion:^(NSError *_Nullable error) {
+    XCTAssertEqual(error.code, kFIRMessagingErrorCodeMissingDeviceToken);
+    [registerExpectation fulfill];
+  }];
+  XCTAssertTrue(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  __block NSInteger installationIDCalls = 0;
+  OCMStub(
+      [(FIRInstallations *)self.testUtil.mockInstallations installationIDWithCompletion:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        installationIDCalls++;
+        __unsafe_unretained FIRInstallationsIDHandler handler = nil;
+        [invocation getArgument:&handler atIndex:2];
+        NSError *fisError = [NSError errorWithDomain:@"FIRInstallationsErrorDomain"
+                                                code:1
+                                            userInfo:nil];
+        handler(nil, fisError);
+      });
+
+  XCTestExpectation *unregisterExpectation =
+      [self expectationWithDescription:@"Unregister completed with FIS error"];
+  [self.messaging unregisterWithCompletion:^(NSError *_Nullable error) {
+    XCTAssertNotNil(error);
+    [unregisterExpectation fulfill];
+  }];
+  XCTAssertFalse(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  [self.messaging setAPNSToken:[@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding]
+                          type:FIRMessagingAPNSTokenTypeSandbox];
+
+  [self waitForExpectations:@[ registerExpectation, unregisterExpectation ] timeout:5.0];
+  XCTAssertEqual(installationIDCalls, 1);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testDeleteTokenBeforeAPNSTokenCancelsPendingRequestEvenIfInstallationIDFails {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@NO);
+  XCTAssertFalse(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+
+  XCTestExpectation *tokenExpectation =
+      [self expectationWithDescription:@"Token request declined without APNs token"];
+  [self.messaging tokenWithCompletion:^(NSString *_Nullable token, NSError *_Nullable error) {
+    XCTAssertNil(token);
+    XCTAssertEqual(error.code, kFIRMessagingErrorCodeMissingDeviceToken);
+    [tokenExpectation fulfill];
+  }];
+  XCTAssertTrue(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  __block NSInteger installationIDCalls = 0;
+  OCMStub(
+      [(FIRInstallations *)self.testUtil.mockInstallations installationIDWithCompletion:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        installationIDCalls++;
+        __unsafe_unretained FIRInstallationsIDHandler handler = nil;
+        [invocation getArgument:&handler atIndex:2];
+        NSError *fisError = [NSError errorWithDomain:@"FIRInstallationsErrorDomain"
+                                                code:1
+                                            userInfo:nil];
+        handler(nil, fisError);
+      });
+
+  XCTestExpectation *deleteExpectation =
+      [self expectationWithDescription:@"Delete token completed with FIS error"];
+  [self.messaging deleteTokenWithCompletion:^(NSError *_Nullable error) {
+    XCTAssertNotNil(error);
+    [deleteExpectation fulfill];
+  }];
+  XCTAssertFalse(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                       scope:OCMOCK_ANY
+                                                     options:OCMOCK_ANY
+                                                     handler:OCMOCK_ANY]);
+  [self.messaging setAPNSToken:[@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding]
+                          type:FIRMessagingAPNSTokenTypeSandbox];
+
+  [self waitForExpectations:@[ tokenExpectation, deleteExpectation ] timeout:5.0];
+  XCTAssertEqual(installationIDCalls, 1);
+  OCMVerifyAll(self.mockTokenManager);
+}
+
+- (void)testDidCompleteConfigureSkipsRefreshIfAutoInitDisabledBeforeInstallationIDCompletes {
+  OCMStub([self.mockMessaging isInstallationIdEnabled]).andReturn(NO);
+  self.bundleMock = OCMPartialMock([NSBundle mainBundle]);
+  OCMStub([self.bundleMock objectForInfoDictionaryKey:kFIRMessagingPlistAutoInitEnabled])
+      .andReturn(@YES);
+  XCTAssertTrue(self.messaging.isAutoInitEnabled);
+
+  id mockOptions = OCMClassMock([FIROptions class]);
+  OCMStub([mockOptions GCMSenderID]).andReturn(@"123456789123");
+  OCMStub([mockOptions googleAppID]).andReturn(@"test-app-id");
+  OCMStub([(FIRApp *)self.mockFirebaseApp options]).andReturn(mockOptions);
+
+  FIRMessagingTokenInfo *staleTokenInfo =
+      [[FIRMessagingTokenInfo alloc] initWithAuthorizedEntity:@"123456789123"
+                                                        scope:kFIRMessagingDefaultTokenScope
+                                                        token:@"stale-cached-v4-token"
+                                                   appVersion:@"0.1"
+                                                firebaseAppID:@"test-app-id"
+                                                    tokenType:@"V4"];
+  OCMStub([self.mockTokenManager
+              cachedTokenInfoWithAuthorizedEntity:@"123456789123"
+                                            scope:kFIRMessagingDefaultTokenScope])
+      .andReturn(staleTokenInfo);
+  self.messaging.apnsTokenData = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+
+  __block FIRInstallationsIDHandler installationIDHandler = nil;
+  OCMStub([(FIRInstallations *)self.testUtil.mockInstallations
+      installationIDWithCompletion:[OCMArg checkWithBlock:^BOOL(id handler) {
+        installationIDHandler = [handler copy];
+        return YES;
+      }]]);
+
+  OCMReject([self.mockMessaging retrieveTokenOrFidForSenderID:OCMOCK_ANY completion:OCMOCK_ANY]);
+  OCMReject([self.mockTokenManager tokenAndRequestIfNotExist]);
+  OCMReject([self.mockTokenManager checkTokenRefreshPolicyWithIID:OCMOCK_ANY]);
+
+  [self.messaging configureMessagingWithOptions:mockOptions];
+  XCTAssertNotNil(installationIDHandler);
+
+  // Disable auto-init before FIS completes.
+  self.messaging.autoInitEnabled = NO;
+  installationIDHandler(@"fake-iid", nil);
+
+  OCMVerifyAll(self.mockMessaging);
+  OCMVerifyAll(self.mockTokenManager);
 }
 
 @end

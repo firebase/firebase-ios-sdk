@@ -36,6 +36,10 @@
 @interface FIRMessagingTokenManager () {
   FIRMessagingTokenStore *_tokenStore;
   NSString *_defaultFCMToken;
+  BOOL _hasPendingCredentialsReset;
+  BOOL _isCredentialsResetInProgress;
+  NSMutableArray<void (^)(void)> *_credentialsResetCompletions;
+  BOOL _hasPendingDefaultTokenRequest;
 }
 
 @property(nonatomic, readwrite, strong) FIRMessagingCheckinStore *checkinStore;
@@ -46,29 +50,74 @@
 @property(nonatomic, readwrite) FIRInstallations *installations;
 
 @property(readonly) id<FIRHeartbeatLoggerProtocol> heartbeatLogger;
+@property(nonatomic, readonly, copy, nullable) BOOL (^autoInitEnabledBlock)(void);
+
+/// Whether a request for the default token (for example, from `register()` or `token()`) was
+/// declined because no APNs token was available yet. The request is retried once the APNs token is
+/// set, even if auto-init is disabled. This is not persisted, so an app that unregistered isn't
+/// registered again on its next launch.
+@property(nonatomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
 
 @end
 
 @implementation FIRMessagingTokenManager
 
 - (instancetype)initWithHeartbeatLogger:(id<FIRHeartbeatLoggerProtocol>)heartbeatLogger {
+  return [self initWithHeartbeatLogger:heartbeatLogger autoInitEnabledBlock:nil];
+}
+
+- (instancetype)initWithHeartbeatLogger:(id<FIRHeartbeatLoggerProtocol>)heartbeatLogger
+                   autoInitEnabledBlock:(nullable BOOL (^)(void))autoInitEnabledBlock {
   self = [super init];
   if (self) {
     _tokenStore = [[FIRMessagingTokenStore alloc] init];
     _authService = [[FIRMessagingAuthService alloc] init];
-    [self resetCredentialsIfNeeded];
     [self configureTokenOperations];
     _installations = [FIRInstallations installations];
     _heartbeatLogger = heartbeatLogger;
+    _autoInitEnabledBlock = [autoInitEnabledBlock copy];
+    _credentialsResetCompletions = [NSMutableArray array];
+    [self resetCredentialsIfNeeded];
   }
   return self;
+}
+
+- (BOOL)isAutoInitEnabled {
+  if (self.autoInitEnabledBlock) {
+    return self.autoInitEnabledBlock();
+  }
+  return YES;
+}
+
+- (BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    return _hasPendingDefaultTokenRequest;
+  }
+}
+
+- (void)setHasPendingDefaultTokenRequest:(BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    _hasPendingDefaultTokenRequest = hasPendingDefaultTokenRequest;
+  }
+}
+
+- (BOOL)consumePendingDefaultTokenRequest {
+  @synchronized(self) {
+    BOOL hadPendingRequest = _hasPendingDefaultTokenRequest;
+    _hasPendingDefaultTokenRequest = NO;
+    return hadPendingRequest;
+  }
+}
+
+- (void)cancelPendingDefaultTokenRequest {
+  self.hasPendingDefaultTokenRequest = NO;
 }
 
 - (void)dealloc {
   [self stopAllTokenOperations];
 }
 
-- (NSString *)tokenAndRequestIfNotExist {
+- (nullable NSString *)cachedDefaultFCMToken {
   if (!self.fcmSenderID.length) {
     return nil;
   }
@@ -86,19 +135,35 @@
   if (cachedTokenInfo.token.length > 0 &&
       [cachedTokenInfo.tokenType isEqualToString:expectedTokenType]) {
     return cachedTokenInfo.token;
-  } else {
-    [self tokenWithAuthorizedEntity:self.fcmSenderID
-                              scope:kFIRMessagingDefaultTokenScope
-                            options:[self tokenOptions]
-                            handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
+  }
+  return nil;
+}
 
-                            }];
+- (nullable NSString *)tokenAndRequestIfNotExist {
+  if (!self.fcmSenderID.length) {
     return nil;
   }
+
+  NSString *cachedToken = [self cachedDefaultFCMToken];
+  if (cachedToken.length > 0) {
+    return cachedToken;
+  }
+
+  [self tokenWithAuthorizedEntity:self.fcmSenderID
+                            scope:kFIRMessagingDefaultTokenScope
+                          options:[self tokenOptions]
+                          handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
+
+                          }];
+  return nil;
 }
 
 - (NSString *)defaultFCMToken {
   return _defaultFCMToken;
+}
+
+- (void)updateDefaultFCMTokenInMemory:(nullable NSString *)defaultFCMToken {
+  _defaultFCMToken = [defaultFCMToken copy];
 }
 
 - (void)postTokenRefreshNotificationWithDefaultFCMToken:(nullable NSString *)defaultFCMToken {
@@ -193,6 +258,10 @@
   // ensure we have an APNS Token
   if (tokenOptions[kFIRMessagingTokenOptionsAPNSKey] == nil) {
     // we don't have an APNS token. Don't fetch or return a FCM Token
+    if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+      // Retry the request once the APNs token is set.
+      self.hasPendingDefaultTokenRequest = YES;
+    }
     FIRMessagingLoggerWarn(kFIRMessagingMessageCodeAPNSTokenNotAvailableDuringTokenFetch,
                            @"Declining request for FCM Token since no APNS Token specified");
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -249,58 +318,29 @@
   }
 
   FIRMessaging_WEAKIFY(self);
-  BOOL isInstallationIdEnabled = [FIRMessaging messaging].isInstallationIdEnabled;
-  if (isInstallationIdEnabled) {
-    [self->_installations
-        installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
-          FIRMessaging_STRONGIFY(self);
-          if (error) {
-            newHandler(nil, error);
-          } else {
-            FIRMessagingTokenInfo *cachedTokenInfo =
-                [self cachedTokenInfoWithAuthorizedEntity:authorizedEntity scope:scope];
-            FIRMessagingAPNSInfo *optionsAPNSInfo =
-                [[FIRMessagingAPNSInfo alloc] initWithTokenOptionsDictionary:tokenOptions];
-            // Check if APNS Info is changed
-            if ((!cachedTokenInfo.APNSInfo && !optionsAPNSInfo) ||
-                [cachedTokenInfo.APNSInfo isEqualToAPNSInfo:optionsAPNSInfo]) {
-              // check if token is fresh
-              if ([cachedTokenInfo isFreshWithIID:identifier]) {
-                newHandler(cachedTokenInfo.token, nil);
-                return;
-              }
-            }
-            [self fetchNewTokenWithAuthorizedEntity:[authorizedEntity copy]
-                                              scope:[scope copy]
-                                         instanceID:identifier
-                                            options:tokenOptions
-                                            handler:newHandler];
-          }
-        }];
-  } else {
-    [_authService
-        fetchCheckinInfoWithHandler:^(FIRMessagingCheckinPreferences *preferences, NSError *error) {
-          FIRMessaging_STRONGIFY(self);
-          if (error) {
-            newHandler(nil, error);
-            return;
-          }
+  [self performDeferredCredentialsResetIfNeededWithCompletion:^{
+    FIRMessaging_STRONGIFY(self);
+    if (!self) {
+      NSError *derefErr =
+          [NSError messagingErrorWithCode:kFIRMessagingErrorCodeInternal
+                            failureReason:@"Unable to fetch token. Lost Reference to TokenManager"];
+      newHandler(nil, derefErr);
+      return;
+    }
 
-          if (!self) {
-            NSError *derefErr = [NSError
-                messagingErrorWithCode:kFIRMessagingErrorCodeInternal
-                         failureReason:@"Unable to fetch token. Lost Reference to TokenManager"];
-            handler(nil, derefErr);
-            return;
-          }
-
-          FIRMessaging_WEAKIFY(self);
-          [self->_installations installationIDWithCompletion:^(NSString *_Nullable identifier,
-                                                               NSError *_Nullable error) {
+    BOOL isInstallationIdEnabled = [FIRMessaging messaging].isInstallationIdEnabled;
+    if (isInstallationIdEnabled) {
+      FIRMessaging_WEAKIFY(self);
+      [self->_installations
+          installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
             FIRMessaging_STRONGIFY(self);
-
             if (error) {
               newHandler(nil, error);
+            } else if (!self) {
+              NSError *derefErr = [NSError
+                  messagingErrorWithCode:kFIRMessagingErrorCodeInternal
+                           failureReason:@"Unable to fetch token. Lost Reference to TokenManager"];
+              newHandler(nil, derefErr);
             } else {
               FIRMessagingTokenInfo *cachedTokenInfo =
                   [self cachedTokenInfoWithAuthorizedEntity:authorizedEntity scope:scope];
@@ -322,8 +362,60 @@
                                               handler:newHandler];
             }
           }];
+    } else {
+      FIRMessaging_WEAKIFY(self);
+      [self->_authService fetchCheckinInfoWithHandler:^(FIRMessagingCheckinPreferences *preferences,
+                                                        NSError *error) {
+        FIRMessaging_STRONGIFY(self);
+        if (error) {
+          newHandler(nil, error);
+          return;
+        }
+
+        if (!self) {
+          NSError *derefErr = [NSError
+              messagingErrorWithCode:kFIRMessagingErrorCodeInternal
+                       failureReason:@"Unable to fetch token. Lost Reference to TokenManager"];
+          newHandler(nil, derefErr);
+          return;
+        }
+
+        FIRMessaging_WEAKIFY(self);
+        [self->_installations installationIDWithCompletion:^(NSString *_Nullable identifier,
+                                                             NSError *_Nullable error) {
+          FIRMessaging_STRONGIFY(self);
+
+          if (error) {
+            newHandler(nil, error);
+          } else if (!self) {
+            NSError *derefErr = [NSError
+                messagingErrorWithCode:kFIRMessagingErrorCodeInternal
+                         failureReason:@"Unable to fetch token. Lost Reference to TokenManager"];
+            newHandler(nil, derefErr);
+          } else {
+            FIRMessagingTokenInfo *cachedTokenInfo =
+                [self cachedTokenInfoWithAuthorizedEntity:authorizedEntity scope:scope];
+            FIRMessagingAPNSInfo *optionsAPNSInfo =
+                [[FIRMessagingAPNSInfo alloc] initWithTokenOptionsDictionary:tokenOptions];
+            // Check if APNS Info is changed
+            if ((!cachedTokenInfo.APNSInfo && !optionsAPNSInfo) ||
+                [cachedTokenInfo.APNSInfo isEqualToAPNSInfo:optionsAPNSInfo]) {
+              // check if token is fresh
+              if ([cachedTokenInfo isFreshWithIID:identifier]) {
+                newHandler(cachedTokenInfo.token, nil);
+                return;
+              }
+            }
+            [self fetchNewTokenWithAuthorizedEntity:[authorizedEntity copy]
+                                              scope:[scope copy]
+                                         instanceID:identifier
+                                            options:tokenOptions
+                                            handler:newHandler];
+          }
         }];
-  }
+      }];
+    }
+  }];
 }
 
 - (void)fetchNewTokenWithAuthorizedEntity:(NSString *)authorizedEntity
@@ -426,10 +518,11 @@
 }
 
 - (BOOL)isDefaultTokenWithAuthorizedEntity:(NSString *)authorizedEntity scope:(NSString *)scope {
-  if (_fcmSenderID.length != authorizedEntity.length) {
+  NSString *fcmSenderID = self.fcmSenderID;
+  if (fcmSenderID.length != authorizedEntity.length) {
     return NO;
   }
-  if (![_fcmSenderID isEqualToString:authorizedEntity]) {
+  if (![fcmSenderID isEqualToString:authorizedEntity]) {
     return NO;
   }
   return [scope isEqualToString:kFIRMessagingDefaultTokenScope];
@@ -439,31 +532,47 @@
                                   scope:(NSString *)scope
                              instanceID:(NSString *)instanceID
                                 handler:(void (^)(NSError *_Nullable error))handler {
+  if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+    // Don't register again when the APNs token is set.
+    self.hasPendingDefaultTokenRequest = NO;
+  }
   if ([_tokenStore tokenInfoWithAuthorizedEntity:authorizedEntity scope:scope]) {
     [_tokenStore removeTokenWithAuthorizedEntity:authorizedEntity scope:scope];
   }
-  // Does not matter if we cannot find it in the cache. Still make an effort to unregister
-  // from the server.
-  FIRMessagingCheckinPreferences *checkinPreferences = self.authService.checkinPreferences;
-  FIRMessagingTokenOperation *operation =
-      [self createDeleteOperationWithAuthorizedEntity:authorizedEntity
-                                                scope:scope
-                                   checkinPreferences:checkinPreferences
-                                           instanceID:instanceID
-                                               action:FIRMessagingTokenActionDeleteToken];
-
-  if (handler) {
-    [operation addCompletionHandler:^(FIRMessagingTokenOperationResult result,
-                                      NSString *_Nullable token, NSError *_Nullable error) {
-      if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
-        [self postTokenRefreshNotificationWithDefaultFCMToken:nil];
+  FIRMessaging_WEAKIFY(self);
+  [self performDeferredCredentialsResetIfNeededWithCompletion:^{
+    FIRMessaging_STRONGIFY(self);
+    if (!self) {
+      if (handler) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          handler([FIRMessagingTokenManager lostReferenceError]);
+        });
       }
-      dispatch_async(dispatch_get_main_queue(), ^{
-        handler(error);
-      });
-    }];
-  }
-  [self.tokenOperations addOperation:operation];
+      return;
+    }
+    // Does not matter if we cannot find it in the cache. Still make an effort to unregister
+    // from the server.
+    FIRMessagingCheckinPreferences *checkinPreferences = self.authService.checkinPreferences;
+    FIRMessagingTokenOperation *operation =
+        [self createDeleteOperationWithAuthorizedEntity:authorizedEntity
+                                                  scope:scope
+                                     checkinPreferences:checkinPreferences
+                                             instanceID:instanceID
+                                                 action:FIRMessagingTokenActionDeleteToken];
+
+    if (handler) {
+      [operation addCompletionHandler:^(FIRMessagingTokenOperationResult result,
+                                        NSString *_Nullable token, NSError *_Nullable error) {
+        if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+          [self postTokenRefreshNotificationWithDefaultFCMToken:nil];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+          handler(error);
+        });
+      }];
+    }
+    [self.tokenOperations addOperation:operation];
+  }];
 }
 
 + (NSError *)lostReferenceError {
@@ -472,56 +581,70 @@
 }
 
 - (void)deleteAllTokensWithHandler:(void (^)(NSError *))handler {
+  // Don't register again when the APNs token is set.
+  self.hasPendingDefaultTokenRequest = NO;
   FIRMessaging_WEAKIFY(self);
+  [self performDeferredCredentialsResetIfNeededWithCompletion:^{
+    FIRMessaging_STRONGIFY(self);
+    if (!self) {
+      if (handler) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          handler([FIRMessagingTokenManager lostReferenceError]);
+        });
+      }
+      return;
+    }
 
-  [self.installations
-      installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
-        FIRMessaging_STRONGIFY(self);
-        if (error) {
-          if (handler) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-              handler(error);
-            });
+    FIRMessaging_WEAKIFY(self);
+    [self.installations
+        installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
+          FIRMessaging_STRONGIFY(self);
+          if (error) {
+            if (handler) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                handler(error);
+              });
+            }
+            return;
           }
-          return;
-        }
-        if (!self) {
-          if (handler) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-              handler([FIRMessagingTokenManager lostReferenceError]);
-            });
+          if (!self) {
+            if (handler) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                handler([FIRMessagingTokenManager lostReferenceError]);
+              });
+            }
+            return;
           }
-          return;
-        }
-        // delete all tokens
-        FIRMessagingCheckinPreferences *checkinPreferences = self.authService.checkinPreferences;
-        if (!checkinPreferences) {
-          // The checkin is already deleted. No need to trigger the token delete operation as client
-          // no longer has the checkin information for server to delete.
-          if (handler) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-              handler(nil);
-            });
+          // delete all tokens
+          FIRMessagingCheckinPreferences *checkinPreferences = self.authService.checkinPreferences;
+          if (!checkinPreferences) {
+            // The checkin is already deleted. No need to trigger the token delete operation as
+            // client no longer has the checkin information for server to delete.
+            if (handler) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                handler(nil);
+              });
+            }
+            return;
           }
-          return;
-        }
-        FIRMessagingTokenOperation *operation = [self
-            createDeleteOperationWithAuthorizedEntity:kFIRMessagingKeychainWildcardIdentifier
-                                                scope:kFIRMessagingKeychainWildcardIdentifier
-                                   checkinPreferences:checkinPreferences
-                                           instanceID:identifier
-                                               action:FIRMessagingTokenActionDeleteTokenAndIID];
-        [operation addCompletionHandler:^(FIRMessagingTokenOperationResult result,
-                                          NSString *_Nullable token, NSError *_Nullable error) {
-          self->_defaultFCMToken = nil;
-          if (handler) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-              handler(error);
-            });
-          }
+          FIRMessagingTokenOperation *operation = [self
+              createDeleteOperationWithAuthorizedEntity:kFIRMessagingKeychainWildcardIdentifier
+                                                  scope:kFIRMessagingKeychainWildcardIdentifier
+                                     checkinPreferences:checkinPreferences
+                                             instanceID:identifier
+                                                 action:FIRMessagingTokenActionDeleteTokenAndIID];
+          [operation addCompletionHandler:^(FIRMessagingTokenOperationResult result,
+                                            NSString *_Nullable token, NSError *_Nullable error) {
+            self->_defaultFCMToken = nil;
+            if (handler) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                handler(error);
+              });
+            }
+          }];
+          [self.tokenOperations addOperation:operation];
         }];
-        [self.tokenOperations addOperation:operation];
-      }];
+  }];
 }
 
 - (void)deleteAllTokensLocallyWithHandler:(void (^)(NSError *error))handler {
@@ -579,21 +702,97 @@
  *  since the Keychain items are marked with `*BackupThisDeviceOnly`.
  */
 - (void)resetCredentialsIfNeeded {
+  [self resetCredentialsIfNeededForce:NO completion:nil];
+}
+
+- (void)resetCredentialsIfNeededWithCompletion:(nullable void (^)(void))completion {
+  [self resetCredentialsIfNeededForce:NO completion:completion];
+}
+
+- (void)performDeferredCredentialsResetIfNeededWithCompletion:(void (^)(void))completion {
+  BOOL shouldReset = NO;
+  @synchronized(_credentialsResetCompletions) {
+    if (_isCredentialsResetInProgress) {
+      [_credentialsResetCompletions addObject:[completion copy]];
+      return;
+    }
+    shouldReset = _hasPendingCredentialsReset;
+  }
+  if (!shouldReset) {
+    completion();
+    return;
+  }
+  [self resetCredentialsIfNeededForce:YES completion:completion];
+}
+
+- (void)resetCredentialsIfNeededForce:(BOOL)force completion:(nullable void (^)(void))completion {
+  @synchronized(_credentialsResetCompletions) {
+    if (_isCredentialsResetInProgress) {
+      if (completion) {
+        [_credentialsResetCompletions addObject:[completion copy]];
+      }
+      return;
+    }
+  }
+
   BOOL checkinPlistExists = [_authService hasCheckinPlist];
   // Checkin info existed in backup excluded plist. Should not be a fresh install.
   if (checkinPlistExists) {
+    @synchronized(_credentialsResetCompletions) {
+      _hasPendingCredentialsReset = NO;
+    }
+    if (completion) {
+      completion();
+    }
     return;
   }
   // Keychain can still exist even if app is uninstalled.
   FIRMessagingCheckinPreferences *oldCheckinPreferences = _authService.checkinPreferences;
 
   if (!oldCheckinPreferences) {
+    @synchronized(_credentialsResetCompletions) {
+      _hasPendingCredentialsReset = NO;
+    }
     FIRMessagingLoggerDebug(kFIRMessagingMessageCodeStore009,
                             @"App reset detected but no valid checkin auth preferences found."
                             @" Will not delete server token registrations.");
+    if (completion) {
+      completion();
+    }
     return;
   }
+
+  if (!force && ![self isAutoInitEnabled]) {
+    @synchronized(_credentialsResetCompletions) {
+      _hasPendingCredentialsReset = YES;
+    }
+    FIRMessagingLoggerDebug(
+        kFIRMessagingMessageCodeStore009,
+        @"App reset detected while auto-init is disabled. Deferring credential reset.");
+    if (completion) {
+      completion();
+    }
+    return;
+  }
+
+  NSMutableArray<void (^)(void)> *resetCompletions = _credentialsResetCompletions;
+  @synchronized(resetCompletions) {
+    if (_isCredentialsResetInProgress) {
+      if (completion) {
+        [resetCompletions addObject:[completion copy]];
+      }
+      return;
+    }
+    _hasPendingCredentialsReset = NO;
+    _isCredentialsResetInProgress = YES;
+    if (completion) {
+      [resetCompletions addObject:[completion copy]];
+    }
+  }
+
+  FIRMessaging_WEAKIFY(self);
   [_authService resetCheckinWithHandler:^(NSError *_Nonnull error) {
+    FIRMessaging_STRONGIFY(self);
     if (!error) {
       FIRMessagingLoggerDebug(
           kFIRMessagingMessageCodeStore002,
@@ -604,13 +803,25 @@
           @"Couldn't remove cached checkin preferences for a fresh install. Error: %@", error);
     }
 
-    if (oldCheckinPreferences.deviceID.length && oldCheckinPreferences.secretToken.length) {
+    if (self && oldCheckinPreferences.deviceID.length && oldCheckinPreferences.secretToken.length) {
       FIRMessagingLoggerDebug(kFIRMessagingMessageCodeStore006,
                               @"Resetting old checkin and deleting server token registrations.");
       // We don't really need to delete old FCM tokens created via IID auth tokens since
       // those tokens are already hashed by APNS token as the has so creating a new
       // token should automatically delete the old-token.
       [self didDeleteFCMScopedTokensForCheckin:oldCheckinPreferences];
+    }
+
+    NSArray<void (^)(void)> *completionsToInvoke = nil;
+    @synchronized(resetCompletions) {
+      if (self) {
+        self->_isCredentialsResetInProgress = NO;
+      }
+      completionsToInvoke = [resetCompletions copy];
+      [resetCompletions removeAllObjects];
+    }
+    for (void (^pendingCompletion)(void) in completionsToInvoke) {
+      pendingCompletion();
     }
   }];
 }
@@ -750,6 +961,10 @@
                             tokenInfoToDelete.authorizedEntity, tokenInfoToDelete.scope);
     [_tokenStore removeTokenWithAuthorizedEntity:tokenInfoToDelete.authorizedEntity
                                            scope:tokenInfoToDelete.scope];
+    if ([self isDefaultTokenWithAuthorizedEntity:tokenInfoToDelete.authorizedEntity
+                                           scope:tokenInfoToDelete.scope]) {
+      _defaultFCMToken = nil;
+    }
   }
   return tokenInfosToDelete;
 }
@@ -799,57 +1014,97 @@
   self.currentAPNSInfo = [[FIRMessagingAPNSInfo alloc] initWithDeviceToken:[APNSToken copy]
                                                                  isSandbox:isSandboxApp];
 
+  // With auto-init disabled, only retry a request for the default token that was declined because
+  // the APNs token wasn't available yet (for example, `register()` called at launch). As when
+  // auto-init is enabled, the default token is only fetched if no tokens are cached.
+  BOOL isTokenStoreEmpty = invalidatedTokens.count == cachedTokenInfos.count;
+  if (![self isAutoInitEnabled]) {
+    if (!isTokenStoreEmpty) {
+      // Requests made from now on include the APNs token, so they won't be declined.
+      self.hasPendingDefaultTokenRequest = NO;
+      return;
+    }
+    if (!self.hasPendingDefaultTokenRequest) {
+      return;
+    }
+  }
+
   // Re-fetch any invalidated tokens automatically, this time with the current APNs token, so that
   // they are up-to-date. Or this is a fresh install and no apns token stored yet.
   // `cachedTokenInfos` was read before the invalidation, but it's only checked when no tokens were
   // invalidated, in which case the store is unchanged.
   if (invalidatedTokens.count > 0 || cachedTokenInfos.count == 0) {
     FIRMessaging_WEAKIFY(self);
-
-    [self.installations installationIDWithCompletion:^(NSString *_Nullable identifier,
-                                                       NSError *_Nullable error) {
+    [self performDeferredCredentialsResetIfNeededWithCompletion:^{
       FIRMessaging_STRONGIFY(self);
-      if (self == nil) {
-        FIRMessagingLoggerError(kFIRMessagingMessageCodeInstanceID017,
-                                @"Instance ID shut down during token reset. Aborting");
-        return;
-      }
-      if (self.currentAPNSInfo == nil) {
-        FIRMessagingLoggerError(kFIRMessagingMessageCodeInstanceID018,
-                                @"apnsTokenData was set to nil during token reset. Aborting");
+      if (self == nil || ![self shouldFetchTokensForAPNSToken]) {
         return;
       }
 
-      NSMutableDictionary *tokenOptions = [@{
-        kFIRMessagingTokenOptionsAPNSKey : self.currentAPNSInfo.deviceToken,
-        kFIRMessagingTokenOptionsAPNSIsSandboxKey : @(isSandboxApp)
-      } mutableCopy];
-      if (self.firebaseAppID) {
-        tokenOptions[kFIRMessagingTokenOptionsFirebaseAppIDKey] = self.firebaseAppID;
-      }
+      FIRMessaging_WEAKIFY(self);
+      [self.installations installationIDWithCompletion:^(NSString *_Nullable identifier,
+                                                         NSError *_Nullable error) {
+        FIRMessaging_STRONGIFY(self);
+        if (self == nil) {
+          FIRMessagingLoggerError(kFIRMessagingMessageCodeInstanceID017,
+                                  @"Instance ID shut down during token reset. Aborting");
+          return;
+        }
+        // Check again, since the app may have unregistered or disabled auto-init in the meantime.
+        BOOL autoInitEnabled = [self isAutoInitEnabled];
+        BOOL retryDefaultTokenRequest = [self consumePendingDefaultTokenRequest];
+        if (!autoInitEnabled && !retryDefaultTokenRequest) {
+          return;
+        }
+        if (self.currentAPNSInfo == nil) {
+          FIRMessagingLoggerError(kFIRMessagingMessageCodeInstanceID018,
+                                  @"apnsTokenData was set to nil during token reset. Aborting");
+          return;
+        }
 
-      for (FIRMessagingTokenInfo *tokenInfo in invalidatedTokens) {
-        [self fetchNewTokenWithAuthorizedEntity:tokenInfo.authorizedEntity
-                                          scope:tokenInfo.scope
-                                     instanceID:identifier
-                                        options:tokenOptions
-                                        handler:^(NSString *_Nullable token,
-                                                  NSError *_Nullable error){
-                                            // Do nothing as callback is not needed and the
-                                            // sub-function already handle errors.
-                                        }];
-      }
-      if ([self->_tokenStore cachedTokenInfos].count == 0) {
-        [self tokenWithAuthorizedEntity:self.fcmSenderID
-                                  scope:kFIRMessagingDefaultTokenScope
-                                options:tokenOptions
-                                handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
-                                    // Do nothing as callback is not needed and the sub-function
-                                    // already handle errors.
-                                }];
-      }
+        NSMutableDictionary *tokenOptions = [@{
+          kFIRMessagingTokenOptionsAPNSKey : self.currentAPNSInfo.deviceToken,
+          kFIRMessagingTokenOptionsAPNSIsSandboxKey : @(isSandboxApp)
+        } mutableCopy];
+        if (self.firebaseAppID) {
+          tokenOptions[kFIRMessagingTokenOptionsFirebaseAppIDKey] = self.firebaseAppID;
+        }
+
+        // Without auto-init, only the declined request for the default token is retried.
+        NSArray<FIRMessagingTokenInfo *> *tokensToRefetch =
+            autoInitEnabled ? invalidatedTokens : @[];
+        for (FIRMessagingTokenInfo *tokenInfo in tokensToRefetch) {
+          [self fetchNewTokenWithAuthorizedEntity:tokenInfo.authorizedEntity
+                                            scope:tokenInfo.scope
+                                       instanceID:identifier
+                                          options:tokenOptions
+                                          handler:^(NSString *_Nullable token,
+                                                    NSError *_Nullable error){
+                                              // Do nothing as callback is not needed and the
+                                              // sub-function already handle errors.
+                                          }];
+        }
+        if ([self->_tokenStore cachedTokenInfos].count == 0) {
+          [self tokenWithAuthorizedEntity:self.fcmSenderID
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:tokenOptions
+                                  handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error){
+                                      // Do nothing as callback is not needed and the sub-function
+                                      // already handle errors.
+                                  }];
+        }
+      }];
     }];
+  } else {
+    // Nothing needs to be fetched. Requests made from now on include the APNs token, so they won't
+    // be declined.
+    self.hasPendingDefaultTokenRequest = NO;
   }
+}
+
+/// Whether tokens may be fetched when the APNs token is set.
+- (BOOL)shouldFetchTokensForAPNSToken {
+  return self.hasPendingDefaultTokenRequest || [self isAutoInitEnabled];
 }
 
 #pragma mark - checkin

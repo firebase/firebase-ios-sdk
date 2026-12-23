@@ -50,11 +50,21 @@ typedef NS_OPTIONS(NSUInteger, FIRMessagingInvalidTokenReason) {
 - (instancetype)init NS_UNAVAILABLE;
 
 /**
- *  Designated initializer.
+ *  Convenience initializer with auto-init defaulting to enabled.
  *
  *  @param heartbeatLogger The heartbeat logger that is injected into token operations.
  */
+- (instancetype)initWithHeartbeatLogger:(id<FIRHeartbeatLoggerProtocol>)heartbeatLogger;
+
+/**
+ *  Designated initializer.
+ *
+ *  @param heartbeatLogger The heartbeat logger that is injected into token operations.
+ *  @param autoInitEnabledBlock Optional block queried to determine the live auto-init enabled
+ *                              state. If nil, auto-init is treated as enabled.
+ */
 - (instancetype)initWithHeartbeatLogger:(id<FIRHeartbeatLoggerProtocol>)heartbeatLogger
+                   autoInitEnabledBlock:(nullable BOOL (^)(void))autoInitEnabledBlock
     NS_DESIGNATED_INITIALIZER;
 
 /**
@@ -183,9 +193,33 @@ typedef NS_OPTIONS(NSUInteger, FIRMessagingInvalidTokenReason) {
 - (BOOL)hasValidCheckinInfo;
 
 /*
+ * Gets the current cached default token without requesting a new one from the server.
+ */
+- (nullable NSString *)cachedDefaultFCMToken;
+
+/*
  * Gets the current default token, if not exist, request a new one from server.
  */
 - (nullable NSString *)tokenAndRequestIfNotExist;
+
+/*
+ * Updates the in-memory default FCM token without writing to the keychain or triggering network
+ * operations.
+ */
+- (void)updateDefaultFCMTokenInMemory:(nullable NSString *)defaultFCMToken;
+
+/*
+ * Resets cached checkin credentials if the app was reinstalled and auto-init is enabled,
+ * invoking the optional completion handler once any reset work has finished (or immediately if
+ * no reset is performed).
+ */
+- (void)resetCredentialsIfNeededWithCompletion:(nullable void (^)(void))completion;
+
+/*
+ * Cancels any pending default token request that was previously declined because no APNs token
+ * was available yet.
+ */
+- (void)cancelPendingDefaultTokenRequest;
 
 /*
  * Saves the default token to the keychain.
