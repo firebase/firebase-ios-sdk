@@ -800,10 +800,12 @@
                                                                  isSandbox:isSandboxApp];
 
   // Re-fetch any invalidated tokens automatically, this time with the current APNs token, so that
-  // they are up-to-date. Or this is a fresh install and no apns token stored yet.
+  // they are up-to-date. If no tokens are cached and auto-init is enabled (e.g., on a fresh
+  // install), fetch the default token as well.
   // `cachedTokenInfos` was read before the invalidation, but it's only checked when no tokens were
   // invalidated, in which case the store is unchanged.
-  if (invalidatedTokens.count > 0 || cachedTokenInfos.count == 0) {
+  if (invalidatedTokens.count > 0 ||
+      (cachedTokenInfos.count == 0 && [FIRMessaging messaging].isAutoInitEnabled)) {
     FIRMessaging_WEAKIFY(self);
 
     [self.installations installationIDWithCompletion:^(NSString *_Nullable identifier,
@@ -839,7 +841,8 @@
                                             // sub-function already handle errors.
                                         }];
       }
-      if ([self->_tokenStore cachedTokenInfos].count == 0) {
+      if ([FIRMessaging messaging].isAutoInitEnabled &&
+          [self->_tokenStore cachedTokenInfos].count == 0) {
         [self tokenWithAuthorizedEntity:self.fcmSenderID
                                   scope:kFIRMessagingDefaultTokenScope
                                 options:tokenOptions

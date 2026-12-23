@@ -304,6 +304,7 @@
 }
 
 - (void)testSetAPNSTokenReadsCachedTokensOnceAndFetchesDefaultTokenWhenNoTokenIsCached {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(YES);
   NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
   _mockTokenStore = OCMPartialMock([self tokenStore]);
   // Save the installation ID handler instead of calling it, to check what happens synchronously.
@@ -332,6 +333,55 @@
   OCMVerify(times(2), [_mockTokenStore cachedTokenInfos]);
 }
 
+- (void)testSetAPNSTokenDoesNotFetchDefaultTokenWhenAutoInitDisabled {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  _mockTokenStore = OCMPartialMock([self tokenStore]);
+  OCMReject([_mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                   scope:OCMOCK_ANY
+                                                 options:OCMOCK_ANY
+                                                 handler:OCMOCK_ANY]);
+
+  [self setSandboxAPNSToken:APNSToken];
+
+  // The cached tokens are read once, and neither Installations nor FCM registration is triggered.
+  OCMVerify(times(1), [_mockTokenStore cachedTokenInfos]);
+  OCMVerify(never(), [(FIRInstallations *)_testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+  OCMVerifyAll(_mockTokenManager);
+  // The APNs token is still stored so later explicit registration or enabling auto-init can use it.
+  FIRMessagingAPNSInfo *APNSInfo = [_messaging.tokenManager valueForKey:@"currentAPNSInfo"];
+  XCTAssertEqualObjects(APNSInfo.deviceToken, APNSToken);
+  XCTAssertTrue(APNSInfo.isSandbox);
+}
+
+- (void)testSetAPNSTokenDoesNotFetchDefaultTokenWhenAutoInitDisabledBeforeInstallationIDCompletes {
+  __block BOOL autoInitEnabled = YES;
+  OCMStub([_mockMessaging isAutoInitEnabled]).andDo(^(NSInvocation *invocation) {
+    [invocation setReturnValue:&autoInitEnabled];
+  });
+  NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  _mockTokenStore = OCMPartialMock([self tokenStore]);
+  __block FIRInstallationsIDHandler installationIDHandler;
+  OCMStub([(FIRInstallations *)_testUtil.mockInstallations
+      installationIDWithCompletion:[OCMArg checkWithBlock:^BOOL(id handler) {
+        installationIDHandler = [handler copy];
+        return YES;
+      }]]);
+  OCMReject([_mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                   scope:OCMOCK_ANY
+                                                 options:OCMOCK_ANY
+                                                 handler:OCMOCK_ANY]);
+
+  [self setSandboxAPNSToken:APNSToken];
+
+  XCTAssertNotNil(installationIDHandler);
+  autoInitEnabled = NO;
+  installationIDHandler(@"fake-fid", nil);
+  OCMVerifyAll(_mockTokenManager);
+  OCMVerify(times(1), [_mockTokenStore cachedTokenInfos]);
+}
+
 - (void)testSetAPNSTokenReadsCachedTokensOnceAndKeepsTokenCachedWithSameAPNSToken {
   // This is the usual case at app launch: the APNs token is the same as when the cached token was
   // fetched.
@@ -351,6 +401,7 @@
 }
 
 - (void)testSetAPNSTokenReadsCachedTokensOnceAndRefetchesTokenInvalidatedByAPNSTokenChange {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(YES);
   NSData *oldAPNSToken = [@"oldAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
   NSData *newAPNSToken = [@"newAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
   [self cacheDefaultTokenWithSandboxAPNSToken:oldAPNSToken];
@@ -391,6 +442,43 @@
   OCMVerifyAll(_mockTokenManager);
   // The callback reads the cached tokens again, since they may have changed by then.
   OCMVerify(times(2), [_mockTokenStore cachedTokenInfos]);
+}
+
+- (void)testSetAPNSTokenRefetchesInvalidatedTokenWithoutFetchingDefaultTokenWhenAutoInitDisabled {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  NSData *oldAPNSToken = [@"oldAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  NSData *newAPNSToken = [@"newAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  [self cacheDefaultTokenWithSandboxAPNSToken:oldAPNSToken];
+  _mockTokenStore = OCMPartialMock([self tokenStore]);
+  __block FIRInstallationsIDHandler installationIDHandler;
+  OCMStub([(FIRInstallations *)_testUtil.mockInstallations
+      installationIDWithCompletion:[OCMArg checkWithBlock:^BOOL(id handler) {
+        installationIDHandler = [handler copy];
+        return YES;
+      }]]);
+  OCMExpect(
+      [_mockTokenManager
+          fetchNewTokenWithAuthorizedEntity:@"123456789123"
+                                      scope:kFIRMessagingDefaultTokenScope
+                                 instanceID:@"fake-fid"
+                                    options:[self tokenOptionsWithSandboxAPNSToken:newAPNSToken]
+                                    handler:OCMOCK_ANY])
+      .andDo(nil);
+  OCMReject([_mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                   scope:OCMOCK_ANY
+                                                 options:OCMOCK_ANY
+                                                 handler:OCMOCK_ANY]);
+
+  [self setSandboxAPNSToken:newAPNSToken];
+
+  OCMVerify(times(1), [_mockTokenStore cachedTokenInfos]);
+  XCTAssertNil([[self tokenStore] tokenInfoWithAuthorizedEntity:@"123456789123"
+                                                          scope:kFIRMessagingDefaultTokenScope]);
+  XCTAssertNotNil(installationIDHandler);
+  installationIDHandler(@"fake-fid", nil);
+  OCMVerifyAll(_mockTokenManager);
+  // Auto-init is disabled, so the empty-store check does not re-read the keychain.
+  OCMVerify(times(1), [_mockTokenStore cachedTokenInfos]);
 }
 
 - (void)testDeleteAllTokensWithNilHandlerWhenCheckinMissing {

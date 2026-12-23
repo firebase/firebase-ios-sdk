@@ -1,3 +1,11 @@
+# Unreleased
+- [fixed] Firebase Messaging no longer automatically registers the app instance
+  when an APNs device token arrives while `Messaging.isAutoInitEnabled`
+  (`FIRMessaging.autoInitEnabled`) is disabled and no registration is cached.
+  Unregistering with `unregister(completion:)` (`unregisterWithCompletion:`) or
+  `deleteToken(completion:)` (`deleteTokenWithCompletion:`) now persists across
+  app relaunches when auto-init is disabled. (#17287)
+
 # 13.3.0
 - [fixed] Fixed a potential crash when
   `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`
