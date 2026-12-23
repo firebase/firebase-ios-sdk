@@ -3,6 +3,9 @@
 - [fixed] Fixed `pipeline().create(from:)` returning the wrong documents for
   queries with cursors on a descending order, such as paginating from newest to
   oldest. (#16838)
+- [fixed] Fixed a `fatalError` crash when passing a database-less `Pipeline`
+  (such as `Subcollection`) to `Pipeline.union(with:)`, delegating validation to
+  the backend on `execute()`. (#17256)
 
 # 13.3.0
 

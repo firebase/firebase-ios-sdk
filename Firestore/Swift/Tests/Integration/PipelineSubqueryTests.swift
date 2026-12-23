@@ -782,4 +782,31 @@ class PipelineSubqueryTests: FSTIntegrationTestCase {
       )
     }
   }
+
+  func testUnionWithSubqueryThrows() async throws {
+    let collRef = collectionRef()
+    let db = collRef.firestore
+
+    do {
+      _ = try await db.pipeline()
+        .collection(collRef.path)
+        .union(with: Subcollection("subcollection"))
+        .execute()
+      XCTFail("Should throw error")
+    } catch {
+      let nsError = error as NSError
+      XCTAssertEqual(nsError.domain, FirestoreErrorDomain)
+      XCTAssertEqual(
+        nsError.code,
+        FirestoreErrorCode.invalidArgument.rawValue,
+        error.localizedDescription
+      )
+      XCTAssertTrue(
+        error.localizedDescription.contains(
+          "The 'subcollection(...)' stage can only be used at the start of a nested pipeline."
+        ),
+        error.localizedDescription
+      )
+    }
+  }
 }

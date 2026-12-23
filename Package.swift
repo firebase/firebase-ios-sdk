@@ -1793,8 +1793,8 @@ func firestoreTargets() -> [Target] {
     } else {
       return .binaryTarget(
         name: "FirebaseFirestoreInternal",
-        url: "https://dl.google.com/firebase/ios/bin/firestore/13.3.0/rc0/FirebaseFirestoreInternal.zip",
-        checksum: "f3f840caf1d0493e5be4d1c56571b3ec73f195fd216fb3b73a656c6efba469ae"
+        url: "https://dl.google.com/firebase/ios/bin/firestore/13.4.0/pre_rc0/FirebaseFirestoreInternal.zip",
+        checksum: "4777c48062098965847a3eae6e0aa612b1b3769329117e5d02e85c398fe53069"
       )
     }
   }()
