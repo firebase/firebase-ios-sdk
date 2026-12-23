@@ -1,3 +1,9 @@
+# Unreleased
+
+- [fixed] Fixed `pipeline().create(from:)` returning the wrong documents for
+  queries with cursors on a descending order, such as paginating from newest to
+  oldest. (#16838)
+
 # 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
