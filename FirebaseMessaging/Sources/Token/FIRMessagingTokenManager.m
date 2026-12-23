@@ -45,6 +45,12 @@
 @property(nonatomic, readwrite, strong) FIRMessagingAPNSInfo *currentAPNSInfo;
 @property(nonatomic, readwrite) FIRInstallations *installations;
 
+/// Whether a request for the default token (for example, from `register()` or `token()`) was
+/// declined because no APNs token was available yet. The request is retried once the APNs token is
+/// set, even if auto-init is disabled. This is not persisted, so an app that unregistered isn't
+/// registered again on its next launch.
+@property(atomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
+
 @property(readonly) id<FIRHeartbeatLoggerProtocol> heartbeatLogger;
 
 @end
@@ -193,6 +199,10 @@
   // ensure we have an APNS Token
   if (tokenOptions[kFIRMessagingTokenOptionsAPNSKey] == nil) {
     // we don't have an APNS token. Don't fetch or return a FCM Token
+    if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+      // Retry the request once the APNs token is set.
+      self.hasPendingDefaultTokenRequest = YES;
+    }
     FIRMessagingLoggerWarn(kFIRMessagingMessageCodeAPNSTokenNotAvailableDuringTokenFetch,
                            @"Declining request for FCM Token since no APNS Token specified");
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -439,6 +449,10 @@
                                   scope:(NSString *)scope
                              instanceID:(NSString *)instanceID
                                 handler:(void (^)(NSError *_Nullable error))handler {
+  if ([self isDefaultTokenWithAuthorizedEntity:authorizedEntity scope:scope]) {
+    // Don't register again when the APNs token is set.
+    self.hasPendingDefaultTokenRequest = NO;
+  }
   if ([_tokenStore tokenInfoWithAuthorizedEntity:authorizedEntity scope:scope]) {
     [_tokenStore removeTokenWithAuthorizedEntity:authorizedEntity scope:scope];
   }
@@ -472,6 +486,8 @@
 }
 
 - (void)deleteAllTokensWithHandler:(void (^)(NSError *))handler {
+  // Don't register again when the APNs token is set.
+  self.hasPendingDefaultTokenRequest = NO;
   FIRMessaging_WEAKIFY(self);
 
   [self.installations
@@ -800,12 +816,13 @@
                                                                  isSandbox:isSandboxApp];
 
   // Re-fetch any invalidated tokens automatically, this time with the current APNs token, so that
-  // they are up-to-date. If no tokens are cached and auto-init is enabled (e.g., on a fresh
-  // install), fetch the default token as well.
+  // they are up-to-date. If no tokens are cached, also fetch the default token when auto-init is
+  // enabled (e.g., on a fresh install) or when an earlier request for it was declined because the
+  // APNs token wasn't available yet.
   // `cachedTokenInfos` was read before the invalidation, but it's only checked when no tokens were
   // invalidated, in which case the store is unchanged.
   if (invalidatedTokens.count > 0 ||
-      (cachedTokenInfos.count == 0 && [FIRMessaging messaging].isAutoInitEnabled)) {
+      (cachedTokenInfos.count == 0 && [self shouldFetchDefaultTokenForAPNSToken])) {
     FIRMessaging_WEAKIFY(self);
 
     [self.installations installationIDWithCompletion:^(NSString *_Nullable identifier,
@@ -841,8 +858,10 @@
                                             // sub-function already handle errors.
                                         }];
       }
-      if ([FIRMessaging messaging].isAutoInitEnabled &&
-          [self->_tokenStore cachedTokenInfos].count == 0) {
+      // Check again, since the app may have unregistered or disabled auto-init in the meantime.
+      BOOL shouldFetchDefaultToken = [self shouldFetchDefaultTokenForAPNSToken];
+      self.hasPendingDefaultTokenRequest = NO;
+      if (shouldFetchDefaultToken && [self->_tokenStore cachedTokenInfos].count == 0) {
         [self tokenWithAuthorizedEntity:self.fcmSenderID
                                   scope:kFIRMessagingDefaultTokenScope
                                 options:tokenOptions
@@ -852,7 +871,16 @@
                                 }];
       }
     }];
+  } else {
+    // Nothing needs to be fetched. Requests made from now on include the APNs token, so they won't
+    // be declined.
+    self.hasPendingDefaultTokenRequest = NO;
   }
+}
+
+/// Whether to fetch the default token when the APNs token is set and no tokens are cached.
+- (BOOL)shouldFetchDefaultTokenForAPNSToken {
+  return self.hasPendingDefaultTokenRequest || [FIRMessaging messaging].isAutoInitEnabled;
 }
 
 #pragma mark - checkin

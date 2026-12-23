@@ -39,6 +39,7 @@
 @interface FIRMessagingTokenManager (ExposedForTest)
 
 @property(nonatomic, readonly, strong) NSOperationQueue *tokenOperations;
+@property(atomic, readonly) BOOL hasPendingDefaultTokenRequest;
 
 - (void)didDeleteFCMScopedTokensForCheckin:(FIRMessagingCheckinPreferences *)checkin;
 
@@ -479,6 +480,128 @@
   OCMVerifyAll(_mockTokenManager);
   // Auto-init is disabled, so the empty-store check does not re-read the keychain.
   OCMVerify(times(1), [_mockTokenStore cachedTokenInfos]);
+}
+
+/// Requests the default token without an APNs token, which is declined.
+- (void)requestDefaultTokenWithoutAPNSToken {
+  _messaging.tokenManager.fcmSenderID = @"123456789123";
+  [_messaging.tokenManager tokenWithAuthorizedEntity:@"123456789123"
+                                               scope:kFIRMessagingDefaultTokenScope
+                                             options:nil
+                                             handler:^(NSString *token, NSError *error){
+                                             }];
+}
+
+- (void)testSetAPNSTokenRetriesDefaultTokenRequestDeclinedWithoutAPNSTokenWhenAutoInitDisabled {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  [self requestDefaultTokenWithoutAPNSToken];
+  XCTAssertTrue(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  NSData *APNSToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+  __block FIRInstallationsIDHandler installationIDHandler;
+  OCMStub([(FIRInstallations *)_testUtil.mockInstallations
+      installationIDWithCompletion:[OCMArg checkWithBlock:^BOOL(id handler) {
+        installationIDHandler = [handler copy];
+        return YES;
+      }]]);
+  OCMExpect([_mockTokenManager
+                tokenWithAuthorizedEntity:@"123456789123"
+                                    scope:kFIRMessagingDefaultTokenScope
+                                  options:[self tokenOptionsWithSandboxAPNSToken:APNSToken]
+                                  handler:OCMOCK_ANY])
+      .andDo(nil);
+
+  [self setSandboxAPNSToken:APNSToken];
+
+  XCTAssertNotNil(installationIDHandler);
+  installationIDHandler(@"fake-fid", nil);
+  OCMVerifyAll(_mockTokenManager);
+  // The request is only retried once.
+  XCTAssertFalse(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+}
+
+- (void)testTokenRequestForOtherSenderWithoutAPNSTokenIsNotRetried {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  _messaging.tokenManager.fcmSenderID = @"123456789123";
+  [_messaging.tokenManager tokenWithAuthorizedEntity:@"987654321987"
+                                               scope:kFIRMessagingDefaultTokenScope
+                                             options:nil
+                                             handler:^(NSString *token, NSError *error){
+                                             }];
+  XCTAssertFalse(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  [self setSandboxAPNSToken:[@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding]];
+
+  OCMVerify(never(), [(FIRInstallations *)_testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+}
+
+- (void)testDeleteTokenBeforeAPNSTokenCancelsPendingDefaultTokenRequest {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  [self requestDefaultTokenWithoutAPNSToken];
+  XCTAssertTrue(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+  // Don't run the delete operation.
+  id mockOperationQueue = OCMClassMock([NSOperationQueue class]);
+  OCMStub([_mockTokenManager tokenOperations]).andReturn(mockOperationQueue);
+
+  // For example, the app calls `unregister()` before the APNs token arrives.
+  [_messaging.tokenManager deleteTokenWithAuthorizedEntity:@"123456789123"
+                                                     scope:kFIRMessagingDefaultTokenScope
+                                                instanceID:@"fake-fid"
+                                                   handler:^(NSError *error){
+                                                   }];
+  XCTAssertFalse(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+  OCMReject([_mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                   scope:OCMOCK_ANY
+                                                 options:OCMOCK_ANY
+                                                 handler:OCMOCK_ANY]);
+
+  [self setSandboxAPNSToken:[@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding]];
+
+  OCMVerify(never(), [(FIRInstallations *)_testUtil.mockInstallations
+                         installationIDWithCompletion:OCMOCK_ANY]);
+  OCMVerifyAll(_mockTokenManager);
+}
+
+- (void)testDeleteTokenBeforeInstallationIDCompletesCancelsPendingDefaultTokenRequest {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  [self requestDefaultTokenWithoutAPNSToken];
+  id mockOperationQueue = OCMClassMock([NSOperationQueue class]);
+  OCMStub([_mockTokenManager tokenOperations]).andReturn(mockOperationQueue);
+  __block FIRInstallationsIDHandler installationIDHandler;
+  OCMStub([(FIRInstallations *)_testUtil.mockInstallations
+      installationIDWithCompletion:[OCMArg checkWithBlock:^BOOL(id handler) {
+        installationIDHandler = [handler copy];
+        return YES;
+      }]]);
+  OCMReject([_mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
+                                                   scope:OCMOCK_ANY
+                                                 options:OCMOCK_ANY
+                                                 handler:OCMOCK_ANY]);
+
+  [self setSandboxAPNSToken:[@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding]];
+  XCTAssertNotNil(installationIDHandler);
+  // The app unregisters while the installation ID is being fetched.
+  [_messaging.tokenManager deleteTokenWithAuthorizedEntity:@"123456789123"
+                                                     scope:kFIRMessagingDefaultTokenScope
+                                                instanceID:@"fake-fid"
+                                                   handler:^(NSError *error){
+                                                   }];
+  installationIDHandler(@"fake-fid", nil);
+
+  OCMVerifyAll(_mockTokenManager);
+}
+
+- (void)testDeleteAllTokensCancelsPendingDefaultTokenRequest {
+  OCMStub([_mockMessaging isAutoInitEnabled]).andReturn(NO);
+  [self requestDefaultTokenWithoutAPNSToken];
+  XCTAssertTrue(_messaging.tokenManager.hasPendingDefaultTokenRequest);
+
+  // The installation ID completion isn't called, so nothing is deleted.
+  [_messaging.tokenManager deleteAllTokensWithHandler:^(NSError *error){
+  }];
+
+  XCTAssertFalse(_messaging.tokenManager.hasPendingDefaultTokenRequest);
 }
 
 - (void)testDeleteAllTokensWithNilHandlerWhenCheckinMissing {
