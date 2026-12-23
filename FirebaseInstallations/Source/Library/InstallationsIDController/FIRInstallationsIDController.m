@@ -154,6 +154,24 @@ static NSString *const kKeychainService = @"com.firebase.FIRInstallations.instal
   return [self.getInstallationPromiseCache getExistingPendingOrCreateNewPromise];
 }
 
+- (FBLPromise<NSString *> *)getStoredInstallationIDIfExists {
+  return [self.installationsStore installationForAppID:self.appID appName:self.appName]
+      .then(^id _Nullable(FIRInstallationsItem *_Nullable installation) {
+        if (installation == nil || ![self validateStoredInstallation:installation]) {
+          return nil;
+        }
+        return installation.firebaseInstallationID;
+      })
+      .recover(^id _Nullable(NSError *error) {
+        if ([FIRInstallationsErrorUtil isInstallationItemNotFoundError:error
+                                                              forAppID:self.appID
+                                                               appName:self.appName]) {
+          return nil;
+        }
+        return error;
+      });
+}
+
 - (FBLPromise<FIRInstallationsItem *> *)createGetInstallationItemPromise {
   FIRLogDebug(kFIRLoggerInstallations,
               kFIRInstallationsMessageCodeNewGetInstallationOperationCreated, @"%s, appName: %@",
@@ -182,17 +200,21 @@ static NSString *const kKeychainService = @"com.firebase.FIRInstallations.instal
 - (FBLPromise<FIRInstallationsItem *> *)getStoredInstallation {
   return [self.installationsStore installationForAppID:self.appID appName:self.appName].validate(
       ^BOOL(FIRInstallationsItem *installation) {
-        NSError *validationError;
-        BOOL isValid = [installation isValid:&validationError];
-
-        if (!isValid) {
-          FIRLogWarning(
-              kFIRLoggerInstallations, kFIRInstallationsMessageCodeCorruptedStoredInstallation,
-              @"Stored installation validation error: %@", validationError.localizedDescription);
-        }
-
-        return isValid;
+        return [self validateStoredInstallation:installation];
       });
+}
+
+- (BOOL)validateStoredInstallation:(FIRInstallationsItem *)installation {
+  NSError *validationError;
+  BOOL isValid = [installation isValid:&validationError];
+
+  if (!isValid) {
+    FIRLogWarning(kFIRLoggerInstallations, kFIRInstallationsMessageCodeCorruptedStoredInstallation,
+                  @"Stored installation validation error: %@",
+                  validationError.localizedDescription);
+  }
+
+  return isValid;
 }
 
 - (FBLPromise<FIRInstallationsItem *> *)createAndSaveFID {

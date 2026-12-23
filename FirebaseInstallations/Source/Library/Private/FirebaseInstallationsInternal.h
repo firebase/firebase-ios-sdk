@@ -13,7 +13,26 @@
 // limitations under the License.
 
 // An umbrella header, for any other libraries in this repo to access Firebase
-// Installations Public headers. Any package manager complexity should be
-// handled here.
+// Installations Public and Private headers. Any package manager complexity
+// should be handled here.
 
 #import <FirebaseInstallations/FirebaseInstallations.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface FIRInstallations (Internal)
+
+/**
+ * Retrieves the locally stored installation ID if one exists, without creating a new installation,
+ * writing to storage, posting notifications, or triggering network requests.
+ * @param completion A completion handler invoked with `(identifier, nil)` when a valid stored
+ * installation exists, `(nil, nil)` when no valid stored installation exists, or `(nil, error)` on
+ * an unexpected storage read error.
+ */
+- (void)installationIDIfExistsWithCompletion:
+    (void (^)(NSString *_Nullable_result identifier, NSError *_Nullable error))completion
+    NS_SWIFT_NAME(installationIDIfExists(completion:));
+
+@end
+
+NS_ASSUME_NONNULL_END

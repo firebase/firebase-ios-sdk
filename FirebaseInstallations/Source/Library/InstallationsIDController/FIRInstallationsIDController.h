@@ -31,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (FBLPromise<FIRInstallationsItem *> *)getInstallationItem;
 
+- (FBLPromise<NSString *> *)getStoredInstallationIDIfExists;
+
 - (FBLPromise<FIRInstallationsItem *> *)getAuthTokenForcingRefresh:(BOOL)forceRefresh;
 
 - (FBLPromise<NSNull *> *)deleteInstallation;

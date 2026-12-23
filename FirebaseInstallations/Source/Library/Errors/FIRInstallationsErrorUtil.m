@@ -65,6 +65,12 @@ void FIRInstallationsItemSetErrorToPointer(NSError *error, NSError **pointer) {
                           underlyingError:nil];
 }
 
++ (BOOL)isInstallationItemNotFoundError:(NSError *)error
+                               forAppID:(NSString *)appID
+                                appName:(NSString *)appName {
+  return [error isEqual:[self installationItemNotFoundForAppID:appID appName:appName]];
+}
+
 + (NSError *)corruptedIIDTokenData {
   NSString *failureReason =
       @"IID token data stored in Keychain is corrupted or in an incompatible format.";

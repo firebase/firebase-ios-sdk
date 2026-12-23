@@ -32,6 +32,7 @@
 #import "FirebaseInstallations/Source/Library/IIDMigration/FIRInstallationsIIDStore.h"
 #import "FirebaseInstallations/Source/Library/InstallationsIDController/FIRInstallationsIDController.h"
 #import "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredAuthToken.h"
+#import "FirebaseInstallations/Source/Library/Private/FirebaseInstallationsInternal.h"
 #import "FirebaseInstallations/Source/Library/Public/FirebaseInstallations/FIRInstallations.h"
 
 @interface FIRInstallationsTests : XCTestCase
@@ -138,6 +139,105 @@
 
         [idExpectation fulfill];
       }];
+
+  [self waitForExpectations:@[ idExpectation ] timeout:0.5];
+
+  OCMVerifyAll(self.mockIDController);
+}
+
+- (void)testInstallationIDIfExistsWhenPresent {
+  FIRInstallationsItem *installation = [FIRInstallationsItem createRegisteredInstallationItem];
+  OCMExpect([self.mockIDController getStoredInstallationIDIfExists])
+      .andReturn([FBLPromise resolvedWith:installation.firebaseInstallationID]);
+  OCMReject([self.mockIDController getInstallationItem]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:NO]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:YES]);
+
+  XCTestExpectation *idExpectation =
+      [self expectationWithDescription:@"InstallationIDIfExistsPresent"];
+  FIRInstallationsIDHandler completion =
+      ^(NSString *_Nullable identifier, NSError *_Nullable error) {
+        XCTAssertNil(error);
+        XCTAssertEqualObjects(identifier, installation.firebaseInstallationID);
+        [idExpectation fulfill];
+      };
+  [self.installations installationIDIfExistsWithCompletion:completion];
+
+  [self waitForExpectations:@[ idExpectation ] timeout:0.5];
+
+  OCMVerifyAll(self.mockIDController);
+}
+
+- (void)testInstallationIDIfExistsWhenAbsent {
+  OCMExpect([self.mockIDController getStoredInstallationIDIfExists])
+      .andReturn([FBLPromise resolvedWith:nil]);
+  OCMReject([self.mockIDController getInstallationItem]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:NO]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:YES]);
+
+  XCTestExpectation *idExpectation =
+      [self expectationWithDescription:@"InstallationIDIfExistsAbsent"];
+  [self.installations installationIDIfExistsWithCompletion:^(NSString *_Nullable identifier,
+                                                             NSError *_Nullable error) {
+    XCTAssertNil(identifier);
+    XCTAssertNil(error);
+    [idExpectation fulfill];
+  }];
+
+  [self waitForExpectations:@[ idExpectation ] timeout:0.5];
+
+  OCMVerifyAll(self.mockIDController);
+}
+
+- (void)testInstallationIDIfExistsPrivateDomainError {
+  FBLPromise *errorPromise = [FBLPromise pendingPromise];
+  NSError *privateError = [NSError errorWithDomain:@"com.gul.keychain.ErrorDomain"
+                                              code:0
+                                          userInfo:nil];
+  [errorPromise reject:privateError];
+
+  OCMExpect([self.mockIDController getStoredInstallationIDIfExists]).andReturn(errorPromise);
+  OCMReject([self.mockIDController getInstallationItem]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:NO]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:YES]);
+
+  XCTestExpectation *idExpectation =
+      [self expectationWithDescription:@"InstallationIDIfExistsPrivateError"];
+  [self.installations installationIDIfExistsWithCompletion:^(NSString *_Nullable identifier,
+                                                             NSError *_Nullable error) {
+    XCTAssertNil(identifier);
+    XCTAssertNotNil(error);
+    XCTAssertEqualObjects(error.domain, kFirebaseInstallationsErrorDomain);
+    XCTAssertEqual(error.code, FIRInstallationsErrorCodeUnknown);
+    XCTAssertEqualObjects(error.userInfo[NSUnderlyingErrorKey], privateError);
+    [idExpectation fulfill];
+  }];
+
+  [self waitForExpectations:@[ idExpectation ] timeout:0.5];
+
+  OCMVerifyAll(self.mockIDController);
+}
+
+- (void)testInstallationIDIfExistsKeychainError {
+  FBLPromise *errorPromise = [FBLPromise pendingPromise];
+  NSError *keychainError =
+      [FIRInstallationsErrorUtil keychainErrorWithFunction:@"SecItemCopyMatching"
+                                                    status:errSecInteractionNotAllowed];
+  [errorPromise reject:keychainError];
+
+  OCMExpect([self.mockIDController getStoredInstallationIDIfExists]).andReturn(errorPromise);
+  OCMReject([self.mockIDController getInstallationItem]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:NO]);
+  OCMReject([self.mockIDController getAuthTokenForcingRefresh:YES]);
+
+  XCTestExpectation *idExpectation =
+      [self expectationWithDescription:@"InstallationIDIfExistsKeychainError"];
+  [self.installations installationIDIfExistsWithCompletion:^(NSString *_Nullable identifier,
+                                                             NSError *_Nullable error) {
+    XCTAssertNil(identifier);
+    XCTAssertEqualObjects(error, keychainError);
+    [idExpectation fulfill];
+  }];
 
   [self waitForExpectations:@[ idExpectation ] timeout:0.5];
 

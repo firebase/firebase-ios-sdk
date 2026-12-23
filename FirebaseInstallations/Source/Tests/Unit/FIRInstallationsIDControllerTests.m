@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
+#import <Security/Security.h>
 #import <XCTest/XCTest.h>
 
 #import <OCMock/OCMock.h>
+
+#import <GoogleUtilities/GULKeychainStorage.h>
+#import <GoogleUtilities/GULUserDefaults.h>
 
 #import "FirebaseCore/Extension/FirebaseCoreInternal.h"
 
@@ -36,6 +40,7 @@
 #import "FirebaseInstallations/Source/Library/Public/FirebaseInstallations/FIRInstallations.h"
 
 #import "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredAuthToken.h"
+#import "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredItem.h"
 
 @interface FIRInstallationsIDController (Tests)
 - (instancetype)initWithGoogleAppID:(NSString *)appID
@@ -548,6 +553,268 @@
   OCMVerifyAll(self.mockInstallationsStore);
   OCMVerifyAll(self.mockIIDStore);
   OCMVerifyAll(self.mockBackoffController);
+}
+
+#pragma mark - Get Stored Installation ID If Exists
+
+- (void)testGetStoredInstallationIDIfExists_WhenRegisteredFIDExists_ThenReturnsFID {
+  FIRInstallationsItem *storedInstallation =
+      [FIRInstallationsItem createRegisteredInstallationItem];
+  OCMExpect([self.mockInstallationsStore installationForAppID:self.appID appName:self.appName])
+      .andReturn([FBLPromise resolvedWith:storedInstallation]);
+  OCMReject([self.mockInstallationsStore saveInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [self.controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertEqualObjects(promise.value, storedInstallation.firebaseInstallationID);
+
+  OCMVerifyAll(self.mockInstallationsStore);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenUnregisteredFIDExists_ThenReturnsFID {
+  FIRInstallationsItem *storedInstallation =
+      [FIRInstallationsItem createUnregisteredInstallationItem];
+  OCMExpect([self.mockInstallationsStore installationForAppID:self.appID appName:self.appName])
+      .andReturn([FBLPromise resolvedWith:storedInstallation]);
+  OCMReject([self.mockInstallationsStore saveInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [self.controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertEqualObjects(promise.value, storedInstallation.firebaseInstallationID);
+
+  OCMVerifyAll(self.mockInstallationsStore);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenNoStoredInstallation_ThenReturnsNil {
+  [self expectInstallationsStoreGetInstallationNotFound];
+  OCMReject([self.mockInstallationsStore saveInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [self.controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertNil(promise.value);
+
+  OCMVerifyAll(self.mockInstallationsStore);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenMissingUserDefaultsMarker_ThenReturnsNil {
+  NSString *accessGroup = [@"com.firebase.FIRInstallationsIDControllerTests."
+      stringByAppendingString:NSUUID.UUID.UUIDString];
+  GULUserDefaults *userDefaults = [[GULUserDefaults alloc] initWithSuiteName:accessGroup];
+  NSString *itemID = [FIRInstallationsItem identifierWithAppID:self.appID appName:self.appName];
+  [userDefaults removeObjectForKey:itemID];
+
+  id mockSecureStorage = OCMStrictClassMock([GULKeychainStorage class]);
+  OCMReject([mockSecureStorage getObjectForKey:[OCMArg any]
+                                   objectClass:[OCMArg any]
+                                   accessGroup:[OCMArg any]
+                             completionHandler:[OCMArg any]]);
+  OCMReject([mockSecureStorage setObject:[OCMArg any]
+                                  forKey:[OCMArg any]
+                             accessGroup:[OCMArg any]
+                       completionHandler:[OCMArg any]]);
+  OCMReject([mockSecureStorage removeObjectForKey:[OCMArg any]
+                                      accessGroup:[OCMArg any]
+                                completionHandler:[OCMArg any]]);
+
+  FIRInstallationsStore *store =
+      [[FIRInstallationsStore alloc] initWithSecureStorage:mockSecureStorage
+                                               accessGroup:accessGroup];
+  FIRInstallationsIDController *controller =
+      [[FIRInstallationsIDController alloc] initWithGoogleAppID:self.appID
+                                                        appName:self.appName
+                                             installationsStore:store
+                                                     APIService:self.mockAPIService
+                                                       IIDStore:self.mockIIDStore
+                                                  IIDTokenStore:self.mockIIDTokenStore
+                                              backoffController:self.mockBackoffController];
+
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertNil(promise.value);
+  XCTAssertNil([userDefaults objectForKey:itemID]);
+
+  OCMVerifyAll(mockSecureStorage);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+
+  [mockSecureStorage stopMocking];
+  [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:accessGroup];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenMissingKeychainItem_ThenReturnsNil {
+  NSString *accessGroup = [@"com.firebase.FIRInstallationsIDControllerTests."
+      stringByAppendingString:NSUUID.UUID.UUIDString];
+  GULUserDefaults *userDefaults = [[GULUserDefaults alloc] initWithSuiteName:accessGroup];
+  NSString *itemID = [FIRInstallationsItem identifierWithAppID:self.appID appName:self.appName];
+  [userDefaults setObject:@(YES) forKey:itemID];
+
+  id mockSecureStorage = OCMStrictClassMock([GULKeychainStorage class]);
+  id completionArg = [OCMArg invokeBlockWithArgs:[NSNull null], [NSNull null], nil];
+  OCMExpect([mockSecureStorage getObjectForKey:itemID
+                                   objectClass:[FIRInstallationsStoredItem class]
+                                   accessGroup:accessGroup
+                             completionHandler:completionArg]);
+  OCMReject([mockSecureStorage setObject:[OCMArg any]
+                                  forKey:[OCMArg any]
+                             accessGroup:[OCMArg any]
+                       completionHandler:[OCMArg any]]);
+  OCMReject([mockSecureStorage removeObjectForKey:[OCMArg any]
+                                      accessGroup:[OCMArg any]
+                                completionHandler:[OCMArg any]]);
+
+  FIRInstallationsStore *store =
+      [[FIRInstallationsStore alloc] initWithSecureStorage:mockSecureStorage
+                                               accessGroup:accessGroup];
+  FIRInstallationsIDController *controller =
+      [[FIRInstallationsIDController alloc] initWithGoogleAppID:self.appID
+                                                        appName:self.appName
+                                             installationsStore:store
+                                                     APIService:self.mockAPIService
+                                                       IIDStore:self.mockIIDStore
+                                                  IIDTokenStore:self.mockIIDTokenStore
+                                              backoffController:self.mockBackoffController];
+
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertNil(promise.value);
+
+  OCMVerifyAll(mockSecureStorage);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+
+  [mockSecureStorage stopMocking];
+  [[NSUserDefaults standardUserDefaults] removePersistentDomainForName:accessGroup];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenStoredInstallationCorrupted_ThenReturnsNil {
+  [self expectInstallationsStoreGetInstallationCorruptedFID];
+  OCMReject([self.mockInstallationsStore saveInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [self.controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isFulfilled);
+  XCTAssertNil(promise.error);
+  XCTAssertNil(promise.value);
+
+  OCMVerifyAll(self.mockInstallationsStore);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
+}
+
+- (void)testGetStoredInstallationIDIfExists_WhenKeychainReadFails_ThenPropagatesError {
+  NSError *keychainError =
+      [FIRInstallationsErrorUtil keychainErrorWithFunction:@"SecItemCopyMatching"
+                                                    status:errSecInteractionNotAllowed];
+  FBLPromise *rejectedPromise = [FBLPromise pendingPromise];
+  [rejectedPromise reject:keychainError];
+  OCMExpect([self.mockInstallationsStore installationForAppID:self.appID appName:self.appName])
+      .andReturn(rejectedPromise);
+  OCMReject([self.mockInstallationsStore saveInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService registerInstallation:[OCMArg any]]);
+  OCMReject([self.mockAPIService refreshAuthTokenForInstallation:[OCMArg any]]);
+  OCMReject([self.mockIIDStore existingIID]);
+  OCMReject([self.mockIIDTokenStore existingIIDDefaultToken]);
+
+  XCTestExpectation *notificationExpectation =
+      [self installationIDDidChangeNotificationExpectation];
+  notificationExpectation.inverted = YES;
+
+  FBLPromise<NSString *> *promise = [self.controller getStoredInstallationIDIfExists];
+  XCTAssert(FBLWaitForPromisesWithTimeout(0.5));
+
+  XCTAssertTrue(promise.isRejected);
+  XCTAssertNil(promise.value);
+  XCTAssertEqualObjects(promise.error, keychainError);
+
+  OCMVerifyAll(self.mockInstallationsStore);
+  OCMVerifyAll(self.mockAPIService);
+  OCMVerifyAll(self.mockIIDStore);
+  OCMVerifyAll(self.mockIIDTokenStore);
+  [self waitForExpectations:@[ notificationExpectation ] timeout:0.5];
 }
 
 #pragma mark - Get Auth Token

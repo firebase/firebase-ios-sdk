@@ -33,6 +33,9 @@ void FIRInstallationsItemSetErrorToPointer(NSError *error, NSError **pointer);
 + (NSError *)keychainErrorWithFunction:(NSString *)keychainFunction status:(OSStatus)status;
 
 + (NSError *)installationItemNotFoundForAppID:(NSString *)appID appName:(NSString *)appName;
++ (BOOL)isInstallationItemNotFoundError:(NSError *)error
+                               forAppID:(NSString *)appID
+                                appName:(NSString *)appName;
 
 + (NSError *)JSONSerializationError:(NSError *)error;
 

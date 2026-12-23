@@ -31,6 +31,7 @@
 #import "FirebaseInstallations/Source/Library/FIRInstallationsLogger.h"
 #import "FirebaseInstallations/Source/Library/InstallationsIDController/FIRInstallationsIDController.h"
 #import "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredAuthToken.h"
+#import "FirebaseInstallations/Source/Library/Private/FirebaseInstallationsInternal.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -234,6 +235,20 @@ static const NSUInteger kExpectedAPIKeyLength = 39;
       })
       .catch(^void(NSError *error) {
         completion([FIRInstallationsErrorUtil publicDomainErrorWithError:error]);
+      });
+}
+
+#pragma mark - Internal
+
+- (void)installationIDIfExistsWithCompletion:(void (^)(NSString *_Nullable_result identifier,
+                                                       NSError *_Nullable error))completion {
+  [self.installationsIDController getStoredInstallationIDIfExists]
+      .then(^id(NSString *_Nullable installationID) {
+        completion(installationID, nil);
+        return nil;
+      })
+      .catch(^(NSError *error) {
+        completion(nil, [FIRInstallationsErrorUtil publicDomainErrorWithError:error]);
       });
 }
 
