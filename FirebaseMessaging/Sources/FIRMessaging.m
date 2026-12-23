@@ -242,8 +242,13 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
       return;
     }
     // Clean up expired tokens by checking the token refresh policy.
+    FIRMessaging_WEAKIFY(self);
     [self.installations
         installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
+          FIRMessaging_STRONGIFY(self);
+          if (!self || !self.isAutoInitEnabled) {
+            return;
+          }
           if ([self.tokenManager checkTokenRefreshPolicyWithIID:identifier] && self.APNSToken) {
             // Default token is expired, fetch default token from server.
             [self retrieveTokenOrFidForSenderID:self.tokenManager.fcmSenderID completion:nil];
@@ -543,7 +548,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
     FIRMessaging_WEAKIFY(self);
     [self.tokenManager resetCredentialsIfNeededWithCompletion:^{
       FIRMessaging_STRONGIFY(self);
-      if (!self) {
+      if (!self || !self.isAutoInitEnabled) {
         return;
       }
       FIRMessagingTokenInfo *cachedTokenInfo =
@@ -551,7 +556,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
                                                            scope:kFIRMessagingDefaultTokenScope];
       if (cachedTokenInfo.token.length > 0) {
         [self didCompleteConfigure];
-      } else {
+      } else if (self.APNSToken) {
         [self.tokenManager tokenAndRequestIfNotExist];
       }
     }];
@@ -675,6 +680,10 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
       completion(error);
     }
     return;
+  }
+
+  if ([senderID isEqualToString:self.tokenManager.fcmSenderID]) {
+    [self.tokenManager cancelPendingDefaultTokenRequest];
   }
 
   FIRMessaging_WEAKIFY(self);
@@ -944,6 +953,8 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
       completion(error);
     }
   };
+
+  [self.tokenManager cancelPendingDefaultTokenRequest];
 
   FIRMessaging_WEAKIFY(self);
   [self.installations

@@ -39,6 +39,7 @@
   BOOL _hasPendingCredentialsReset;
   BOOL _isCredentialsResetInProgress;
   NSMutableArray<void (^)(void)> *_credentialsResetCompletions;
+  BOOL _hasPendingDefaultTokenRequest;
 }
 
 @property(nonatomic, readwrite, strong) FIRMessagingCheckinStore *checkinStore;
@@ -55,7 +56,7 @@
 /// declined because no APNs token was available yet. The request is retried once the APNs token is
 /// set, even if auto-init is disabled. This is not persisted, so an app that unregistered isn't
 /// registered again on its next launch.
-@property(atomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
+@property(nonatomic, readwrite, assign) BOOL hasPendingDefaultTokenRequest;
 
 @end
 
@@ -86,6 +87,30 @@
     return self.autoInitEnabledBlock();
   }
   return YES;
+}
+
+- (BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    return _hasPendingDefaultTokenRequest;
+  }
+}
+
+- (void)setHasPendingDefaultTokenRequest:(BOOL)hasPendingDefaultTokenRequest {
+  @synchronized(self) {
+    _hasPendingDefaultTokenRequest = hasPendingDefaultTokenRequest;
+  }
+}
+
+- (BOOL)consumePendingDefaultTokenRequest {
+  @synchronized(self) {
+    BOOL hadPendingRequest = _hasPendingDefaultTokenRequest;
+    _hasPendingDefaultTokenRequest = NO;
+    return hadPendingRequest;
+  }
+}
+
+- (void)cancelPendingDefaultTokenRequest {
+  self.hasPendingDefaultTokenRequest = NO;
 }
 
 - (void)dealloc {
@@ -686,7 +711,7 @@
 
 - (void)performDeferredCredentialsResetIfNeededWithCompletion:(void (^)(void))completion {
   BOOL shouldReset = NO;
-  @synchronized(self) {
+  @synchronized(_credentialsResetCompletions) {
     if (_isCredentialsResetInProgress) {
       [_credentialsResetCompletions addObject:[completion copy]];
       return;
@@ -701,7 +726,7 @@
 }
 
 - (void)resetCredentialsIfNeededForce:(BOOL)force completion:(nullable void (^)(void))completion {
-  @synchronized(self) {
+  @synchronized(_credentialsResetCompletions) {
     if (_isCredentialsResetInProgress) {
       if (completion) {
         [_credentialsResetCompletions addObject:[completion copy]];
@@ -713,7 +738,7 @@
   BOOL checkinPlistExists = [_authService hasCheckinPlist];
   // Checkin info existed in backup excluded plist. Should not be a fresh install.
   if (checkinPlistExists) {
-    @synchronized(self) {
+    @synchronized(_credentialsResetCompletions) {
       _hasPendingCredentialsReset = NO;
     }
     if (completion) {
@@ -725,7 +750,7 @@
   FIRMessagingCheckinPreferences *oldCheckinPreferences = _authService.checkinPreferences;
 
   if (!oldCheckinPreferences) {
-    @synchronized(self) {
+    @synchronized(_credentialsResetCompletions) {
       _hasPendingCredentialsReset = NO;
     }
     FIRMessagingLoggerDebug(kFIRMessagingMessageCodeStore009,
@@ -738,7 +763,7 @@
   }
 
   if (!force && ![self isAutoInitEnabled]) {
-    @synchronized(self) {
+    @synchronized(_credentialsResetCompletions) {
       _hasPendingCredentialsReset = YES;
     }
     FIRMessagingLoggerDebug(
@@ -750,17 +775,18 @@
     return;
   }
 
-  @synchronized(self) {
+  NSMutableArray<void (^)(void)> *resetCompletions = _credentialsResetCompletions;
+  @synchronized(resetCompletions) {
     if (_isCredentialsResetInProgress) {
       if (completion) {
-        [_credentialsResetCompletions addObject:[completion copy]];
+        [resetCompletions addObject:[completion copy]];
       }
       return;
     }
     _hasPendingCredentialsReset = NO;
     _isCredentialsResetInProgress = YES;
     if (completion) {
-      [_credentialsResetCompletions addObject:[completion copy]];
+      [resetCompletions addObject:[completion copy]];
     }
   }
 
@@ -787,12 +813,12 @@
     }
 
     NSArray<void (^)(void)> *completionsToInvoke = nil;
-    if (self) {
-      @synchronized(self) {
+    @synchronized(resetCompletions) {
+      if (self) {
         self->_isCredentialsResetInProgress = NO;
-        completionsToInvoke = [self->_credentialsResetCompletions copy];
-        [self->_credentialsResetCompletions removeAllObjects];
       }
+      completionsToInvoke = [resetCompletions copy];
+      [resetCompletions removeAllObjects];
     }
     for (void (^pendingCompletion)(void) in completionsToInvoke) {
       pendingCompletion();
@@ -992,10 +1018,15 @@
   // the APNs token wasn't available yet (for example, `register()` called at launch). As when
   // auto-init is enabled, the default token is only fetched if no tokens are cached.
   BOOL isTokenStoreEmpty = invalidatedTokens.count == cachedTokenInfos.count;
-  if (![self isAutoInitEnabled] && !(self.hasPendingDefaultTokenRequest && isTokenStoreEmpty)) {
-    // Requests made from now on include the APNs token, so they won't be declined.
-    self.hasPendingDefaultTokenRequest = NO;
-    return;
+  if (![self isAutoInitEnabled]) {
+    if (!isTokenStoreEmpty) {
+      // Requests made from now on include the APNs token, so they won't be declined.
+      self.hasPendingDefaultTokenRequest = NO;
+      return;
+    }
+    if (!self.hasPendingDefaultTokenRequest) {
+      return;
+    }
   }
 
   // Re-fetch any invalidated tokens automatically, this time with the current APNs token, so that
@@ -1021,8 +1052,7 @@
         }
         // Check again, since the app may have unregistered or disabled auto-init in the meantime.
         BOOL autoInitEnabled = [self isAutoInitEnabled];
-        BOOL retryDefaultTokenRequest = self.hasPendingDefaultTokenRequest;
-        self.hasPendingDefaultTokenRequest = NO;
+        BOOL retryDefaultTokenRequest = [self consumePendingDefaultTokenRequest];
         if (!autoInitEnabled && !retryDefaultTokenRequest) {
           return;
         }

@@ -216,6 +216,12 @@ typedef NS_OPTIONS(NSUInteger, FIRMessagingInvalidTokenReason) {
 - (void)resetCredentialsIfNeededWithCompletion:(nullable void (^)(void))completion;
 
 /*
+ * Cancels any pending default token request that was previously declined because no APNs token
+ * was available yet.
+ */
+- (void)cancelPendingDefaultTokenRequest;
+
+/*
  * Saves the default token to the keychain.
  */
 - (void)saveDefaultTokenInfoInKeychain:(NSString *)defaultFcmToken;

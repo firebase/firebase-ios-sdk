@@ -41,7 +41,7 @@
 @interface FIRMessagingTokenManager (ExposedForTest)
 
 @property(nonatomic, readonly, strong) NSOperationQueue *tokenOperations;
-@property(atomic, readonly) BOOL hasPendingDefaultTokenRequest;
+@property(nonatomic, readonly) BOOL hasPendingDefaultTokenRequest;
 @property(nonatomic, readonly, strong) FIRMessagingAPNSInfo *currentAPNSInfo;
 
 - (void)didDeleteFCMScopedTokensForCheckin:(FIRMessagingCheckinPreferences *)checkin;
@@ -1047,6 +1047,73 @@
 #pragma clang diagnostic pop
 
   [self waitForExpectations:@[ checkinResetExpectation ] timeout:5.0];
+}
+
+- (void)testDeallocDuringDeferredCredentialsResetStillCompletesQueuedTokenRequest {
+  FIRMessagingBackupExcludedPlist *checkinPlist = [[FIRMessagingBackupExcludedPlist alloc]
+      initWithPlistFile:@"g-checkin"
+           subDirectory:kFIRMessagingInstanceIDSubDirectoryName];
+  [checkinPlist deleteFile:nil];
+
+  NSData *checkinData = [@"old-device-id|old-secret" dataUsingEncoding:NSUTF8StringEncoding];
+  __block void (^removeKeychainHandler)(NSError *error) = nil;
+  id mockKeychain = OCMClassMock([FIRMessagingKeychain class]);
+  [self addTeardownBlock:^{
+    [mockKeychain stopMocking];
+  }];
+  OCMStub([mockKeychain sharedInstance]).andReturn(mockKeychain);
+  OCMStub([mockKeychain itemWithQuery:OCMOCK_ANY]).andDo(^(NSInvocation *invocation) {
+    __unsafe_unretained NSDictionary *query = nil;
+    [invocation getArgument:&query atIndex:2];
+    NSString *service = query[(__bridge id)kSecAttrService];
+    CFTypeRef result = NULL;
+    if ([service isEqualToString:@"com.google.iid.checkin"]) {
+#if TARGET_OS_OSX || TARGET_OS_WATCH
+      result = CFBridgingRetain(checkinData);
+#else
+      result = CFBridgingRetain(@[ @{(__bridge id)kSecValueData : checkinData} ]);
+#endif
+    }
+    [invocation setReturnValue:&result];
+  });
+  OCMStub([mockKeychain removeItemWithQuery:OCMOCK_ANY handler:OCMOCK_ANY])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained void (^handler)(NSError *error) = nil;
+        [invocation getArgument:&handler atIndex:3];
+        removeKeychainHandler = [handler copy];
+      });
+
+  XCTestExpectation *handlerCalled = [self expectationWithDescription:@"Handler called with error"];
+  __block NSError *receivedError = nil;
+  __weak FIRMessagingTokenManager *weakTokenManager = nil;
+  @autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonnull"
+    FIRMessagingTokenManager *tokenManager =
+        [[FIRMessagingTokenManager alloc] initWithHeartbeatLogger:nil
+                                             autoInitEnabledBlock:^BOOL {
+                                               return NO;
+                                             }];
+#pragma clang diagnostic pop
+    weakTokenManager = tokenManager;
+    NSData *apnsToken = [@"fakeAPNSToken" dataUsingEncoding:NSUTF8StringEncoding];
+    [tokenManager tokenWithAuthorizedEntity:@"123456789123"
+                                      scope:kFIRMessagingDefaultTokenScope
+                                    options:@{kFIRMessagingTokenOptionsAPNSKey : apnsToken}
+                                    handler:^(NSString *_Nullable token, NSError *_Nullable error) {
+                                      receivedError = error;
+                                      [handlerCalled fulfill];
+                                    }];
+    tokenManager = nil;
+  }
+
+  XCTAssertNil(weakTokenManager);
+  XCTAssertNotNil(removeKeychainHandler);
+  removeKeychainHandler(nil);
+
+  [self waitForExpectations:@[ handlerCalled ] timeout:5.0];
+  XCTAssertEqualObjects(receivedError.domain, FIRMessagingErrorDomain);
+  XCTAssertEqual(receivedError.code, kFIRMessagingErrorCodeInternal);
 }
 
 @end
