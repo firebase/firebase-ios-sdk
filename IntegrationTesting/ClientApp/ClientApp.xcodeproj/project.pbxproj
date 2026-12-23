@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3012F00000100000001 /* ObjCPPFunctionsAPITests.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3022F00000100000001 /* ObjCPPFunctionsAPITests.mm */; settings = {COMPILER_FLAGS = "-fcxx-modules"; }; };
+		A1B2C3032F00000100000001 /* ObjCPPStorageAPITests.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3042F00000100000001 /* ObjCPPStorageAPITests.mm */; settings = {COMPILER_FLAGS = "-fcxx-modules"; }; };
+		A1B2C3112F00000100000001 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3102F00000100000001 /* FirebaseStorage */; };
 		EA05C7DE29F08D4B00D1014F /* objc-module-import-test.m in Sources */ = {isa = PBXBuildFile; fileRef = EA05C7DD29F08D4B00D1014F /* objc-module-import-test.m */; };
 		EA05C7E029F0911400D1014F /* objc-header-import-test.m in Sources */ = {isa = PBXBuildFile; fileRef = EA05C7DF29F0911400D1014F /* objc-header-import-test.m */; };
 		EA1269B429EDF98800D79E66 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1269B329EDF98800D79E66 /* AppDelegate.swift */; };
@@ -42,6 +45,8 @@
 
 /* Begin PBXFileReference section */
 		7B68711824BE04672314AAE0 /* Pods_ClientApp_CocoaPods.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_ClientApp_CocoaPods.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3022F00000100000001 /* ObjCPPFunctionsAPITests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ObjCPPFunctionsAPITests.mm; path = ../../FirebaseFunctions/Tests/ObjCIntegration/ObjCPPFunctionsAPITests.mm; sourceTree = "<group>"; };
+		A1B2C3042F00000100000001 /* ObjCPPStorageAPITests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ObjCPPStorageAPITests.mm; path = ../../FirebaseStorage/Tests/ObjCIntegration/ObjCPPStorageAPITests.mm; sourceTree = "<group>"; };
 		EA05C7DD29F08D4B00D1014F /* objc-module-import-test.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "objc-module-import-test.m"; sourceTree = "<group>"; };
 		EA05C7DF29F0911400D1014F /* objc-header-import-test.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "objc-header-import-test.m"; sourceTree = "<group>"; };
 		EA1269B029EDF98800D79E66 /* ClientApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClientApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -74,6 +79,7 @@
 				EA7DF5A529EF3327005664A7 /* FirebaseInAppMessaging-Beta in Frameworks */,
 				EA1FA0D12D31A8EE00DF3C07 /* FirebaseAuth in Frameworks */,
 				EA7DF5B729EF3328005664A7 /* FirebaseStorageCombine-Community in Frameworks */,
+				A1B2C3112F00000100000001 /* FirebaseStorage in Frameworks */,
 				EA7DF5B129EF3328005664A7 /* FirebaseRemoteConfig in Frameworks */,
 				EA7DF5A129EF3327005664A7 /* FirebaseFunctions in Frameworks */,
 				EA7DF58D29EF3326005664A7 /* FirebaseAppDistribution-Beta in Frameworks */,
@@ -115,6 +121,8 @@
 		EA1269A729EDF98800D79E66 = {
 			isa = PBXGroup;
 			children = (
+				A1B2C3022F00000100000001 /* ObjCPPFunctionsAPITests.mm */,
+				A1B2C3042F00000100000001 /* ObjCPPStorageAPITests.mm */,
 				EA5A62982A99151F00F5711A /* Shared */,
 				EA1269C229EDF9DD00D79E66 /* Packages */,
 				EA1269B229EDF98800D79E66 /* ClientApp */,
@@ -222,6 +230,7 @@
 				EA7DF5AE29EF3328005664A7 /* FirebasePerformance */,
 				EA7DF5B029EF3328005664A7 /* FirebaseRemoteConfig */,
 				EA7DF5B629EF3328005664A7 /* FirebaseStorageCombine-Community */,
+				A1B2C3102F00000100000001 /* FirebaseStorage */,
 				EA1FA0D02D31A8EE00DF3C07 /* FirebaseAuth */,
 			);
 			productName = ClientApp;
@@ -358,6 +367,8 @@
 				EA05C7E029F0911400D1014F /* objc-header-import-test.m in Sources */,
 				EA1269B429EDF98800D79E66 /* AppDelegate.swift in Sources */,
 				EA501B1129F09594009C4DBC /* objcxx-header-import-test.mm in Sources */,
+				A1B2C3012F00000100000001 /* ObjCPPFunctionsAPITests.mm in Sources */,
+				A1B2C3032F00000100000001 /* ObjCPPStorageAPITests.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -681,6 +692,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A1B2C3102F00000100000001 /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseStorage;
+		};
 		EA1FA0D02D31A8EE00DF3C07 /* FirebaseAuth */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FirebaseAuth;
