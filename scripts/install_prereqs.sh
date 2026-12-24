@@ -99,16 +99,6 @@ case "$project-$platform-$method" in
     bundle exec pod install --project-directory=SymbolCollisionTest --repo-update
     ;;
 
-  MessagingSample-*)
-    install_xcpretty
-    bundle exec pod install --project-directory=FirebaseMessaging/Apps/Sample --repo-update
-    ;;
-
-  SwiftUISample-*)
-    install_xcpretty
-    bundle exec pod install --project-directory=FirebaseMessaging/Apps/SwiftUISample --repo-update
-    ;;
-
   MessagingSampleStandaloneWatchApp-*)
     install_xcpretty
     bundle exec pod install --project-directory=FirebaseMessaging/Apps/SampleStandaloneWatchApp --repo-update
