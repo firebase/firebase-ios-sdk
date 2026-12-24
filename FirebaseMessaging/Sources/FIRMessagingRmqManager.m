@@ -352,8 +352,8 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
   char *error = NULL;
   NSString *createDatabase = [NSString stringWithFormat:command, kTablePrefix, tableName];
   if (sqlite3_exec(self->_database, [createDatabase UTF8String], NULL, NULL, &error) != SQLITE_OK) {
-    // Remove db synchronously on the operation queue before failing so subsequent operations don't
-    // run against the broken handle and a queued instance's new file cannot be unlinked later.
+    // Remove db synchronously on the operation queue so subsequent operations don't run against
+    // the broken handle and a queued instance's new file cannot be unlinked later.
     [self removeDatabaseOnOperationQueue];
     NSString *sqlError;
     if (error != NULL) {
@@ -362,12 +362,13 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
     } else {
       sqlError = @"(null)";
     }
+    // Log the failure instead of asserting. It can come from the environment, for example a full
+    // disk, and NSAssert stays enabled in release builds of Swift Package Manager targets.
     NSString *errorMessage =
         [NSString stringWithFormat:@"Couldn't create table: %@ with command: %@ error: %@",
                                    tableName, createDatabase, sqlError];
     FIRMessagingLoggerError(kFIRMessagingMessageCodeRmq2PersistentStoreErrorCreatingTable, @"%@",
                             errorMessage);
-    NSAssert(NO, @"%@", errorMessage);
   }
 }
 
@@ -423,13 +424,14 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
       int result = sqlite3_open_v2([path UTF8String], &self->_database, flags, NULL);
       if (result != SQLITE_OK) {
         [self closeDatabase];
+        // Open failures are logged instead of asserted, for the same reasons as in
+        // -createTableWithName:command:.
         NSString *errorString = FIRMessagingStringFromSQLiteResult(result);
         NSString *errorMessage = [NSString
             stringWithFormat:@"Could not open existing RMQ database at path %@, error: %@", path,
                              errorString];
         FIRMessagingLoggerError(kFIRMessagingMessageCodeRmq2PersistentStoreErrorOpeningDatabase,
                                 @"%@", errorMessage);
-        NSAssert(NO, @"%@", errorMessage);
         return;
       }
       [self createTable];
@@ -458,7 +460,8 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
           }
           // After deleting, try to open it again.
           result = sqlite3_open_v2([path UTF8String], &self->_database, flags, NULL);
-          // If it still fails after the recovery attempt, then assert and crash.
+          // If it still fails after the recovery attempt, log the error and continue without the
+          // database.
           if (result != SQLITE_OK) {
             [self closeDatabase];
             NSString *errorString = FIRMessagingStringFromSQLiteResult(result);
@@ -467,7 +470,6 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
                                  path, errorString];
             FIRMessagingLoggerError(kFIRMessagingMessageCodeRmq2PersistentStoreErrorOpeningDatabase,
                                     @"%@", errorMessage);
-            NSAssert(NO, @"%@", errorMessage);
             didOpenDatabase = NO;  // Still failed, so indicate database did not open.
           } else {
             // Successfully recreated after an open failure, so treat as a new database for table
@@ -484,7 +486,6 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
                             path, errorString];
           FIRMessagingLoggerError(kFIRMessagingMessageCodeRmq2PersistentStoreErrorOpeningDatabase,
                                   @"%@", errorMessage);
-          NSAssert(NO, @"%@", errorMessage);
           didOpenDatabase = NO;  // Still failed, so indicate database did not open.
         }
       } else {
