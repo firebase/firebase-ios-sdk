@@ -79,8 +79,8 @@ FirebaseRemoteConfig/Tests/Sample/  # gap: RemoteConfigSampleApp Podfile app (sc
 FirebaseSessions/Tests/TestApp/  # gap: AppQualityDevApp Podfile app (sdk.sessions.integration.yml)
 
 # Storage
-FirebaseStorage/Tests/Integration/  # gap: FirebaseStorage integration test spec
-FirebaseStorage/Tests/ObjCIntegration/FIRStorageIntegrationTests.m  # gap: excluded from StorageObjCIntegration; FirebaseStorage ObjC integration test spec
+FirebaseStorage/Tests/Integration/  # xcodeproj: HostedTests.xcodeproj (StorageHostedTests; needs app host for Auth keychain)
+FirebaseStorage/Tests/ObjCIntegration/FIRStorageIntegrationTests.m  # xcodeproj: HostedTests.xcodeproj (StorageHostedTests; needs app host for Auth keychain)
 FirebaseStorage/Tests/ObjCIntegration/ObjCPPAPITests.mm  # gap: excluded from StorageObjCIntegration; compile-only ObjC++ API test
 
 # Firestore

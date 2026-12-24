@@ -10,6 +10,17 @@
 		B05700000000000000000131 /* FirebaseInstallations in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000130 /* FirebaseInstallations */; };
 		B05700000000000000000127 /* FIRInstallationsItem+Tests.m in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000126 /* FIRInstallationsItem+Tests.m */; };
 		B05700000000000000000031 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000030 /* FirebaseCore */; };
+		B05700000000000000000221 /* Credentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000220 /* Credentials.swift */; };
+		B05700000000000000000223 /* StorageIntegrationCommon.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000222 /* StorageIntegrationCommon.swift */; };
+		B05700000000000000000225 /* StorageIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000224 /* StorageIntegration.swift */; };
+		B05700000000000000000227 /* StorageAsyncAwait.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000226 /* StorageAsyncAwait.swift */; };
+		B05700000000000000000229 /* StoragePOSIXErrorTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000228 /* StoragePOSIXErrorTest.swift */; };
+		B0570000000000000000022B /* StorageTransferSoakTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0570000000000000000022A /* StorageTransferSoakTests.swift */; };
+		B0570000000000000000022D /* FIRStorageIntegrationTests.m in Sources */ = {isa = PBXBuildFile; fileRef = B0570000000000000000022C /* FIRStorageIntegrationTests.m */; };
+		B0570000000000000000022F /* 1mb.dat in Resources */ = {isa = PBXBuildFile; fileRef = B0570000000000000000022E /* 1mb.dat */; };
+		B05700000000000000000231 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000230 /* FirebaseStorage */; };
+		B05700000000000000000233 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000232 /* FirebaseAuth */; };
+		B05700000000000000000281 /* HomeImprovement.numbers in Resources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000280 /* HomeImprovement.numbers */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -27,6 +38,13 @@
 			remoteGlobalIDString = B05700000000000000000010;
 			remoteInfo = FirebaseTestHost;
 		};
+		B05700000000000000000250 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B05700000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B05700000000000000000010;
+			remoteInfo = FirebaseTestHost;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +52,16 @@
 		B05700000000000000000013 /* HostSmokeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HostSmokeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B05700000000000000000126 /* FIRInstallationsItem+Tests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "FIRInstallationsItem+Tests.m"; path = "../../FirebaseInstallations/Source/Tests/Utils/FIRInstallationsItem+Tests.m"; sourceTree = SOURCE_ROOT; };
 		B05700000000000000000113 /* InstallationsHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InstallationsHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B05700000000000000000213 /* StorageHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StorageHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B05700000000000000000220 /* Credentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Credentials.swift; path = "../../FirebaseStorage/Tests/Integration/Credentials.swift"; sourceTree = SOURCE_ROOT; };
+		B05700000000000000000222 /* StorageIntegrationCommon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageIntegrationCommon.swift; path = "../../FirebaseStorage/Tests/Integration/StorageIntegrationCommon.swift"; sourceTree = SOURCE_ROOT; };
+		B05700000000000000000224 /* StorageIntegration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageIntegration.swift; path = "../../FirebaseStorage/Tests/Integration/StorageIntegration.swift"; sourceTree = SOURCE_ROOT; };
+		B05700000000000000000226 /* StorageAsyncAwait.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageAsyncAwait.swift; path = "../../FirebaseStorage/Tests/Integration/StorageAsyncAwait.swift"; sourceTree = SOURCE_ROOT; };
+		B05700000000000000000228 /* StoragePOSIXErrorTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StoragePOSIXErrorTest.swift; path = "../../FirebaseStorage/Tests/Integration/StoragePOSIXErrorTest.swift"; sourceTree = SOURCE_ROOT; };
+		B0570000000000000000022A /* StorageTransferSoakTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageTransferSoakTests.swift; path = "../../FirebaseStorage/Tests/Integration/StorageTransferSoakTests.swift"; sourceTree = SOURCE_ROOT; };
+		B0570000000000000000022C /* FIRStorageIntegrationTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = FIRStorageIntegrationTests.m; path = "../../FirebaseStorage/Tests/ObjCIntegration/FIRStorageIntegrationTests.m"; sourceTree = SOURCE_ROOT; };
+		B0570000000000000000022E /* 1mb.dat */ = {isa = PBXFileReference; lastKnownFileType = file; name = 1mb.dat; path = "../../FirebaseStorage/Tests/Integration/Resources/1mb.dat"; sourceTree = SOURCE_ROOT; };
+		B05700000000000000000280 /* HomeImprovement.numbers */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HomeImprovement.numbers; path = "../../FirebaseStorage/Tests/Integration/Resources/HomeImprovement.numbers"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -78,6 +106,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B05700000000000000000244 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B05700000000000000000231 /* FirebaseStorage in Frameworks */,
+				B05700000000000000000233 /* FirebaseAuth in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -88,6 +125,7 @@
 				B05700000000000000000005 /* HostSmokeTests */,
 				B05700000000000000000105 /* InstallationsHostedTests */,
 				B05700000000000000000106 /* Shared Installations test utilities */,
+				B05700000000000000000206 /* StorageHostedTests */,
 				B05700000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -98,6 +136,7 @@
 				B05700000000000000000012 /* FirebaseTestHost.app */,
 				B05700000000000000000013 /* HostSmokeTests.xctest */,
 				B05700000000000000000113 /* InstallationsHostedTests.xctest */,
+				B05700000000000000000213 /* StorageHostedTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,6 +147,22 @@
 				B05700000000000000000126 /* FIRInstallationsItem+Tests.m */,
 			);
 			name = "Shared Installations test utilities";
+			sourceTree = "<group>";
+		};
+		B05700000000000000000206 /* StorageHostedTests */ = {
+			isa = PBXGroup;
+			children = (
+				B05700000000000000000220 /* Credentials.swift */,
+				B05700000000000000000222 /* StorageIntegrationCommon.swift */,
+				B05700000000000000000224 /* StorageIntegration.swift */,
+				B05700000000000000000226 /* StorageAsyncAwait.swift */,
+				B05700000000000000000228 /* StoragePOSIXErrorTest.swift */,
+				B0570000000000000000022A /* StorageTransferSoakTests.swift */,
+				B0570000000000000000022C /* FIRStorageIntegrationTests.m */,
+				B0570000000000000000022E /* 1mb.dat */,
+				B05700000000000000000280 /* HomeImprovement.numbers */,
+			);
+			name = StorageHostedTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -183,6 +238,29 @@
 			productReference = B05700000000000000000113 /* InstallationsHostedTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		B05700000000000000000211 /* StorageHostedTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B05700000000000000000262 /* Build configuration list for PBXNativeTarget "StorageHostedTests" */;
+			buildPhases = (
+				B05700000000000000000243 /* Sources */,
+				B05700000000000000000244 /* Frameworks */,
+				B05700000000000000000245 /* Resources */,
+				B05700000000000000000246 /* Copy GoogleService-Info.plist */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B05700000000000000000251 /* PBXTargetDependency */,
+			);
+			name = StorageHostedTests;
+			packageProductDependencies = (
+				B05700000000000000000230 /* FirebaseStorage */,
+				B05700000000000000000232 /* FirebaseAuth */,
+			);
+			productName = StorageHostedTests;
+			productReference = B05700000000000000000213 /* StorageHostedTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -201,6 +279,10 @@
 						TestTargetID = B05700000000000000000010;
 					};
 					B05700000000000000000111 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = B05700000000000000000010;
+					};
+					B05700000000000000000211 = {
 						CreatedOnToolsVersion = 27.2;
 						TestTargetID = B05700000000000000000010;
 					};
@@ -226,6 +308,7 @@
 				B05700000000000000000010 /* FirebaseTestHost */,
 				B05700000000000000000011 /* HostSmokeTests */,
 				B05700000000000000000111 /* InstallationsHostedTests */,
+				B05700000000000000000211 /* StorageHostedTests */,
 			);
 		};
 /* End PBXProject section */
@@ -249,6 +332,15 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B05700000000000000000245 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0570000000000000000022F /* 1mb.dat in Resources */,
+				B05700000000000000000281 /* HomeImprovement.numbers in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -293,6 +385,25 @@
 			shellPath = /bin/sh;
 			shellScript = "# Copies TestConfig/<target>/GoogleService-Info.plist into this test bundle, not the host app,\n# so each test target has its own plist. Secret plists aren't checked in: CI decrypts them there\n# with `scripts/repo.sh decrypt`. Without one, remove any copy that an earlier build left in the\n# test bundle.\nplist=\"${SRCROOT}/TestConfig/${TARGET_NAME}/GoogleService-Info.plist\"\nbundled_plist=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\nif [ -f \"${plist}\" ]; then\n  cp \"${plist}\" \"${bundled_plist}\"\nelse\n  rm -f \"${bundled_plist}\"\nfi\n";
 		};
+		B05700000000000000000246 /* Copy GoogleService-Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy GoogleService-Info.plist";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Copies TestConfig/<target>/GoogleService-Info.plist into this test bundle, not the host app,\n# so each test target has its own plist. Secret plists aren't checked in: CI decrypts them there\n# with `scripts/repo.sh decrypt`. Without one, remove any copy that an earlier build left in the\n# test bundle.\nplist=\"${SRCROOT}/TestConfig/${TARGET_NAME}/GoogleService-Info.plist\"\nbundled_plist=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\nif [ -f \"${plist}\" ]; then\n  cp \"${plist}\" \"${bundled_plist}\"\nelse\n  rm -f \"${bundled_plist}\"\nfi\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -318,6 +429,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B05700000000000000000243 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B05700000000000000000221 /* Credentials.swift in Sources */,
+				B05700000000000000000223 /* StorageIntegrationCommon.swift in Sources */,
+				B05700000000000000000225 /* StorageIntegration.swift in Sources */,
+				B05700000000000000000227 /* StorageAsyncAwait.swift in Sources */,
+				B05700000000000000000229 /* StoragePOSIXErrorTest.swift in Sources */,
+				B0570000000000000000022B /* StorageTransferSoakTests.swift in Sources */,
+				B0570000000000000000022D /* FIRStorageIntegrationTests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -330,6 +455,11 @@
 			isa = PBXTargetDependency;
 			target = B05700000000000000000010 /* FirebaseTestHost */;
 			targetProxy = B05700000000000000000150 /* PBXContainerItemProxy */;
+		};
+		B05700000000000000000251 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B05700000000000000000010 /* FirebaseTestHost */;
+			targetProxy = B05700000000000000000250 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -547,6 +677,42 @@
 			};
 			name = Release;
 		};
+		B05700000000000000000274 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../..";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.google.firebase.StorageHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FirebaseTestHost.app/FirebaseTestHost";
+			};
+			name = Debug;
+		};
+		B05700000000000000000275 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../..";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.google.firebase.StorageHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FirebaseTestHost.app/FirebaseTestHost";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -586,6 +752,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		B05700000000000000000262 /* Build configuration list for PBXNativeTarget "StorageHostedTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B05700000000000000000274 /* Debug */,
+				B05700000000000000000275 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -603,6 +778,14 @@
 		B05700000000000000000130 /* FirebaseInstallations */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FirebaseInstallations;
+		};
+		B05700000000000000000230 /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseStorage;
+		};
+		B05700000000000000000232 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseAuth;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
