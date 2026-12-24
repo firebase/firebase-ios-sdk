@@ -73,7 +73,7 @@ FirebasePerformance/Tests/TestApp/Tests/PerfControllerTests.m  # dead: not in th
 
 # Remote Config
 FirebaseRemoteConfig/Tests/FeatureRolloutsTestApp/  # dead: manual Podfile app with no CI
-FirebaseRemoteConfig/Tests/Sample/  # gap: RemoteConfigSampleApp Podfile app (scripts/build.sh)
+FirebaseRemoteConfig/Tests/Sample/  # xcodeproj: RemoteConfigSampleApp.xcodeproj (sdk.remoteconfig.yml)
 
 # Sessions
 FirebaseSessions/Tests/TestApp/  # gap: AppQualityDevApp Podfile app (sdk.sessions.integration.yml)
