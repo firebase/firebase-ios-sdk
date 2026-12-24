@@ -138,15 +138,17 @@ class CodableTests: APITestBase {
 
   // Additional fields in config are ignored.
   func testExtractConfigExtra() async throws {
-    guard APITests.useFakeConfig else { return }
-    fakeConsole.config["extra"] = "extra Value"
-    let status = try await config.fetchAndActivate()
-    XCTAssertEqual(status, .successFetchedFromRemote)
-    let myConfig: MyConfig = try config.decoded()
-    XCTAssertEqual(myConfig.notJSON, Constants.nonJsonValue)
-    XCTAssertEqual(myConfig.Recipe.recipeName, "PB&J")
-    XCTAssertEqual(myConfig.Recipe.ingredients, ["bread", "peanut butter", "jelly"])
-    XCTAssertEqual(myConfig.Recipe.cookTime, 7)
+    #if !USE_REAL_CONSOLE
+      guard APITests.useFakeConfig else { return }
+      fakeConsole.config["extra"] = "extra Value"
+      let status = try await config.fetchAndActivate()
+      XCTAssertEqual(status, .successFetchedFromRemote)
+      let myConfig: MyConfig = try config.decoded()
+      XCTAssertEqual(myConfig.notJSON, Constants.nonJsonValue)
+      XCTAssertEqual(myConfig.Recipe.recipeName, "PB&J")
+      XCTAssertEqual(myConfig.Recipe.ingredients, ["bread", "peanut butter", "jelly"])
+      XCTAssertEqual(myConfig.Recipe.cookTime, 7)
+    #endif
   }
 
   // Failure if requested field does not exist.

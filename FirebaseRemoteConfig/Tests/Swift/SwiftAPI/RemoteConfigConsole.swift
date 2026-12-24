@@ -26,8 +26,13 @@ class RemoteConfigConsole {
     return URL(string: api + endpoint)!
   }
 
+  static func accessTokenURL() -> URL? {
+    Bundle(for: RemoteConfigConsole.self).url(forResource: "AccessToken", withExtension: "json")
+      ?? Bundle.main.url(forResource: "AccessToken", withExtension: "json")
+  }
+
   private lazy var accessToken: String = {
-    guard let fileURL = Bundle.main.url(forResource: "AccessToken", withExtension: "json") else {
+    guard let fileURL = RemoteConfigConsole.accessTokenURL() else {
       fatalError("Could not find AccessToken.json in bundle.")
     }
 
