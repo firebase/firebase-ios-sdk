@@ -117,14 +117,15 @@
 
   // Calculate the size of the image view under the constraints:
   // 1 Retain the image ratio
-  // 2 Have at least 30 point of margins around four sides of the image view
+  // 2 Have at least 30 point of margins around four sides of the image view, measured from the
+  //   edges of the safe area. This keeps the image and the close button on its top-right corner
+  //   clear of the notch, the Dynamic Island, the home indicator, and a status bar on a side edge,
+  //   such as the one on the outer display of iPhone Duo.
 
+  CGRect safeAreaFrame = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
   CGFloat minimalMargine = 30;  // 30 points
-  CGFloat maxImageViewWidth = self.view.window.frame.size.width - minimalMargine * 2;
-  CGFloat maxImageViewHeight = self.view.window.frame.size.height - minimalMargine * 2;
-
-  // Factor in space for the top notch on iPhone X*.
-  maxImageViewHeight -= self.view.safeAreaInsets.top;
+  CGFloat maxImageViewWidth = safeAreaFrame.size.width - minimalMargine * 2;
+  CGFloat maxImageViewHeight = safeAreaFrame.size.height - minimalMargine * 2;
 
   CGFloat adjustedImageViewHeight = self.imageOriginalSize.height;
   CGFloat adjustedImageViewWidth = self.imageOriginalSize.width;
@@ -155,7 +156,7 @@
 
   CGRect rect = CGRectMake(0, 0, adjustedImageViewWidth, adjustedImageViewHeight);
   self.imageView.frame = rect;
-  self.imageView.center = self.view.center;
+  self.imageView.center = CGPointMake(CGRectGetMidX(safeAreaFrame), CGRectGetMidY(safeAreaFrame));
 
   CGFloat closeButtonCenterX = CGRectGetMaxX(self.imageView.frame);
   CGFloat closeButtonCenterY = CGRectGetMinY(self.imageView.frame);

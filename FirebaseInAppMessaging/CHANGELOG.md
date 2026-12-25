@@ -1,3 +1,9 @@
+# Unreleased
+- [fixed] The default UI now keeps image-only and modal in-app messages, and
+  their close buttons, inside the safe area. Before, the close button could be
+  covered by the status bar on the side edge of the outer display of iPhone Duo,
+  and could reach outside the safe area for tall images or in landscape. (#17303)
+
 # 13.2.0
 - [fixed] Improved robustness when parsing malformed in-app messaging campaign
   fetch responses, cached campaigns, and persisted impressions. (#16728)
