@@ -201,15 +201,56 @@ class FirebaseHTTPClientTests: XCTestCase {
 
   func testSystemApplicationGrantsABackgroundTask() throws {
     #if os(iOS) || os(tvOS)
-      // Unit tests run in an app host under CocoaPods. SwiftPM test bundles have no app.
-      guard let application = SystemBackgroundTaskApplication.current() else {
-        throw XCTSkip("This test needs an app host.")
+      // Verify the dynamic Objective-C selectors UIKitBackgroundTaskApplication uses against
+      // the real UIApplication class, even when running without an app host under SwiftPM.
+      let uiApplicationClass: AnyClass = try XCTUnwrap(NSClassFromString("UIApplication"))
+      XCTAssertTrue(
+        (uiApplicationClass as AnyObject).responds(to: NSSelectorFromString("sharedApplication"))
+      )
+      XCTAssertTrue(
+        uiApplicationClass.instancesRespond(
+          to: NSSelectorFromString("beginBackgroundTaskWithName:expirationHandler:")
+        )
+      )
+      XCTAssertTrue(
+        uiApplicationClass.instancesRespond(to: NSSelectorFromString("endBackgroundTask:"))
+      )
+
+      // Exercise UIKitBackgroundTaskApplication's Objective-C runtime dispatch and app-extension
+      // guard without requiring UIApplicationMain.
+      let fake = FakeObjCUIApplication()
+      FakeObjCUIApplication.setShared(fake)
+      defer { FakeObjCUIApplication.setShared(nil) }
+
+      XCTAssertNil(
+        UIKitBackgroundTaskApplication.current(
+          applicationClass: FakeObjCUIApplication.self,
+          isAppExtension: true
+        )
+      )
+      let wrapped = try XCTUnwrap(
+        UIKitBackgroundTaskApplication.current(
+          applicationClass: FakeObjCUIApplication.self,
+          isAppExtension: false
+        )
+      )
+      let expired = UnfairLock(false)
+      let fakeID = wrapped.beginBackgroundTask(withName: "test") {
+        expired.withLock { $0 = true }
       }
+      XCTAssertEqual(fakeID, 42)
+      XCTAssertEqual(fake.lastTaskName, "test")
+      fake.invokeExpirationHandler()
+      XCTAssertTrue(expired.withLock { $0 })
+      wrapped.endBackgroundTask(fakeID)
+      XCTAssertEqual(fake.endedIdentifiers, [42])
 
-      let identifier = application.beginBackgroundTask(withName: "test") {}
-
-      XCTAssertNotEqual(identifier, BackgroundTaskIdentifier.invalid)
-      application.endBackgroundTask(identifier)
+      // When running inside an app host (e.g. CocoaPods), also exercise UIApplication.shared.
+      if let application = SystemBackgroundTaskApplication.current() {
+        let identifier = application.beginBackgroundTask(withName: "test") {}
+        XCTAssertNotEqual(identifier, BackgroundTaskIdentifier.invalid)
+        application.endBackgroundTask(identifier)
+      }
     #else
       XCTAssertNil(SystemBackgroundTaskApplication.current())
     #endif
@@ -403,3 +444,54 @@ final class FakeBackgroundTaskApplication: BackgroundTaskApplication,
     handlers.forEach { $0() }
   }
 }
+
+#if os(iOS) || os(tvOS)
+  /// Objective-C fake matching the `UIApplication` selectors that `UIKitBackgroundTaskApplication`
+  /// calls dynamically through the Objective-C runtime.
+  private final class FakeObjCUIApplication: NSObject, @unchecked Sendable {
+    private static let sharedLock = NSLock()
+    private nonisolated(unsafe) static var sharedInstance: FakeObjCUIApplication?
+
+    private let lock = NSLock()
+    private var taskName: String?
+    private var expirationHandler: (() -> Void)?
+    private var ended: [Int] = []
+
+    static func setShared(_ instance: FakeObjCUIApplication?) {
+      sharedLock.withLock { sharedInstance = instance }
+    }
+
+    @objc(sharedApplication)
+    static func sharedApplication() -> FakeObjCUIApplication? {
+      sharedLock.withLock { sharedInstance }
+    }
+
+    var lastTaskName: String? {
+      lock.withLock { taskName }
+    }
+
+    var endedIdentifiers: [Int] {
+      lock.withLock { ended }
+    }
+
+    @objc(beginBackgroundTaskWithName:expirationHandler:)
+    func beginBackgroundTask(withName taskName: String?,
+                             expirationHandler handler: (() -> Void)?) -> Int {
+      lock.withLock {
+        self.taskName = taskName
+        expirationHandler = handler
+      }
+      return 42
+    }
+
+    @objc(endBackgroundTask:)
+    func endBackgroundTask(_ identifier: Int) {
+      lock.withLock { ended.append(identifier) }
+    }
+
+    func invokeExpirationHandler() {
+      let handler = lock.withLock { expirationHandler }
+      handler?()
+    }
+  }
+#endif
