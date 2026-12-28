@@ -1846,11 +1846,14 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
 
   XCTestExpectation *tokenExpectation =
       [self expectationWithDescription:@"Token request declined without APNs token"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   [self.messaging tokenWithCompletion:^(NSString *_Nullable token, NSError *_Nullable error) {
     XCTAssertNil(token);
     XCTAssertEqual(error.code, kFIRMessagingErrorCodeMissingDeviceToken);
     [tokenExpectation fulfill];
   }];
+#pragma clang diagnostic pop
   XCTAssertTrue(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
 
   __block NSInteger installationIDCalls = 0;
@@ -1868,10 +1871,13 @@ extern NSString *const kFIRMessagingFCMTokenFetchAPNSOption;
 
   XCTestExpectation *deleteExpectation =
       [self expectationWithDescription:@"Delete token completed with FIS error"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   [self.messaging deleteTokenWithCompletion:^(NSError *_Nullable error) {
     XCTAssertNotNil(error);
     [deleteExpectation fulfill];
   }];
+#pragma clang diagnostic pop
   XCTAssertFalse(self.messaging.tokenManager.hasPendingDefaultTokenRequest);
 
   OCMReject([self.mockTokenManager tokenWithAuthorizedEntity:OCMOCK_ANY
