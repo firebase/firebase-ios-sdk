@@ -31,27 +31,22 @@ enum ResponseErrorParser {
   /// - The server strips the body of the response to a HEAD request, but names the PostgREST error
   ///   code in the `Proxy-Status` header.
   ///
-  /// So every error has a code: an error whose response gives none gets the code of its HTTP
-  /// status, as ``code(forHTTPStatus:)`` maps it, as in the other Firebase SQL SDKs.
-  ///
-  /// When the error has no message, or a blank one, the message is `HTTP <status>`, followed by
-  /// `: ` and the body when the body isn't blank, cut to ``maxBodyCharacters`` characters and an
-  /// ellipsis when it is longer, as in the other Firebase SQL SDKs. When the error has no details,
-  /// or `null` ones, its details are the standard reason phrase of the status, for example
-  /// `Not Found`, as in the other Firebase SQL SDKs, or `nil` for a status without one, such as
-  /// 520: `URLSession` doesn't give the reason phrase of the response.
+  /// If the response gives no code, ``code(forHTTPStatus:)`` maps the HTTP status to a code.
+  /// If the message is missing or blank, the message is `HTTP <status>`, followed by `: ` and
+  /// the nonblank body, truncated to ``maxBodyCharacters`` characters and an ellipsis.
+  /// Only the response body's `details` field supplies details. A missing or `null` field leaves
+  /// them `nil`.
   static func error(status: Int, body: Data, proxyStatus: String?) -> FirebaseSQLError {
     let bodyText = String(data: body, encoding: .utf8) ?? ""
     let isBlank = bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let excerpt = bodyText.count <= maxBodyCharacters
       ? bodyText : bodyText.prefix(maxBodyCharacters) + "\u{2026}"
     let fallbackMessage = isBlank ? "HTTP \(status)" : "HTTP \(status): \(excerpt)"
-    let fallbackDetails = standardReasonPhrases[status]
     let statusCode = code(forHTTPStatus: status)
 
     if isBlank, let code = proxyStatus.flatMap(postgrestCode(inProxyStatus:)) {
       return FirebaseSQLError(message: fallbackMessage, category: .postgrest, code: code,
-                              status: status, details: fallbackDetails)
+                              status: status)
     }
 
     // Without `.fragmentsAllowed`, a body that is `null` or a JSON string fails to parse, like
@@ -65,7 +60,7 @@ enum ResponseErrorParser {
         category: .platform,
         code: statusText(of: googleError) ?? statusCode,
         status: status,
-        details: text(googleError["details"]) ?? fallbackDetails
+        details: text(googleError["details"])
       )
     }
 
@@ -73,7 +68,7 @@ enum ResponseErrorParser {
     // with a JSON object.
     guard let json = parsed as? [String: Any] else {
       return FirebaseSQLError(message: fallbackMessage, category: .platform, code: statusCode,
-                              status: status, details: fallbackDetails)
+                              status: status)
     }
 
     // A PostgREST error always has a string code. An OAuth error, `{"error": "<text>"}`, and a body
@@ -86,16 +81,12 @@ enum ResponseErrorParser {
       category: isPostgrestError ? .postgrest : .platform,
       code: isPostgrestError ? postgrestCode : statusText(of: json) ?? statusCode,
       status: status,
-      details: text(json["details"]) ?? fallbackDetails,
+      details: text(json["details"]),
       hint: text(json["hint"])
     )
   }
 
-  /// Returns the code of an error response that gives none, from its HTTP `status`, the same as
-  /// in the other Firebase SQL SDKs: `INVALID_ARGUMENT` for 400, `UNAUTHENTICATED` for 401,
-  /// `PERMISSION_DENIED` for 403, `NOT_FOUND` for 404, `RESOURCE_EXHAUSTED` for 429, `INTERNAL`
-  /// for 500, `UNIMPLEMENTED` for 501, `UNAVAILABLE` for 503, `DEADLINE_EXCEEDED` for 504, and
-  /// `OTHER` for the other statuses.
+  /// Returns the fallback code for an HTTP error response without a code.
   static func code(forHTTPStatus status: Int) -> String {
     switch status {
     case 400: "INVALID_ARGUMENT"
@@ -111,49 +102,8 @@ enum ResponseErrorParser {
     }
   }
 
-  /// The most characters of the body that the message of an error without a message quotes, the
-  /// same as in the other Firebase SQL SDKs: the error page of a proxy can be long, and the
-  /// messages of errors are often logged.
+  /// Limits how much of a potentially long response body the fallback message includes.
   static let maxBodyCharacters = 1000
-
-  /// The standard reason phrases of the HTTP error statuses, from RFC 9110 and the RFCs that add
-  /// statuses, the same as in the other Firebase SQL SDKs. An error without details gets the
-  /// phrase of its status as its details.
-  static let standardReasonPhrases: [Int: String] = [
-    400: "Bad Request",
-    401: "Unauthorized",
-    402: "Payment Required",
-    403: "Forbidden",
-    404: "Not Found",
-    405: "Method Not Allowed",
-    406: "Not Acceptable",
-    407: "Proxy Authentication Required",
-    408: "Request Timeout",
-    409: "Conflict",
-    410: "Gone",
-    411: "Length Required",
-    412: "Precondition Failed",
-    413: "Content Too Large",
-    414: "URI Too Long",
-    415: "Unsupported Media Type",
-    416: "Range Not Satisfiable",
-    417: "Expectation Failed",
-    421: "Misdirected Request",
-    422: "Unprocessable Content",
-    425: "Too Early",
-    426: "Upgrade Required",
-    428: "Precondition Required",
-    429: "Too Many Requests",
-    431: "Request Header Fields Too Large",
-    451: "Unavailable For Legal Reasons",
-    500: "Internal Server Error",
-    501: "Not Implemented",
-    502: "Bad Gateway",
-    503: "Service Unavailable",
-    504: "Gateway Timeout",
-    505: "HTTP Version Not Supported",
-    511: "Network Authentication Required",
-  ]
 
   /// The error code in a `Proxy-Status: PostgREST; error=<code>` header.
   static func postgrestCode(inProxyStatus header: String) -> String? {

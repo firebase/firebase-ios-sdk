@@ -50,7 +50,7 @@ final class ErrorParserTests: XCTestCase {
 
     XCTAssertEqual(error.category, .postgrest)
     XCTAssertEqual(error.code, "42883")
-    XCTAssertEqual(error.details, "Not Found")
+    XCTAssertNil(error.details)
     XCTAssertEqual(error.hint, "No function matches the given name and argument types.")
   }
 
@@ -60,13 +60,11 @@ final class ErrorParserTests: XCTestCase {
     let codeOnly = #"{"code":"PGRST000"}"#
 
     XCTAssertEqual(error(status: 400, body: empty), FirebaseSQLError(
-      message: "HTTP 400: " + empty, category: .postgrest, code: "P0001", status: 400,
-      details: "Bad Request"
+      message: "HTTP 400: " + empty, category: .postgrest, code: "P0001", status: 400
     ))
     XCTAssertEqual(error(status: 400, body: blank).message, "HTTP 400: " + blank)
     XCTAssertEqual(error(status: 503, body: codeOnly), FirebaseSQLError(
-      message: "HTTP 503: " + codeOnly, category: .postgrest, code: "PGRST000", status: 503,
-      details: "Service Unavailable"
+      message: "HTTP 503: " + codeOnly, category: .postgrest, code: "PGRST000", status: 503
     ))
   }
 
@@ -94,7 +92,7 @@ final class ErrorParserTests: XCTestCase {
 
     XCTAssertEqual(error, FirebaseSQLError(message: "App Check token is invalid.",
                                            category: .platform, code: "PERMISSION_DENIED",
-                                           status: 403, details: "Forbidden"))
+                                           status: 403))
   }
 
   func testTheDetailsOfAnErrorOfTheGoogleAPILayerAreJSONText() {
@@ -117,26 +115,26 @@ final class ErrorParserTests: XCTestCase {
     let body = #"{"error":{"status":"UNAVAILABLE"}}"#
 
     XCTAssertEqual(error(status: 503, body: body), FirebaseSQLError(
-      message: "HTTP 503: " + body, category: .platform, code: "UNAVAILABLE", status: 503,
-      details: "Service Unavailable"
+      message: "HTTP 503: " + body, category: .platform, code: "UNAVAILABLE", status: 503
     ))
   }
 
   func testABodyThatIsNotAJSONObjectGetsTheCodeOfItsStatus() {
-    let cases: [(Int, String, String, String)] = [
-      (502, "<html>Bad Gateway</html>", "OTHER", "Bad Gateway"),
-      (404, "", "NOT_FOUND", "Not Found"),
-      (404, "\"\"", "NOT_FOUND", "Not Found"),
-      (404, "[]", "NOT_FOUND", "Not Found"),
-      (502, "[1,2]", "OTHER", "Bad Gateway"),
-      (500, "\"text\"", "INTERNAL", "Internal Server Error"),
-      (500, "null", "INTERNAL", "Internal Server Error"),
+    let cases: [(Int, String, String)] = [
+      (502, "<html>Bad Gateway</html>", "OTHER"),
+      (404, "", "NOT_FOUND"),
+      (404, "\"\"", "NOT_FOUND"),
+      (404, "[]", "NOT_FOUND"),
+      (502, "[1,2]", "OTHER"),
+      (500, "\"text\"", "INTERNAL"),
+      (500, "null", "INTERNAL"),
+      (520, "", "OTHER"),
     ]
 
-    for (status, body, code, details) in cases {
+    for (status, body, code) in cases {
       let message = body.isEmpty ? "HTTP \(status)" : "HTTP \(status): \(body)"
       XCTAssertEqual(error(status: status, body: body), FirebaseSQLError(
-        message: message, category: .platform, code: code, status: status, details: details
+        message: message, category: .platform, code: code, status: status
       ), body)
     }
   }
@@ -148,8 +146,7 @@ final class ErrorParserTests: XCTestCase {
     )
 
     XCTAssertEqual(error, FirebaseSQLError(message: "M", category: .platform,
-                                           code: "UNIMPLEMENTED", status: 500,
-                                           details: "Internal Server Error"))
+                                           code: "UNIMPLEMENTED", status: 500))
   }
 
   func testAnErrorOfTheGoogleAPILayerWithoutStatusGetsTheCodeOfItsHTTPStatus() {
@@ -161,8 +158,7 @@ final class ErrorParserTests: XCTestCase {
 
     for (body, label) in cases {
       XCTAssertEqual(error(status: 403, body: body), FirebaseSQLError(
-        message: "M", category: .platform, code: "PERMISSION_DENIED", status: 403,
-        details: "Forbidden"
+        message: "M", category: .platform, code: "PERMISSION_DENIED", status: 403
       ), label)
     }
   }
@@ -248,8 +244,7 @@ final class ErrorParserTests: XCTestCase {
                                           proxyStatus: nil)
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 500", category: .platform,
-                                           code: "INTERNAL", status: 500,
-                                           details: "Internal Server Error"))
+                                           code: "INTERNAL", status: 500))
   }
 
   // MARK: - Proxy-Status
@@ -258,7 +253,7 @@ final class ErrorParserTests: XCTestCase {
     let error = error(status: 404, body: "", proxyStatus: "PostgREST; error=PGRST205")
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404", category: .postgrest,
-                                           code: "PGRST205", status: 404, details: "Not Found"))
+                                           code: "PGRST205", status: 404))
   }
 
   func testTheProxyStatusHeaderIsIgnoredWhenTheBodyHasTheError() {
@@ -299,50 +294,29 @@ final class ErrorParserTests: XCTestCase {
 
     XCTAssertEqual(result.category, .postgrest)
     XCTAssertEqual(result.code, "42501")
+    XCTAssertNil(result.details)
   }
 
   func testAProxyStatusWithoutPostgrestCodeGivesAPlatformError() {
     let error = error(status: 502, body: " ", proxyStatus: "Envoy; error=connection_timeout")
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 502", category: .platform,
-                                           code: "OTHER", status: 502, details: "Bad Gateway"))
+                                           code: "OTHER", status: 502))
   }
 
   // MARK: - Details
 
-  func testAnErrorWithoutDetailsGetsTheStandardReasonPhraseOfItsStatus() {
-    // URLSession gives no reason phrase, like an HTTP/2 response, so the phrase comes from the
-    // status, as in the other Firebase SQL SDKs.
-    let postgrest = error(status: 404, body: #"{"code":"PGRST205","message":"m"}"#)
-    let nullDetails = error(status: 409, body: #"{"code":"23505","message":"m","details":null}"#)
-    let html = error(status: 502, body: "<html><body>Bad gateway</body></html>")
-    let google = error(
-      status: 403,
-      body: #"{"error":{"code":403,"message":"m","status":"PERMISSION_DENIED"}}"#
-    )
-    let proxyStatus = error(status: 406, body: "", proxyStatus: "PostgREST; error=PGRST116")
-
-    XCTAssertEqual(postgrest.details, "Not Found")
-    XCTAssertEqual(nullDetails.details, "Conflict")
-    XCTAssertEqual(html.details, "Bad Gateway")
-    XCTAssertEqual(google.details, "Forbidden")
-    XCTAssertEqual(proxyStatus.details, "Not Acceptable")
-  }
-
-  func testAnErrorWithoutDetailsAndWithAStatusWithoutReasonPhraseHasNoDetails() {
-    for status in [418, 499, 520, 599] {
-      let bodies = [
-        #"{"code":"PGRST000","message":"m"}"#, "<html>Error</html>",
-        #"{"error":{"message":"m","status":"UNKNOWN"}}"#, "",
-      ]
-
-      for body in bodies {
-        XCTAssertNil(error(status: status, body: body).details, "\(status) \(body)")
-      }
-      XCTAssertNil(
-        error(status: status, body: "", proxyStatus: "PostgREST; error=PGRST000").details,
-        "\(status)"
-      )
+  func testMissingOrNullDetailsStayNilRegardlessOfHTTPStatus() {
+    let cases: [(Int, String)] = [
+      (404, #"{"code":"PGRST205","message":"m"}"#),
+      (409, #"{"code":"23505","message":"m","details":null}"#),
+      (429, #"{"error":{"status":"RESOURCE_EXHAUSTED","message":"m"}}"#),
+      (403, #"{"error":{"status":"PERMISSION_DENIED","details":null}}"#),
+      (422, #"{"error":"invalid_request","message":"m"}"#),
+      (520, #"{"code":"P0001","message":"m"}"#),
+    ]
+    for (status, body) in cases {
+      XCTAssertNil(error(status: status, body: body).details, "\(status) \(body)")
     }
   }
 
@@ -356,28 +330,13 @@ final class ErrorParserTests: XCTestCase {
       status: 403,
       body: #"{"error":{"message":"m","status":"PERMISSION_DENIED","details":[]}}"#
     )
-    // An empty string is a value that the server sent, unlike `null`, as in the other SDKs.
+    // An empty string is a value that the server sent, unlike `null`.
     let empty = error(status: 400, body: #"{"code":"P0001","message":"m","details":""}"#)
 
     XCTAssertEqual(postgrest.details, "Searched for the table todos")
     XCTAssertEqual(unknownStatus.details, "d")
     XCTAssertEqual(google.details, "[]")
     XCTAssertEqual(empty.details, "")
-  }
-
-  func testTheStandardReasonPhrasesAreThoseOfTheOtherSDKs() {
-    let phrases = ResponseErrorParser.standardReasonPhrases
-
-    XCTAssertEqual(phrases.count, 33)
-    XCTAssertEqual(phrases.keys.min(), 400)
-    XCTAssertEqual(phrases.keys.max(), 511)
-    XCTAssertEqual(phrases[401], "Unauthorized")
-    XCTAssertEqual(phrases[413], "Content Too Large")
-    XCTAssertEqual(phrases[422], "Unprocessable Content")
-    XCTAssertEqual(phrases[429], "Too Many Requests")
-    XCTAssertEqual(phrases[503], "Service Unavailable")
-    XCTAssertNil(phrases[418])
-    XCTAssertNil(phrases[520])
   }
 
   // MARK: - FirebaseSQLError
