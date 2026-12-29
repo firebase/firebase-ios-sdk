@@ -8,6 +8,7 @@ on:
     - 'Package.swift'
     - '.swiftpm/*'
     - 'scripts/build.sh'
+    - 'scripts/build_common.sh'
     - 'SwiftPMTests/*'
     - 'SwiftPM-PlatformExclude'
     - 'Gemfile*'

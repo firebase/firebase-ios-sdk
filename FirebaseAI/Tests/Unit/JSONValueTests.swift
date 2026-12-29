@@ -145,6 +145,63 @@ final class JSONValueTests: XCTestCase {
     XCTAssertEqual(json, "\(numberValue)")
   }
 
+  func testEncodeNumber_shortestDecimalText() throws {
+    let testCases: [(number: Double, expected: String)] = [
+      (0, "0"),
+      (42, "42"),
+      (176_225_587, "176225587"),
+      (-176_225_587, "-176225587"),
+      (1_766_841_600_123, "1766841600123"),
+      (9_007_199_254_740_991, "9007199254740991"),
+      (19.99, "19.99"),
+      (1234.56, "1234.56"),
+      (-13.846, "-13.846"),
+      (1e-7, "0.0000001"),
+      (1e21, "1000000000000000000000"),
+    ]
+
+    for (number, expected) in testCases {
+      let jsonData = try encoder.encode(JSONValue.number(number))
+
+      let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+      XCTAssertEqual(json, expected)
+    }
+  }
+
+  func testEncodeNumber_roundTrips() throws {
+    let numbers = [
+      numberValue, 176_225_587, 9_007_199_254_740_991, 19.99, -13.846, 1e-130, 1e200, -1e200,
+      1.2345678901234567e-113, Double.greatestFiniteMagnitude, Double.leastNonzeroMagnitude,
+    ]
+
+    for number in numbers {
+      let jsonData = try encoder.encode(JSONValue.number(number))
+
+      XCTAssertEqual(try decoder.decode(JSONValue.self, from: jsonData), .number(number))
+    }
+  }
+
+  func testEncodeNumber_nan_throws() throws {
+    let value: JSONValue = .object(["values": .array([.number(1), .number(.nan)])])
+
+    XCTAssertThrowsError(try encoder.encode(value)) { error in
+      guard case let EncodingError.invalidValue(_, context) = error else {
+        return XCTFail("Expected EncodingError.invalidValue, got \(error).")
+      }
+      XCTAssertEqual(context.codingPath.count, 2)
+      XCTAssertEqual(context.codingPath.first?.stringValue, "values")
+      XCTAssertEqual(context.codingPath.last?.intValue, 1)
+    }
+  }
+
+  func testEncodeNumber_infinity_throws() throws {
+    for number in [Double.infinity, -Double.infinity] {
+      XCTAssertThrowsError(try encoder.encode(JSONValue.number(number))) { error in
+        XCTAssertTrue(error is EncodingError, "Expected an EncodingError, got \(error).")
+      }
+    }
+  }
+
   func testEncodeString() throws {
     let jsonData = try encoder.encode(JSONValue.string(stringValue))
 

@@ -586,7 +586,8 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
-        // TODO: The following tests run in CocoaPods only, until mixed language or separate target.
+        // Objective-C tests are in the target `AuthUnitObjC` since mixed language targets are
+        // not supported.
         "ObjCAPITests.m",
         "ObjCGlobalTests.m",
         "FIROAuthProviderTests.m",
@@ -611,6 +612,20 @@ func packageTargets() -> [Target] {
       path: "FirebaseTestingSupport/Auth/Tests",
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthUnitObjC",
+      dependencies: [
+        "FirebaseAuth",
+        "FirebaseAuthInternal",
+        "FirebaseCore",
+      ],
+      path: "FirebaseAuth/Tests/Unit",
+      sources: [
+        "ObjCAPITests.m",
+        "ObjCGlobalTests.m",
+        "FIROAuthProviderTests.m",
       ]
     ),
     .target(
@@ -1103,14 +1118,6 @@ func packageTargets() -> [Target] {
       name: "RemoteConfigUnit",
       dependencies: ["FirebaseRemoteConfigInternal", .product(name: "OCMock", package: "ocmock")],
       path: "FirebaseRemoteConfig/Tests/Unit",
-      exclude: [
-        // Need to be evaluated/ported to RC V2.
-        "RCNConfigAnalyticsTest.m",
-        "RCNConfigSettingsTest.m",
-        "RCNConfigTest.m",
-        "RCNRemoteConfig+FIRAppTest.m",
-        "RCNThrottlingTests.m",
-      ],
       resources: [
         .process("SecondApp-GoogleService-Info.plist"),
         .process("Defaults-testInfo.plist"),
@@ -1443,6 +1450,21 @@ func packageTargets() -> [Target] {
       publicHeadersPath: "Public",
       cSettings: [
         .headerSearchPath("../../"),
+      ]
+    ),
+    // Build-only tests of the FirebaseAppCheckInterop API. They're run by the
+    // `FirebaseAppCheckUnit` and `FirebaseAppCheckUnitSwift` schemes.
+    .testTarget(
+      name: "AppCheckInteropObjCAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/ObjC"
+    ),
+    .testTarget(
+      name: "AppCheckInteropSwiftAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/Swift",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
     .testTarget(
@@ -1797,8 +1819,8 @@ func firestoreTargets() -> [Target] {
     } else {
       return .binaryTarget(
         name: "FirebaseFirestoreInternal",
-        url: "https://dl.google.com/firebase/ios/bin/firestore/13.3.0/rc0/FirebaseFirestoreInternal.zip",
-        checksum: "f3f840caf1d0493e5be4d1c56571b3ec73f195fd216fb3b73a656c6efba469ae"
+        url: "https://dl.google.com/firebase/ios/bin/firestore/13.4.0/pre_rc0/FirebaseFirestoreInternal.zip",
+        checksum: "4777c48062098965847a3eae6e0aa612b1b3769329117e5d02e85c398fe53069"
       )
     }
   }()

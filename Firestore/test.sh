@@ -16,5 +16,5 @@ set -euo pipefail
 firestore_dir=$(dirname "${BASH_SOURCE[0]}")
 scripts_dir="$firestore_dir/../scripts"
 
-$scripts_dir/build.sh Firestore iOS
-$scripts_dir/build.sh Firestore macOS cmake
+$scripts_dir/build_firestore.sh Firestore iOS
+$scripts_dir/build_firestore.sh Firestore macOS cmake

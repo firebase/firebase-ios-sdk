@@ -365,6 +365,7 @@
                         <outlet property="imageWidthInLandscapeMode" destination="lJJ-PY-Yai" id="gfq-0r-tJ7"/>
                         <outlet property="maxActionButtonHeight" destination="6T1-on-oWM" id="VnS-5x-Y9U"/>
                         <outlet property="maxCardHeightInLandscapeMode" destination="MCf-U1-0tP" id="mcd-hJ-kKU"/>
+                        <outlet property="messageCardCenterXConstraint" destination="m0a-I2-6sC" id="S7a-Cx-1fE"/>
                         <outlet property="messageCardView" destination="jER-Re-ODh" id="Z4R-xH-f6q"/>
                         <outlet property="titleLabel" destination="Edi-DJ-cR8" id="72O-Ya-DCs"/>
                         <outlet property="titleLabelHeightConstraint" destination="Gzz-dd-hYn" id="H2i-6R-dtp"/>

@@ -34,22 +34,14 @@ FirebaseAI/Tests/TestApp/  # xcodeproj: FirebaseAITestApp.xcodeproj (FirebaseAIT
 
 # App Check
 FirebaseAppCheck/Tests/Integration/  # gap: AppCheck E2E tests (CocoaPods integration test spec)
-FirebaseAppCheck/Tests/Interop/  # gap: FirebaseAppCheckInterop ObjC and Swift API test specs
 
 # App Distribution
 FirebaseAppDistributionInternal/Tests/  # dead: no podspec, Package.swift target, or Xcode project references FirebaseAppDistributionInternal
 
 # Auth
 FirebaseAuth/Tests/SampleSwift/  # xcodeproj: AuthenticationExample.xcodeproj (sdk.auth.yml integration tests)
-FirebaseAuth/Tests/Unit/FIROAuthProviderTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
-FirebaseAuth/Tests/Unit/ObjCAPITests.m  # gap: excluded from AuthUnit; needs an ObjC test target
-FirebaseAuth/Tests/Unit/ObjCGlobalTests.m  # gap: excluded from AuthUnit; needs an ObjC test target
 
 # Combine
-FirebaseCombineSwift/Tests/Unit/Auth/  # dead: Combine Auth tests compiled by no build; pending deletion
-FirebaseCombineSwift/Tests/Unit/AuthBackend+Combine.swift  # dead: Combine Auth test helper; pending deletion
-FirebaseCombineSwift/Tests/Unit/Bundle+Tests.swift  # dead: Combine Auth test helper; pending deletion
-FirebaseCombineSwift/Tests/Unit/GKLocalPlayer+Tests.swift  # dead: Combine Auth test helper; pending deletion
 FirebaseCombineSwift/Tests/Unit/Credentials.swift  # not-ported: Combine support is ending
 FirebaseCombineSwift/Tests/Unit/FirebaseApp+Tests.swift  # not-ported: Combine support is ending
 FirebaseCombineSwift/Tests/Unit/Storage/  # not-ported: Combine support is ending
@@ -82,11 +74,6 @@ FirebasePerformance/Tests/TestApp/Tests/PerfControllerTests.m  # dead: not in th
 # Remote Config
 FirebaseRemoteConfig/Tests/FeatureRolloutsTestApp/  # dead: manual Podfile app with no CI
 FirebaseRemoteConfig/Tests/Sample/  # gap: RemoteConfigSampleApp Podfile app (scripts/build.sh)
-FirebaseRemoteConfig/Tests/Unit/RCNConfigAnalyticsTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNConfigSettingsTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNConfigTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNRemoteConfig+FIRAppTest.m  # dead: legacy test that no longer compiles; pending deletion
-FirebaseRemoteConfig/Tests/Unit/RCNThrottlingTests.m  # dead: legacy test that no longer compiles; pending deletion and rewrite
 
 # Sessions
 FirebaseSessions/Tests/TestApp/  # gap: AppQualityDevApp Podfile app (sdk.sessions.integration.yml)
