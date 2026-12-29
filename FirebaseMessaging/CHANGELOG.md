@@ -1,3 +1,14 @@
+# Unreleased
+- [fixed] Fixed `Messaging.fcmToken`, `apnsToken` (`setAPNSToken(_:type:)`),
+  and reinstall credential reset to respect `isAutoInitEnabled`, so
+  `unregister(completion:)` stays in effect across relaunches. (#17287)
+- [changed] When `isAutoInitEnabled` is `false`, `Messaging` no longer
+  automatically refreshes cached registrations (at app launch, on APNs token
+  updates, or on installation ID changes) or invokes the `MessagingDelegate`
+  registration callback at app launch. Apps with auto-init disabled should call
+  `register(completion:)` (or `token(completion:)`) explicitly to obtain or
+  refresh a registration. (#17297)
+
 # 13.3.0
 - [fixed] Fixed a potential crash when
   `Messaging.serviceExtension().exportDeliveryMetricsToBigQuery(withMessageInfo:)`

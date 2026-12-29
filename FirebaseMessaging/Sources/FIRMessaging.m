@@ -226,6 +226,9 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 }
 
 - (void)didCompleteConfigure {
+  if (!self.isAutoInitEnabled) {
+    return;
+  }
   NSString *cachedToken =
       [self.tokenManager cachedTokenInfoWithAuthorizedEntity:self.tokenManager.fcmSenderID
                                                        scope:kFIRMessagingDefaultTokenScope]
@@ -235,8 +238,13 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   // This error is innocuous since we refetch after APNS token is set but it can seem alarming
   if (cachedToken) {
     // Clean up expired tokens by checking the token refresh policy.
+    FIRMessaging_WEAKIFY(self);
     [self.installations
         installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
+          FIRMessaging_STRONGIFY(self);
+          if (!self || !self.isAutoInitEnabled) {
+            return;
+          }
           if ([self.tokenManager checkTokenRefreshPolicyWithIID:identifier] && self.APNSToken) {
             // Default token is expired, fetch default token from server.
             [self retrieveTokenOrFidForSenderID:self.tokenManager.fcmSenderID completion:nil];
@@ -276,8 +284,12 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   [self setupFileManagerSubDirectory];
   [self setupNotificationListeners];
 
-  self.tokenManager =
-      [[FIRMessagingTokenManager alloc] initWithHeartbeatLogger:self.heartbeatLogger];
+  FIRMessaging_WEAKIFY(self);
+  self.tokenManager = [[FIRMessagingTokenManager alloc] initWithHeartbeatLogger:self.heartbeatLogger
+                                                           autoInitEnabledBlock:^BOOL {
+                                                             FIRMessaging_STRONGIFY(self);
+                                                             return self.isAutoInitEnabled;
+                                                           }];
   self.installations = [FIRInstallations installations];
   [self setupTopics];
 
@@ -529,7 +541,21 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   [_messagingUserDefaults setBool:autoInitEnabled
                            forKey:kFIRMessagingUserDefaultsKeyAutoInitEnabled];
   if (!isFCMAutoInitEnabled && autoInitEnabled) {
-    [self.tokenManager tokenAndRequestIfNotExist];
+    FIRMessaging_WEAKIFY(self);
+    [self.tokenManager resetCredentialsIfNeededWithCompletion:^{
+      FIRMessaging_STRONGIFY(self);
+      if (!self || !self.isAutoInitEnabled) {
+        return;
+      }
+      FIRMessagingTokenInfo *cachedTokenInfo =
+          [self.tokenManager cachedTokenInfoWithAuthorizedEntity:self.tokenManager.fcmSenderID
+                                                           scope:kFIRMessagingDefaultTokenScope];
+      if (cachedTokenInfo.token.length > 0) {
+        [self didCompleteConfigure];
+      } else if (self.APNSToken) {
+        [self.tokenManager tokenAndRequestIfNotExist];
+      }
+    }];
   }
 }
 
@@ -545,6 +571,9 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
         kFIRMessagingMessageCodeInstallationIdEnabled,
         @"FirebaseMessagingInstallationIdEnabled is set to YES, token is not available.");
     return nil;
+  }
+  if (!self.isAutoInitEnabled) {
+    return [self.tokenManager cachedDefaultFCMToken];
   }
   // Gets the current default token, and requests a new one if it doesn't exist.
   NSString *token = [self.tokenManager tokenAndRequestIfNotExist];
@@ -594,11 +623,18 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
                            @"set.",
                            senderID);
   }
+  FIRMessaging_WEAKIFY(self);
   [self.tokenManager
       tokenWithAuthorizedEntity:senderID
                           scope:kFIRMessagingDefaultTokenScope
                         options:options
                         handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error) {
+                          FIRMessaging_STRONGIFY(self);
+                          if (!error && FCMToken.length > 0 &&
+                              [senderID isEqualToString:self.tokenManager.fcmSenderID] &&
+                              !self.tokenManager.defaultFCMToken.length) {
+                            [self.tokenManager updateDefaultFCMTokenInMemory:FCMToken];
+                          }
                           if (completion) {
                             completion(FCMToken, error);
                           }
@@ -647,6 +683,10 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
       completion(error);
     }
     return;
+  }
+
+  if ([senderID isEqualToString:self.tokenManager.fcmSenderID]) {
+    [self.tokenManager cancelPendingDefaultTokenRequest];
   }
 
   FIRMessaging_WEAKIFY(self);
@@ -779,12 +819,15 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 #pragma mark - FID
 
 - (void)handleInstallationIDDidChangeNotification:(NSNotification *)notification {
+  if (!self.isAutoInitEnabled) {
+    return;
+  }
   FIRMessaging_WEAKIFY(self);
   [self.installations
       installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
           FIRMessaging_STRONGIFY(self);
-          if (!self || error || !identifier.length) {
+          if (!self || !self.isAutoInitEnabled || error || !identifier.length) {
             return;
           }
 
@@ -866,6 +909,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   if (cachedTokenInfo.token.length > 0 && [cachedTokenInfo.tokenType isEqualToString:@"FID"]) {
     // We always want to notify the delegate of the FID. If the FID is available now we notify
     // immediately.
+    [self.tokenManager updateDefaultFCMTokenInMemory:cachedTokenInfo.token];
     [self notifyDelegateOfFCMTokenAvailability];
     dispatch_async(dispatch_get_main_queue(), ^{
       safeCompletion(nil);
@@ -916,6 +960,8 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
       completion(error);
     }
   };
+
+  [self.tokenManager cancelPendingDefaultTokenRequest];
 
   FIRMessaging_WEAKIFY(self);
   [self.installations

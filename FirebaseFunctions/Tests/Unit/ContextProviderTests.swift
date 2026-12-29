@@ -60,6 +60,20 @@ class ContextProviderTests: XCTestCase {
     XCTAssertEqual(context.fcmToken, messagingFake.fcmToken)
   }
 
+  func testContextWithMessagingReturningNilFCMToken() async throws {
+    let auth = FIRAuthInteropFake(token: "token", userID: "userID", error: nil)
+    let provider = FunctionsContextProvider(
+      auth: auth,
+      messaging: NilFCMTokenMessagingFake(),
+      appCheck: nil
+    )
+
+    let context = try await provider.context(options: nil)
+
+    XCTAssertEqual(context.authToken, "token")
+    XCTAssertNil(context.fcmToken)
+  }
+
   func testAsyncContextWithAuthError() async {
     let authError = NSError(domain: "com.functions.tests", code: 4, userInfo: nil)
     let auth = FIRAuthInteropFake(token: nil, userID: "userID", error: authError)
@@ -289,4 +303,8 @@ private class AppCheckFakeWithoutOptionalMethods: NSObject, AppCheckInterop {
   func tokenDidChangeNotificationName() -> String { "AppCheckFakeTokenDidChangeNotification" }
   func notificationTokenKey() -> String { "AppCheckFakeTokenNotificationKey" }
   func notificationAppNameKey() -> String { "AppCheckFakeAppNameNotificationKey" }
+}
+
+private class NilFCMTokenMessagingFake: NSObject, MessagingInterop {
+  var fcmToken: String? { nil }
 }

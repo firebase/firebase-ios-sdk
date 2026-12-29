@@ -18,6 +18,7 @@ import FirebaseAppCheckInterop
 import FirebaseCore
 import FirebaseCoreInternal
 @testable import FirebaseFunctions
+import FirebaseMessagingInterop
 
 import SharedTestUtilities
 import XCTest
@@ -561,6 +562,29 @@ class FunctionsTests: XCTestCase {
     }
     XCTAssertEqual(spyAppCheck.limitedUseTokenCallCount, 1)
   }
+
+  func testCallFunctionOmitsFCMTokenHeaderWhenMessagingReturnsNilToken() async throws {
+    let functionsWithNilFCMToken = Functions(
+      projectID: "my-project",
+      region: "my-region",
+      customDomain: nil,
+      auth: nil,
+      messaging: NilFCMTokenMessagingFake(),
+      appCheck: nil,
+      httpClient: FirebaseHTTPClient(transport: transport)
+    )
+
+    let httpRequestExpectation = expectation(description: "HTTPRequestExpectation")
+    transport.handler = { request in
+      XCTAssertNil(request.value(forHTTPHeaderField: "Firebase-Instance-ID-Token"))
+      httpRequestExpectation.fulfill()
+      return TestTransport.ok(#"{"data":"ok"}"#, for: request)
+    }
+
+    let result = try await functionsWithNilFCMToken.httpsCallable("fake_func").call()
+    XCTAssertEqual(result.data as? String, "ok")
+    await fulfillment(of: [httpRequestExpectation], timeout: 1.5)
+  }
 }
 
 /// Answers each request with `handler` instead of sending it.
@@ -644,4 +668,8 @@ private final class SpyAppCheckFake: FIRAppCheckFake, @unchecked Sendable {
     }
     completion?(limitedUseTokenResult)
   }
+}
+
+private final class NilFCMTokenMessagingFake: NSObject, MessagingInterop {
+  var fcmToken: String? { nil }
 }
