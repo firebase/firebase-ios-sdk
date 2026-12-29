@@ -65,6 +65,27 @@ final class PublicAPITests: XCTestCase {
     XCTAssertEqual(try JSONDecoder.firebaseSQL().decode(Row.self, from: json), row)
   }
 
+  func testDecoderRejectsInvalidDatesTimesAndOffsets() throws {
+    let decoder = JSONDecoder.firebaseSQL()
+    for text in ["2026-02-30", "2025-02-29", "2026-13-01", "2026-01-01T25:00:00Z",
+                 "2026-01-01T00:00:00+24:00", "2026-01-01T00:00:00-00:60",
+                 "2026-01-01T00:00:00+99", "2026-01-01T00:00:00+0060"] {
+      let json = try JSONEncoder().encode(text)
+      XCTAssertThrowsError(try decoder.decode(Date.self, from: json), text) { error in
+        guard case DecodingError.dataCorrupted = error else {
+          return XCTFail("Unexpected error: \(error)")
+        }
+      }
+    }
+  }
+
+  func testDecoderPreservesLeapDayAndMicroseconds() throws {
+    let input = Data(#""2024-02-29T23:59:59.123456-01:00""#.utf8)
+    let date = try JSONDecoder.firebaseSQL().decode(Date.self, from: input)
+    let encoded = try JSONEncoder.firebaseSQL().encode(date)
+    XCTAssertEqual(String(decoding: encoded, as: UTF8.self), #""2024-03-01T00:59:59.123456Z""#)
+  }
+
   func testEachCallReturnsANewCoderThatAnAppCanChange() throws {
     let encoder = JSONEncoder.firebaseSQL()
     encoder.keyEncodingStrategy = .convertToSnakeCase

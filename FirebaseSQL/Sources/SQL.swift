@@ -84,8 +84,8 @@ public final class SQL: Sendable {
   ///
   /// The instances are cached by app, by ``restURL``, and by ``schemaName``: a call with a config
   /// that gives the same URL and the same schema returns the same instance, with the settings that
-  /// it was created with. The host of the config is compared ignoring case. To use another schema,
-  /// get another instance with a config that names it.
+  /// it was created with. Hosts that differ only in case give different instances. To use another
+  /// schema, get another instance with a config that names it.
   ///
   /// A new instance has the default settings, `SQLSettings()`, without custom headers. To create it
   /// with other settings, call ``initialize(app:config:settings:)`` first, for example when the app
@@ -214,8 +214,8 @@ public final class SQL: Sendable {
 
   /// The URL of the PostgREST API of the service, which the URL of every request starts with.
   ///
-  /// It comes from the ``ServiceConfig`` and from the project ID of the ``app``, with the host in
-  /// lowercase. With the default host, port, and SSL, it is
+  /// It comes from the ``ServiceConfig`` and the project ID of the ``app`` and preserves the case
+  /// of the configured host. With the default host, port, and SSL, it is
   /// `https://firebasedataconnect.googleapis.com/v1/` followed by
   /// `projects/<projectID>/locations/<location>/services/<serviceID>/postgrest`.
   public let restURL: URL
@@ -546,9 +546,10 @@ private struct InstanceTarget {
     guard let projectID = app.options.projectID, !projectID.isEmpty else {
       fatalError("The Firebase app named \"\(app.name)\" has no project ID in its options.")
     }
-    switch config.serviceURL(projectID: projectID) {
-    case let .success(url): serviceURL = url
-    case let .failure(error): fatalError(error.message)
+    do {
+      serviceURL = try config.serviceURL(projectID: projectID)
+    } catch {
+      fatalError(error.message)
     }
     self.app = app
     self.config = config
@@ -584,9 +585,8 @@ private struct InstanceTarget {
 final class InstanceRegistry: Sendable {
   static let shared = InstanceRegistry()
 
-  /// What identifies an instance: its app, its ``SQL/restURL``, and its ``SQL/schemaName``. The
-  /// host is in lowercase in the URL, so hosts that differ only in case give the same key; the IDs
-  /// of the service are case-sensitive.
+  /// What identifies an instance: its app, its ``SQL/restURL`` and its ``SQL/schemaName``.
+  /// The URL, including the host, is compared case-sensitively.
   struct Key: Hashable {
     let appName: String
     let restURL: URL

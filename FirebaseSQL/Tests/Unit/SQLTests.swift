@@ -72,7 +72,7 @@ final class SQLTests: XCTestCase {
 
     XCTAssertEqual(Set(instances.map { ObjectIdentifier($0) }).count, configs.count)
     for (instance, config) in zip(instances, configs) {
-      let url = try config.serviceURL(projectID: SQLTestValues.projectID).get()
+      let url = try config.serviceURL(projectID: SQLTestValues.projectID)
       XCTAssertEqual(instance.restURL, url)
       XCTAssertEqual(instance.schemaName, config.schemaName)
     }
@@ -141,7 +141,7 @@ final class SQLTests: XCTestCase {
     XCTAssertEqual(Set(instances.values).count, 1)
   }
 
-  func testHostsThatDifferOnlyInCaseShareAnInstance() {
+  func testHostsThatDifferOnlyInCaseGiveDifferentInstances() {
     let app = SQLTestValues.configureApp(deletedAfter: self)
 
     let upper = SQL.sql(app: app, config: ServiceConfig(
@@ -151,8 +151,9 @@ final class SQLTests: XCTestCase {
       serviceID: "s", location: "l", host: "localhost", port: 9399, isSSLEnabled: false
     ))
 
-    XCTAssertTrue(lower === upper)
-    XCTAssertEqual(upper.restURL.host, "localhost")
+    XCTAssertFalse(lower === upper)
+    XCTAssertEqual(upper.restURL.host, "LocalHost")
+    XCTAssertEqual(lower.restURL.host, "localhost")
   }
 
   func testIDsThatDifferOnlyInCaseGiveDifferentInstances() {

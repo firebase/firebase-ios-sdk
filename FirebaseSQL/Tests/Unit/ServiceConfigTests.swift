@@ -31,7 +31,25 @@ final class ServiceConfigTests: XCTestCase {
     XCTAssertEqual(config.host, "firebasedataconnect.googleapis.com")
     XCTAssertEqual(config.port, 443)
     XCTAssertTrue(config.isSSLEnabled)
-    XCTAssertEqual(try config.serviceURL(projectID: "p").get().absoluteString, Self.productionURL)
+    XCTAssertEqual(try config.serviceURL(projectID: "p").absoluteString, Self.productionURL)
+  }
+
+  func testOmittedPortUsesTheDefaultForTheScheme() throws {
+    let path = "/v1/projects/p/locations/l/services/s/postgrest"
+    for (ssl, port, scheme) in [(true, 443, "https"), (false, 80, "http")] {
+      let config = ServiceConfig(serviceID: "s", location: "l", host: "localhost",
+                                 isSSLEnabled: ssl)
+      let explicit = ServiceConfig(serviceID: "s", location: "l", host: "localhost",
+                                   port: port, isSSLEnabled: ssl)
+      let nilPort = ServiceConfig(serviceID: "s", location: "l", host: "localhost",
+                                  port: nil, isSSLEnabled: ssl)
+
+      XCTAssertEqual(config.port, port)
+      XCTAssertEqual(config, explicit)
+      XCTAssertEqual(config, nilPort)
+      XCTAssertEqual(try config.serviceURL(projectID: "p").absoluteString,
+                     "\(scheme)://localhost" + path)
+    }
   }
 
   func testTheHostThePortAndSslGiveTheURL() throws {
@@ -39,6 +57,8 @@ final class ServiceConfigTests: XCTestCase {
     let cases: [(ServiceConfig, String)] = [
       (ServiceConfig(serviceID: "s", location: "l", host: "127.0.0.1", port: 9399,
                      isSSLEnabled: false), "http://127.0.0.1:9399" + path),
+      (ServiceConfig(serviceID: "s", location: "l", host: "localhost", port: 1),
+       "https://localhost:1" + path),
       (ServiceConfig(serviceID: "s", location: "l", host: "localhost", port: 80,
                      isSSLEnabled: false), "http://localhost" + path),
       (ServiceConfig(serviceID: "s", location: "l", host: "localhost", port: 443,
@@ -50,20 +70,33 @@ final class ServiceConfigTests: XCTestCase {
       (ServiceConfig(serviceID: "s", location: "l", host: "10.0.2.2", port: 65535,
                      isSSLEnabled: false), "http://10.0.2.2:65535" + path),
       (ServiceConfig(serviceID: "s", location: "l", host: "LocalHost", port: 9399,
-                     isSSLEnabled: false), "http://localhost:9399" + path),
+                     isSSLEnabled: false), "http://LocalHost:9399" + path),
+      (ServiceConfig(serviceID: "s", location: "l", host: "[2001:db8::1]"),
+       "https://[2001:db8::1]" + path),
+      (ServiceConfig(serviceID: "s", location: "l", host: "[::ffff:127.0.0.1]"),
+       "https://[::ffff:127.0.0.1]" + path),
       (ServiceConfig(serviceID: "s", location: "l", host: "[::A]", port: 9399,
-                     isSSLEnabled: false), "http://[::a]:9399" + path),
+                     isSSLEnabled: false), "http://[::A]:9399" + path),
     ]
 
     for (config, url) in cases {
-      XCTAssertEqual(try config.serviceURL(projectID: "p").get().absoluteString, url)
+      XCTAssertEqual(try config.serviceURL(projectID: "p").absoluteString, url)
     }
+  }
+
+  func testTheServiceURLPreservesHostCase() throws {
+    let mixed = ServiceConfig(serviceID: "s", location: "l", host: "My.Proxy.example")
+    let lower = ServiceConfig(serviceID: "s", location: "l", host: "my.proxy.example")
+    let url = try mixed.serviceURL(projectID: "p")
+
+    XCTAssertEqual(url.host, mixed.host)
+    XCTAssertNotEqual(url, try lower.serviceURL(projectID: "p"))
   }
 
   func testTheIDsAreEncodedAsPathSegments() throws {
     let config = ServiceConfig(serviceID: "my service", location: "us/central")
 
-    let url = try config.serviceURL(projectID: "p q").get()
+    let url = try config.serviceURL(projectID: "p q")
 
     XCTAssertEqual(
       url.absoluteString,
@@ -75,17 +108,46 @@ final class ServiceConfigTests: XCTestCase {
   func testWhitespaceInTheIDsIsKept() throws {
     let config = ServiceConfig(serviceID: " s ", location: "l")
 
-    let url = try config.serviceURL(projectID: "p").get()
+    let url = try config.serviceURL(projectID: "p")
 
     XCTAssertTrue(url.absoluteString.hasSuffix("/services/%20s%20/postgrest"), url.absoluteString)
+  }
+
+  func testEachIDMustNameOnePathSegment() {
+    for id in ["", " ", "\t", " \r\n ", "\u{00A0}", ".", ".."] {
+      let cases = [
+        (ServiceConfig(serviceID: "s", location: "l"), id),
+        (ServiceConfig(serviceID: id, location: "l"), "p"),
+        (ServiceConfig(serviceID: "s", location: id), "p"),
+      ]
+      for (config, projectID) in cases {
+        XCTAssertThrowsError(try config.serviceURL(projectID: projectID),
+                             "\(config), projectID: \(projectID)") { error in
+          XCTAssertEqual((error as? FirebaseSQLError)?.code, FirebaseSQLError.Code.invalidArgument)
+        }
+      }
+    }
+  }
+
+  func testSchemaNamesAreHeaderValuesNotPathSegments() throws {
+    for schema in ["a b", ".", ".."] {
+      let config = ServiceConfig(serviceID: "s", location: "l", schemaName: schema)
+      XCTAssertEqual(try config.serviceURL(projectID: "p").absoluteString, Self.productionURL)
+    }
+    for schema in ["a\rb", "a\nb", "a\r\nb", "a\0b"] {
+      let config = ServiceConfig(serviceID: "s", location: "l", schemaName: schema)
+      XCTAssertThrowsError(try config.serviceURL(projectID: "p")) { error in
+        XCTAssertEqual((error as? FirebaseSQLError)?.code, FirebaseSQLError.Code.invalidArgument)
+      }
+    }
   }
 
   func testInvalidConfigsAreRejected() {
     let cases: [(ServiceConfig, String)] = [
       (ServiceConfig(serviceID: "", location: "l"),
-       "ServiceConfig.serviceID must not be empty."),
+       "ServiceConfig.serviceID must not be blank."),
       (ServiceConfig(serviceID: "s", location: ""),
-       "ServiceConfig.location must not be empty."),
+       "ServiceConfig.location must not be blank."),
       (ServiceConfig(serviceID: "s", location: "l", schemaName: ""),
        "ServiceConfig.schemaName must not be empty; use nil for the default schema."),
       (ServiceConfig(serviceID: "s", location: "l", port: 0),
@@ -104,12 +166,11 @@ final class ServiceConfigTests: XCTestCase {
     ]
 
     for (config, message) in cases {
-      guard case let .failure(error) = config.serviceURL(projectID: "p") else {
-        XCTFail("\(config) was accepted")
-        continue
+      XCTAssertThrowsError(try config.serviceURL(projectID: "p"), "\(config)") { error in
+        XCTAssertEqual(error as? FirebaseSQLError, FirebaseSQLError(
+          message: message, category: .client, code: FirebaseSQLError.Code.invalidArgument
+        ))
       }
-      XCTAssertEqual(error, FirebaseSQLError(message: message, category: .client,
-                                             code: FirebaseSQLError.Code.invalidArgument))
     }
   }
 
@@ -120,6 +181,8 @@ final class ServiceConfigTests: XCTestCase {
       // Brackets that don't hold an IPv6 address. Foundation raised an exception that Swift can't
       // catch for some of them, such as `[::1/foo]` and `[%ZZ]`.
       "[::1/foo]", "[%ZZ]", "[]", "[v1.x]", "[::1]:80", "[::1]x", "a]b",
+      "[not-an-ip]", "[::1?x=1]", "[::1 bad]", "[:]", "[::1:xyz]", "[::1::1]",
+      "example.com]", "foo[bar]", "evil.com\\good.com",
       // Characters that a host name can't have, which `URLComponents` percent-encoded, and a
       // Kelvin sign, which is `k` in lowercase.
       "%41", "a%2Fb", "exa\\mple.com", "b\u{FC}cher.example", "\u{212A}.example",
@@ -127,16 +190,17 @@ final class ServiceConfigTests: XCTestCase {
 
     for host in hosts {
       let config = ServiceConfig(serviceID: "s", location: "l", host: host)
-      guard case let .failure(error) = config.serviceURL(projectID: "p") else {
+      do {
+        _ = try config.serviceURL(projectID: "p")
         XCTFail("The host \"\(host)\" was accepted")
-        continue
+      } catch {
+        XCTAssertEqual(error.code, FirebaseSQLError.Code.invalidArgument)
+        XCTAssertTrue(
+          error.message.hasPrefix("ServiceConfig.host must be a host name or an IP address"),
+          error.message
+        )
+        XCTAssertTrue(error.message.contains("but is \"\(host)\""), error.message)
       }
-      XCTAssertEqual(error.code, FirebaseSQLError.Code.invalidArgument)
-      XCTAssertTrue(
-        error.message.hasPrefix("ServiceConfig.host must be a host name or an IP address"),
-        error.message
-      )
-      XCTAssertTrue(error.message.contains("but is \"\(host)\""), error.message)
     }
   }
 
