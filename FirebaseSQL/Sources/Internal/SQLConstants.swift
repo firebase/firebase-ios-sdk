@@ -47,9 +47,9 @@ enum SQLConstants {
 
   /// The major and minor version of the Swift compiler that built the SDK.
   private static let swiftVersion: String = {
-    #if swift(>=6.4)
+    #if compiler(>=6.4)
       return "6.4"
-    #elseif swift(>=6.3)
+    #elseif compiler(>=6.3)
       return "6.3"
     #else
       return "6.2"
@@ -57,8 +57,8 @@ enum SQLConstants {
   }()
 
   /// The message of the error for a request of a terminated instance.
-  static let terminatedMessage = "The SQL instance has been terminated; call SQL.sql(config:) or " +
-    "SQL.sql(app:config:) to get a new instance."
+  static let terminatedMessage = "The SQL instance has been terminated; call SQL.sql or " +
+    "SQL.initialize to get a new instance."
 }
 
 /// The log messages of Firebase SQL.

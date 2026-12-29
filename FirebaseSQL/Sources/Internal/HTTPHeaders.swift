@@ -21,12 +21,13 @@ struct HTTPHeader: Sendable, Equatable {
 }
 
 /// HTTP headers whose names are compared ignoring case, in the order in which they were first set.
-struct HTTPHeaders: Sendable, Equatable, Sequence {
+struct HTTPHeaders: Sendable, Sequence {
   private(set) var headers: [HTTPHeader] = []
 
   init() {}
 
   init(_ dictionary: [String: String]) {
+    // Sort so the same value always wins when names differ only in case.
     for (name, value) in dictionary.sorted(by: { $0.key < $1.key }) {
       self[name] = value
     }
@@ -107,26 +108,29 @@ struct HTTPHeaders: Sendable, Equatable, Sequence {
     charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
   )
 
-  /// Returns why a header can't be set, or `nil` when it can: a name that is reserved or that is
-  /// not a valid header name, or a value with a line break, which would start another header.
+  /// Checks values for both custom headers and the schema headers set by the SDK.
+  static func isValidValue(_ value: String) -> Bool {
+    // Check scalars because "\r\n" is a single Character.
+    !value.unicodeScalars.contains { $0 == "\r" || $0 == "\n" || $0 == "\0" }
+  }
+
+  /// Returns why a custom header can't be set, or `nil` when it can.
   ///
   /// - Parameter source: Where the header comes from, for the message of an invalid name or value,
   ///   for example `setHeader()`.
   static func validationError(name: String, value: String, source: String) -> FirebaseSQLError? {
-    let lowercaseName = name.lowercased()
-    if reserved.contains(lowercaseName) {
-      return .client(
-        FirebaseSQLError.Code.reservedHeader,
-        "The header '\(name)' is reserved by the SDK."
-      )
-    }
     if name.isEmpty || !name.unicodeScalars.allSatisfy({ tokenCharacters.contains($0) }) {
       return .invalidArgument(
         "The header name \"\(name)\" passed to \(source) is not a valid HTTP header name."
       )
     }
-    // The scalars, because "\r\n" is one `Character`, which is neither "\r" nor "\n".
-    if value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) {
+    if reserved.contains(name.lowercased()) {
+      return .client(
+        FirebaseSQLError.Code.reservedHeader,
+        "The header '\(name)' is reserved by the SDK."
+      )
+    }
+    if !isValidValue(value) {
       return .invalidArgument(
         "The value of the header \"\(name)\" passed to \(source) contains a line break or " +
           "a null character."
