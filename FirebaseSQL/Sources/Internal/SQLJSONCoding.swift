@@ -169,7 +169,7 @@ enum SQLDateFormatting {
       if scanner.skip("Z") || scanner.skip("z") {
         offsetSeconds = 0
       } else if let sign = scanner.sign() {
-        guard let offsetHours = scanner.integer(digits: 2) else { return nil }
+        guard let offsetHours = scanner.integer(digits: 2), offsetHours < 24 else { return nil }
         var offsetMinutes = 0
         if scanner.skip(":") {
           guard let minutes = scanner.integer(digits: 2) else { return nil }
@@ -177,10 +177,13 @@ enum SQLDateFormatting {
         } else if let minutes = scanner.integer(digits: 2) {
           offsetMinutes = minutes
         }
+        guard offsetMinutes < 60 else { return nil }
         offsetSeconds = sign * (offsetHours * 3600 + offsetMinutes * 60)
       }
     }
-    guard scanner.isAtEnd, let date = gregorian.date(from: components) else {
+    // Calendar.date(from:) normalizes invalid dates such as February 30 into a different month.
+    guard scanner.isAtEnd, components.isValidDate(in: gregorian),
+          let date = gregorian.date(from: components) else {
       return nil
     }
     return date.addingTimeInterval(fraction - TimeInterval(offsetSeconds))

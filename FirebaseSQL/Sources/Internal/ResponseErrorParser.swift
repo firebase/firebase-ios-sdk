@@ -157,8 +157,8 @@ enum ResponseErrorParser {
 
   /// The error code in a `Proxy-Status: PostgREST; error=<code>` header.
   static func postgrestCode(inProxyStatus header: String) -> String? {
-    for member in header.split(separator: ",") {
-      let parameters = member.split(separator: ";").map {
+    for member in splitUnquoted(header[...], separator: ",") {
+      let parameters = splitUnquoted(member, separator: ";").map {
         $0.trimmingCharacters(in: .whitespaces)
       }
       guard let name = parameters.first,
@@ -166,14 +166,30 @@ enum ResponseErrorParser {
         continue
       }
       for parameter in parameters.dropFirst() {
-        let parts = parameter.split(separator: "=", maxSplits: 1)
+        let parts = parameter.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "error" {
           let code = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-          return code.isEmpty ? nil : code
+          if !code.isEmpty { return code }
         }
       }
     }
     return nil
+  }
+
+  /// A quoted Proxy-Status parameter can contain commas, semicolons and escaped quotes.
+  private static func splitUnquoted(_ text: Substring, separator: Character) -> [Substring] {
+    var quoted = false
+    var escaped = false
+    return text.split(omittingEmptySubsequences: false) { character in
+      if escaped {
+        escaped = false
+      } else if quoted, character == "\\" {
+        escaped = true
+      } else if character == "\"" {
+        quoted.toggle()
+      }
+      return !quoted && character == separator
+    }
   }
 
   /// The `message` field of an error body, or `nil` when it is missing or blank. PostgREST sends

@@ -85,7 +85,7 @@ struct SQLFixture: Sendable {
        appCheck: AppCheckInteropFake? = nil,
        retryDelay: @escaping RequestExecutor.RetryDelay = { _ in 0 }) {
     let app = app ?? SQLTestValues.makeApp()
-    let serviceURL = try! config.serviceURL(projectID: app.options.projectID ?? "").get()
+    let serviceURL = try! config.serviceURL(projectID: app.options.projectID ?? "")
     self.transport = transport
     sql = SQL(app: app, config: config, serviceURL: serviceURL, settings: settings, auth: auth,
               appCheck: appCheck, transport: transport, retryDelay: retryDelay)

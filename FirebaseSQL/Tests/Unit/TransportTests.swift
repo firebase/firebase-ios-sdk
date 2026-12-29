@@ -129,7 +129,7 @@ final class TransportTests: XCTestCase {
   func testARequestReachesTheURLSessionWithItsURLAndItsHeaders() async throws {
     let transport = try Self.makeTransport()
     let app = SQLTestValues.makeApp()
-    let serviceURL = try SQLTestValues.config.serviceURL(projectID: SQLTestValues.projectID).get()
+    let serviceURL = try SQLTestValues.config.serviceURL(projectID: SQLTestValues.projectID)
     let sql = SQL(app: app, config: SQLTestValues.config, serviceURL: serviceURL,
                   auth: AuthInteropFake(token: "auth-token"), appCheck: nil,
                   transport: transport, retryDelay: { _ in 0 })

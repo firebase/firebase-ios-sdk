@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Foundation
+private import Network
 
 /// The Firebase SQL service of an ``SQL`` instance, the schema of its requests, and how the
 /// instance reaches the service.
@@ -34,10 +35,10 @@ import Foundation
 /// let sql = SQL.sql(config: ServiceConfig(serviceID: "my-service", location: "us-central1"))
 /// ```
 public struct ServiceConfig: Sendable, Hashable {
-  /// The ID of the Firebase SQL service. It must not be empty.
+  /// The ID of the Firebase SQL service. It must not be blank, `.` or `..`.
   public let serviceID: String
 
-  /// The region of the service, for example `us-central1`. It must not be empty.
+  /// The region of the service, for example `us-central1`. It must not be blank, `.` or `..`.
   public let location: String
 
   /// The PostgreSQL schema of the requests, or `nil` to use the default schema of the service.
@@ -45,18 +46,18 @@ public struct ServiceConfig: Sendable, Hashable {
   /// With a schema, every request names it in the `Accept-Profile` header (GET and HEAD) or in the
   /// `Content-Profile` header (POST, PATCH, and DELETE). The service must expose the schema;
   /// otherwise it answers every request with the status `406` and the code `PGRST106`. It must not
-  /// be empty.
+  /// be empty or contain a line break or a null character.
   ///
   /// `nil` and `"public"` give two different instances, even when they reach the same schema. To
   /// query another schema, get another instance with a config that names it.
   public let schemaName: String?
 
   /// The host of the service: a host name, or an IP address, with an IPv6 address in brackets, for
-  /// example `[::1]`. It must not have a scheme, a port, or a path. It is compared ignoring case:
-  /// ``SQL/restURL`` has it in lowercase.
+  /// example `[::1]`. It must not have a scheme, a port, or a path. ``SQL/restURL`` preserves the
+  /// case of the host. Hosts that differ only in case give different ``SQL`` instances.
   public let host: String
 
-  /// The port of the service, from 1 to 65535.
+  /// The port of the service, from 1 to 65535. Defaults to 443 for HTTPS and 80 for HTTP.
   public let port: Int
 
   /// Whether the requests use `https` (`true`) or `http` (`false`).
@@ -76,56 +77,69 @@ public struct ServiceConfig: Sendable, Hashable {
   ///   - schemaName: The PostgreSQL schema of the requests, or `nil`, the default, to use the
   ///     default schema of the service.
   ///   - host: The host of the service; `firebasedataconnect.googleapis.com` by default.
-  ///   - port: The port of the service; 443 by default.
+  ///   - port: The port of the service, or `nil` to use 443 for HTTPS or 80 for HTTP.
   ///   - isSSLEnabled: Whether the requests use `https`; `true` by default.
   public init(serviceID: String,
               location: String,
               schemaName: String? = nil,
               host: String = "firebasedataconnect.googleapis.com",
-              port: Int = 443,
+              port: Int? = nil,
               isSSLEnabled: Bool = true) {
     self.serviceID = serviceID
     self.location = location
     self.schemaName = schemaName
     self.host = host
-    self.port = port
+    self.port = port ?? Self.defaultPort(isSSLEnabled: isSSLEnabled)
     self.isSSLEnabled = isSSLEnabled
   }
 }
 
 extension ServiceConfig {
+  private static func defaultPort(isSSLEnabled: Bool) -> Int {
+    isSSLEnabled ? 443 : 80
+  }
+
   /// The characters of a host name or an IPv4 address: ASCII letters and digits, `-`, `.`, and `_`,
   /// which local host names can have.
   private static let hostNameCharacters = CharacterSet(
     charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._"
   )
 
-  /// Returns the URL of the service in the project `projectID`, or the reason why the config does
-  /// not name a valid service.
-  func serviceURL(projectID: String) -> Result<URL, FirebaseSQLError> {
-    if serviceID.isEmpty {
-      return .failure(.invalidArgument("ServiceConfig.serviceID must not be empty."))
+  /// Returns the URL of the service in the project `projectID`.
+  ///
+  /// - Throws: A client error with code `INVALID_ARGUMENT` if the config or project ID is invalid.
+  func serviceURL(projectID: String) throws(FirebaseSQLError) -> URL {
+    for (name, value) in [("projectID", projectID), ("ServiceConfig.serviceID", serviceID),
+                          ("ServiceConfig.location", location)] {
+      if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        throw .invalidArgument("\(name) must not be blank.")
+      }
+      // URL normalization can remove a dot segment or the segment before it.
+      if value == "." || value == ".." {
+        throw .invalidArgument("\(name) must not be '.' or '..'.")
+      }
     }
-    if location.isEmpty {
-      return .failure(.invalidArgument("ServiceConfig.location must not be empty."))
-    }
-    if let schemaName, schemaName.isEmpty {
-      return .failure(.invalidArgument(
-        "ServiceConfig.schemaName must not be empty; use nil for the default schema."
-      ))
+    if let schemaName {
+      if schemaName.isEmpty {
+        throw .invalidArgument(
+          "ServiceConfig.schemaName must not be empty; use nil for the default schema."
+        )
+      }
+      if !HTTPHeaders.isValidValue(schemaName) {
+        throw .invalidArgument(
+          "ServiceConfig.schemaName must not contain a line break or a null character."
+        )
+      }
     }
     guard (1 ... 65535).contains(port) else {
-      return .failure(.invalidArgument(
-        "ServiceConfig.port must be from 1 to 65535, but is \(port)."
-      ))
+      throw .invalidArgument("ServiceConfig.port must be from 1 to 65535, but is \(port).")
     }
-    // Like Firestore, plain HTTP is only for a host other than the production one: the production
-    // service doesn't serve it, and it would send the tokens in plain text.
-    if !isSSLEnabled, host.lowercased() == SQLConstants.productionHost {
-      return .failure(.invalidArgument(
+    // DNS names are case-insensitive even though the instance cache preserves host spelling.
+    if !isSSLEnabled, host.caseInsensitiveCompare(SQLConstants.productionHost) == .orderedSame {
+      throw .invalidArgument(
         "ServiceConfig.isSSLEnabled can be false only with a host other than " +
           "\(SQLConstants.productionHost), such as a local server."
-      ))
+      )
     }
     let hostError = FirebaseSQLError.invalidArgument(
       "ServiceConfig.host must be a host name or an IP address, for example " +
@@ -133,33 +147,26 @@ extension ServiceConfig {
         "is \"\(host)\"; set the port with ServiceConfig.port, and choose between https " +
         "and http with ServiceConfig.isSSLEnabled."
     )
-    // The host is in lowercase, so that hosts that differ only in case give the same URL, and so
-    // the same instance. Its characters are checked, and it is parsed from the text of a URL rather
-    // than set on `URLComponents`, which percent-encodes characters that a host can't have instead
-    // of rejecting them, and raises an exception that Swift can't catch for an invalid IP address
-    // in brackets, such as `[::1/x]`.
+    // Parse the URL instead of assigning its host: URLComponents can escape invalid characters
+    // or raise an exception that Swift can't catch for a malformed bracketed address.
     let hasValidCharacters: Bool
     if host.hasPrefix("["), host.hasSuffix("]") {
-      // An IPv6 address, which `URLComponents` checks.
-      hasValidCharacters = host.contains(":")
+      // URLComponents accepts bracketed text that isn't an IPv6 address.
+      hasValidCharacters = IPv6Address(String(host.dropFirst().dropLast())) != nil
     } else {
-      // The characters are checked before the host is lowercased: some characters that aren't
-      // ASCII become ASCII letters in lowercase, such as the Kelvin sign.
       hasValidCharacters = !host.isEmpty
         && host.unicodeScalars.allSatisfy { Self.hostNameCharacters.contains($0) }
     }
-    let lowercasedHost = host.lowercased()
     let scheme = isSSLEnabled ? "https" : "http"
     guard hasValidCharacters,
-          var components = URLComponents(string: "\(scheme)://\(lowercasedHost)"),
-          components.percentEncodedHost == lowercasedHost, components.port == nil,
+          var components = URLComponents(string: "\(scheme)://\(host)"),
+          components.percentEncodedHost == host, components.port == nil,
           components.user == nil, components.password == nil,
           components.percentEncodedPath.isEmpty, components.query == nil,
           components.fragment == nil else {
-      return .failure(hostError)
+      throw hostError
     }
-    let isDefaultPort = (isSSLEnabled && port == 443) || (!isSSLEnabled && port == 80)
-    components.port = isDefaultPort ? nil : port
+    components.port = port == Self.defaultPort(isSSLEnabled: isSSLEnabled) ? nil : port
     components.percentEncodedPath = "/" + [
       "v1", "projects", projectID, "locations", location, "services", serviceID, "postgrest",
     ].map { segment in
@@ -168,8 +175,8 @@ extension ServiceConfig {
       )) ?? segment
     }.joined(separator: "/")
     guard let url = components.url else {
-      return .failure(hostError)
+      throw hostError
     }
-    return .success(url)
+    return url
   }
 }

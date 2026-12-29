@@ -86,7 +86,6 @@ enum PostgrestSyntax {
   /// breaks, is replaced with spaces. Leading and trailing whitespace is removed.
   static func cleanSelect(_ columns: String) -> String {
     var cleaned = ""
-    cleaned.reserveCapacity(columns.count)
     var quoted = false
     var escaped = false
     for character in columns {
