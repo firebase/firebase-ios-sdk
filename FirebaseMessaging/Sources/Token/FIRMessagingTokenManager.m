@@ -36,9 +36,11 @@
 @interface FIRMessagingTokenManager () {
   FIRMessagingTokenStore *_tokenStore;
   NSString *_defaultFCMToken;
+  // Guarded by @synchronized(_credentialsResetCompletions).
   BOOL _hasPendingCredentialsReset;
   BOOL _isCredentialsResetInProgress;
   NSMutableArray<void (^)(void)> *_credentialsResetCompletions;
+  // Guarded by @synchronized(self).
   BOOL _hasPendingDefaultTokenRequest;
 }
 

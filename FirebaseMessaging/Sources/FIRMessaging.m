@@ -226,21 +226,17 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 }
 
 - (void)didCompleteConfigure {
-  FIRMessagingTokenInfo *cachedTokenInfo =
+  if (!self.isAutoInitEnabled) {
+    return;
+  }
+  NSString *cachedToken =
       [self.tokenManager cachedTokenInfoWithAuthorizedEntity:self.tokenManager.fcmSenderID
-                                                       scope:kFIRMessagingDefaultTokenScope];
-  NSString *cachedToken = cachedTokenInfo.token;
+                                                       scope:kFIRMessagingDefaultTokenScope]
+          .token;
   // When there is a cached token, do the token refresh.
   // Before fetching FCM token, confirm there is an APNS token to avoid validation error
   // This error is innocuous since we refetch after APNS token is set but it can seem alarming
   if (cachedToken) {
-    if (!self.isAutoInitEnabled) {
-      NSString *expectedTokenType = self.isInstallationIdEnabled ? @"FID" : @"V4";
-      if ([cachedTokenInfo.tokenType isEqualToString:expectedTokenType]) {
-        [self.tokenManager updateDefaultFCMTokenInMemory:cachedToken];
-      }
-      return;
-    }
     // Clean up expired tokens by checking the token refresh policy.
     FIRMessaging_WEAKIFY(self);
     [self.installations
@@ -627,11 +623,18 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
                            @"set.",
                            senderID);
   }
+  FIRMessaging_WEAKIFY(self);
   [self.tokenManager
       tokenWithAuthorizedEntity:senderID
                           scope:kFIRMessagingDefaultTokenScope
                         options:options
                         handler:^(NSString *_Nullable FCMToken, NSError *_Nullable error) {
+                          FIRMessaging_STRONGIFY(self);
+                          if (!error && FCMToken.length > 0 &&
+                              [senderID isEqualToString:self.tokenManager.fcmSenderID] &&
+                              !self.tokenManager.defaultFCMToken.length) {
+                            [self.tokenManager updateDefaultFCMTokenInMemory:FCMToken];
+                          }
                           if (completion) {
                             completion(FCMToken, error);
                           }
@@ -816,12 +819,15 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
 #pragma mark - FID
 
 - (void)handleInstallationIDDidChangeNotification:(NSNotification *)notification {
+  if (!self.isAutoInitEnabled) {
+    return;
+  }
   FIRMessaging_WEAKIFY(self);
   [self.installations
       installationIDWithCompletion:^(NSString *_Nullable identifier, NSError *_Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
           FIRMessaging_STRONGIFY(self);
-          if (!self || error || !identifier.length) {
+          if (!self || !self.isAutoInitEnabled || error || !identifier.length) {
             return;
           }
 
@@ -903,6 +909,7 @@ BOOL FIRMessagingIsContextManagerMessage(NSDictionary *message) {
   if (cachedTokenInfo.token.length > 0 && [cachedTokenInfo.tokenType isEqualToString:@"FID"]) {
     // We always want to notify the delegate of the FID. If the FID is available now we notify
     // immediately.
+    [self.tokenManager updateDefaultFCMTokenInMemory:cachedTokenInfo.token];
     [self notifyDelegateOfFCMTokenAvailability];
     dispatch_async(dispatch_get_main_queue(), ^{
       safeCompletion(nil);
