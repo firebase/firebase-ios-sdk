@@ -16,8 +16,11 @@
 
 #include "Firestore/core/src/local/leveldb_remote_document_cache.h"
 
+#include <iterator>
+#include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include "Firestore/Protos/nanopb/firestore/local/maybe_document.nanopb.h"
@@ -27,6 +30,7 @@
 #include "Firestore/core/src/local/leveldb_persistence.h"
 #include "Firestore/core/src/local/local_serializer.h"
 #include "Firestore/core/src/local/query_context.h"
+#include "Firestore/core/src/model/document_key.h"
 #include "Firestore/core/src/model/document_key_set.h"
 #include "Firestore/core/src/model/model_fwd.h"
 #include "Firestore/core/src/model/mutable_document.h"
@@ -207,22 +211,88 @@ MutableDocumentMap LevelDbRemoteDocumentCache::GetAll(
     size_t limit) const {
   HARD_ASSERT(limit > 0u, "Limit should be at least 1");
   const auto parents = index_manager_->GetCollectionParents(collection_group);
-  std::vector<ResourcePath> collections;
-  collections.reserve(parents.size());
-  for (const auto& parent : parents) {
-    collections.push_back(parent.Append(collection_group));
+  if (parents.empty()) {
+    return MutableDocumentMap();
   }
 
-  MutableDocumentMap result;
-  for (auto path = collections.cbegin();
-       path != collections.cend() && result.size() < limit; path++) {
-    const auto remote_docs = GetDocumentsMatchingQuery(
-        core::QueryOrPipeline(Query(*path)), offset, limit - result.size());
-    for (const auto& doc : remote_docs) {
-      result = result.insert(doc.first, doc.second);
+  // Track the `limit` earliest distinct documents by (read_time, document_key)
+  // across all parent collections. Deduplicating by key prevents repeated
+  // updates to one document from consuming multiple slots of `limit`.
+  using ReadTimeEntry = std::pair<SnapshotVersion, DocumentKey>;
+  std::set<ReadTimeEntry> top_entries;
+  std::unordered_map<DocumentKey, SnapshotVersion, model::DocumentKeyHash>
+      selected_read_times;
+
+  auto it = db_->current_transaction()->NewIterator();
+  LevelDbRemoteDocumentReadTimeKey current_key;
+
+  for (const auto& parent : parents) {
+    ResourcePath path = parent.Append(collection_group);
+    std::string start_key =
+        LevelDbRemoteDocumentReadTimeKey::KeyPrefix(path, offset.read_time());
+    it->Seek(util::ImmediateSuccessor(start_key));
+
+    for (; it->Valid() && current_key.Decode(it->key()); it->Next()) {
+      if (current_key.collection_path() != path) {
+        break;
+      }
+
+      const SnapshotVersion& read_time = current_key.read_time();
+      // Only break on strictly greater read_time: LevelDB stores document IDs
+      // in bytewise order, while DocumentKey sorts legacy numeric IDs
+      // (__id<N>__) ahead of string IDs at equal read_time.
+      if (top_entries.size() == limit &&
+          read_time > top_entries.rbegin()->first) {
+        break;
+      }
+
+      DocumentKey document_key(path.Append(current_key.document_id()));
+      if (read_time == offset.read_time() &&
+          document_key <= offset.document_key()) {
+        continue;
+      }
+
+      ReadTimeEntry entry{read_time, document_key};
+      if (top_entries.size() == limit && !(entry < *top_entries.rbegin())) {
+        continue;
+      }
+
+      auto existing = selected_read_times.find(document_key);
+      if (existing != selected_read_times.end()) {
+        top_entries.erase(ReadTimeEntry{existing->second, document_key});
+        existing->second = read_time;
+        top_entries.insert(std::move(entry));
+        continue;
+      }
+
+      if (top_entries.size() == limit) {
+        auto largest = std::prev(top_entries.end());
+        selected_read_times.erase(largest->second);
+        top_entries.erase(largest);
+      }
+      selected_read_times.emplace(std::move(document_key), read_time);
+      top_entries.insert(std::move(entry));
     }
   }
-  return result;
+
+  // Decode all selected keys (including NoDocument and InvalidDocument entries)
+  // with their read times so IndexBackfiller always advances past deleted or
+  // evicted documents and purges stale index entries.
+  BackgroundQueue tasks(executor_.get());
+  AsyncResults<std::pair<DocumentKey, MutableDocument>> results;
+  for (const auto& entry : selected_read_times) {
+    tasks.Execute([this, &results, &entry] {
+      auto document = Get(entry.first).WithReadTime(entry.second);
+      results.Insert(std::make_pair(entry.first, std::move(document)));
+    });
+  }
+  tasks.AwaitAll();
+
+  MutableDocumentMap map;
+  for (auto& entry : results.Result()) {
+    map = map.insert(entry.first, std::move(entry.second));
+  }
+  return map;
 }
 
 MutableDocumentMap LevelDbRemoteDocumentCache::GetDocumentsMatchingQuery(

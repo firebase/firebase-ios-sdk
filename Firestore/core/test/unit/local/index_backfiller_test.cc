@@ -12,12 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "Firestore/core/src/local/index_backfiller.h"
+#include <random>
+
 #include "Firestore/core/src/core/filter.h"
 #include "Firestore/core/src/core/target.h"
 #include "Firestore/core/src/credentials/user.h"
+#include "Firestore/core/src/local/index_backfiller.h"
 #include "Firestore/core/src/local/leveldb_persistence.h"
+#include "Firestore/core/src/local/local_documents_view.h"
 #include "Firestore/core/src/local/local_store.h"
+#include "Firestore/core/src/local/query_result.h"
 #include "Firestore/core/src/model/delete_mutation.h"
 #include "Firestore/core/src/model/field_index.h"
 #include "Firestore/core/src/model/mutation.h"
@@ -110,6 +114,10 @@ class IndexBackfillerTest : public ::testing::Test {
 
   void SetMaxDocumentsToProcess(int new_max) const {
     index_backfiller_->SetMaxDocumentsToProcess(new_max);
+  }
+
+  static void SetMaxDocumentsToProcess(LocalStore* local_store, int new_max) {
+    local_store->index_backfiller()->SetMaxDocumentsToProcess(new_max);
   }
 
   void VerifyQueryResults(
@@ -552,6 +560,284 @@ TEST_F(IndexBackfillerTest, ReindexesDocumentsWhenNewIndexIsAdded) {
 
   VerifyQueryResults(query_a, {"coll/doc1"});
   VerifyQueryResults(query_b, {"coll/doc2"});
+}
+
+TEST_F(IndexBackfillerTest, BackfillsOldestDocumentsAcrossMultipleParents) {
+  SetMaxDocumentsToProcess(2);
+
+  AddFieldIndex("timeline_items", "foo");
+  // Earlier-sorting parent has a newer read time than the later-sorting parent.
+  AddDoc("users/a/timeline_items/doc_new", Version(200), "foo", 1);
+  AddDoc("users/m/timeline_items/doc1", Version(100), "foo", 1);
+  AddDoc("users/m/timeline_items/doc2", Version(100), "foo", 1);
+  AddDoc("users/m/timeline_items/doc3", Version(100), "foo", 1);
+
+  int documents_processed = static_cast<int>(local_store_.Backfill());
+  ASSERT_EQ(2, documents_processed);
+
+  auto field_index = index_manager_->GetFieldIndexes("timeline_items").at(0);
+  EXPECT_EQ(Version(100), field_index.index_state().index_offset().read_time());
+  EXPECT_EQ(DocumentKey::FromPathString("users/m/timeline_items/doc2"),
+            field_index.index_state().index_offset().document_key());
+
+  const auto collection_group_query =
+      testutil::CollectionGroupQuery("timeline_items")
+          .AddingFilter(Filter("foo", "==", 1));
+  VerifyQueryResults(collection_group_query, {"users/m/timeline_items/doc1",
+                                              "users/m/timeline_items/doc2"});
+
+  documents_processed = static_cast<int>(local_store_.Backfill());
+  ASSERT_EQ(2, documents_processed);
+
+  field_index = index_manager_->GetFieldIndexes("timeline_items").at(0);
+  EXPECT_EQ(Version(200), field_index.index_state().index_offset().read_time());
+
+  VerifyQueryResults(
+      collection_group_query,
+      {"users/a/timeline_items/doc_new", "users/m/timeline_items/doc1",
+       "users/m/timeline_items/doc2", "users/m/timeline_items/doc3"});
+
+  // Also verify single-collection execution through QueryEngine sees all three
+  // documents under users/m/timeline_items.
+  const auto single_collection_query =
+      Query("users/m/timeline_items").AddingFilter(Filter("foo", "==", 1));
+  const auto query_result =
+      local_store_.ExecuteQuery(core::QueryOrPipeline(single_collection_query),
+                                /*use_previous_results=*/true);
+  EXPECT_EQ(3u, query_result.documents().size());
+}
+
+TEST_F(IndexBackfillerTest, UsesDocumentKeyOffsetAcrossMultipleParents) {
+  SetMaxDocumentsToProcess(2);
+
+  AddFieldIndex("items", "foo");
+  AddDoc("users/a/items/doc1", Version(10), "foo", 1);
+  AddDoc("users/m/items/doc1", Version(10), "foo", 1);
+  AddDoc("users/z/items/doc1", Version(10), "foo", 1);
+
+  int documents_processed = static_cast<int>(local_store_.Backfill());
+  ASSERT_EQ(2, documents_processed);
+  auto field_index = index_manager_->GetFieldIndexes("items").at(0);
+  EXPECT_EQ(DocumentKey::FromPathString("users/m/items/doc1"),
+            field_index.index_state().index_offset().document_key());
+
+  documents_processed = static_cast<int>(local_store_.Backfill());
+  ASSERT_EQ(1, documents_processed);
+
+  VerifyQueryResults(
+      testutil::CollectionGroupQuery("items").AddingFilter(
+          Filter("foo", "==", 1)),
+      {"users/a/items/doc1", "users/m/items/doc1", "users/z/items/doc1"});
+}
+
+TEST_F(IndexBackfillerTest, HandlesDuplicateReadTimesWithLocalOverlays) {
+  SetMaxDocumentsToProcess(2);
+
+  AddFieldIndex("items", "foo");
+  // Update the same document twice so it has two remote_document_read_time
+  // rows, then add a newer document in another parent with a local delete.
+  AddDoc("users/a/items/doc1", Version(10), "foo", 1);
+  AddDoc("users/a/items/doc1", Version(20), "foo", 1);
+  AddDoc("users/b/items/doc2", Version(30), "foo", 1);
+  AddDoc("users/b/items/doc3", Version(40), "foo", 1);
+  AddMutationToOverlay("users/b/items/doc3",
+                       DeleteMutation("users/b/items/doc3"));
+
+  // Batch 1 should deduplicate doc1 and fill both slots with doc1 and doc2
+  // instead of prematurely consuming doc3's overlay.
+  int documents_processed = static_cast<int>(local_store_.Backfill());
+  ASSERT_EQ(2, documents_processed);
+
+  auto field_index = index_manager_->GetFieldIndexes("items").at(0);
+  EXPECT_EQ(Version(30), field_index.index_state().index_offset().read_time());
+  EXPECT_EQ(IndexOffset::InitialLargestBatchId(),
+            field_index.index_state().index_offset().largest_batch_id());
+
+  // Querying users/b/items before Batch 2 must not resurrect locally deleted
+  // doc3.
+  const auto query =
+      Query("users/b/items").AddingFilter(Filter("foo", "==", 1));
+  const auto query_result =
+      local_store_.ExecuteQuery(core::QueryOrPipeline(query),
+                                /*use_previous_results=*/true);
+  EXPECT_EQ(1u, query_result.documents().size());
+  EXPECT_TRUE(query_result.documents().contains(
+      DocumentKey::FromPathString("users/b/items/doc2")));
+}
+
+TEST_F(IndexBackfillerTest, AdvancesPastDeletedAndRemovedDocuments) {
+  SetMaxDocumentsToProcess(2);
+
+  AddFieldIndex("items", "foo");
+  AddDoc("users/a/items/deleted_doc", Version(10), "foo", 1);
+  ASSERT_EQ(1, static_cast<int>(local_store_.Backfill()));
+
+  const auto cg_query = testutil::CollectionGroupQuery("items").AddingFilter(
+      Filter("foo", "==", 1));
+  VerifyQueryResults(cg_query, {"users/a/items/deleted_doc"});
+
+  // Remotely delete deleted_doc (NoDocument) and cache + Remove() another doc
+  // across parents, followed by a live doc at a newer read time.
+  persistence_->Run("DeleteAndRemoveDocs", [&] {
+    remote_document_cache_->Add(
+        testutil::DeletedDoc("users/a/items/deleted_doc", 20), Version(20));
+    remote_document_cache_->Add(
+        Doc("users/b/items/evicted_doc", 10, Map("foo", 1)), Version(30));
+    remote_document_cache_->Remove(
+        DocumentKey::FromPathString("users/b/items/evicted_doc"));
+  });
+  AddDoc("users/c/items/live_doc", Version(40), "foo", 1);
+
+  // Batch 1 processes deleted_doc and evicted_doc, removing stale index entries
+  // and advancing the offset instead of livelocking.
+  ASSERT_EQ(2, static_cast<int>(local_store_.Backfill()));
+  VerifyQueryResults(cg_query, {});
+
+  // Batch 2 reaches live_doc cleanly.
+  ASSERT_EQ(1, static_cast<int>(local_store_.Backfill()));
+  VerifyQueryResults(cg_query, {"users/c/items/live_doc"});
+}
+
+TEST_F(IndexBackfillerTest, BackfillsNumericDocumentIdsAtEqualReadTime) {
+  SetMaxDocumentsToProcess(2);
+
+  AddFieldIndex("items", "foo");
+  AddDoc("users/m/items/A", Version(100), "foo", 1);
+  AddDoc("users/m/items/B", Version(100), "foo", 1);
+  AddDoc("users/m/items/C", Version(100), "foo", 1);
+  AddDoc("users/m/items/__id10__", Version(100), "foo", 1);
+  AddDoc("users/m/items/__id2__", Version(100), "foo", 1);
+
+  const auto cg_query = testutil::CollectionGroupQuery("items").AddingFilter(
+      Filter("foo", "==", 1));
+
+  // Numeric IDs sort ahead of string IDs in DocumentKey order (__id2__,
+  // __id10__, A, B, C).
+  ASSERT_EQ(2, static_cast<int>(local_store_.Backfill()));
+  VerifyQueryResults(cg_query,
+                     {"users/m/items/__id2__", "users/m/items/__id10__"});
+
+  ASSERT_EQ(2, static_cast<int>(local_store_.Backfill()));
+  ASSERT_EQ(1, static_cast<int>(local_store_.Backfill()));
+  VerifyQueryResults(cg_query,
+                     {"users/m/items/__id2__", "users/m/items/__id10__",
+                      "users/m/items/A", "users/m/items/B", "users/m/items/C"});
+}
+
+TEST(IndexBackfillerRandomizedTest, MultiParentBackfillMatchesFullScan) {
+  std::mt19937 rng(17308);
+  const std::vector<std::string> collections = {
+      "items", "users/a/items", "users/m/items", "users/z/items"};
+  const std::vector<std::string> doc_ids = {"doc0", "doc1",    "doc2",    "A",
+                                            "B",    "__id2__", "__id10__"};
+
+  for (int trial = 0; trial < 20; ++trial) {
+    auto persistence = LevelDbPersistenceForTesting();
+    CountingQueryEngine query_engine;
+    const auto user = credentials::User::Unauthenticated();
+    LocalStore local_store(persistence.get(), &query_engine, user);
+    auto* remote_cache = persistence->remote_document_cache();
+    auto* overlay_cache = persistence->GetDocumentOverlayCache(user);
+    auto* index_manager = persistence->GetIndexManager(user);
+    auto* mutation_queue = persistence->GetMutationQueue(user, index_manager);
+    LocalDocumentsView oracle_view(remote_cache, mutation_queue, overlay_cache,
+                                   index_manager);
+
+    persistence->Run("StartIndexManager", [&] {
+      index_manager->Start();
+      index_manager->AddFieldIndex(
+          MakeFieldIndex("items", "foo", Segment::Kind::kAscending));
+    });
+
+    int batch_cap = static_cast<int>(rng() % 6) + 1;
+    IndexBackfillerTest::SetMaxDocumentsToProcess(&local_store, batch_cap);
+
+    int next_batch_id = 1;
+    int max_read_time = 1;
+    auto apply_random_ops = [&](int op_count, int min_read_time) {
+      persistence->Run("ApplyRandomOps", [&] {
+        for (int i = 0; i < op_count; ++i) {
+          const std::string& coll = collections[rng() % collections.size()];
+          const std::string& id = doc_ids[rng() % doc_ids.size()];
+          std::string path = coll + "/" + id;
+          int read_time = min_read_time + static_cast<int>(rng() % 12);
+          max_read_time = std::max(max_read_time, read_time);
+          int action = static_cast<int>(rng() % 10);
+
+          if (action < 5) {
+            int val = (rng() % 2 == 0) ? 1 : 2;
+            remote_cache->Add(Doc(path, read_time, Map("foo", val)),
+                              Version(read_time));
+          } else if (action < 7) {
+            remote_cache->Add(testutil::DeletedDoc(path, read_time),
+                              Version(read_time));
+          } else if (action == 7) {
+            remote_cache->Remove(DocumentKey::FromPathString(path));
+          } else if (action == 8) {
+            int val = (rng() % 2 == 0) ? 1 : 2;
+            overlay_cache->SaveOverlays(
+                next_batch_id++,
+                {{DocumentKey::FromPathString(path),
+                  testutil::SetMutation(path, Map("foo", val))}});
+          } else {
+            overlay_cache->SaveOverlays(
+                next_batch_id++,
+                {{DocumentKey::FromPathString(path), DeleteMutation(path)}});
+          }
+        }
+      });
+    };
+
+    auto assert_matches_full_scan = [&] {
+      std::vector<core::Query> queries;
+      for (const auto& coll : collections) {
+        queries.push_back(Query(coll).AddingFilter(Filter("foo", "==", 1)));
+      }
+      queries.push_back(testutil::CollectionGroupQuery("items").AddingFilter(
+          Filter("foo", "==", 1)));
+
+      for (const auto& query : queries) {
+        auto indexed = local_store.ExecuteQuery(core::QueryOrPipeline(query),
+                                                /*use_previous_results=*/true);
+        auto expected = persistence->Run("FullScanOracle", [&] {
+          return oracle_view.GetDocumentsMatchingQuery(
+              core::QueryOrPipeline(query), IndexOffset::None());
+        });
+        ASSERT_EQ(indexed.documents().size(), expected.size())
+            << "trial=" << trial << " query=" << query.ToString();
+        for (const auto& kv : expected) {
+          ASSERT_TRUE(indexed.documents().contains(kv.first))
+              << "trial=" << trial << " missing key=" << kv.first.ToString()
+              << " query=" << query.ToString();
+        }
+      }
+    };
+
+    // Populate initial multi-parent cache, step partway through backfill,
+    // inject newer remote writes/overlays, then drain to completion.
+    apply_random_ops(30, /*min_read_time=*/1);
+    assert_matches_full_scan();
+
+    for (int step = 0; step < 3; ++step) {
+      local_store.Backfill();
+      assert_matches_full_scan();
+    }
+
+    apply_random_ops(15, /*min_read_time=*/max_read_time + 1);
+    assert_matches_full_scan();
+
+    bool drained = false;
+    for (int step = 0; step < 100; ++step) {
+      size_t processed = local_store.Backfill();
+      assert_matches_full_scan();
+      if (processed == 0) {
+        drained = true;
+        break;
+      }
+    }
+    ASSERT_TRUE(drained) << "trial=" << trial << " livelocked during backfill";
+    persistence->Shutdown();
+  }
 }
 
 }  // namespace local
