@@ -1,5 +1,6 @@
 # Unreleased
-- [feature] Initial release of Firebase SQL, which reads and writes the Cloud SQL
-  for PostgreSQL database of a Firebase SQL service through its PostgREST API.
-  Requests carry the Firebase Authentication and Firebase App Check tokens of the
-  app.
+- [feature] Initial release of Firebase SQL through Swift Package Manager.
+  Read and write data in Cloud SQL for PostgreSQL through the PostgREST API.
+  Requests include the app's Firebase Authentication and Firebase App Check
+  tokens when available. Service configuration rejects blank identifiers and
+  defaults to port 443 for HTTPS or 80 for HTTP.

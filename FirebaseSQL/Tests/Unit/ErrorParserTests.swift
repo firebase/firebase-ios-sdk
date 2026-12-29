@@ -275,6 +275,12 @@ final class ErrorParserTests: XCTestCase {
       ("postgrest;error=\"42P01\"", "42P01"),
       ("PostgREST ; error = PGRST100", "PGRST100"),
       (#"Envoy; error=connection_timeout, PostgREST; error=PGRST301; details="x""#, "PGRST301"),
+      (#"PostgREST; details="a, b; c"; error="PGRST116""#, "PGRST116"),
+      (#"PostgREST; details="a; error=ignored; b"; error=42501"#, "42501"),
+      (#"PostgREST; details="a\", b; c"; error=42P01"#, "42P01"),
+      (#"Envoy; details="a, PostgREST; error=ignored""#, nil),
+      (#"PostgREST; error="", PostgREST; error=42501"#, "42501"),
+      ("PostgREST; error=, PostgREST; error=42501", "42501"),
       ("PostgREST; details=x", nil),
       ("Envoy; error=x", nil),
       ("PostgREST; error=", nil),
@@ -285,6 +291,14 @@ final class ErrorParserTests: XCTestCase {
     for (header, code) in cases {
       XCTAssertEqual(ResponseErrorParser.postgrestCode(inProxyStatus: header), code, header)
     }
+  }
+
+  func testBodylessDatabaseErrorKeepsItsCategoryWithQuotedProxyDetails() {
+    let header = #"PostgREST; details="a, b; c"; error="42501""#
+    let result = error(status: 401, body: "", proxyStatus: header)
+
+    XCTAssertEqual(result.category, .postgrest)
+    XCTAssertEqual(result.code, "42501")
   }
 
   func testAProxyStatusWithoutPostgrestCodeGivesAPlatformError() {
@@ -412,6 +426,17 @@ final class ErrorParserTests: XCTestCase {
     XCTAssertEqual(FirebaseSQLError.Code.terminated, "TERMINATED")
   }
 
+  func testInvalidHeaderNameTakesPrecedenceOverReservedHeader() {
+    // The Kelvin sign lowercases to ASCII k, but isn't itself a valid header name character.
+    let invalid = HTTPHeaders.validationError(name: "x-firebase-appchec\u{212A}", value: "a",
+                                              source: "setHeader()")
+    let reserved = HTTPHeaders.validationError(name: "X-Firebase-AppCheck", value: "a",
+                                               source: "setHeader()")
+
+    XCTAssertEqual(invalid?.code, FirebaseSQLError.Code.invalidArgument)
+    XCTAssertEqual(reserved?.code, FirebaseSQLError.Code.reservedHeader)
+  }
+
   func testErrorsWithEqualFieldsAreEqual() {
     let error = FirebaseSQLError(message: "m", category: .postgrest, code: "c", status: 400,
                                  details: "d", hint: "h")
@@ -430,11 +455,13 @@ final class ErrorParserTests: XCTestCase {
                        hint: nil),
     ]
 
-    XCTAssertEqual(error, FirebaseSQLError(message: "m", category: .postgrest, code: "c",
-                                           status: 400, details: "d", hint: "h"))
+    let equal = FirebaseSQLError(message: "m", category: .postgrest, code: "c", status: 400,
+                                 details: "d", hint: "h")
+    XCTAssertEqual(error, equal)
+    XCTAssertEqual(error.hashValue, equal.hashValue)
     for other in different {
       XCTAssertNotEqual(error, other)
     }
-    XCTAssertEqual(Set([error, error] + different).count, 1 + different.count)
+    XCTAssertEqual(Set([error, equal] + different).count, 1 + different.count)
   }
 }

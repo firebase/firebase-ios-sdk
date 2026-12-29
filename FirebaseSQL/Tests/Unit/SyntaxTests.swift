@@ -427,8 +427,7 @@ final class SyntaxTests: XCTestCase {
     XCTAssertEqual(SQLConstants.logService, "[FirebaseSQL]")
     XCTAssertEqual(
       SQLConstants.terminatedMessage,
-      "The SQL instance has been terminated; call SQL.sql(config:) or SQL.sql(app:config:) to " +
-        "get a new instance."
+      "The SQL instance has been terminated; call SQL.sql or SQL.initialize to get a new instance."
     )
   }
 }
