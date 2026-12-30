@@ -9,6 +9,7 @@ on:
     paths:
     - 'FirebaseAuth**'
     - 'FirebaseAuth/Interop/*.h'
+    - 'FirebaseTestingSupport/Auth/**'
     # The wire compatibility unit tests use the shared HTTPWireRecorder.
     - 'FirebaseTestingSupport/WireCompatibility/**'
     # Requests go through FirebaseCoreInternal's HTTP client.
@@ -42,6 +43,13 @@ jobs:
       buildonly_platforms: macOS
       # The unit tests cover deprecated APIs such as `updateEmail(to:)`.
       ignore_deprecation_warnings: true
+
+  # `PhoneAuthProviderFake` is iOS only, like `PhoneAuthProvider`.
+  spm_testing_support:
+    uses: ./.github/workflows/_spm.yml
+    with:
+      target: AuthTestingSupportTests
+      platforms: '["iOS"]'
 
   spm_app_extension:
     uses: ./.github/workflows/_spm.yml

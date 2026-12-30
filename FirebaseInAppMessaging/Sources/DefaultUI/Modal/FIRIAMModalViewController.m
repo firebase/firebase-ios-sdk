@@ -44,6 +44,10 @@
 @property(weak, nonatomic) IBOutlet NSLayoutConstraint *buttonTopToBodyBottomConstraint;
 @property(weak, nonatomic) IBOutlet NSLayoutConstraint *imageActualHeightConstraint;
 
+// centers the message card horizontally; its constant is adjusted at runtime so that the card is
+// centered in the safe area rather than in the whole view
+@property(weak, nonatomic) IBOutlet NSLayoutConstraint *messageCardCenterXConstraint;
+
 // constraints manipulated further in portrait mode
 @property(weak, nonatomic) IBOutlet NSLayoutConstraint *titleLabelHeightConstraint;
 @property(weak, nonatomic) IBOutlet NSLayoutConstraint *buttonBottomToContainerBottomInPortraitMode;
@@ -403,6 +407,13 @@ struct TitleBodyButtonHeightInfo {
     self.cardLeadingMarginInLandscapeMode.constant = self.view.window.frame.size.width / 5;
   }
 
+  // The card is centered in the safe area (see viewDidLayoutSubviews), so this margin applies to
+  // both sides of the card. Keep the card at least 30 points inside the safe area, the same as in
+  // portrait mode, so that the close button, which is centered on the card's top-right corner,
+  // stays clear of the sensor housing or a status bar on a side edge.
+  self.cardLeadingMarginInLandscapeMode.constant =
+      fmax(self.cardLeadingMarginInLandscapeMode.constant, self.view.safeAreaInsets.left + 30);
+
   // this makes sure titleLabel gets correct width to be ready for later's height estimate for the
   // text & button column
   [self.messageCardView layoutIfNeeded];
@@ -430,6 +441,12 @@ struct TitleBodyButtonHeightInfo {
 
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
+
+  // Center the card in the safe area. The safe area can be off-center horizontally, for example
+  // when there is a status bar on the right edge of the outer display of iPhone Duo. Centering in
+  // the whole view would put the card's trailing edge and its close button under that status bar.
+  UIEdgeInsets safeAreaInsets = self.view.safeAreaInsets;
+  self.messageCardCenterXConstraint.constant = (safeAreaInsets.left - safeAreaInsets.right) / 2;
 
   if (self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular ||
       self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) {

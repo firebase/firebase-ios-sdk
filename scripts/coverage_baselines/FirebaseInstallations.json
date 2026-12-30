@@ -1,0 +1,103 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "InstallationsUnit"
+    ],
+    "sources": [
+      "FirebaseInstallations/Source/Library"
+    ]
+  },
+  "files": {
+    "FirebaseInstallations/Source/Library/Errors/FIRInstallationsErrorUtil.m": {
+      "covered": 58,
+      "lines": 85,
+      "percent": 68.24
+    },
+    "FirebaseInstallations/Source/Library/Errors/FIRInstallationsHTTPError.m": {
+      "covered": 40,
+      "lines": 42,
+      "percent": 95.24
+    },
+    "FirebaseInstallations/Source/Library/FIRInstallations.m": {
+      "covered": 182,
+      "lines": 200,
+      "percent": 91.0
+    },
+    "FirebaseInstallations/Source/Library/FIRInstallationsAuthTokenResult.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseInstallations/Source/Library/FIRInstallationsItem.m": {
+      "covered": 101,
+      "lines": 101,
+      "percent": 100.0
+    },
+    "FirebaseInstallations/Source/Library/IIDMigration/FIRInstallationsIIDStore.m": {
+      "covered": 29,
+      "lines": 172,
+      "percent": 16.86
+    },
+    "FirebaseInstallations/Source/Library/IIDMigration/FIRInstallationsIIDTokenStore.m": {
+      "covered": 7,
+      "lines": 86,
+      "percent": 8.14
+    },
+    "FirebaseInstallations/Source/Library/InstallationsAPI/FIRInstallationsAPIService.m": {
+      "covered": 384,
+      "lines": 394,
+      "percent": 97.46
+    },
+    "FirebaseInstallations/Source/Library/InstallationsAPI/FIRInstallationsItem+RegisterInstallationAPI.m": {
+      "covered": 59,
+      "lines": 86,
+      "percent": 68.6
+    },
+    "FirebaseInstallations/Source/Library/InstallationsIDController/FIRCurrentDateProvider.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseInstallations/Source/Library/InstallationsIDController/FIRInstallationsBackoffController.m": {
+      "covered": 62,
+      "lines": 65,
+      "percent": 95.38
+    },
+    "FirebaseInstallations/Source/Library/InstallationsIDController/FIRInstallationsIDController.m": {
+      "covered": 448,
+      "lines": 452,
+      "percent": 99.12
+    },
+    "FirebaseInstallations/Source/Library/InstallationsIDController/FIRInstallationsSingleOperationPromiseCache.m": {
+      "covered": 42,
+      "lines": 45,
+      "percent": 93.33
+    },
+    "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStore.m": {
+      "covered": 162,
+      "lines": 162,
+      "percent": 100.0
+    },
+    "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredAuthToken.m": {
+      "covered": 33,
+      "lines": 39,
+      "percent": 84.62
+    },
+    "FirebaseInstallations/Source/Library/InstallationsStore/FIRInstallationsStoredItem.m": {
+      "covered": 34,
+      "lines": 40,
+      "percent": 85.0
+    }
+  },
+  "total": {
+    "covered": 1657,
+    "lines": 1985,
+    "percent": 83.48
+  },
+  "unmeasured": [
+    "FirebaseInstallations/Source/Library/FIRInstallationsLogger.m"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

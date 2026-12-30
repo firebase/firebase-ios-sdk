@@ -4,6 +4,11 @@
   be treated as the same one, so Messaging skipped its own handling of the
   second (analytics logging, local-time scheduling, and link handling).
   (#17210)
+- [fixed] Fixed a crash at app launch with `NSInternalInconsistencyException`
+  when Messaging can't open or create its local database, for example because
+  the device's storage is full. Messaging now logs the error and continues. The
+  crash affected release builds that install Firebase with Swift Package
+  Manager. (#17204)
 
 # 13.3.0
 - [fixed] Fixed a potential crash when

@@ -345,6 +345,22 @@
         },
         "type": "object"
       },
+      "GoogleAiGenerativelanguageV1betaAudioMetadata": {
+        "description": "Metadata describes the input audio content.\nSet this in `Part.audio_metadata` or `FunctionResponsePart.audio_metadata`\nwhen `inline_data` or `file_data` contains audio to configure static audio\npreprocessing.",
+        "properties": {
+          "endOffset": {
+            "description": "Optional. The end offset of the audio, relative to the start of the\naudio stream.",
+            "format": "google-duration",
+            "type": "string"
+          },
+          "startOffset": {
+            "description": "Optional. The start offset of the audio, relative to the start of the\naudio stream.",
+            "format": "google-duration",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "GoogleAiGenerativelanguageV1betaAudioResponseFormat": {
         "description": "Configuration for audio output format.",
         "properties": {
@@ -1395,6 +1411,39 @@
         },
         "type": "object"
       },
+      "GoogleAiGenerativelanguageV1betaDocumentMetadata": {
+        "description": "Metadata describes the input document content.\nSet this in `Part.document_metadata` or\n`FunctionResponsePart.document_metadata` when `inline_data` or `file_data`\ncontains a document to configure static document preprocessing.",
+        "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [PAGE_IMAGE] when DocumentMetadata is set. When\nDocumentMetadata is not set, default document processing is used (for\nexample, page images for PDFs).",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "PAGE_IMAGE",
+                "PAGE_TEXT"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Rendered page images.",
+                "Extracted page text."
+              ]
+            },
+            "type": "array"
+          },
+          "endPage": {
+            "description": "Optional. 1-indexed inclusive end page.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "startPage": {
+            "description": "Optional. 1-indexed inclusive start page.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "GoogleAiGenerativelanguageV1betaDynamicRetrievalConfig": {
         "description": "Describes the options to customize dynamic retrieval.",
         "properties": {
@@ -1625,7 +1674,7 @@
             "additionalProperties": {
               "description": "Properties of the object."
             },
-            "description": "Required. The function response in JSON object format.\nCallers can use any keys of their choice that fit the function's syntax\nto return the function output, e.g. \"output\", \"result\", etc.\nIn particular, if the function call failed to execute, the response can\nhave an \"error\" key to return error details to the model.\n\nMultimedia can be included by using a subobject containing a single \"$ref\"\nkey whose value is the `inline_data.display_name` of a\n`FunctionResponsePart` holding the multimedia.\nSee https://aistudio.google.com/docs/function-calling#multimodal.",
+            "description": "Required. The function response in JSON object format.\nCallers can use any keys of their choice that fit the function's syntax\nto return the function output, e.g. \"output\", \"result\", etc.\nIn particular, if the function call failed to execute, the response can\nhave an \"error\" key to return error details to the model.\n\nMultimedia can be included by using a subobject containing a single \"$ref\"\nkey whose value is the `inline_data.display_name` or\n`file_data.display_name` of a `FunctionResponsePart` holding the\nmultimedia. See [Multimodal function\nresponses](https://aistudio.google.com/docs/function-calling#multimodal).",
             "type": "object"
           },
           "scheduling": {
@@ -1664,7 +1713,7 @@
             "type": "string"
           },
           "displayName": {
-            "description": "Optional. Display name of the blob.\nUsed to provide a label or filename to distinguish blobs.",
+            "description": "Optional. Display name of the blob.\nUsed to provide a label or filename to distinguish blobs, and to reference\nthe blob from `FunctionResponse.response` (for example, via\n`{\"$ref\": \"DISPLAY_NAME\"}`).",
             "type": "string"
           },
           "mimeType": {
@@ -1678,7 +1727,7 @@
         "description": "URI based data for function response.",
         "properties": {
           "displayName": {
-            "description": "Optional. Display name of the file.\nUsed to provide a label or filename to distinguish file data.",
+            "description": "Optional. Display name of the file.\nUsed to provide a label or filename to distinguish file data, and to\nreference the file from `FunctionResponse.response` (for example, via\n`{\"$ref\": \"DISPLAY_NAME\"}`).",
             "type": "string"
           },
           "fileUri": {
@@ -1686,7 +1735,7 @@
             "type": "string"
           },
           "mimeType": {
-            "description": "The IANA standard MIME type of the source data.",
+            "description": "The IANA standard MIME type of the source data.\nIf an unsupported MIME type is provided, an error will be returned. For a\ncomplete list of supported types, see [Multimodal function\nresponses](https://aistudio.google.com/docs/function-calling#multimodal)\nand [Supported file\nformats](https://aistudio.google.com/docs/file-input-methods#supported-content-types).",
             "type": "string"
           }
         },
@@ -1696,8 +1745,24 @@
         "type": "object"
       },
       "GoogleAiGenerativelanguageV1betaFunctionResponsePart": {
-        "description": "A datatype containing media that is part of a `FunctionResponse` message.\n\nA `FunctionResponsePart` consists of data which has an associated datatype. A\n`FunctionResponsePart` can only contain one of the accepted types in\n`FunctionResponsePart.data`.\n\nA `FunctionResponsePart` must have a fixed IANA MIME type identifying the\ntype and subtype of the media if the `inline_data` field is filled with raw\nbytes.",
+        "description": "A datatype containing media that is part of a `FunctionResponse` message.\n\nA `FunctionResponsePart` consists of data which has an associated datatype. A\n`FunctionResponsePart` can only contain one of the accepted types in\n`FunctionResponsePart.data`.\n\nMedia can be passed as raw bytes (`inline_data`) or by URI (`file_data`) with\nan IANA MIME type identifying the type and subtype of the media.",
         "properties": {
+          "audioMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaAudioMetadata"
+              }
+            ],
+            "description": "Optional. Audio metadata. The metadata should only be specified while the audio\ndata is presented in inline_data or file_data."
+          },
+          "documentMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaDocumentMetadata"
+              }
+            ],
+            "description": "Optional. Document metadata. The metadata should only be specified while the\ndocument data is presented in inline_data or file_data."
+          },
           "fileData": {
             "allOf": [
               {
@@ -1727,6 +1792,30 @@
               "Fixed-rate frame extraction. All frames placed in context.",
               "Model-driven dynamic navigation. Recommended for most use cases."
             ]
+          },
+          "mediaResolution": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MediaResolution"
+              }
+            ],
+            "description": "Optional. Media resolution for the input media."
+          },
+          "spreadsheetMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaSpreadsheetMetadata"
+              }
+            ],
+            "description": "Optional. Spreadsheet metadata. The metadata should only be specified while the\nspreadsheet data is presented in inline_data or file_data."
+          },
+          "videoMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaVideoMetadata"
+              }
+            ],
+            "description": "Optional. Video metadata. The metadata should only be specified while the video\ndata is presented in inline_data or file_data."
           }
         },
         "type": "object"
@@ -1734,6 +1823,14 @@
       "GoogleAiGenerativelanguageV1betaGenerateContentRequest": {
         "description": "Request to generate a completion from the model.",
         "properties": {
+          "cacheControl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaRequestCacheControl"
+              }
+            ],
+            "description": "Optional. Request-level prefix caching controls. When omitted, the project or\nplatform default applies. Cannot be combined with `cached_content` unless\n`mode` is `OFF` (returns `INVALID_ARGUMENT`)."
+          },
           "cachedContent": {
             "description": "Optional. The name of the content\n[cached](https://aistudio.google.com/docs/caching) to use as context\nto serve the prediction. Format: `cachedContents/{cachedContent}`",
             "type": "string"
@@ -2583,9 +2680,59 @@
             "description": "Optional. The aspect ratio of the image to generate. Supported aspect ratios: `1:1`,\n`1:4`, `4:1`, `1:8`, `8:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`,\n`9:16`, `16:9`, or `21:9`.\n\nIf not specified, the model will choose a default aspect ratio based on any\nreference images provided.",
             "type": "string"
           },
+          "background": {
+            "description": "Optional. Background transparency mode for generated images.",
+            "enum": [
+              "BACKGROUND_UNSPECIFIED",
+              "AUTO",
+              "TRANSPARENT",
+              "OPAQUE"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Default value. Treated as `AUTO`.",
+              "The model automatically decides whether the background is transparent or\nopaque based on the prompt. Supported when the output MIME type is\n`image/png`, `image/jpeg`, or unset (when unset, transparent images are\nreturned as `image/png` and opaque images as `image/jpeg`).",
+              "Generates an image with a transparent background. Supported when the\noutput MIME type is `image/png` or unset (unset returns `image/png`);\nfails with `INVALID_ARGUMENT` when the output MIME type is `image/jpeg`.",
+              "Generates an image with an opaque background."
+            ]
+          },
           "imageSize": {
             "description": "Optional. Specifies the size of generated images. Supported values are `512`, `1K`,\n`2K`, `4K`. If not specified, the model will use default value `1K`.",
             "type": "string"
+          },
+          "task": {
+            "description": "Optional. Optional image task. If not set, the model decides what to do from the\nprompt and input images.",
+            "enum": [
+              "TASK_UNSPECIFIED",
+              "UPSCALE",
+              "SVG_LAYERING"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "The model decides what to do from the prompt and input images.",
+              "Upscales the input images to `image_size` without changing their\ncontent. Returns one image per input image, in input order.",
+              "Generates an image as separate SVG layers."
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GoogleAiGenerativelanguageV1betaImageMetadata": {
+        "description": "Metadata describing how the model uses an input image.",
+        "properties": {
+          "referenceType": {
+            "description": "Optional. How the model uses this image.",
+            "enum": [
+              "REFERENCE_TYPE_UNSPECIFIED",
+              "BASE_IMAGE",
+              "MASK"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Default value. No masked-editing role is assigned to the image.",
+              "The image to edit; the mask is applied to it. At most one per turn.\nIf no image is marked, the model selects the image to edit.",
+              "A mask over the base image. White pixels mark the area to edit.\nExactly one per masked edit; must match the base image's size."
+            ]
           }
         },
         "type": "object"
@@ -2667,12 +2814,14 @@
             "description": "Optional. The MIME type of the image output.",
             "enum": [
               "MIME_TYPE_UNSPECIFIED",
-              "IMAGE_JPEG"
+              "IMAGE_JPEG",
+              "IMAGE_PNG"
             ],
             "type": "string",
             "x-google-enum-descriptions": [
               "Default value. This value is unused.",
-              "JPEG image format."
+              "JPEG image format.",
+              "PNG image format."
             ]
           }
         },
@@ -2740,7 +2889,7 @@
         "description": "Media resolution for tokenization.",
         "properties": {
           "level": {
-            "description": "The tokenization quality used for given media.\n for Gemini API support .",
+            "description": "The tokenization quality used for given media.",
             "enum": [
               "MEDIA_RESOLUTION_UNSPECIFIED",
               "MEDIA_RESOLUTION_LOW",
@@ -2873,6 +3022,14 @@
       "GoogleAiGenerativelanguageV1betaPart": {
         "description": "A datatype containing media that is part of a multi-part `Content` message.\n\nA `Part` consists of data which has an associated datatype. A `Part` can only\ncontain one of the accepted types in `Part.data`.\n\nA `Part` must have a fixed IANA MIME type identifying the type and subtype\nof the media if the `inline_data` field is filled with raw bytes.",
         "properties": {
+          "audioMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaAudioMetadata"
+              }
+            ],
+            "description": "Optional. Audio metadata. The metadata should only be specified while the audio\ndata is presented in inline_data or file_data."
+          },
           "audioTranscription": {
             "allOf": [
               {
@@ -2888,6 +3045,14 @@
               }
             ],
             "description": "Result of executing the `ExecutableCode`."
+          },
+          "documentMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaDocumentMetadata"
+              }
+            ],
+            "description": "Optional. Document metadata. The metadata should only be specified while the\ndocument data is presented in inline_data or file_data."
           },
           "executableCode": {
             "allOf": [
@@ -2920,6 +3085,14 @@
               }
             ],
             "description": "The result output of a `FunctionCall` that contains a string\nrepresenting the `FunctionDeclaration.name` and a structured JSON\nobject containing any output from the function is used as context to\nthe model."
+          },
+          "imageMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaImageMetadata"
+              }
+            ],
+            "description": "Optional. Metadata describing how the model uses an input image. Only valid on parts\nthat contain an image."
           },
           "inlineData": {
             "allOf": [
@@ -2965,6 +3138,14 @@
               }
             ],
             "description": "Optional. Metadata applied to text parts to customize how they should be spoken or\nsynthesized, such as specifying speaker identity or speaking style."
+          },
+          "spreadsheetMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleAiGenerativelanguageV1betaSpreadsheetMetadata"
+              }
+            ],
+            "description": "Optional. Spreadsheet metadata. The metadata should only be specified while the\nspreadsheet data is presented in inline_data or file_data."
           },
           "text": {
             "description": "Inline text.",
@@ -3118,6 +3299,27 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "GoogleAiGenerativelanguageV1betaRequestCacheControl": {
+        "description": "Request-level prefix caching controls.",
+        "properties": {
+          "mode": {
+            "description": "Required. Request-level prefix caching mode. Omitting `cache_control` applies the\nproject or platform default.",
+            "enum": [
+              "MODE_UNSPECIFIED",
+              "OFF"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Unspecified caching mode. Set `mode` explicitly when `cache_control` is\nprovided on the request.",
+              "Disables all cache writes for this request while still allowing\ncached-read lookups."
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ],
         "type": "object"
       },
       "GoogleAiGenerativelanguageV1betaResponseFormatConfig": {
@@ -3499,6 +3701,22 @@
             ],
             "description": "Optional. The configuration for the multi-speaker setup.\nIt is mutually exclusive with the voice_config field."
           },
+          "textNormalization": {
+            "description": "Optional. Controls text normalization before speech synthesis.",
+            "enum": [
+              "TEXT_NORMALIZATION_UNSPECIFIED",
+              "AUTO",
+              "ENABLED",
+              "DISABLED"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Unspecified text normalization mode. Defaults to `AUTO`.",
+              "Automatically determines whether to apply text normalization based on\nthe model and speech mode.",
+              "Enables text normalization for numbers, currencies, dates, and units.",
+              "Disables text normalization for pre-normalized or phonetic inputs."
+            ]
+          },
           "voiceConfig": {
             "allOf": [
               {
@@ -3519,6 +3737,40 @@
           },
           "style": {
             "description": "Optional. Optional style instruction for the speech synthesis.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GoogleAiGenerativelanguageV1betaSpreadsheetMetadata": {
+        "description": "Metadata describes the input spreadsheet content.\nSet this in `Part.spreadsheet_metadata` or\n`FunctionResponsePart.spreadsheet_metadata` when `inline_data` or\n`file_data` contains a spreadsheet to configure static spreadsheet\npreprocessing.",
+        "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [DATA, FORMULAS] when SpreadsheetMetadata is set.",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "DATA",
+                "FORMULAS",
+                "VISUAL"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Cell values, merges, and formats.",
+                "Formula expressions and their computed results.",
+                "A rendered image of the sheet."
+              ]
+            },
+            "type": "array"
+          },
+          "sheetIndex": {
+            "description": "Optional. The 1-indexed index of the sheet to extract, in workbook order.\nIf not set, all sheets are extracted.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "visibleCells": {
+            "description": "Optional. The range of cells to extract, in A1 notation (e.g. \"A1:D10\").\nIf not set, the full occupied area of the sheet is used.",
             "type": "string"
           }
         },
@@ -3566,7 +3818,8 @@
               "MINIMAL",
               "LOW",
               "MEDIUM",
-              "HIGH"
+              "HIGH",
+              "XHIGH"
             ],
             "type": "string",
             "x-google-enum-descriptions": [
@@ -3574,7 +3827,8 @@
               "Little to no thinking.",
               "Low thinking level.",
               "Medium thinking level.",
-              "High thinking level."
+              "High thinking level.",
+              "XHigh thinking level."
             ]
           }
         },
@@ -4067,6 +4321,25 @@
       "GoogleAiGenerativelanguageV1betaVideoMetadata": {
         "description": "Metadata describes the input video content.\nSet this in `Part.video_metadata` or `FunctionResponsePart.video_metadata`\nwhen `inline_data` or `file_data` contains video to configure static video\npreprocessing (such as time clipping, frame rate, maximum frame count, or\nextracted content layers).",
         "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [FRAMES, AUDIO].",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "FRAMES",
+                "AUDIO",
+                "TRANSCRIPT"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Extract video frames.",
+                "Extract audio track.",
+                "Extract audio transcript."
+              ]
+            },
+            "type": "array"
+          },
           "endOffset": {
             "description": "Optional. The end offset of the video.",
             "format": "google-duration",
@@ -4159,6 +4432,22 @@
         "required": [
           "apiKeySecretVersion"
         ],
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1AudioMetadata": {
+        "description": "Metadata describes the input audio content.\nSet this in `Part.audio_metadata` or `FunctionResponsePart.audio_metadata`\nwhen `inline_data` or `file_data` contains audio to configure static audio\npreprocessing.",
+        "properties": {
+          "endOffset": {
+            "description": "Optional. The end offset of the audio, relative to the start of the audio stream.",
+            "format": "google-duration",
+            "type": "string"
+          },
+          "startOffset": {
+            "description": "Optional. The start offset of the audio, relative to the start of the audio stream.",
+            "format": "google-duration",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "GoogleCloudAiplatformV1beta1AudioResponseFormat": {
@@ -4551,7 +4840,7 @@
         "type": "object"
       },
       "GoogleCloudAiplatformV1beta1BidiGenerateContentClientContent": {
-        "description": "Incremental update of the current conversation delivered from the client.\nAll the content here is unconditionally appended to the conversation\nhistory and used as part of the prompt to the model to generate content.\n\nA message here will interrupt any current model generation.",
+        "description": "Incremental update of the current conversation delivered from the client.\nAll the content here is unconditionally appended to the conversation\nhistory and used as part of the prompt to the model to generate content.\n\nFor conversational Live models, a message here interrupts any current model\ngeneration. For TTS models, `turn_complete = false` queues text, style, and\nspeed without interrupting active audio generation, and `turn_complete =\ntrue` flushes the turn.",
         "properties": {
           "turnComplete": {
             "description": "Optional. If true, indicates that the server content generation should start with\nthe currently accumulated prompt. Otherwise, the server will await\nadditional messages before starting generation.",
@@ -5604,6 +5893,39 @@
         "description": "Configuration of denoiser.",
         "type": "object"
       },
+      "GoogleCloudAiplatformV1beta1DocumentMediaMetadata": {
+        "description": "Metadata describes the input document content.\nSet this in `Part.document_metadata` or\n`FunctionResponsePart.document_metadata` when `inline_data` or `file_data`\ncontains a document to configure static document preprocessing.",
+        "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [PAGE_IMAGE] when DocumentMediaMetadata is set. When\nDocumentMediaMetadata is not set, default document processing is used (for\nexample, page images for PDFs).",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "PAGE_IMAGE",
+                "PAGE_TEXT"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Rendered page images.",
+                "Extracted page text."
+              ]
+            },
+            "type": "array"
+          },
+          "endPage": {
+            "description": "Optional. 1-indexed inclusive end page.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "startPage": {
+            "description": "Optional. 1-indexed inclusive start page.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "GoogleCloudAiplatformV1beta1DynamicRetrievalConfig": {
         "description": "Describes the options to customize dynamic retrieval.",
         "properties": {
@@ -5971,7 +6293,7 @@
             "type": "string"
           },
           "displayName": {
-            "description": "Optional. Display name of the blob.\n\nUsed to provide a label or filename to distinguish blobs.\n\nThis field is only returned in PromptMessage for prompt management.\nIt is currently used in the Gemini GenerateContent calls only when server\nside tools (code_execution, google_search, and url_context) are enabled.",
+            "description": "Optional. Display name of the blob.\n\nUsed to provide a label or filename to distinguish blobs, and to reference\nthe blob from `FunctionResponse.response` (for example, via\n`{\"$ref\": \"\"}`).",
             "type": "string"
           },
           "mimeType": {
@@ -5989,7 +6311,7 @@
         "description": "URI based data for function response.",
         "properties": {
           "displayName": {
-            "description": "Optional. Display name of the file data.\n\nUsed to provide a label or filename to distinguish file datas.\n\nThis field is only returned in PromptMessage for prompt management.\nIt is currently used in the Gemini GenerateContent calls only when server\nside tools (code_execution, google_search, and url_context) are enabled.",
+            "description": "Optional. Display name of the file.\n\nUsed to provide a label or filename to distinguish file data, and to\nreference the file from `FunctionResponse.response` (for example, via\n`{\"$ref\": \"\"}`).",
             "type": "string"
           },
           "fileUri": {
@@ -6007,9 +6329,49 @@
         ],
         "type": "object"
       },
+      "GoogleCloudAiplatformV1beta1FunctionResponseMediaResolution": {
+        "description": "Media resolution for the input media of a `FunctionResponsePart`.",
+        "properties": {
+          "level": {
+            "description": "The tokenization quality used for given media.",
+            "enum": [
+              "MEDIA_RESOLUTION_UNSPECIFIED",
+              "MEDIA_RESOLUTION_LOW",
+              "MEDIA_RESOLUTION_MEDIUM",
+              "MEDIA_RESOLUTION_HIGH",
+              "MEDIA_RESOLUTION_ULTRA_HIGH"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Media resolution has not been set.",
+              "Media resolution set to low.",
+              "Media resolution set to medium.",
+              "Media resolution set to high.",
+              "Media resolution set to ultra high. This is for image only."
+            ]
+          }
+        },
+        "type": "object"
+      },
       "GoogleCloudAiplatformV1beta1FunctionResponsePart": {
         "description": "A datatype containing media that is part of a `FunctionResponse` message.\n\nA `FunctionResponsePart` consists of data which has an associated datatype. A\n`FunctionResponsePart` can only contain one of the accepted types in\n`FunctionResponsePart.data`.\n\nA `FunctionResponsePart` must have a fixed IANA MIME type identifying the\ntype and subtype of the media if the `inline_data` field is filled with raw\nbytes.",
         "properties": {
+          "audioMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1AudioMetadata"
+              }
+            ],
+            "description": "Optional. Audio metadata. The metadata should only be specified while the audio\ndata is presented in inline_data or file_data."
+          },
+          "documentMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1DocumentMediaMetadata"
+              }
+            ],
+            "description": "Optional. Document metadata. The metadata should only be specified while the\ndocument data is presented in inline_data or file_data."
+          },
           "fileData": {
             "allOf": [
               {
@@ -6027,7 +6389,7 @@
             "description": "Inline media bytes."
           },
           "mediaProcessing": {
-            "description": "Optional. Processes this part's media for understanding.\nOnly meaningful for video parts (`inline_data` or `file_data` with video\nmime). Non-video parts ignore this field.",
+            "description": "Optional. The strategy used by the model to process this part's media.\nThis field is only meaningful for video parts (`inline_data` or `file_data`\nwith a video MIME type). Non-video parts ignore this field.",
             "enum": [
               "MEDIA_PROCESSING_UNSPECIFIED",
               "STATIC",
@@ -6035,10 +6397,74 @@
             ],
             "type": "string",
             "x-google-enum-descriptions": [
-              "Defaults to model-specific processing.",
-              "Fixed-rate frame extraction. All frames placed in context.",
-              "Model-driven dynamic navigation. Recommended for most use cases."
+              "Default value. The model uses its specific default processing strategy.",
+              "Fixed-rate frame extraction. The model extracts frames at a fixed rate\nand places all of them into the context.",
+              "Model-driven dynamic navigation. The model dynamically navigates the\nmedia. This is recommended for most use cases."
             ]
+          },
+          "mediaResolution": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionResponseMediaResolution"
+              }
+            ],
+            "description": "Optional. Media resolution for the input media."
+          },
+          "spreadsheetMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1SpreadsheetMetadata"
+              }
+            ],
+            "description": "Optional. Spreadsheet metadata. The metadata should only be specified while the\nspreadsheet data is presented in inline_data or file_data."
+          },
+          "videoMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1FunctionResponseVideoMetadata"
+              }
+            ],
+            "description": "Optional. Video metadata. The metadata should only be specified while the video\ndata is presented in inline_data or file_data."
+          }
+        },
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1FunctionResponseVideoMetadata": {
+        "description": "Metadata describes the input video content of a `FunctionResponsePart`.\nSet this in `FunctionResponsePart.video_metadata` when `inline_data` or\n`file_data` contains video to configure static video preprocessing.",
+        "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [FRAMES, AUDIO].",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "FRAMES",
+                "AUDIO",
+                "TRANSCRIPT"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Extract video frames.",
+                "Extract audio track.",
+                "Extract audio transcript."
+              ]
+            },
+            "type": "array"
+          },
+          "endOffset": {
+            "description": "Optional. The end offset of the video.",
+            "format": "google-duration",
+            "type": "string"
+          },
+          "fps": {
+            "description": "Optional. The frame rate of the video sent to the model. If not specified,\nthe default value is 1.0. The valid range is (0.0, 24.0].",
+            "format": "double",
+            "type": "number"
+          },
+          "startOffset": {
+            "description": "Optional. The start offset of the video.",
+            "format": "google-duration",
+            "type": "string"
           }
         },
         "type": "object"
@@ -7097,8 +7523,24 @@
         "description": "Configuration for image generation.\n\nThis message allows you to control various aspects of image generation, such\nas the output format, aspect ratio, and whether the model can generate\nimages of people.",
         "properties": {
           "aspectRatio": {
-            "description": "Optional. The desired aspect ratio for the generated images. The following\naspect ratios are supported:\n\n\"1:1\"\n\"2:3\", \"3:2\"\n\"3:4\", \"4:3\"\n\"4:5\", \"5:4\"\n\"9:16\", \"16:9\"\n\"21:9\"",
+            "description": "Optional. The desired aspect ratio for the generated images. Supported aspect ratios\ndepend on the model and include:\n\n\"1:1\"\n\"1:4\", \"4:1\"\n\"1:8\", \"8:1\"\n\"2:3\", \"3:2\"\n\"3:4\", \"4:3\"\n\"4:5\", \"5:4\"\n\"9:16\", \"16:9\"\n\"21:9\"\n\nCannot be specified when `image_size` is set to custom pixel dimensions.",
             "type": "string"
+          },
+          "background": {
+            "description": "Optional. Background transparency mode for generated images.",
+            "enum": [
+              "BACKGROUND_UNSPECIFIED",
+              "AUTO",
+              "TRANSPARENT",
+              "OPAQUE"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Default value. Treated as `AUTO`.",
+              "The model automatically decides whether the background is transparent or\nopaque based on the prompt. Supported when the output MIME type is\n`image/png`, `image/jpeg`, or unset (when unset, transparent images are\nreturned as `image/png` and opaque images as `image/jpeg`).",
+              "Generates an image with a transparent background. Supported when the\noutput MIME type is `image/png` or unset (unset returns `image/png`);\nfails with `INVALID_ARGUMENT` when the output MIME type is `image/jpeg`.",
+              "Generates an image with an opaque background."
+            ]
           },
           "imageOutputOptions": {
             "allOf": [
@@ -7109,7 +7551,7 @@
             "description": "Optional. The image output format for generated images."
           },
           "imageSize": {
-            "description": "Optional. Specifies the size of generated images. Supported values are `1K`, `2K`,\n`4K`. If not specified, the model will use default value `1K`.",
+            "description": "Optional. Specifies the size of generated images. Supported values depend on the\nmodel and include `512`, `1K`, `2K`, `4K`, `8K`, or custom pixel\ndimensions in `x` format (for example, `1024x1024`). Custom\npixel dimensions cannot be combined with `aspect_ratio`. If not specified,\nthe model uses its default size.",
             "type": "string"
           },
           "personGeneration": {
@@ -7141,6 +7583,20 @@
               "Allows the model to generate images of prominent people.",
               "Prevents the model from generating images of prominent people."
             ]
+          },
+          "task": {
+            "description": "Optional. Optional image task. If not set, the model decides what to do from the\nprompt and input images.",
+            "enum": [
+              "TASK_UNSPECIFIED",
+              "UPSCALE",
+              "SVG_LAYERING"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "The model decides what to do from the prompt and input images.",
+              "Upscales the input images to `image_size` without changing their\ncontent. Returns one image per input image, in input order.",
+              "Generates an image as separate SVG layers."
+            ]
           }
         },
         "type": "object"
@@ -7156,6 +7612,26 @@
           "mimeType": {
             "description": "Optional. The image format that the output should be saved as.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1ImageMetadata": {
+        "description": "Metadata describing how the model uses an input image.",
+        "properties": {
+          "referenceType": {
+            "description": "Optional. How the model uses this image.",
+            "enum": [
+              "REFERENCE_TYPE_UNSPECIFIED",
+              "BASE_IMAGE",
+              "MASK"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Default value. No masked-editing role is assigned to the image.",
+              "The image to edit; the mask is applied to it. At most one per turn.\nIf no image is marked, the model selects the image to edit.",
+              "A mask over the base image. White pixels mark the area to edit.\nExactly one per masked edit; must match the base image's size."
+            ]
           }
         },
         "type": "object"
@@ -7237,12 +7713,14 @@
             "description": "Optional. The MIME type of the image output.",
             "enum": [
               "MIME_TYPE_UNSPECIFIED",
-              "IMAGE_JPEG"
+              "IMAGE_JPEG",
+              "IMAGE_PNG"
             ],
             "type": "string",
             "x-google-enum-descriptions": [
               "Default value. This value is unused.",
-              "JPEG image format."
+              "JPEG image format.",
+              "PNG image format."
             ]
           }
         },
@@ -7357,7 +7835,7 @@
         "description": "Configuration for a multi-speaker text-to-speech request.",
         "properties": {
           "speakerVoiceConfigs": {
-            "description": "Required. A list of configurations for the voices of the speakers. Exactly\ntwo speaker voice configurations must be provided.",
+            "description": "Required. A list of configurations for the voices of the speakers. Between two and\nten speaker voice configurations must be provided.",
             "items": {
               "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1SpeakerVoiceConfig"
             },
@@ -7372,6 +7850,14 @@
       "GoogleCloudAiplatformV1beta1Part": {
         "description": "A datatype containing media that is part of a multi-part\nContent message.\n\nA `Part` consists of data which has an associated datatype. A `Part` must\ncontain one of the accepted types in `Part.data`.\n\nFor media types that are not text, `Part` must have a fixed IANA MIME type\nidentifying the type and subtype of the media if `inline_data` or\n`file_data` field is filled with raw bytes.",
         "properties": {
+          "audioMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1AudioMetadata"
+              }
+            ],
+            "description": "Optional. Audio metadata. The metadata should only be specified while the audio\ndata is presented in inline_data or file_data."
+          },
           "audioTranscription": {
             "allOf": [
               {
@@ -7387,6 +7873,14 @@
               }
             ],
             "description": "Optional. The result of executing the\nExecutableCode."
+          },
+          "documentMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1DocumentMediaMetadata"
+              }
+            ],
+            "description": "Optional. Document metadata. The metadata should only be specified while the\ndocument data is presented in inline_data or file_data."
           },
           "executableCode": {
             "allOf": [
@@ -7420,6 +7914,14 @@
             ],
             "description": "Optional. The result of a function call. This is used to provide the\nmodel with the result of a function call that it predicted."
           },
+          "imageMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1ImageMetadata"
+              }
+            ],
+            "description": "Optional. Metadata describing how the model uses an input image. Only valid on parts\nthat contain an image."
+          },
           "inlineData": {
             "allOf": [
               {
@@ -7429,7 +7931,7 @@
             "description": "Optional. The inline data content of the part. This can be used to\ninclude images, audio, or video in a request."
           },
           "mediaProcessing": {
-            "description": "Optional. How the model processes this part's media for understanding.\nOnly meaningful for video parts (`inline_data` or `file_data` with video\nmime). Non-video parts ignore this field.",
+            "description": "Optional. The strategy used by the model to process this part's media.\nThis field is only meaningful for video parts (`inline_data` or `file_data`\nwith a video MIME type). Non-video parts ignore this field.",
             "enum": [
               "MEDIA_PROCESSING_UNSPECIFIED",
               "STATIC",
@@ -7437,9 +7939,9 @@
             ],
             "type": "string",
             "x-google-enum-descriptions": [
-              "Defaults to model-specific processing.",
-              "Fixed-rate frame extraction. All frames placed in context.",
-              "Model-driven dynamic navigation. Recommended for most use cases."
+              "Default value. The model uses its specific default processing strategy.",
+              "Fixed-rate frame extraction. The model extracts frames at a fixed rate\nand places all of them into the context.",
+              "Model-driven dynamic navigation. The model dynamically navigates the\nmedia. This is recommended for most use cases."
             ]
           },
           "mediaResolution": {
@@ -7458,6 +7960,14 @@
             ],
             "description": "Optional. Turn-level metadata for speech generation (e.g. Daikon speaker/style).\nMay be set alongside `text` to attach speaker and style information to a\ntext part."
           },
+          "spreadsheetMetadata": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1SpreadsheetMetadata"
+              }
+            ],
+            "description": "Optional. Spreadsheet metadata. The metadata should only be specified while the\nspreadsheet data is presented in inline_data or file_data."
+          },
           "text": {
             "description": "Optional. The text content of the part.\nWhen sent from the VSCode Gemini Code Assist extension, references to\n@mentioned items will be converted to markdown boldface text. For\n example `@my-repo` will be converted to and sent as `**my-repo**` by\nthe IDE agent.",
             "type": "string"
@@ -7470,6 +7980,22 @@
             "description": "Optional. An opaque signature for the thought so it can be reused in\nsubsequent requests.",
             "format": "byte",
             "type": "string"
+          },
+          "toolCall": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolCall"
+              }
+            ],
+            "description": "Optional. Server-side tool call. This field is populated when the model\npredicts a tool invocation that should be executed on the server.\nThe client is expected to echo this message back to the API."
+          },
+          "toolResponse": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1PartToolResponse"
+              }
+            ],
+            "description": "Optional. The output from a server-side `ToolCall` execution. This field is\npopulated by the client with the results of executing the\ncorresponding `ToolCall`."
           },
           "videoMetadata": {
             "allOf": [
@@ -7502,6 +8028,56 @@
               "Media resolution set to high.",
               "Media resolution set to ultra high. This is for image only."
             ]
+          }
+        },
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1PartToolCall": {
+        "description": "A predicted server-side `ToolCall` returned from the model. This message\ncontains information about a tool that the model wants to invoke.\nThe client is NOT expected to execute this `ToolCall`. Instead, the\nclient should pass this `ToolCall` back to the API in a subsequent turn\nwithin a `Content` message, along with the corresponding `ToolResponse`.",
+        "properties": {
+          "args": {
+            "additionalProperties": {
+              "description": "Properties of the object."
+            },
+            "description": "Optional. The tool call arguments.\nExample: {\"arg1\" : \"value1\", \"arg2\" : \"value2\" , ...}",
+            "type": "object"
+          },
+          "id": {
+            "description": "Optional. Unique identifier of the tool call.\nThe server returns the tool response with the matching `id`.",
+            "type": "string"
+          },
+          "toolType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1ToolType"
+              }
+            ],
+            "description": "Optional. The type of tool that was called."
+          }
+        },
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1PartToolResponse": {
+        "description": "The output from a server-side `ToolCall` execution. This message contains\nthe results of a tool invocation that was initiated by a `ToolCall`\nfrom the model. The client should pass this `ToolResponse` back to the API\nin a subsequent turn within a `Content` message, along with the\ncorresponding `ToolCall`.",
+        "properties": {
+          "id": {
+            "description": "Optional. The identifier of the tool call this response is for.",
+            "type": "string"
+          },
+          "response": {
+            "additionalProperties": {
+              "description": "Properties of the object."
+            },
+            "description": "Optional. The tool response.",
+            "type": "object"
+          },
+          "toolType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1ToolType"
+              }
+            ],
+            "description": "Optional. The type of tool that was called, matching the `tool_type` in the\ncorresponding `ToolCall`."
           }
         },
         "type": "object"
@@ -7550,64 +8126,6 @@
           "voiceName": {
             "description": "The name of the prebuilt voice to use.",
             "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "GoogleCloudAiplatformV1beta1PredictRequest": {
-        "description": "Request message for PredictionService.Predict.",
-        "properties": {
-          "instances": {
-            "description": "Required. The instances that are the input to the prediction call.\nA DeployedModel may have an upper limit on the number of instances it\nsupports per request, and when it is exceeded the prediction call errors\nin case of AutoML Models, or, in case of customer created Models, the\nbehaviour is as documented by that Model.\nThe schema of any single instance may be specified via Endpoint's\nDeployedModels' Model's\nPredictSchemata's\ninstance_schema_uri.",
-            "items": {},
-            "type": "array"
-          },
-          "labels": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Optional. The user labels for Imagen billing usage only. Only Imagen supports\nlabels. For other use cases, it will be ignored.",
-            "type": "object"
-          },
-          "parameters": {
-            "description": "The parameters that govern the prediction. The schema of the parameters may\nbe specified via Endpoint's DeployedModels' Model's \nPredictSchemata's\nparameters_schema_uri."
-          }
-        },
-        "required": [
-          "instances"
-        ],
-        "type": "object"
-      },
-      "GoogleCloudAiplatformV1beta1PredictResponse": {
-        "description": "Response message for PredictionService.Predict.",
-        "properties": {
-          "deployedModelId": {
-            "description": "ID of the Endpoint's DeployedModel that served this prediction.",
-            "type": "string"
-          },
-          "metadata": {
-            "description": "Output only. Request-level metadata returned by the model. The metadata type will be\ndependent upon the model implementation.",
-            "readOnly": true
-          },
-          "model": {
-            "description": "Output only. The resource name of the Model which is deployed as the DeployedModel that\nthis prediction hits.",
-            "readOnly": true,
-            "type": "string"
-          },
-          "modelDisplayName": {
-            "description": "Output only. The display name of the Model which is deployed as\nthe DeployedModel that this prediction hits.",
-            "readOnly": true,
-            "type": "string"
-          },
-          "modelVersionId": {
-            "description": "Output only. The version ID of the Model which is deployed as the DeployedModel that\nthis prediction hits.",
-            "readOnly": true,
-            "type": "string"
-          },
-          "predictions": {
-            "description": "The predictions that are the output of the predictions call.\nThe schema of any single prediction may be specified via Endpoint's\nDeployedModels' Model's \nPredictSchemata's\nprediction_schema_uri.",
-            "items": {},
-            "type": "array"
           }
         },
         "type": "object"
@@ -8385,6 +8903,22 @@
             ],
             "description": "The configuration for a multi-speaker text-to-speech request.\nThis field is mutually exclusive with `voice_config`."
           },
+          "textNormalization": {
+            "description": "Optional. Controls text normalization before speech synthesis.",
+            "enum": [
+              "TEXT_NORMALIZATION_UNSPECIFIED",
+              "AUTO",
+              "ENABLED",
+              "DISABLED"
+            ],
+            "type": "string",
+            "x-google-enum-descriptions": [
+              "Unspecified text normalization mode. Defaults to `AUTO`.",
+              "Automatically determines whether to apply text normalization based on\nthe model and speech mode.",
+              "Enables text normalization for numbers, currencies, dates, and units.",
+              "Disables text normalization for pre-normalized or phonetic inputs."
+            ]
+          },
           "voiceConfig": {
             "allOf": [
               {
@@ -8405,6 +8939,40 @@
           },
           "style": {
             "description": "Optional. Natural language description of the vocal style (e.g., \"cheerful\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GoogleCloudAiplatformV1beta1SpreadsheetMetadata": {
+        "description": "Metadata describes the input spreadsheet content.\nSet this in `Part.spreadsheet_metadata` or\n`FunctionResponsePart.spreadsheet_metadata` when `inline_data` or\n`file_data` contains a spreadsheet to configure static spreadsheet\npreprocessing.",
+        "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [DATA, FORMULAS] when SpreadsheetMetadata is set.",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "DATA",
+                "FORMULAS",
+                "VISUAL"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Cell values, merges, and formats.",
+                "Formula expressions and their computed results.",
+                "A rendered image of the sheet."
+              ]
+            },
+            "type": "array"
+          },
+          "sheetIndex": {
+            "description": "Optional. The 1-indexed index of the sheet to extract, in workbook order.\nIf not set, all sheets are extracted.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "visibleCells": {
+            "description": "Optional. The range of cells to extract, in A1 notation (e.g. \"A1:D10\").\nIf not set, the full occupied area of the sheet is used.",
             "type": "string"
           }
         },
@@ -8739,6 +9307,25 @@
         },
         "type": "object"
       },
+      "GoogleCloudAiplatformV1beta1ToolType": {
+        "enum": [
+          "TOOL_TYPE_UNSPECIFIED",
+          "GOOGLE_SEARCH_WEB",
+          "GOOGLE_SEARCH_IMAGE",
+          "URL_CONTEXT",
+          "GOOGLE_MAPS",
+          "MEDIA_PROCESSING"
+        ],
+        "type": "string",
+        "x-google-enum-descriptions": [
+          "Unspecified tool type.",
+          "Google search tool, maps to Tool.google_search.search_types.web_search.",
+          "Image search tool, maps to Tool.google_search.search_types.image_search.",
+          "URL context tool, maps to Tool.url_context.",
+          "Google maps tool, maps to Tool.google_maps.",
+          "Media Processing tool types (e.g. video, audio, etc.)."
+        ]
+      },
       "GoogleCloudAiplatformV1beta1TranslationConfig": {
         "description": "Config for translation features.",
         "properties": {
@@ -9022,6 +9609,25 @@
       "GoogleCloudAiplatformV1beta1VideoMetadata": {
         "description": "Provides metadata for a video, including the start and end offsets for\nclipping and the frame rate.",
         "properties": {
+          "contentLayers": {
+            "description": "Optional. Content layers to return.\nIf empty, defaults to [FRAMES, AUDIO].",
+            "items": {
+              "enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "FRAMES",
+                "AUDIO",
+                "TRANSCRIPT"
+              ],
+              "type": "string",
+              "x-google-enum-descriptions": [
+                "Default value.",
+                "Extract video frames.",
+                "Extract audio track.",
+                "Extract audio transcript."
+              ]
+            },
+            "type": "array"
+          },
           "endOffset": {
             "description": "Optional. The end offset of the video.",
             "format": "google-duration",
@@ -9303,7 +9909,7 @@
         "description": "Media resolution for tokenization.",
         "properties": {
           "level": {
-            "description": "The tokenization quality used for given media.\n for Gemini API support .",
+            "description": "The tokenization quality used for given media.",
             "enum": [
               "MEDIA_RESOLUTION_UNSPECIFIED",
               "MEDIA_RESOLUTION_LOW",
@@ -9863,104 +10469,6 @@
           "firebasevertexai"
         ],
         "x-google-operation-name": "GenerateContent"
-      }
-    },
-    "/v1beta/projects/{projectsId}/locations/{locationsId}/publishers/{publishersId}/models/{modelsId}:predict": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/alt"
-        },
-        {
-          "$ref": "#/components/parameters/callback"
-        },
-        {
-          "$ref": "#/components/parameters/prettyPrint"
-        },
-        {
-          "$ref": "#/components/parameters/_.xgafv"
-        }
-      ],
-      "post": {
-        "description": "Perform an online prediction.",
-        "operationId": "Predict",
-        "parameters": [
-          {
-            "description": "Part of `endpoint`. Required. The name of the Endpoint requested to serve the prediction.\nFormat:\n`projects/{project}/locations/{location}/endpoints/{endpoint}`",
-            "in": "path",
-            "name": "projectsId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Part of `endpoint`. See documentation of `projectsId`.",
-            "in": "path",
-            "name": "locationsId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Part of `endpoint`. See documentation of `projectsId`.",
-            "in": "path",
-            "name": "publishersId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Part of `endpoint`. See documentation of `projectsId`.",
-            "in": "path",
-            "name": "modelsId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1PredictRequest"
-              }
-            }
-          },
-          "description": "The request body."
-        },
-        "responses": {
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1PredictResponse"
-                }
-              }
-            },
-            "description": "Successful operation"
-          }
-        },
-        "security": [
-          {
-            "google_oauth_implicit": [
-              "https://www.googleapis.com/auth/cloud-platform"
-            ]
-          },
-          {
-            "google_oauth_code": [
-              "https://www.googleapis.com/auth/cloud-platform"
-            ]
-          },
-          {
-            "bearer_auth": []
-          }
-        ],
-        "tags": [
-          "firebasevertexai"
-        ]
       }
     },
     "/v1beta/projects/{projectsId}/locations/{locationsId}/publishers/{publishersId}/models/{modelsId}:streamGenerateContent": {
@@ -11265,95 +11773,6 @@
           "firebasevertexai"
         ],
         "x-google-operation-name": "TemplateGenerateContent"
-      }
-    },
-    "/v1beta/projects/{project}/locations/{location}/templates/{template}:templatePredict": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/alt"
-        },
-        {
-          "$ref": "#/components/parameters/callback"
-        },
-        {
-          "$ref": "#/components/parameters/prettyPrint"
-        },
-        {
-          "$ref": "#/components/parameters/_.xgafv"
-        }
-      ],
-      "post": {
-        "description": "Perform an online prediction using a server-side prompt template.",
-        "operationId": "TemplatePredict",
-        "parameters": [
-          {
-            "description": "Resource ID segment making up resource `name`. It identifies the resource within its parent collection as described in https://google.aip.dev/122.",
-            "in": "path",
-            "name": "project",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Resource ID segment making up resource `name`. It identifies the resource within its parent collection as described in https://google.aip.dev/122.",
-            "in": "path",
-            "name": "location",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Resource ID segment making up resource `name`. It identifies the resource within its parent collection as described in https://google.aip.dev/122.",
-            "in": "path",
-            "name": "template",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TemplateGenerateContentRequest"
-              }
-            }
-          },
-          "description": "The request body."
-        },
-        "responses": {
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoogleCloudAiplatformV1beta1PredictResponse"
-                }
-              }
-            },
-            "description": "Successful operation"
-          }
-        },
-        "security": [
-          {
-            "google_oauth_implicit": [
-              "https://www.googleapis.com/auth/cloud-platform"
-            ]
-          },
-          {
-            "google_oauth_code": [
-              "https://www.googleapis.com/auth/cloud-platform"
-            ]
-          },
-          {
-            "bearer_auth": []
-          }
-        ],
-        "tags": [
-          "firebasevertexai"
-        ]
       }
     },
     "/v1beta/projects/{project}/locations/{location}/templates/{template}:templateStreamGenerateContent": {

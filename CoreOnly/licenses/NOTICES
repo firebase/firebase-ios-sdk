@@ -20,7 +20,6 @@ FirebaseRemoteConfig
 FirebaseRemoteConfigInterop
 FirebaseSessions
 FirebaseStorage
-GTMSessionFetcher
 GoogleDataTransport
 PromisesObjC
 RecaptchaInterop

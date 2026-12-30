@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import jinja2
-
 from swift_typegen import docc
 from swift_typegen import models
 
@@ -183,10 +182,13 @@ class SwiftRenderer:
           properties=st.properties,
           has_oneof=st.has_oneof,
           oneof_name=st.oneof_name,
+          oneof_property_name=st.oneof_property_name,
           oneof_properties=st.oneof_properties,
           uses_shared_data_models=st.has_oneof
           or any(
-              "JSONValue" in p.swift_type or "APIError" in p.swift_type
+              p.is_backend_aliased
+              or "JSONValue" in p.swift_type
+              or "APIError" in p.swift_type
               for p in all_props
           ),
           shared_models_target=self.shared_models_target,

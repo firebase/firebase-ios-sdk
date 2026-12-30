@@ -20,6 +20,13 @@ import Foundation
 extension GenerateContent {
   /// Request message for [PredictionService.GenerateContent].
   public struct Request: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Request-level prefix caching controls. When omitted, the project or platform default
+    /// applies. Cannot be combined with `cached_content` unless `mode` is `OFF` (returns
+    /// `INVALID_ARGUMENT`).
+    ///
+    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    public var cacheControl: GenerateContent.RequestCacheControl?
+
     /// The name of the cached content used as context to serve the prediction. Note: only used in
     /// explicit caching, where users can have control over caching (e.g. what content to cache) and
     /// enjoy guaranteed cost savings. Format:
@@ -93,6 +100,7 @@ extension GenerateContent {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
+      case cacheControl
       case cachedContent
       case contents
       case continuationToken

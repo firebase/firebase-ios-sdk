@@ -1,0 +1,83 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "FirebaseCoreInternalTests"
+    ],
+    "sources": [
+      "FirebaseCore/Internal/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/Heartbeat.swift": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/HeartbeatController.swift": {
+      "covered": 181,
+      "lines": 189,
+      "percent": 95.77
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/HeartbeatLoggingTestUtils.swift": {
+      "covered": 53,
+      "lines": 108,
+      "percent": 49.07
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/HeartbeatStorage.swift": {
+      "covered": 124,
+      "lines": 124,
+      "percent": 100.0
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/HeartbeatsBundle.swift": {
+      "covered": 76,
+      "lines": 107,
+      "percent": 71.03
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/HeartbeatsPayload.swift": {
+      "covered": 49,
+      "lines": 57,
+      "percent": 85.96
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/RingBuffer.swift": {
+      "covered": 50,
+      "lines": 62,
+      "percent": 80.65
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/Storage.swift": {
+      "covered": 55,
+      "lines": 57,
+      "percent": 96.49
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/StorageFactory.swift": {
+      "covered": 17,
+      "lines": 22,
+      "percent": 77.27
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/_ObjC_HeartbeatController.swift": {
+      "covered": 0,
+      "lines": 22,
+      "percent": 0.0
+    },
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/_ObjC_HeartbeatsPayload.swift": {
+      "covered": 0,
+      "lines": 9,
+      "percent": 0.0
+    },
+    "FirebaseCore/Internal/Sources/Utilities/UnfairLock.swift": {
+      "covered": 20,
+      "lines": 30,
+      "percent": 66.67
+    }
+  },
+  "total": {
+    "covered": 640,
+    "lines": 802,
+    "percent": 79.8
+  },
+  "unmeasured": [
+    "FirebaseCore/Internal/Sources/HeartbeatLogging/WeakContainer.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

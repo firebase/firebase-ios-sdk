@@ -30,6 +30,7 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: CoreUnit
+      coverage_baseline: scripts/coverage_baselines/FirebaseCore.json
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml

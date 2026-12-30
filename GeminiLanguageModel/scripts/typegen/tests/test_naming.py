@@ -110,3 +110,23 @@ class TestNaming(unittest.TestCase):
         naming.apply_swift_acronyms("Parent.UrlContext", True),
         "Parent.URLContext",
     )
+
+  def test_singularize(self):
+    cases = [
+        ("contentLayers", "contentLayer"),
+        ("harmCategories", "harmCategory"),
+        ("HARM_CATEGORIES", "HARM_CATEGORY"),
+        ("toolClasses", "toolClass"),
+        ("prefixes", "prefix"),
+        ("matches", "match"),
+        ("cases", "case"),
+        ("keys", "key"),
+        ("status", "status"),
+        ("class", "class"),
+        ("analysis", "analysis"),
+        ("s", "s"),
+        ("", ""),
+    ]
+    for plural, expected in cases:
+      with self.subTest(plural=plural):
+        self.assertEqual(naming.singularize(plural), expected)

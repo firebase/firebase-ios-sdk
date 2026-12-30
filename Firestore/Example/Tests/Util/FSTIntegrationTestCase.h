@@ -75,6 +75,19 @@ typedef NS_ENUM(NSInteger, FSTTargetBackend) {
 /** Returns a FirestoreSettings configured to use either hexa or the emulator. */
 + (FIRFirestoreSettings *)settings;
 
+/**
+ * Returns the OAuth2 access token from the FIRESTORE_ACCESS_TOKEN environment variable, or nil if
+ * unset or empty.
+ */
++ (nullable NSString *)firestoreAccessToken;
+
+/**
+ * Installs a test-only FIRAuthInterop component on the given app's container backed by
+ * FIRESTORE_ACCESS_TOKEN (if set) so FIRFirestore instances obtained via
+ * [FIRFirestore firestoreForApp:] send OAuth2 Bearer credentials to protected sandbox backends.
+ */
++ (void)configureTestAuthOnApp:(FIRApp *)app;
+
 /** Returns a new Firestore connected to the "test-db" project. */
 - (FIRFirestore *)firestore;
 

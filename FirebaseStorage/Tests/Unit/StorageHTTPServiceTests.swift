@@ -209,12 +209,104 @@ class StorageHTTPServiceTests: StorageTestHelpers {
     XCTAssertEqual(transport.requests.count, 2)
   }
 
+  // MARK: - When the retry time starts
+
+  func testOperationRetryTimeIncludesTheFirstAttempt() async throws {
+    // The first attempt alone takes longer than the retry time, so it isn't retried.
+    let transport = slowFirstFailureTransport(delay: 0.3, body: metadataJSON)
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let storage = storage()
+    storage.maxOperationRetryTime = 0.1
+
+    do {
+      _ = try await storage.reference(withPath: "object").getMetadata()
+      XCTFail("Expected an error")
+    } catch {
+      XCTAssertNil((error as NSError).userInfo[StorageHTTPService.numberOfRetriesKey])
+    }
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
+  func testDataDownloadRetryTimeStartsAtTheFirstFailure() async throws {
+    // The first attempt takes longer than the retry time, as a large download can.
+    let body = Data("Hello, download!".utf8)
+    let transport = slowFirstFailureTransport(delay: 0.3, body: body)
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let storage = storage()
+    storage.maxDownloadRetryTime = 0.1
+
+    let data = try await storage.reference(withPath: "object").data(maxSize: 1000)
+
+    XCTAssertEqual(data, body)
+    XCTAssertEqual(transport.requests.count, 2)
+  }
+
+  func testFileDownloadRetryTimeStartsAtTheFirstFailure() async throws {
+    let body = Data("Hello, download!".utf8)
+    let transport = slowFirstFailureTransport(delay: 0.3, body: body)
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let storage = storage()
+    storage.maxDownloadRetryTime = 0.1
+    let fileURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("StorageHTTPServiceTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: fileURL) }
+
+    _ = try await storage.reference(withPath: "object").writeAsync(toFile: fileURL)
+
+    XCTAssertEqual(try Data(contentsOf: fileURL), body)
+    XCTAssertEqual(transport.requests.count, 2)
+  }
+
+  func testDownloadErrorsReportTheTimeSinceTheFirstAttempt() async throws {
+    let transport = StorageTestTransport { request in
+      try await Task.sleep(nanoseconds: 200_000_000)
+      return try (Data(), StorageTestTransport.response(to: request, statusCode: 503))
+    }
+    await StorageHTTPService.shared.updateTestTransport(transport)
+    await StorageHTTPService.shared.updateInitialRetryIntervalForTesting(0.001)
+    let storage = storage()
+    storage.maxDownloadRetryTime = 0.1
+
+    do {
+      _ = try await storage.reference(withPath: "object").data(maxSize: 1000)
+      XCTFail("Expected an error")
+    } catch {
+      let userInfo = (error as NSError).userInfo
+      let retryCount = try XCTUnwrap(userInfo[StorageHTTPService.numberOfRetriesKey] as? Int)
+      XCTAssertEqual(retryCount, transport.requests.count - 1)
+      // Every attempt takes 0.2 seconds, and there were at least two.
+      let elapsedTime = try XCTUnwrap(userInfo[StorageHTTPService.elapsedTimeKey] as? Double)
+      XCTAssertGreaterThanOrEqual(elapsedTime, 0.4)
+    }
+  }
+
   // MARK: - Helpers
 
   private func send(for storage: Storage, maxRetryTime: TimeInterval = 120) async throws -> Data {
     try await StorageHTTPService.shared.data(
       for: URLRequest(url: objectURL()), storage: storage, maxRetryTime: maxRetryTime
     )
+  }
+
+  /// Returns a transport whose first attempt fails with a lost connection after `delay` seconds,
+  /// and whose later attempts succeed with `body`.
+  private func slowFirstFailureTransport(delay: TimeInterval,
+                                         body: Data) -> StorageTestTransport {
+    let attemptCount = UnfairLock(0)
+    return StorageTestTransport { request in
+      let attempt = attemptCount.withLock { count -> Int in
+        count += 1
+        return count
+      }
+      if attempt == 1 {
+        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        throw URLError(.networkConnectionLost)
+      }
+      return try (body, StorageTestTransport.response(to: request, statusCode: 200))
+    }
   }
 
   private enum Reply {

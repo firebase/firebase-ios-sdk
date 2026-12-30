@@ -292,7 +292,6 @@ struct ConfigTests {
     #expect(config.frameworks.merge["FirebaseAuth"] == ["FirebaseAuthInternal"])
     // With source Firestore, its targets get the names of the prebuilt binaries.
     #expect(config.frameworks.rename == [
-      "GTMSessionFetcherCore": "GTMSessionFetcher",
       "FirebaseFirestoreInternalWrapper": "FirebaseFirestoreInternal",
       "abseil": "absl", "gRPC-Core": "grpc", "gRPC-cpp": "grpcpp",
     ])
@@ -306,7 +305,7 @@ struct ConfigTests {
     // The project settings already allow non-modular includes.
     #expect(config.build.settings == XcodeSettings())
     #expect(config.build.versionMacro == "Firebase_VERSION")
-    #expect(config.layout.privacyBundle["GTMSessionFetcher"] == "GTMSessionFetcher_Core_Privacy")
+    #expect(config.layout.privacyBundle == ["*": "{target}_Privacy"])
     #expect(config.layout.infoPlist == ["MinimumOSVersion": "100.0"])
     #expect(config.zip.files.map(\.to) == [".", "FirebaseCrashlytics"])
     // The notices are generated separately (`notices`), checked in, and copied like any file.

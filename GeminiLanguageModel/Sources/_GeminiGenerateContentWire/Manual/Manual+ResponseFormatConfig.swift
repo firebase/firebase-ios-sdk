@@ -65,9 +65,8 @@ extension Shared {
     }
 
     public func encode(to encoder: any Encoder) throws {
-      if let useArrayFormat = encoder.userInfo[ResponseFormatConfig.useArrayFormatKey] as? Bool,
-        useArrayFormat
-      {
+      let backend = encoder.userInfo[.geminiWireBackend] as? Core.WireBackend ?? .developerAPI
+      if backend == .enterpriseAPI {
         var container = encoder.unkeyedContainer()
         let helper = EncodingHelper(text: text, audio: audio, image: image, video: video)
         try container.encode(helper)
@@ -108,10 +107,5 @@ extension Shared {
         try container.encodeIfPresent(video, forKey: .video)
       }
     }
-
-    /// Key to put in encoder.userInfo to control whether to encode this type as an array of objects
-    /// (Gemini Enterprise Agent Platform / Vertex AI) or as a single flat object (Gemini Developer
-    /// API).
-    public static let useArrayFormatKey = CodingUserInfoKey(rawValue: "useArrayFormatKey")!
   }
 }

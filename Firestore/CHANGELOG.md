@@ -1,3 +1,12 @@
+# Unreleased
+
+- [fixed] Fixed `pipeline().create(from:)` returning the wrong documents for
+  queries with cursors on a descending order, such as paginating from newest to
+  oldest. (#16838)
+- [fixed] Fixed a `fatalError` crash when passing a database-less `Pipeline`
+  (such as `Subcollection`) to `Pipeline.union(with:)`, delegating validation to
+  the backend on `execute()`. (#17256)
+
 # 13.3.0
 
 - [changed] Window functions in Pipelines are now Generally Available (GA).
@@ -29,6 +38,9 @@
   and internationalized host names must be Punycode-encoded.
 - [fixed] Security Update: Removed untrusted eMudhra root certificate
   (`emSign Root CA - G1`) from embedded trust store.
+- [fixed] Fixed an assertion crash (`GetToken cannot be called after listener
+  removed.`) when an in-flight Firebase Auth token callback arrives after an
+  auth state change and `Firestore.terminate()`. (#17091)
 
 # 13.2.0
 - [feature] Pipeline Search is now Generally Available (GA). (#16945)

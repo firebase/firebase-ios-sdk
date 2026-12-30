@@ -32,9 +32,7 @@ extension Shared.ThinkingConfig {
     /// High thinking level.
     case high
 
-    /// XHIGH thinking level.
-    ///
-    /// > Important: This case is not supported in the Gemini Developer API.
+    /// XHigh thinking level.
     case xhigh
 
     /// Unrecognized case.

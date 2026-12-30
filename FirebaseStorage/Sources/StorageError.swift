@@ -82,6 +82,11 @@ public let StorageErrorDomain: String = "FIRStorageErrorDomain"
         message: "POSIX errno \(serverError.code) (\(serverError.localizedDescription))",
         serverError: errorDictionary
       )
+    case _ where serverError.domain == NSCocoaErrorDomain:
+      StorageError.unknown(
+        message: serverError.localizedDescription,
+        serverError: errorDictionary
+      )
     default:
       StorageError.unknown(
         message: "Unexpected \(serverError.code) code from backend",

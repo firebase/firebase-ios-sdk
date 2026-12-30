@@ -142,9 +142,9 @@ class TestTemplateRendering(unittest.TestCase):
         ' forKey: .kind)) ?? "OBJECT"',
         content,
     )
-    self.assertIn("try container.encode(kind, forKey: .kind)", content)
+    self.assertIn("try container.encode(self.kind, forKey: .kind)", content)
     self.assertIn(
-        "try container.encodeIfPresent(title, forKey: .title)", content
+        "try container.encodeIfPresent(self.title, forKey: .title)", content
     )
     self.assertNotIn("DynamicCodingKey", content)
     self.assertNotIn("unrecognized", content)
@@ -492,6 +492,34 @@ class TestSPIRendering(unittest.TestCase):
     )
     self.assertNotIn(" JSONValue", content)
 
+  def test_oneof_uses_custom_property_and_enum_names(self):
+    st = models.SwiftType(
+        name="ClientMessage", namespace="BidiGenerateContent", kind="struct"
+    )
+    st.has_oneof = True
+    st.oneof_name = "MessageType"
+    st.oneof_property_name = "messageType"
+    st.oneof_properties = [
+        models.SwiftProperty(
+            swift_name="setup", json_name="setup", swift_type="Setup"
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn(
+        "public enum MessageType: Sendable, Equatable, Hashable {", content
+    )
+    self.assertIn("public var messageType: MessageType?", content)
+    self.assertIn("self.messageType = .setup(setup)", content)
+    self.assertIn(
+        "self.messageType = unrecognizedFields.isEmpty ? nil :"
+        " .unrecognized(unrecognizedFields)",
+        content,
+    )
+    self.assertIn("switch self.messageType {", content)
+    self.assertNotIn("var data:", content)
+    self.assertNotIn("self.data", content)
+    self.assertNotIn("switch data", content)
+
   def test_render_namespace(self):
     filename, content = self.renderer.render_namespace(
         "Shared", "Types used by more than one surface."
@@ -509,3 +537,88 @@ class TestSPIRendering(unittest.TestCase):
     )
     _, content = renderer.render_namespace("Shared", "Shared types.")
     self.assertIn("package enum Shared {}", content)
+
+  def test_render_struct_with_backend_aliased_property(self):
+    st = models.SwiftType(
+        name="CitationMetadata",
+        namespace="GenerateContent",
+        kind="struct",
+    )
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="citations",
+            json_name="citationSources",
+            swift_type="[GenerateContent.Citation]",
+            developer_json_name="citationSources",
+            enterprise_json_name="citations",
+            developer_coding_key="citationSources",
+            enterprise_coding_key="citations",
+        ),
+        models.SwiftProperty(
+            swift_name="extra",
+            json_name="extra",
+            swift_type="String",
+        ),
+        models.SwiftProperty(
+            swift_name="backend",
+            json_name="backend",
+            swift_type="String",
+        ),
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn("public var citations: [GenerateContent.Citation]?", content)
+    self.assertIn("public var extra: String?", content)
+    self.assertIn("public var backend: String?", content)
+    self.assertIn("case citationSources\n", content)
+    self.assertIn("case citations\n", content)
+    self.assertIn(
+        "let backend = decoder.userInfo[.geminiWireBackend] as?"
+        " Core.WireBackend",
+        content,
+    )
+    self.assertIn("case .enterpriseAPI:", content)
+    self.assertIn(
+        "try container.decodeIfPresent([GenerateContent.Citation].self,"
+        " forKey: .citations)",
+        content,
+    )
+    self.assertIn(
+        "?? container.decodeIfPresent([GenerateContent.Citation].self,"
+        " forKey: .citationSources)",
+        content,
+    )
+    self.assertIn(
+        "let backend = encoder.userInfo[.geminiWireBackend] as?"
+        " Core.WireBackend ?? .developerAPI",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.citations, forKey:"
+        " .citationSources)",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.citations, forKey: .citations)",
+        content,
+    )
+    self.assertIn(
+        "try container.encodeIfPresent(self.backend, forKey: .backend)",
+        content,
+    )
+
+  def test_render_struct_with_explicit_aliased_coding_keys(self):
+    st = models.SwiftType(name="Item", namespace="Shared", kind="struct")
+    st.properties = [
+        models.SwiftProperty(
+            swift_name="value",
+            json_name="foo_bar",
+            swift_type="String",
+            developer_json_name="foo_bar",
+            enterprise_json_name="fooBar",
+            developer_coding_key="valueDeveloper",
+            enterprise_coding_key="valueEnterprise",
+        )
+    ]
+    _, content = _render(self.renderer, st)
+    self.assertIn('case valueDeveloper = "foo_bar"', content)
+    self.assertIn('case valueEnterprise = "fooBar"', content)

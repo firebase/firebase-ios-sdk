@@ -179,23 +179,64 @@ class AuthWebUtils {
       .removingPercentEncoding ?? ""
   }
 
+  /// Returns the query parameters of an action code or email sign-in link.
+  ///
+  /// Parameters are split on `&` and the first `=` before they are percent-decoded, so encoded
+  /// text inside a value such as `continueUrl` can't add or replace a parameter.
+  ///
+  /// - A parameter with an empty name or without a value is left out. So is a parameter whose
+  ///   name or value is not valid UTF-8 after it is decoded. A parameter with an empty value
+  ///   (`name=`) is kept, with an empty string.
+  /// - When a name is repeated, the last value is used.
+  /// - A link that is not a valid URL has no parameters. A space, a non-ASCII character, or a
+  ///   `%` that doesn't start an escape makes a link invalid unless it is percent-encoded.
+  /// - For mobile apps, Firebase Hosting wraps the action link in a `link` parameter. The
+  ///   parameters of the wrapped link are returned instead of the URL's own when the URL has no
+  ///   `mode` or `oobCode` parameter, with or without a value, and the wrapped link is an HTTP
+  ///   or HTTPS URL with a host that has one of them. The wrapped link must be a valid URL
+  ///   after `link` is decoded. Only one layer is unwrapped.
   static func parseURL(_ urlString: String) -> [String: String] {
-    let urlComponents = URLComponents(string: urlString)
-    guard let linkURL = urlComponents?.query else {
-      return [:]
+    func components(of string: String) -> URLComponents? {
+      // On these OS versions, `URLComponents(string:)` percent-encodes characters that are not
+      // valid in a URL instead of returning `nil`. When it does, it encodes every `%` too, and
+      // the other values come back with their escapes still in place.
+      if #available(iOS 17, macOS 14, tvOS 17, watchOS 10, *) {
+        return URLComponents(string: string, encodingInvalidCharacters: false)
+      }
+      return URLComponents(string: string)
     }
-    let queryComponents = linkURL.components(separatedBy: "&")
-    var queryItems = [String: String]()
-    for component in queryComponents {
-      if let equalRange = component.range(of: "=") {
-        let queryItemKey = component[..<equalRange.lowerBound].removingPercentEncoding
-        let queryItemValue = component[equalRange.upperBound...].removingPercentEncoding
-        if let queryItemKey = queryItemKey, let queryItemValue = queryItemValue {
-          queryItems[queryItemKey] = queryItemValue
+    func queryDict(from items: [URLQueryItem]) -> [String: String] {
+      var result: [String: String] = [:]
+      for item in items {
+        if !item.name.isEmpty, let value = item.value {
+          result[item.name] = value
         }
       }
+      return result
     }
-    return queryItems
+
+    let topLevelItems = components(of: urlString)?.queryItems ?? []
+    let topLevel = queryDict(from: topLevelItems)
+    // For mobile apps, Firebase Hosting wraps the action link in a `link` parameter
+    // (`https://<domain>/__/auth/links?link=<action link>`). Read the wrapped link only when
+    // the URL has no action parameter of its own, and the wrapped link is a web link that has
+    // one. No other parameter is unwrapped.
+    //
+    // The check for the URL's own parameters uses the names, because a parameter without a
+    // value, or with one that can't be decoded, is not in `topLevel`.
+    let hasActionParameter = topLevelItems.contains { $0.name == "oobCode" || $0.name == "mode" }
+    if !hasActionParameter,
+       let wrappedLink = topLevel["link"],
+       let wrappedComponents = components(of: wrappedLink),
+       let scheme = wrappedComponents.scheme?.lowercased(),
+       scheme == "http" || scheme == "https",
+       let host = wrappedComponents.host, !host.isEmpty {
+      let nested = queryDict(from: wrappedComponents.queryItems ?? [])
+      if nested["oobCode"] != nil || nested["mode"] != nil {
+        return nested
+      }
+    }
+    return topLevel
   }
 
   static var supportedAuthDomains: [String] {

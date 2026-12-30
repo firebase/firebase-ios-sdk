@@ -1368,31 +1368,36 @@ public protocol Expression: Sendable {
   /// - Returns: A new `FunctionExpression` representing the trimmed string.
   func trim() -> FunctionExpression
 
-  /// Creates an expression that removes leading and trailing occurrences of specified characters
-  /// from a string (from `self`).
+  /// Creates an expression that removes specified leading and trailing characters from this string
+  /// expression.
   /// Assumes `self` evaluates to a string, and `value` evaluates to a string.
   ///
+  /// The characters in `value` are treated as a **set** of characters to trim, not as a substring.
+  ///
   /// ```swift
-  /// // Trim leading/trailing "xy" from field
-  /// Field("code").trim(characters: "xy")
+  /// // Trim all leading and trailing '-' or '_' characters from the "code" field.
+  /// Field("code").trim("-_")
   /// ```
   ///
-  /// - Parameter value: A `String` containing the characters to trim.
+  /// - Parameter value: A `String` containing the set of characters to trim.
   /// - Returns: A new `FunctionExpression` representing the trimmed string.
   func trim(_ value: String) -> FunctionExpression
 
-  /// Creates an expression that removes leading and trailing occurrences of specified string
-  /// (from an expression) from a string (from `self`).
-  /// Assumes `self` evaluates to a string, and `value` evaluates to a string.
+  /// Creates an expression that removes specified leading and trailing characters or bytes from
+  /// this expression.
+  /// Assumes `self` and `value` evaluate to matching string or byte (`Data`) values.
+  ///
+  /// The values in `value` are treated as a **set** of characters or bytes to trim, not as a
+  /// substring or byte sequence.
   ///
   /// ```swift
-  /// // Trim characters specified by the "trimChars" field from "data"
-  /// Field("data").trim(characters: Field("trimChars"))
+  /// // Trim characters specified by the "trimChars" field from the "data" field.
+  /// Field("data").trim(Field("trimChars"))
   /// ```
   ///
-  /// - Parameter value: An `Expression` (evaluating to a string) containing the characters to
-  /// trim.
-  /// - Returns: A new `FunctionExpression` representing the trimmed string.
+  /// - Parameter value: An `Expression` (evaluating to a string or `Data`) representing the set of
+  ///   characters or bytes to trim.
+  /// - Returns: A new `FunctionExpression` representing the trimmed string or bytes.
   func trim(_ value: Expression) -> FunctionExpression
 
   /// Creates an expression that removes leading whitespace from this string expression.

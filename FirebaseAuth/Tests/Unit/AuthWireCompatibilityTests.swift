@@ -333,8 +333,7 @@ import XCTest
       }
     }
 
-    /// Auth's prefix followed by the standard User-Agent. The Storage wire tests check that
-    /// `HTTPUserAgent.standard` is the User-Agent that GTMSessionFetcher sends.
+    /// Auth's prefix followed by the standard User-Agent (`HTTPUserAgent.standard`).
     private var expectedUserAgent: String {
       "FirebaseAuth.iOS/\(FirebaseVersion()) \(HTTPUserAgent.standard)"
     }

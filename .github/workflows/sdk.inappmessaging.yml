@@ -29,9 +29,8 @@ jobs:
   spm:
     uses: ./.github/workflows/_spm.yml
     with:
-      target: FirebaseInAppMessaging-Beta
-      platforms: '["iOS"]'
-      buildonly_platforms: iOS
+      target: FirebaseInAppMessagingUnit
+      platforms: '["iOS", "tvOS"]'
 
   # Replaces the `--analyze` step of `pod lib lint`.
   spm-analyze:

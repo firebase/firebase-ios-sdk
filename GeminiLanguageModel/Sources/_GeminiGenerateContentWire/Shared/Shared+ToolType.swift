@@ -19,8 +19,6 @@ import Foundation
 
 extension Shared {
   /// Tool types for function calling and tools.
-  ///
-  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
   public enum ToolType: Codable, Sendable, Equatable, Hashable {
     /// Google search tool, maps to Tool.google_search.search_types.web_search.
     case googleSearchWeb
@@ -35,6 +33,8 @@ extension Shared {
     case googleMaps
 
     /// File search tool, maps to Tool.file_search.
+    ///
+    /// > Important: This case is not supported in the Gemini Enterprise Agent Platform.
     case fileSearch
 
     /// Media processing tool types (e.g. video, audio, etc.), maps to invisible tools used for

@@ -29,7 +29,7 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: AppDistributionUnit
-      platforms: '["iOS"]'
+      platforms: '["iOS", "catalyst"]'
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml

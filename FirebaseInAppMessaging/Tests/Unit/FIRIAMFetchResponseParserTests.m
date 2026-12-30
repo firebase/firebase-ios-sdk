@@ -31,6 +31,14 @@
 
 @implementation FIRIAMFetchResponseParserTests
 
+- (NSBundle *)testBundle {
+#if SWIFT_PACKAGE
+  return SWIFTPM_MODULE_BUNDLE;
+#else
+  return [NSBundle bundleForClass:[self class]];
+#endif  // SWIFT_PACKAGE
+}
+
 - (void)setUp {
   [super setUp];
   self.mockTimeFetcher = OCMProtocolMock(@protocol(FIRIAMTimeFetcher));
@@ -41,9 +49,8 @@
 }
 
 - (void)testRegularConversion {
-  NSString *testJsonDataFilePath =
-      [[NSBundle bundleForClass:[self class]] pathForResource:@"TestJsonDataFromFetch"
-                                                       ofType:@"txt"];
+  NSString *testJsonDataFilePath = [[self testBundle] pathForResource:@"TestJsonDataFromFetch"
+                                                               ofType:@"txt"];
 
   NSTimeInterval currentMoment = 100000000;
   OCMStub([self.mockTimeFetcher currentTimestampInSeconds]).andReturn(currentMoment);
@@ -158,9 +165,8 @@
 }
 
 - (void)testParsingTestMessage {
-  NSString *testJsonDataFilePath = [[NSBundle bundleForClass:[self class]]
-      pathForResource:@"TestJsonDataWithTestMessageFromFetch"
-               ofType:@"txt"];
+  NSString *testJsonDataFilePath =
+      [[self testBundle] pathForResource:@"TestJsonDataWithTestMessageFromFetch" ofType:@"txt"];
 
   self.jsonResponse = [[NSString alloc] initWithContentsOfFile:testJsonDataFilePath
                                                       encoding:NSUTF8StringEncoding
@@ -201,9 +207,8 @@
 }
 
 - (void)testParsingInvalidTestMessageNodes {
-  NSString *testJsonDataFilePath = [[NSBundle bundleForClass:[self class]]
-      pathForResource:@"JsonDataWithInvalidMessagesFromFetch"
-               ofType:@"txt"];
+  NSString *testJsonDataFilePath =
+      [[self testBundle] pathForResource:@"JsonDataWithInvalidMessagesFromFetch" ofType:@"txt"];
 
   self.jsonResponse = [[NSString alloc] initWithContentsOfFile:testJsonDataFilePath
                                                       encoding:NSUTF8StringEncoding
@@ -230,9 +235,8 @@
 }
 
 - (void)testParsingMalformedMessageNodes {
-  NSString *testJsonDataFilePath = [[NSBundle bundleForClass:[self class]]
-      pathForResource:@"JsonDataWithMalformedMessagesFromFetch"
-               ofType:@"txt"];
+  NSString *testJsonDataFilePath =
+      [[self testBundle] pathForResource:@"JsonDataWithMalformedMessagesFromFetch" ofType:@"txt"];
   NSData *data = [NSData dataWithContentsOfFile:testJsonDataFilePath];
   XCTAssertNotNil(data);
   NSDictionary *responseDict = [NSJSONSerialization JSONObjectWithData:data

@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'FirebaseInstallations'
-  s.version          = '13.3.0'
+  s.version          = '13.4.0'
   s.summary          = 'Firebase Installations'
 
   s.description      = <<-DESC
@@ -45,7 +45,7 @@ Pod::Spec.new do |s|
   }
 
   s.framework = 'Security'
-  s.dependency 'FirebaseCore', '~> 13.3.0'
+  s.dependency 'FirebaseCore', '~> 13.4.0'
   s.dependency 'PromisesObjC', '>= 2.4.1', '< 3.0'
   s.dependency 'GoogleUtilities/Environment', '>= 8.1.5', '< 9.0'
   s.dependency 'GoogleUtilities/UserDefaults', '>= 8.1.5', '< 9.0'
@@ -75,20 +75,5 @@ Pod::Spec.new do |s|
     if ENV['FIS_IID_MIGRATION_TESTING'] && ENV['FIS_IID_MIGRATION_TESTING'] == '1' then
       unit_tests.source_files += base_dir + 'Tests/Unit/IIDStoreTests/*.[mh]'
     end
-  end
-
-  s.test_spec 'integration' do |int_tests|
-    int_tests.scheme = { :code_coverage => true }
-    int_tests.platforms = {:ios => ios_deployment_target, :osx => osx_deployment_target, :tvos => tvos_deployment_target}
-    int_tests.source_files = base_dir + 'Tests/Integration/**/*.[mh]'
-    int_tests.resources = base_dir + 'Tests/Resources/**/*'
-    if ENV['FIS_INTEGRATION_TESTS_REQUIRED'] && ENV['FIS_INTEGRATION_TESTS_REQUIRED'] == '1' then
-      int_tests.pod_target_xcconfig = {
-      'GCC_PREPROCESSOR_DEFINITIONS' =>
-        'FIR_INSTALLATIONS_INTEGRATION_TESTS_REQUIRED=1'
-      }
-    end
-    int_tests.requires_app_host = true
-    int_tests.dependency 'OCMock'
   end
 end

@@ -27,9 +27,8 @@ if [[ "${SAMPLE}" == "FirebaseAI" ]]; then
   # For the FirebaseAI quickstart, we only want to remove the Firebase deps.
   "${REPO}"/scripts/remove_spm_dependencies.rb "${SAMPLE}Example.xcodeproj" FirebaseAILogic
 elif [[ "${SAMPLE}" == "Authentication" ]]; then
-  # Firebase comes from the zip. GoogleSignIn is optional in the sample and goes too: its
-  # GTMSessionFetcher package would duplicate the zip's GTMSessionFetcher. FacebookLogin stays a
-  # Swift package, so it resolves to the version the sample requires.
+  # Firebase comes from the zip. GoogleSignIn is optional in the sample and is also removed.
+  # FacebookLogin stays a Swift package, so it resolves to the version the sample requires.
   "${REPO}"/scripts/remove_spm_dependencies.rb "${SAMPLE}Example.xcodeproj" \
     FirebaseAuth GoogleSignIn
 else

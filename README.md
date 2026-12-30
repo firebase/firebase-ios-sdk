@@ -16,10 +16,10 @@
   </a>
 </p>
 
-> [!WARNING]
-> **CocoaPods:** New versions of the Firebase Apple SDK will no longer be
-> published to CocoaPods after **October 2026**. Existing CocoaPods versions
-> will remain available and installations will remain functional. See the
+> [!IMPORTANT]
+> **CocoaPods:** CocoaPods is now read-only, and **Firebase 12** is the final
+> major version published to the CocoaPods registry. Existing versions remain
+> available and installations remain functional. See the
 > [migration guide](https://firebase.google.com/docs/ios/cocoapods-deprecation)
 > for more information.
 
@@ -57,7 +57,7 @@ The following products are open-source and included in this repository:
 
 > [!NOTE]
 > **Firebase Analytics** is not open-source, but its pre-compiled binaries are
-> included when installing Firebase via Swift Package Manager or CocoaPods.
+> included when installing Firebase via Swift Package Manager.
 
 ## Installation
 
@@ -79,12 +79,16 @@ Find instructions for installing using
 
 ### CocoaPods installation
 
-Find instructions for installing with CocoaPods (`pod install`) in the
-[Firebase installation options documentation](https://firebase.google.com/docs/ios/installation-methods#cocoapods).
+> [!IMPORTANT]
+> CocoaPods is now read-only, and **Firebase 12** is the final major version
+> published to the CocoaPods registry. Existing versions remain available,
+> but no new versions or updates will be published. See the
+> [CocoaPods migration guide](https://firebase.google.com/docs/ios/cocoapods-deprecation)
+> for more info.
 
-**Note:** To accommodate the read-only announcement from CocoaPods, Firebase
-will stop publishing new versions to CocoaPods in October 2026.
-[Learn more.](https://firebase.google.com/docs/ios/cocoapods-deprecation)
+For projects still using Firebase 12 or earlier, find installation
+instructions (`pod install`) in the
+[Firebase installation options documentation](https://firebase.google.com/docs/ios/installation-methods#cocoapods).
 
 ### Install from GitHub
 

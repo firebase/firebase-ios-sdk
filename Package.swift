@@ -22,7 +22,7 @@
 
 import PackageDescription
 
-let firebaseVersion = "13.3.0"
+let firebaseVersion = "13.4.0"
 
 /// The name of the "Firestore" package trait.
 let firestoreTraitName = "Firestore"
@@ -219,10 +219,6 @@ func packageDependencies() -> [Package.Dependency] {
     .package(
       url: "https://github.com/google/GoogleUtilities.git",
       "8.1.5" ..< "9.0.0"
-    ),
-    .package(
-      url: "https://github.com/google/gtm-session-fetcher.git",
-      "4.0.0" ..< "6.0.0"
     ),
     .package(
       url: "https://github.com/firebase/nanopb.git",
@@ -586,13 +582,46 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseAuth/Tests/Unit",
       exclude: [
-        // TODO: The following tests run in CocoaPods only, until mixed language or separate target.
+        // Objective-C tests are in the target `AuthUnitObjC` since mixed language targets are
+        // not supported.
         "ObjCAPITests.m",
         "ObjCGlobalTests.m",
         "FIROAuthProviderTests.m",
       ],
       swiftSettings: [
         .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    // Fakes for testing code that uses FirebaseAuth. `PhoneAuthProviderFake` is iOS only, like
+    // `PhoneAuthProvider`.
+    .target(
+      name: "FirebaseAuthTestingSupport",
+      dependencies: ["FirebaseAuth"],
+      path: "FirebaseTestingSupport/Auth/Sources",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthTestingSupportTests",
+      dependencies: ["FirebaseAuthTestingSupport"],
+      path: "FirebaseTestingSupport/Auth/Tests",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
+    .testTarget(
+      name: "AuthUnitObjC",
+      dependencies: [
+        "FirebaseAuth",
+        "FirebaseAuthInternal",
+        "FirebaseCore",
+      ],
+      path: "FirebaseAuth/Tests/Unit",
+      sources: [
+        "ObjCAPITests.m",
+        "ObjCGlobalTests.m",
+        "FIROAuthProviderTests.m",
       ]
     ),
     .target(
@@ -867,6 +896,34 @@ func packageTargets() -> [Target] {
         .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
+    // In-App Messaging supports only iOS and tvOS, so CI builds and runs these test targets only on
+    // those platforms.
+    .testTarget(
+      name: "FirebaseInAppMessagingUnit",
+      dependencies: [
+        "FirebaseInAppMessagingInternal",
+        .product(name: "OCMock", package: "ocmock"),
+      ],
+      path: "FirebaseInAppMessaging/Tests/Unit",
+      exclude: ["Info.plist"],
+      resources: [
+        .process("JsonDataWithInvalidMessagesFromFetch.txt"),
+        .process("JsonDataWithMalformedMessagesFromFetch.txt"),
+        .process("TestJsonDataFromFetch.txt"),
+        .process("TestJsonDataWithTestMessageFromFetch.txt"),
+      ],
+      cSettings: [
+        .headerSearchPath("../../.."),
+      ]
+    ),
+    .testTarget(
+      name: "FirebaseInAppMessagingUnitSwift",
+      dependencies: ["FirebaseInAppMessaging"],
+      path: "FirebaseInAppMessaging/Swift/Tests/Unit",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
+      ]
+    ),
 
     .target(
       name: "FirebaseInstallations",
@@ -894,9 +951,6 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseInstallations/Source/Tests",
       exclude: [
-        // Requires a GoogleService-Info.plist and network access; run by the CocoaPods
-        // `integration` test spec.
-        "Integration",
         // Swift tests are in the target `InstallationsSwiftUnit` since mixed language targets
         // are not supported.
         "Unit/Swift",
@@ -957,6 +1011,11 @@ func packageTargets() -> [Target] {
       cSettings: [
         .headerSearchPath("../../.."),
       ]
+    ),
+    .testTarget(
+      name: "MessagingUnitSwift",
+      dependencies: ["FirebaseMessaging"],
+      path: "FirebaseMessaging/Tests/UnitTestsSwift"
     ),
 
     .target(
@@ -1055,14 +1114,6 @@ func packageTargets() -> [Target] {
       name: "RemoteConfigUnit",
       dependencies: ["FirebaseRemoteConfigInternal", .product(name: "OCMock", package: "ocmock")],
       path: "FirebaseRemoteConfig/Tests/Unit",
-      exclude: [
-        // Need to be evaluated/ported to RC V2.
-        "RCNConfigAnalyticsTest.m",
-        "RCNConfigSettingsTest.m",
-        "RCNConfigTest.m",
-        "RCNRemoteConfig+FIRAppTest.m",
-        "RCNThrottlingTests.m",
-      ],
       resources: [
         .process("SecondApp-GoogleService-Info.plist"),
         .process("Defaults-testInfo.plist"),
@@ -1221,7 +1272,6 @@ func packageTargets() -> [Target] {
         "FirebaseCore",
         "FirebaseCoreExtension",
         "FirebaseCoreInternal",
-        .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
         .product(name: "GULEnvironment", package: "GoogleUtilities"),
       ],
       path: "FirebaseStorage/Sources",
@@ -1374,6 +1424,21 @@ func packageTargets() -> [Target] {
       publicHeadersPath: "Public",
       cSettings: [
         .headerSearchPath("../../"),
+      ]
+    ),
+    // Build-only tests of the FirebaseAppCheckInterop API. They're run by the
+    // `FirebaseAppCheckUnit` and `FirebaseAppCheckUnitSwift` schemes.
+    .testTarget(
+      name: "AppCheckInteropObjCAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/ObjC"
+    ),
+    .testTarget(
+      name: "AppCheckInteropSwiftAPI",
+      dependencies: ["FirebaseAppCheckInterop"],
+      path: "FirebaseAppCheck/Tests/Interop/Swift",
+      swiftSettings: [
+        .swiftLanguageMode(SwiftLanguageMode.v5),
       ]
     ),
     .testTarget(
@@ -1728,8 +1793,8 @@ func firestoreTargets() -> [Target] {
     } else {
       return .binaryTarget(
         name: "FirebaseFirestoreInternal",
-        url: "https://dl.google.com/firebase/ios/bin/firestore/13.3.0/rc0/FirebaseFirestoreInternal.zip",
-        checksum: "f3f840caf1d0493e5be4d1c56571b3ec73f195fd216fb3b73a656c6efba469ae"
+        url: "https://dl.google.com/firebase/ios/bin/firestore/13.4.0/pre_rc0/FirebaseFirestoreInternal.zip",
+        checksum: "4777c48062098965847a3eae6e0aa612b1b3769329117e5d02e85c398fe53069"
       )
     }
   }()

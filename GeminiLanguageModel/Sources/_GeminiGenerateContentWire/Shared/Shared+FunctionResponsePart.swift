@@ -27,23 +27,48 @@ extension Shared {
   /// A `FunctionResponsePart` must have a fixed IANA MIME type identifying the type and subtype of
   /// the media if the `inline_data` field is filled with raw bytes.
   public struct FunctionResponsePart: Codable, Sendable, Equatable, Hashable, Buildable {
+    /// Audio metadata. The metadata should only be specified while the audio data is presented in
+    /// inline_data or file_data.
+    public var audioMetadata: Shared.AudioMetadata?
+
+    /// Document metadata. The metadata should only be specified while the document data is
+    /// presented in inline_data or file_data.
+    public var documentMetadata: Shared.DocumentMetadata?
+
     /// URI based data.
     public var fileData: Shared.FunctionResponseFileData?
 
     /// Inline media bytes.
     public var inlineData: Shared.FunctionResponseBlob?
 
-    /// Processes this part's media for understanding. Only meaningful for video parts
-    /// (`inline_data` or `file_data` with video mime). Non-video parts ignore this field.
+    /// The strategy used by the model to process this part's media. This field is only meaningful
+    /// for video parts (`inline_data` or `file_data` with a video MIME type). Non-video parts
+    /// ignore this field.
     public var mediaProcessing: MediaProcessing?
+
+    /// Media resolution for the input media.
+    public var mediaResolution: Shared.Part.MediaResolution?
+
+    /// Spreadsheet metadata. The metadata should only be specified while the spreadsheet data is
+    /// presented in inline_data or file_data.
+    public var spreadsheetMetadata: Shared.SpreadsheetMetadata?
+
+    /// Video metadata. The metadata should only be specified while the video data is presented in
+    /// inline_data or file_data.
+    public var videoMetadata: Shared.VideoMetadata?
 
     /// Initializes a new `FunctionResponsePart`.
     public init() {}
 
     enum CodingKeys: String, CodingKey {
+      case audioMetadata
+      case documentMetadata
       case fileData
       case inlineData
       case mediaProcessing
+      case mediaResolution
+      case spreadsheetMetadata
+      case videoMetadata
     }
   }
 }

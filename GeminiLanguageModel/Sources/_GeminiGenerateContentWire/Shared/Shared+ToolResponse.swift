@@ -22,23 +22,14 @@ extension Shared {
   /// tool invocation that was initiated by a `ToolCall` from the model. The client should pass this
   /// `ToolResponse` back to the API in a subsequent turn within a `Content` message, along with the
   /// corresponding `ToolCall`.
-  ///
-  /// > Important: This type is not supported in the Gemini Enterprise Agent Platform.
   public struct ToolResponse: Codable, Sendable, Equatable, Hashable, Buildable {
     /// The identifier of the tool call this response is for.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
     public var id: String?
 
     /// The tool response.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
     public var response: Core.JSONObject?
 
-    /// Required. The type of tool that was called, matching the `tool_type` in the corresponding
-    /// `ToolCall`.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
+    /// The type of tool that was called, matching the `tool_type` in the corresponding `ToolCall`.
     public var toolType: Shared.ToolType?
 
     /// Initializes a new `ToolResponse`.

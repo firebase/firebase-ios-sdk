@@ -38,7 +38,6 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: MessagingUnit
-      buildonly_platforms: tvOS, macOS, watchOS, catalyst, visionOS
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml

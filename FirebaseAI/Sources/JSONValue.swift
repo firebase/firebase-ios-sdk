@@ -75,12 +75,33 @@ extension JSONValue: Encodable {
     case .null:
       try container.encodeNil()
     case let .number(numberValue):
+      // JSON has no representation for NaN or infinity, so fail instead of converting them to
+      // `Decimal` below.
+      guard numberValue.isFinite else {
+        throw EncodingError.invalidValue(
+          numberValue,
+          EncodingError.Context(
+            codingPath: container.codingPath,
+            debugDescription: "Unable to encode non-finite floating-point value \(numberValue)."
+          )
+        )
+      }
       // Convert to `Decimal` before encoding for consistent floating-point serialization across
       // platforms. E.g., `Double` serializes 3.14159 as 3.1415899999999999 in some cases and
       // 3.14159 in others. See
       // https://forums.swift.org/t/jsonencoder-encodable-floating-point-rounding-error/41390/4 for
       // more details.
-      try container.encode(Decimal(numberValue))
+      //
+      // The conversion goes through the shortest decimal text that round-trips
+      // (`Double.description`) because `Decimal(_:)` is inexact (e.g., `176225587` becomes
+      // `176225586.99999997952`, which decodes to a different `Double`). Fall back to `Double` when
+      // the value is outside of the range or precision of `Decimal`.
+      if let decimal = Decimal(string: "\(numberValue)"),
+         Double(decimal.description) == numberValue {
+        try container.encode(decimal)
+      } else {
+        try container.encode(numberValue)
+      }
     case let .string(stringValue):
       try container.encode(stringValue)
     case let .bool(boolValue):

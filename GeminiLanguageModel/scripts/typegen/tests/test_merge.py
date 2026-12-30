@@ -35,8 +35,16 @@ class TestMerge(unittest.TestCase):
     self.assertEqual(list(merged["properties"]), ["a", "b", "c"])
 
   def test_merge_properties_applies_divergence_resolution(self):
-    prop1 = {"type": "object", "description": "One."}
-    prop2 = {"type": "array", "description": "Two."}
+    prop1 = {
+        "type": "object",
+        "description": "One.",
+        "x-gl-developer-description": "One.",
+    }
+    prop2 = {
+        "type": "array",
+        "description": "Two.",
+        "x-ai-enterprise-description": "Two.",
+    }
     divergences = {"Parent": {"field": {"type": "string"}}}
     with contextlib.redirect_stdout(io.StringIO()):
       merged = merge.merge_properties(
@@ -44,6 +52,62 @@ class TestMerge(unittest.TestCase):
       )
     self.assertEqual(merged["type"], "string")
     self.assertEqual(merged["description"], "One.\n\nVariant:\nTwo.")
+    self.assertEqual(merged["x-gl-developer-description"], "One.")
+    self.assertEqual(merged["x-ai-enterprise-description"], "Two.")
+
+  def test_merge_properties_divergence_ref_strips_inline_type_fields(self):
+    prop1 = {
+        "type": "object",
+        "properties": {"cycle": {"$ref": "#/components/schemas/Self"}},
+        "required": ["cycle"],
+        "additionalProperties": {"type": "string"},
+        "format": "custom",
+        "const": "fixed",
+        "items": {"type": "string"},
+        "enum": ["A", "B"],
+        "enumDescriptions": ["A.", "B."],
+        "enumDeprecated": [False, False],
+        "description": "Dev audio.",
+        "x-gl-developer-description": "Dev audio.",
+    }
+    prop2 = {
+        "$ref": "#/components/schemas/AudioTranscriptionConfig",
+        "description": "Ent audio.",
+        "x-ai-enterprise-description": "Ent audio.",
+    }
+    divergences = {
+        "BidiGenerateContentSetup": {
+            "inputAudioTranscription": {
+                "$ref": "#/components/schemas/AudioTranscriptionConfig"
+            }
+        }
+    }
+    with contextlib.redirect_stdout(io.StringIO()):
+      merged = merge.merge_properties(
+          "BidiGenerateContentSetup",
+          "inputAudioTranscription",
+          prop1,
+          prop2,
+          divergences=divergences,
+      )
+    self.assertEqual(
+        merged["$ref"], "#/components/schemas/AudioTranscriptionConfig"
+    )
+    for stale_key in (
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "format",
+        "const",
+        "items",
+        "enum",
+        "enumDescriptions",
+        "enumDeprecated",
+    ):
+      self.assertNotIn(stale_key, merged)
+    self.assertEqual(merged["x-gl-developer-description"], "Dev audio.")
+    self.assertEqual(merged["x-ai-enterprise-description"], "Ent audio.")
 
   def test_merge_properties_promotes_numeric_types(self):
     with contextlib.redirect_stdout(io.StringIO()):
@@ -244,6 +308,13 @@ class TestMerge(unittest.TestCase):
             "type": "object",
             "properties": {
                 "kind": {"type": "string", "enum": ["A", "B"]},
+                "contentLayers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["PAGE_IMAGE", "PAGE_TEXT"],
+                    },
+                },
             },
         },
     }
@@ -258,6 +329,104 @@ class TestMerge(unittest.TestCase):
     self.assertEqual(
         stripped["Part"]["properties"]["kind"]["x-gl-developer-enum"],
         ["A", "B"],
+    )
+    self.assertEqual(
+        stripped["Part"]["properties"]["contentLayers"]["items"][
+            "x-gl-developer-enum"
+        ],
+        ["PAGE_IMAGE", "PAGE_TEXT"],
+    )
+
+  def test_strip_prefix_replaces_colliding_unprefixed_enum(self):
+    prefix = "GoogleCloudAiplatformV1beta1"
+    schemas = {
+        "ToolType": {
+            "type": "string",
+            "enum": [
+                "TOOL_TYPE_UNSPECIFIED",
+                "GOOGLE_SEARCH_WEB",
+                "FILE_SEARCH",
+            ],
+        },
+        f"{prefix}ToolType": {
+            "type": "string",
+            "enum": ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+        },
+    }
+    developer = merge.strip_prefix_from_schemas(
+        schemas,
+        config_lib.Backend("GoogleAiGenerativelanguageV1beta", "gl-developer"),
+        divergences={},
+    )["ToolType"]
+    enterprise = merge.strip_prefix_from_schemas(
+        schemas,
+        config_lib.Backend(prefix, "ai-enterprise"),
+        divergences={},
+    )["ToolType"]
+
+    self.assertEqual(
+        enterprise["x-ai-enterprise-original-name"], f"{prefix}ToolType"
+    )
+    self.assertEqual(
+        enterprise["x-ai-enterprise-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+    )
+
+    merged = merge.merge_schemas(
+        "ToolType", developer, enterprise, divergences={}
+    )
+    self.assertEqual(
+        merged["enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB", "FILE_SEARCH"],
+    )
+    self.assertEqual(
+        merged["x-gl-developer-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB", "FILE_SEARCH"],
+    )
+    self.assertEqual(
+        merged["x-ai-enterprise-enum"],
+        ["TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB"],
+    )
+
+  def test_merge_properties_unions_array_item_enum_cases(self):
+    developer = {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+            "x-gl-developer-enum": [
+                "CONTENT_LAYER_UNSPECIFIED",
+                "PAGE_IMAGE",
+                "PAGE_TEXT",
+            ],
+        },
+    }
+    enterprise = {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
+            "x-ai-enterprise-enum": ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
+        },
+    }
+    merged = merge.merge_properties(
+        "DocumentMetadata",
+        "contentLayers",
+        developer,
+        enterprise,
+        divergences={},
+    )
+    self.assertEqual(
+        merged["items"]["enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+    )
+    self.assertEqual(
+        merged["items"]["x-gl-developer-enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE", "PAGE_TEXT"],
+    )
+    self.assertEqual(
+        merged["items"]["x-ai-enterprise-enum"],
+        ["CONTENT_LAYER_UNSPECIFIED", "PAGE_IMAGE"],
     )
 
   def test_rename_schemas_and_refs_applies_acronyms(self):

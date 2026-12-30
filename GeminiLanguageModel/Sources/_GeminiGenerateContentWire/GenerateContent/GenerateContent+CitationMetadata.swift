@@ -20,14 +20,7 @@ import Foundation
 extension GenerateContent {
   /// A collection of citations that apply to a piece of generated content.
   public struct CitationMetadata: Codable, Sendable, Equatable, Hashable, Buildable {
-    /// Citations to sources for a specific response.
-    ///
-    /// > Important: This property is not supported in the Gemini Enterprise Agent Platform.
-    public var citationSources: [GenerateContent.Citation]?
-
     /// A list of citations for the content.
-    ///
-    /// > Important: This property is not supported in the Gemini Developer API.
     public var citations: [GenerateContent.Citation]?
 
     /// Initializes a new `CitationMetadata`.
@@ -36,6 +29,32 @@ extension GenerateContent {
     enum CodingKeys: String, CodingKey {
       case citationSources
       case citations
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      let backend = decoder.userInfo[.geminiWireBackend] as? Core.WireBackend
+      switch backend {
+      case .enterpriseAPI:
+        self.citations =
+          try container.decodeIfPresent([GenerateContent.Citation].self, forKey: .citations)
+          ?? container.decodeIfPresent([GenerateContent.Citation].self, forKey: .citationSources)
+      case .developerAPI, .none:
+        self.citations =
+          try container.decodeIfPresent([GenerateContent.Citation].self, forKey: .citationSources)
+          ?? container.decodeIfPresent([GenerateContent.Citation].self, forKey: .citations)
+      }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      let backend = encoder.userInfo[.geminiWireBackend] as? Core.WireBackend ?? .developerAPI
+      switch backend {
+      case .developerAPI:
+        try container.encodeIfPresent(self.citations, forKey: .citationSources)
+      case .enterpriseAPI:
+        try container.encodeIfPresent(self.citations, forKey: .citations)
+      }
     }
   }
 }
