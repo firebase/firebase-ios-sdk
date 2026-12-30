@@ -62,9 +62,10 @@ public struct FirebaseSQLError: Error, Sendable, Hashable {
   /// request.
   public let status: Int?
 
-  /// The details that the server sent, for example `The result contains 0 rows`, or `nil`. An
-  /// error response without details gets the standard reason phrase of its HTTP status, for
-  /// example `Not Found`, or `nil` for a status without one.
+  /// Additional information about the error, for example `The result contains 0 rows`.
+  ///
+  /// For HTTP errors, this is `nil` if the response body omits `details` or sets it to `null`.
+  /// An empty string stays empty. Objects and arrays are returned as JSON text.
   public let details: String?
 
   /// A hint from the server about how to fix the error, or `nil`.
