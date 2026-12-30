@@ -1,3 +1,7 @@
+# Unreleased
+- [fixed] Fixed reads of uninitialized memory and an unbounded stack allocation
+  while parsing the app's Mach-O header to compute its code hash.
+
 # 10.6.0
 - [fixed] Fixed bug where testers were sent to the wrong URL when signing in (#10772).
 

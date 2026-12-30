@@ -39,33 +39,49 @@
   return self;
 }
 
+// Reads exactly |length| bytes from the file into |buffer|. Returns NO, leaving |buffer| untouched,
+// when the file has fewer bytes left than that.
+- (BOOL)readBytes:(void*)buffer length:(NSUInteger)length {
+  NSData* data = [self.file readDataOfLength:length];
+
+  if (data.length != length) {
+    return NO;
+  }
+
+  [data getBytes:buffer length:length];
+
+  return YES;
+}
+
 - (void)extractSlices {
-  uint32_t magicValue;
-
   struct fat_header fheader;
-  NSData* data = [self.file readDataOfLength:sizeof(fheader)];
-  [data getBytes:&fheader length:sizeof(fheader)];
 
-  magicValue = CFSwapInt32BigToHost(fheader.magic);
+  if (![self readBytes:&fheader length:sizeof(fheader)]) {
+    return;
+  }
+
+  uint32_t magicValue = CFSwapInt32BigToHost(fheader.magic);
 
   // Check to see if the file is a FAT binary (has multiple architectures)
   if (magicValue == FAT_MAGIC) {
     uint32_t archCount = CFSwapInt32BigToHost(fheader.nfat_arch);
-    NSUInteger archOffsets[archCount];
+    NSMutableArray* archOffsets = [NSMutableArray array];
 
-    // Gather the offsets for each architecture
+    // Gather the offsets for each architecture, stopping when the file runs out of entries
     for (uint32_t i = 0; i < archCount; i++) {
       struct fat_arch arch;
 
-      data = [self.file readDataOfLength:sizeof(arch)];
-      [data getBytes:&arch length:sizeof(arch)];
+      if (![self readBytes:&arch length:sizeof(arch)]) {
+        break;
+      }
 
-      archOffsets[i] = CFSwapInt32BigToHost(arch.offset);
+      [archOffsets addObject:@(CFSwapInt32BigToHost(arch.offset))];
     }
 
     // Iterate the slices based on the offsets we extracted above
-    for (uint32_t i = 0; i < archCount; i++) {
-      FIRAppDistributionMachOSlice* slice = [self extractSliceAtOffset:archOffsets[i]];
+    for (NSNumber* archOffset in archOffsets) {
+      NSUInteger offset = archOffset.unsignedIntegerValue;
+      FIRAppDistributionMachOSlice* slice = [self extractSliceAtOffset:offset];
 
       if (slice) [_slices addObject:slice];
     }
@@ -82,8 +98,10 @@
 
   struct mach_header header;
 
-  NSData* data = [self.file readDataOfLength:sizeof(header)];
-  [data getBytes:&header length:sizeof(header)];
+  if (![self readBytes:&header length:sizeof(header)]) {
+    return nil;
+  }
+
   uint32_t magicValue = CFSwapInt32BigToHost(header.magic);
 
   // If we didn't read a valid magic value, something is wrong
@@ -96,14 +114,23 @@
   if (magicValue == MH_CIGAM_64) {
     uint32_t reserved;
 
-    [self.file readDataOfLength:sizeof(reserved)];
+    if (![self readBytes:&reserved length:sizeof(reserved)]) {
+      return nil;
+    }
   }
 
   for (uint32_t i = 0; i < header.ncmds; i++) {
     struct load_command lc;
 
-    data = [self.file readDataOfLength:sizeof(lc)];
-    [data getBytes:&lc length:sizeof(lc)];
+    if (![self readBytes:&lc length:sizeof(lc)]) {
+      return nil;
+    }
+
+    // cmdsize covers the load command header itself, so a smaller value would send the seek
+    // below backwards instead of forwards
+    if (lc.cmdsize < sizeof(lc)) {
+      return nil;
+    }
 
     if (lc.cmd != LC_UUID) {
       // Move to the next load command
@@ -115,11 +142,20 @@
     // so we can easily fetch the UUID
     [self.file seekToFileOffset:[self.file offsetInFile] - sizeof(lc)];
     struct uuid_command uc;
-    data = [self.file readDataOfLength:sizeof(uc)];
-    [data getBytes:&uc length:sizeof(uc)];
+
+    if (![self readBytes:&uc length:sizeof(uc)]) {
+      return nil;
+    }
+
+    const NXArchInfo* arch = NXGetArchInfoFromCpuType(header.cputype, header.cpusubtype);
+
+    // NXGetArchInfoFromCpuType returns NULL for a cputype it doesn't recognize, and the slice
+    // dereferences it to report its architecture name
+    if (!arch) {
+      return nil;
+    }
 
     NSUUID* uuid = [[NSUUID alloc] initWithUUIDBytes:uc.uuid];
-    const NXArchInfo* arch = NXGetArchInfoFromCpuType(header.cputype, header.cpusubtype);
 
     return [[FIRAppDistributionMachOSlice alloc] initWithArch:arch uuid:uuid];
   }

@@ -59,4 +59,19 @@
   XCTAssertEqualObjects([macho codeHash], @"da39a3ee5e6b4b0d3255bfef95601890afd80709");
 }
 
+- (void)testCodeHashForFatBinaryWithMissingArchList {
+  // A fat header claiming the largest possible number of architectures, with none of the
+  // fat_arch entries present in the file.
+  const uint8_t bytes[] = {0xca, 0xfe, 0xba, 0xbe, 0xff, 0xff, 0xff, 0xff};
+  NSData* data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+  NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"truncated-fat"];
+  XCTAssertTrue([data writeToFile:path atomically:YES]);
+
+  FIRAppDistributionMachO* macho;
+  macho = [[FIRAppDistributionMachO alloc] initWithPath:path];
+  XCTAssertEqualObjects([macho codeHash], @"da39a3ee5e6b4b0d3255bfef95601890afd80709");
+
+  [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+}
+
 @end
