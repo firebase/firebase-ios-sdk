@@ -351,8 +351,7 @@ final class ExecutorTests: XCTestCase {
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "The token is not valid.", category: .platform,
-                                           code: "UNAUTHENTICATED", status: 401,
-                                           details: "Unauthorized"))
+                                           code: "UNAUTHENTICATED", status: 401))
     XCTAssertEqual(transport.requests.count, 2)
   }
 
@@ -381,8 +380,7 @@ final class ExecutorTests: XCTestCase {
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "permission denied for table todos",
-                                           category: .postgrest, code: "42501", status: 401,
-                                           details: "Unauthorized"))
+                                           category: .postgrest, code: "42501", status: 401))
     XCTAssertEqual(transport.requests.count, 1)
     XCTAssertEqual(auth.forcedRefreshCount, 0)
     XCTAssertEqual(appCheck.forcedRefreshCount, 0)
@@ -777,8 +775,7 @@ final class ExecutorTests: XCTestCase {
     let error = await sqlError { try await fixture.sql.from("todos").select().execute() }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 503", category: .platform,
-                                           code: "UNAVAILABLE", status: 503,
-                                           details: "Service Unavailable"))
+                                           code: "UNAVAILABLE", status: 503))
     XCTAssertEqual(transport.requests.map { $0.header("X-Retry-Count") }, [nil, "1", "2", "3"])
     XCTAssertEqual(attempts.values, [0, 1, 2])
   }
@@ -868,7 +865,7 @@ final class ExecutorTests: XCTestCase {
     }
 
     XCTAssertEqual(error, FirebaseSQLError(message: "HTTP 404", category: .postgrest,
-                                           code: "PGRST205", status: 404, details: "Not Found"))
+                                           code: "PGRST205", status: 404))
   }
 
   // MARK: - Responses
