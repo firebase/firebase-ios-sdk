@@ -130,39 +130,104 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
   NSString *databasePath = [self createBrokenDatabaseWithName:databaseName];
   XCTAssert([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
-  // Expect for at least one assertion.
-  XCTestExpectation *assertionFailureExpectation =
-      [self expectationWithDescription:@"assertionFailureExpectation"];
-  assertionFailureExpectation.assertForOverFulfill = NO;
-
-// The flag FIR_MESSAGING_ASSERTIONS_BLOCKED can be set by blaze when running tests from google3.
-#ifndef FIR_MESSAGING_ASSERTIONS_BLOCKED
+  __block BOOL didAssert = NO;
   [self.testAssertionHandler
       setMethodFailureHandlerForClass:[FIRMessagingRmqManager class]
                               handler:^(id object, NSString *fileName, NSInteger lineNumber) {
-                                [assertionFailureExpectation fulfill];
+                                didAssert = YES;
                               }];
-#else
-  // If FIR_MESSAGING_ASSERTIONS_BLOCKED is defined, then no assertion handlers will be called,
-  // so don't wait for it.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                 dispatch_get_main_queue(), ^{
-                   [assertionFailureExpectation fulfill];
-                 });
-#endif  // FIR_MESSAGING_ASSERTIONS_BLOCKED
 
   // Create `FIRMessagingRmqManager` instance with a broken database.
   FIRMessagingRmqManager *manager =
       [[FIRMessagingRmqManager alloc] initWithDatabaseName:databaseName];
 
-  [self waitForExpectations:@[ assertionFailureExpectation ] timeout:0.5];
-
   [self waitForDrainDatabaseQueueForRmqManager:manager];
+
+  // The failing CREATE TABLE is logged, not asserted. Assertions stay enabled in release builds of
+  // Swift Package Manager targets, where an assertion here would crash the app.
+  XCTAssertFalse(didAssert);
 
   // Check that the file was deleted.
   XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
   // After the broken database is removed, operations are skipped instead of failing.
+  [manager saveSyncMessageWithRmqID:@"unavailable-db" expirationTime:0];
+  [manager updateSyncMessageViaAPNSWithRmqID:@"unavailable-db"];
+  [manager deleteExpiredOrFinishedSyncMessages];
+  XCTAssertNil([manager querySyncMessageWithRmqID:@"unavailable-db"]);
+}
+
+- (void)testInitWhenDatabaseCannotBeCreatedThenOperationsAreSkipped {
+  // The slash in the name puts the database in a directory that doesn't exist, so SQLite can't
+  // create the database file.
+  NSString *databaseName = @"missing-directory/rmq-test-db";
+  NSString *databasePath = [FIRMessagingRmqManager pathForDatabaseWithName:databaseName];
+  [[NSFileManager defaultManager] removeItemAtPath:[databasePath stringByDeletingLastPathComponent]
+                                             error:nil];
+
+  __block BOOL didAssert = NO;
+  [self.testAssertionHandler
+      setMethodFailureHandlerForClass:[FIRMessagingRmqManager class]
+                              handler:^(id object, NSString *fileName, NSInteger lineNumber) {
+                                didAssert = YES;
+                              }];
+
+  FIRMessagingRmqManager *manager =
+      [[FIRMessagingRmqManager alloc] initWithDatabaseName:databaseName];
+
+  [self waitForDrainDatabaseQueueForRmqManager:manager];
+
+  // The open failure is logged, not asserted.
+  XCTAssertFalse(didAssert);
+  XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
+
+  // Without a database, operations are skipped instead of failing.
+  [manager saveSyncMessageWithRmqID:@"unavailable-db" expirationTime:0];
+  [manager updateSyncMessageViaAPNSWithRmqID:@"unavailable-db"];
+  [manager deleteExpiredOrFinishedSyncMessages];
+  XCTAssertNil([manager querySyncMessageWithRmqID:@"unavailable-db"]);
+}
+
+- (void)testInitWhenDatabaseCannotBeOpenedOrRecoveredThenOperationsAreSkipped {
+  // A directory at the database path can't be opened as a database. Its parent directory is
+  // read-only, so the recovery attempt can't delete it and the second open fails too.
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  NSString *databaseName = @"read-only-directory/rmq-test-db";
+  NSString *databasePath = [FIRMessagingRmqManager pathForDatabaseWithName:databaseName];
+  NSString *directoryPath = [databasePath stringByDeletingLastPathComponent];
+  NSDictionary<NSFileAttributeKey, id> *writable = @{NSFilePosixPermissions : @0755};
+  NSDictionary<NSFileAttributeKey, id> *readOnly = @{NSFilePosixPermissions : @0555};
+
+  // Remove what an earlier run that didn't finish may have left behind.
+  [fileManager setAttributes:writable ofItemAtPath:directoryPath error:nil];
+  [fileManager removeItemAtPath:directoryPath error:nil];
+
+  XCTAssertTrue([fileManager createDirectoryAtPath:databasePath
+                       withIntermediateDirectories:YES
+                                        attributes:nil
+                                             error:nil]);
+  XCTAssertTrue([fileManager setAttributes:readOnly ofItemAtPath:directoryPath error:nil]);
+  [self addTeardownBlock:^{
+    [fileManager setAttributes:writable ofItemAtPath:directoryPath error:nil];
+    [fileManager removeItemAtPath:directoryPath error:nil];
+  }];
+
+  __block BOOL didAssert = NO;
+  [self.testAssertionHandler
+      setMethodFailureHandlerForClass:[FIRMessagingRmqManager class]
+                              handler:^(id object, NSString *fileName, NSInteger lineNumber) {
+                                didAssert = YES;
+                              }];
+
+  FIRMessagingRmqManager *manager =
+      [[FIRMessagingRmqManager alloc] initWithDatabaseName:databaseName];
+
+  [self waitForDrainDatabaseQueueForRmqManager:manager];
+
+  // The open failure is logged, not asserted.
+  XCTAssertFalse(didAssert);
+
+  // Without a database, operations are skipped instead of failing.
   [manager saveSyncMessageWithRmqID:@"unavailable-db" expirationTime:0];
   [manager updateSyncMessageViaAPNSWithRmqID:@"unavailable-db"];
   [manager deleteExpiredOrFinishedSyncMessages];
@@ -276,8 +341,8 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
     XCTAssertFalse(
         didAssert,
         @"Concurrent FIRMessagingRmqManager init on the same database should not assert.");
-    // A failed CREATE TABLE unlinks the file via -removeDatabaseOnOperationQueue, so this also
-    // catches the regression when FIR_MESSAGING_ASSERTIONS_BLOCKED is defined.
+    // A failed CREATE TABLE is logged instead of asserted, and unlinks the file via
+    // -removeDatabaseOnOperationQueue. The file still being there shows that none failed.
     XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
     FIRMessagingRmqManager *lastManager = managers.lastObject;
@@ -298,14 +363,12 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
   NSString *databasePath = [self createBrokenDatabaseWithName:databaseName];
   XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
-#ifndef FIR_MESSAGING_ASSERTIONS_BLOCKED
-  __block NSInteger assertionCount = 0;
+  __block BOOL didAssert = NO;
   [self.testAssertionHandler
       setMethodFailureHandlerForClass:[FIRMessagingRmqManager class]
                               handler:^(id object, NSString *fileName, NSInteger lineNumber) {
-                                assertionCount++;
+                                didAssert = YES;
                               }];
-#endif  // FIR_MESSAGING_ASSERTIONS_BLOCKED
 
   @autoreleasepool {
     // First manager hits the broken DB and removes it synchronously on the shared queue;
@@ -317,10 +380,8 @@ static NSString *const kRmqDatabaseName = @"rmq-test-db";
 
     [self waitForDrainDatabaseQueueForRmqManager:secondManager];
 
-#ifndef FIR_MESSAGING_ASSERTIONS_BLOCKED
-    // Only the first failing CREATE TABLE should assert (no cascading assertions).
-    XCTAssertEqual(assertionCount, 1);
-#endif  // FIR_MESSAGING_ASSERTIONS_BLOCKED
+    // The failing CREATE TABLE is logged, not asserted.
+    XCTAssertFalse(didAssert);
     XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:databasePath]);
 
     // First manager's handle was closed, while second manager's recreated DB works cleanly.
