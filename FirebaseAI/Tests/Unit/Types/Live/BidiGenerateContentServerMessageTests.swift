@@ -169,6 +169,52 @@ final class BidiGenerateContentServerMessageTests: XCTestCase {
     XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.tokenCount), [22])
   }
 
+  func testLiveServerMessage_usageMetadata_explicitZeroIsKept() throws {
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 10,
+        "candidatesTokenCount" : 0,
+        "responseTokenCount" : 31,
+        "totalTokenCount" : 10
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 0)
+  }
+
+  func testLiveServerMessage_usageMetadata_nullFallsBackToResponseTokens() throws {
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 10,
+        "candidatesTokenCount" : null,
+        "responseTokenCount" : 31,
+        "totalTokenCount" : 41,
+        "candidatesTokensDetails" : null,
+        "responseTokensDetails" : [
+          { "modality" : "AUDIO", "tokenCount" : 31 }
+        ]
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 31)
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.modality), [.audio])
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.tokenCount), [31])
+  }
+
   private func decodeLiveUsageMetadata(_ json: String) throws
     -> GenerateContentResponse.UsageMetadata {
     let jsonData = try XCTUnwrap(json.data(using: .utf8))
