@@ -54,17 +54,17 @@ final class ErrorParserTests: XCTestCase {
     XCTAssertEqual(error.hint, "No function matches the given name and argument types.")
   }
 
-  func testAnErrorWithAnEmptyOrBlankMessageUsesTheStatusAndTheBody() {
+  func testAnErrorWithAnEmptyOrBlankMessageUsesTheBody() {
     let empty = #"{"code":"P0001","message":""}"#
     let blank = #"{"code":"P0001","message":" \n"}"#
     let codeOnly = #"{"code":"PGRST000"}"#
 
     XCTAssertEqual(error(status: 400, body: empty), FirebaseSQLError(
-      message: "HTTP 400: " + empty, category: .postgrest, code: "P0001", status: 400
+      message: empty, category: .postgrest, code: "P0001", status: 400
     ))
-    XCTAssertEqual(error(status: 400, body: blank).message, "HTTP 400: " + blank)
+    XCTAssertEqual(error(status: 400, body: blank).message, blank)
     XCTAssertEqual(error(status: 503, body: codeOnly), FirebaseSQLError(
-      message: "HTTP 503: " + codeOnly, category: .postgrest, code: "PGRST000", status: 503
+      message: codeOnly, category: .postgrest, code: "PGRST000", status: 503
     ))
   }
 
@@ -111,11 +111,11 @@ final class ErrorParserTests: XCTestCase {
     XCTAssertEqual(error.code, "RESOURCE_EXHAUSTED")
   }
 
-  func testAnErrorOfTheGoogleAPILayerWithoutMessageUsesTheStatusAndTheBody() {
+  func testAnErrorOfTheGoogleAPILayerWithoutMessageUsesTheBody() {
     let body = #"{"error":{"status":"UNAVAILABLE"}}"#
 
     XCTAssertEqual(error(status: 503, body: body), FirebaseSQLError(
-      message: "HTTP 503: " + body, category: .platform, code: "UNAVAILABLE", status: 503
+      message: body, category: .platform, code: "UNAVAILABLE", status: 503
     ))
   }
 
@@ -132,7 +132,7 @@ final class ErrorParserTests: XCTestCase {
     ]
 
     for (status, body, code) in cases {
-      let message = body.isEmpty ? "HTTP \(status)" : "HTTP \(status): \(body)"
+      let message = body.isEmpty ? "HTTP \(status)" : body
       XCTAssertEqual(error(status: status, body: body), FirebaseSQLError(
         message: message, category: .platform, code: code, status: status
       ), body)
@@ -229,8 +229,8 @@ final class ErrorParserTests: XCTestCase {
     let exactPage = String(repeating: "y", count: ResponseErrorParser.maxBodyCharacters)
 
     XCTAssertEqual(error(status: 502, body: longPage).message,
-                   "HTTP 502: " + longPage.prefix(1000) + "\u{2026}")
-    XCTAssertEqual(error(status: 502, body: exactPage).message, "HTTP 502: " + exactPage)
+                   String(longPage.prefix(1000)) + "\u{2026}")
+    XCTAssertEqual(error(status: 502, body: exactPage).message, exactPage)
   }
 
   func testTheMessageOfAnErrorWithABlankBodyIsTheStatusAlone() {

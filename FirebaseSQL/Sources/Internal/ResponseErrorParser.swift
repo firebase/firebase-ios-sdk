@@ -32,8 +32,8 @@ enum ResponseErrorParser {
   ///   code in the `Proxy-Status` header.
   ///
   /// If the response gives no code, ``code(forHTTPStatus:)`` maps the HTTP status to a code.
-  /// If the message is missing or blank, the message is `HTTP <status>`, followed by `: ` and
-  /// the nonblank body, truncated to ``maxBodyCharacters`` characters and an ellipsis.
+  /// If the message is missing or blank, the message is the nonblank body, truncated to
+  /// ``maxBodyCharacters`` characters and an ellipsis, or `HTTP <status>` when the body is blank.
   /// Only the response body's `details` field supplies details. A missing or `null` field leaves
   /// them `nil`.
   static func error(status: Int, body: Data, proxyStatus: String?) -> FirebaseSQLError {
@@ -41,7 +41,7 @@ enum ResponseErrorParser {
     let isBlank = bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let excerpt = bodyText.count <= maxBodyCharacters
       ? bodyText : bodyText.prefix(maxBodyCharacters) + "\u{2026}"
-    let fallbackMessage = isBlank ? "HTTP \(status)" : "HTTP \(status): \(excerpt)"
+    let fallbackMessage = isBlank ? "HTTP \(status)" : excerpt
     let statusCode = code(forHTTPStatus: status)
 
     if isBlank, let code = proxyStatus.flatMap(postgrestCode(inProxyStatus:)) {
