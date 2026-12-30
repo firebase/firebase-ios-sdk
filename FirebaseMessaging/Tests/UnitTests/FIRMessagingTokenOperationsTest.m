@@ -655,12 +655,13 @@ static NSString *kRegistrationToken = @"token-12345";
 }
 
 - (void)assertTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders {
+  XCTestExpectation *requestExpectation = [self expectationWithDescription:@"Token request sent"];
   XCTestExpectation *completionExpectation =
-      [self expectationWithDescription:@"completionExpectation"];
+      [self expectationWithDescription:@"Token fetch succeeded"];
 
   FIRHeartbeatLoggerFake *heartbeatLoggerFake = [[FIRHeartbeatLoggerFake alloc] init];
   heartbeatLoggerFake.onHeartbeatCodeForTodayHandler = ^FIRDailyHeartbeatCode {
-    XCTFail(@"heartbeatCodeForToday should not be called when data collection is disabled.");
+    XCTFail(@"heartbeatCodeForToday should not be called when the headers are omitted.");
     return FIRDailyHeartbeatCodeSome;
   };
 
@@ -691,10 +692,19 @@ static NSString *kRegistrationToken = @"token-12345";
                         sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseUserAgentKey]);
                     XCTAssertNil(
                         sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseHeartbeatKey]);
-                    [completionExpectation fulfill];
+                    [requestExpectation fulfill];
 
                     return YES;
                   }];
+
+  [operation addCompletionHandler:^(FIRMessagingTokenOperationResult result,
+                                    NSString *_Nullable token, NSError *_Nullable error) {
+    XCTAssertEqual(result, FIRMessagingTokenOperationSucceeded);
+    XCTAssertEqualObjects(token, kRegistrationToken);
+    XCTAssertNil(error);
+    [completionExpectation fulfill];
+  }];
+
   [operation start];
 
   [self waitForExpectationsWithTimeout:0.25
