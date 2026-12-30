@@ -47,7 +47,7 @@ struct GenerativeAIService {
         "The server responded with an error: \(response)"
       )
       if let responseString = String(data: data, encoding: .utf8) {
-        AILog.error(
+        AILog.privateDebug(
           code: .loadRequestResponseErrorPayload,
           "Response payload: \(responseString)"
         )
@@ -88,7 +88,7 @@ struct GenerativeAIService {
               responseBody += line + "\n"
             }
 
-            AILog.error(
+            AILog.privateDebug(
               code: .loadRequestStreamResponseErrorPayload,
               "Response payload: \(responseBody)"
             )
@@ -101,7 +101,7 @@ struct GenerativeAIService {
           var extraLines = ""
 
           for try await line in stream.lines {
-            AILog.debug(code: .loadRequestStreamResponseLine, "Stream response: \(line)")
+            AILog.privateDebug(code: .loadRequestStreamResponseLine, "Stream response: \(line)")
 
             if line.hasPrefix("data:") {
               // We can assume 5 characters since it's utf-8 encoded, removing `data:`.
@@ -218,7 +218,7 @@ struct GenerativeAIService {
       return try JSONDecoder().decode(type, from: data)
     } catch {
       if let json = String(data: data, encoding: .utf8) {
-        AILog.error(code: .loadRequestParseResponseFailedJSON, "JSON response: \(json)")
+        AILog.privateDebug(code: .loadRequestParseResponseFailedJSON, "JSON response: \(json)")
       }
       AILog.error(
         code: .loadRequestParseResponseFailedJSONError,

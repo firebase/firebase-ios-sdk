@@ -69,6 +69,41 @@ final class LiveSessionServiceTests: XCTestCase {
     XCTAssertContains(warning.message, "someFutureMessage")
   }
 
+  func testDecodeServerMessage_unsupportedPayload_gatedOnAdditionalLogging() async throws {
+    var entries = [(level: FirebaseLoggerLevel, code: AILog.MessageCode, message: String)]()
+    AILog.logInterceptor = { level, code, message in
+      entries.append((level, code, message))
+    }
+    defer {
+      AILog.logInterceptor = nil
+      AILog.additionalLoggingOverride = nil
+    }
+    let service = makeLiveSessionService()
+    let payload = try jsonData("""
+    {
+      "someFutureMessage" : {
+        "secretField" : "secretValue"
+      }
+    }
+    """)
+
+    AILog.additionalLoggingOverride = false
+    _ = try await service.decodeServerMessage(payload)
+    XCTAssertTrue(entries.contains {
+      $0.level == .warning && $0.code == .liveSessionUnsupportedMessage
+    })
+    XCTAssertFalse(entries.contains { $0.code == .liveSessionUnsupportedMessagePayload })
+    XCTAssertFalse(entries.contains { $0.message.contains("secretValue") })
+
+    entries.removeAll()
+    AILog.additionalLoggingOverride = true
+    _ = try await service.decodeServerMessage(payload)
+    XCTAssertTrue(entries.contains {
+      $0.level == .debug && $0.code == .liveSessionUnsupportedMessagePayload &&
+        $0.message.contains("secretValue")
+    })
+  }
+
   func testDecodeServerMessage_invalidJSON_throws() async throws {
     let service = makeLiveSessionService()
     let data = try jsonData("This is not JSON.")

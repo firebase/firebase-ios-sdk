@@ -46,6 +46,8 @@ import XCTest
     }
 
     override func tearDown() {
+      AILog.logInterceptor = nil
+      AILog.additionalLoggingOverride = nil
       MockURLProtocol.requestHandler = nil
       MockURLProtocol.errorToThrowMidStream = nil
       MockURLProtocol.stopLoadingExpectation = nil
@@ -246,6 +248,179 @@ import XCTest
       // down to the underlying URLSession task, instantly calling stopLoading().
 
       await fulfillment(of: [stopLoadingExpectation], timeout: 2.0)
+    }
+
+    func testGenerateContent_non200Error_payloadGatedOnAdditionalLogging() async throws {
+      let secretPayload = "secret-error-payload"
+      let capture = LogCapture()
+      AILog.logInterceptor = { level, code, message in
+        capture.record(level: level, code: code, message: message)
+      }
+
+      try configureMockResponse(statusCode: 500, body: secretPayload)
+      AILog.additionalLoggingOverride = false
+      await XCTAssertThrowsError {
+        _ = try await model.generateContent("test")
+      }
+      let logsWhenDisabled = capture.snapshot()
+      XCTAssertTrue(logsWhenDisabled.contains {
+        $0.level == .error && $0.code == .loadRequestResponseError
+      })
+      XCTAssertFalse(logsWhenDisabled.contains { $0.code == .loadRequestResponseErrorPayload })
+      XCTAssertFalse(logsWhenDisabled.contains { $0.message.contains(secretPayload) })
+
+      capture.clear()
+      try configureMockResponse(statusCode: 500, body: secretPayload)
+      AILog.additionalLoggingOverride = true
+      await XCTAssertThrowsError {
+        _ = try await model.generateContent("test")
+      }
+      let logsWhenEnabled = capture.snapshot()
+      XCTAssertTrue(logsWhenEnabled.contains {
+        $0.level == .debug && $0.code == .loadRequestResponseErrorPayload &&
+          $0.message.contains(secretPayload)
+      })
+    }
+
+    func testGenerateContent_invalidJSON_payloadGatedOnAdditionalLogging() async throws {
+      let secretBody = "{\"unexpected\": \"secret-model-output\"}"
+      let capture = LogCapture()
+      AILog.logInterceptor = { level, code, message in
+        capture.record(level: level, code: code, message: message)
+      }
+
+      try configureMockResponse(statusCode: 200, body: secretBody)
+      AILog.additionalLoggingOverride = false
+      await XCTAssertThrowsError {
+        _ = try await model.generateContent("test")
+      }
+      let logsWhenDisabled = capture.snapshot()
+      XCTAssertTrue(logsWhenDisabled.contains {
+        $0.level == .error && $0.code == .loadRequestParseResponseFailedJSONError
+      })
+      XCTAssertFalse(logsWhenDisabled.contains { $0.code == .loadRequestParseResponseFailedJSON })
+      XCTAssertFalse(logsWhenDisabled.contains { $0.message.contains("secret-model-output") })
+
+      capture.clear()
+      try configureMockResponse(statusCode: 200, body: secretBody)
+      AILog.additionalLoggingOverride = true
+      await XCTAssertThrowsError {
+        _ = try await model.generateContent("test")
+      }
+      let logsWhenEnabled = capture.snapshot()
+      XCTAssertTrue(logsWhenEnabled.contains {
+        $0.level == .debug && $0.code == .loadRequestParseResponseFailedJSON &&
+          $0.message.contains("secret-model-output")
+      })
+    }
+
+    func testGenerateContentStream_payloadGatedOnAdditionalLogging() async throws {
+      let streamSecret = "secret-stream-text"
+      let validJSON =
+        "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"\(streamSecret)\"}]}}]}"
+      let sseBody = "data: \(validJSON)\n\n"
+      let capture = LogCapture()
+      AILog.logInterceptor = { level, code, message in
+        capture.record(level: level, code: code, message: message)
+      }
+
+      try configureMockResponse(statusCode: 200, body: sseBody)
+      AILog.additionalLoggingOverride = false
+      let streamWhenDisabled = try model.generateContentStream("test")
+      for try await _ in streamWhenDisabled {}
+      let streamLogsDisabled = capture.snapshot()
+      XCTAssertFalse(streamLogsDisabled.contains { $0.code == .loadRequestStreamResponseLine })
+      XCTAssertFalse(streamLogsDisabled.contains { $0.message.contains(streamSecret) })
+
+      capture.clear()
+      try configureMockResponse(statusCode: 200, body: sseBody)
+      AILog.additionalLoggingOverride = true
+      let streamWhenEnabled = try model.generateContentStream("test")
+      for try await _ in streamWhenEnabled {}
+      let streamLogsEnabled = capture.snapshot()
+      XCTAssertTrue(streamLogsEnabled.contains {
+        $0.level == .debug && $0.code == .loadRequestStreamResponseLine &&
+          $0.message.contains(streamSecret)
+      })
+
+      let errorSecret = "secret-stream-error"
+      capture.clear()
+      try configureMockResponse(statusCode: 500, body: errorSecret)
+      AILog.additionalLoggingOverride = false
+      await XCTAssertThrowsError {
+        let stream = try model.generateContentStream("test")
+        for try await _ in stream {}
+      }
+      let errorLogsDisabled = capture.snapshot()
+      XCTAssertTrue(errorLogsDisabled.contains {
+        $0.level == .error && $0.code == .loadRequestStreamResponseError
+      })
+      XCTAssertFalse(errorLogsDisabled.contains {
+        $0.code == .loadRequestStreamResponseErrorPayload
+      })
+      XCTAssertFalse(errorLogsDisabled.contains { $0.message.contains(errorSecret) })
+
+      capture.clear()
+      try configureMockResponse(statusCode: 500, body: errorSecret)
+      AILog.additionalLoggingOverride = true
+      await XCTAssertThrowsError {
+        let stream = try model.generateContentStream("test")
+        for try await _ in stream {}
+      }
+      let errorLogsEnabled = capture.snapshot()
+      XCTAssertTrue(errorLogsEnabled.contains {
+        $0.level == .debug && $0.code == .loadRequestStreamResponseErrorPayload &&
+          $0.message.contains(errorSecret)
+      })
+    }
+
+    // MARK: - Helpers
+
+    private func configureMockResponse(statusCode: Int, body: String) throws {
+      let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      addTeardownBlock {
+        try? FileManager.default.removeItem(at: tempURL)
+      }
+      try body.write(to: tempURL, atomically: true, encoding: .utf8)
+      MockURLProtocol.requestHandler = { request in
+        let response = HTTPURLResponse(
+          url: request.url!,
+          statusCode: statusCode,
+          httpVersion: nil,
+          headerFields: nil
+        )!
+        let stream = URL(fileURLWithPath: tempURL.path).lines
+        return (response, stream)
+      }
+    }
+
+    private struct LogEntry {
+      let level: FirebaseLoggerLevel
+      let code: AILog.MessageCode
+      let message: String
+    }
+
+    private final class LogCapture: @unchecked Sendable {
+      private let lock = NSLock()
+      private var entries: [LogEntry] = []
+
+      func record(level: FirebaseLoggerLevel, code: AILog.MessageCode, message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.append(LogEntry(level: level, code: code, message: message))
+      }
+
+      func snapshot() -> [LogEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+      }
+
+      func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll()
+      }
     }
   }
 #endif // !os(watchOS)

@@ -173,7 +173,11 @@ actor LiveSessionService {
         } else {
           AILog.error(
             code: .liveSessionUnexpectedResponse,
-            "The model sent us a message that wasn't a setup complete: \(response)"
+            "The model sent a message before setup completed."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponse,
+            "Unexpected pre-setup response: \(response)"
           )
         }
       }
@@ -209,11 +213,25 @@ actor LiveSessionService {
       return stream.compactMap { message in
         switch message {
         case let .string(string):
-          AILog.error(code: .liveSessionUnexpectedResponse, "Unexpected string response: \(string)")
+          AILog.error(
+            code: .liveSessionUnexpectedResponse,
+            "Unexpected string response received from Live session WebSocket."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponse,
+            "Unexpected string response: \(string)"
+          )
         case let .data(data):
           return data
         @unknown default:
-          AILog.error(code: .liveSessionUnexpectedResponse, "Unknown message received: \(message)")
+          AILog.error(
+            code: .liveSessionUnexpectedResponse,
+            "Unknown message received from Live session WebSocket."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponse,
+            "Unknown message received: \(message)"
+          )
         }
         return nil
       }
@@ -356,7 +374,7 @@ actor LiveSessionService {
         https://firebase.google.com/support/release-notes/ios
         """
       )
-      AILog.debug(
+      AILog.privateDebug(
         code: .liveSessionUnsupportedMessagePayload,
         message.encodeToJsonString() ?? "\(message)"
       )
@@ -374,7 +392,7 @@ actor LiveSessionService {
       return try jsonEncoder.encode(message)
     } catch {
       AILog.error(code: .liveSessionFailedToEncodeClientMessage, error.localizedDescription)
-      AILog.debug(
+      AILog.privateDebug(
         code: .liveSessionFailedToEncodeClientMessagePayload,
         String(describing: message)
       )
