@@ -177,8 +177,9 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
       return;
     }
 
-    if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String], (int)[rmqID length], SQLITE_STATIC) !=
-        SQLITE_OK) {
+    if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String],
+                          (int)[rmqID lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
+                          SQLITE_STATIC) != SQLITE_OK) {
       [self logError];
       sqlite3_finalize(stmt);
       return;
@@ -265,7 +266,9 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
       FIRMessagingRmqLogAndReturn(stmt);
     }
 
-    if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String], (int)[rmqID length], NULL) != SQLITE_OK) {
+    if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String],
+                          (int)[rmqID lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
+                          NULL) != SQLITE_OK) {
       FIRMessagingRmqLogAndReturn(stmt);
     }
 
@@ -318,7 +321,9 @@ NSString *_Nonnull FIRMessagingStringFromSQLiteResult(int result) {
     _FIRMessagingRmqLogAndExit(stmt, NO);
   }
 
-  if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String], (int)[rmqID length], NULL) != SQLITE_OK) {
+  if (sqlite3_bind_text(stmt, 1, [rmqID UTF8String],
+                        (int)[rmqID lengthOfBytesUsingEncoding:NSUTF8StringEncoding],
+                        NULL) != SQLITE_OK) {
     _FIRMessagingRmqLogAndExit(stmt, NO);
   }
 
