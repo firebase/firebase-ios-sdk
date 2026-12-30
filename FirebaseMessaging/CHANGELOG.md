@@ -1,4 +1,7 @@
 # Unreleased
+- [fixed] Omitted the Firebase user agent and heartbeat headers from token
+  registration requests when `FirebaseApp.isDataCollectionDefaultEnabled` is
+  `false`.
 - [fixed] Fixed duplicate detection for `content-available` messages whose
   `gcm.message_id` contains non-ASCII characters. Two different messages could
   be treated as the same one, so Messaging skipped its own handling of the

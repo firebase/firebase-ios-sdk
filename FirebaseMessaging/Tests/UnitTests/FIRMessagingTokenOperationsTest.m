@@ -467,6 +467,29 @@ static NSString *kRegistrationToken = @"token-12345";
             FIRDailyHeartbeatCodeNone];
 }
 
+- (void)testTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders_WhenDataCollectionDisabled {
+  id mockFirebaseApp = OCMClassMock([FIRApp class]);
+  OCMStub([mockFirebaseApp defaultApp]).andReturn(mockFirebaseApp);
+  OCMStub([mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(NO);
+  OCMReject([mockFirebaseApp firebaseUserAgent]);
+  [self addTeardownBlock:^{
+    [mockFirebaseApp stopMocking];
+  }];
+
+  [self assertTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders];
+}
+
+- (void)testTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders_WhenDefaultAppIsNil {
+  id mockFirebaseApp = OCMClassMock([FIRApp class]);
+  OCMStub([mockFirebaseApp defaultApp]).andReturn(nil);
+  OCMReject([mockFirebaseApp firebaseUserAgent]);
+  [self addTeardownBlock:^{
+    [mockFirebaseApp stopMocking];
+  }];
+
+  [self assertTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders];
+}
+
 - (void)testTokenFetchOperationSendsVersionInfoHeader {
   FIRMessagingCheckinPreferences *checkinPreferences =
       [self setCheckinPreferencesWithLastCheckinTime:0];
@@ -568,6 +591,15 @@ static NSString *kRegistrationToken = @"token-12345";
 
 - (void)assertTokenFetchOperationRequestContainsFirebaseUserAgentAndHeartbeatInfoCode:
     (FIRDailyHeartbeatCode)heartbeatInfoCode {
+  NSString *expectedUserAgent = @"test-firebase-user-agent";
+  id mockFirebaseApp = OCMClassMock([FIRApp class]);
+  OCMStub([mockFirebaseApp defaultApp]).andReturn(mockFirebaseApp);
+  OCMStub([mockFirebaseApp isDataCollectionDefaultEnabled]).andReturn(YES);
+  OCMStub([mockFirebaseApp firebaseUserAgent]).andReturn(expectedUserAgent);
+  [self addTeardownBlock:^{
+    [mockFirebaseApp stopMocking];
+  }];
+
   XCTestExpectation *completionExpectation =
       [self expectationWithDescription:@"completionExpectation"];
 
@@ -604,12 +636,61 @@ static NSString *kRegistrationToken = @"token-12345";
                   requestValidationBlock:^BOOL(NSURLRequest *_Nonnull sentRequest) {
                     NSString *userAgentValue =
                         sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseUserAgentKey];
-                    XCTAssertEqualObjects(userAgentValue, [FIRApp firebaseUserAgent]);
+                    XCTAssertEqualObjects(userAgentValue, expectedUserAgent);
                     NSString *heartBeatCode =
                         sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseHeartbeatKey];
                     // It is expected that the global heartbeat matches passed in
                     // `heartbeatInfoCode`.
-                    XCTAssertEqual(heartBeatCode.integerValue, heartbeatInfoCode);
+                    XCTAssertEqualObjects(heartBeatCode, @(heartbeatInfoCode).stringValue);
+                    [completionExpectation fulfill];
+
+                    return YES;
+                  }];
+  [operation start];
+
+  [self waitForExpectationsWithTimeout:0.25
+                               handler:^(NSError *_Nullable error) {
+                                 XCTAssertNil(error.localizedDescription);
+                               }];
+}
+
+- (void)assertTokenFetchOperationOmitsUserAgentAndHeartbeatHeaders {
+  XCTestExpectation *completionExpectation =
+      [self expectationWithDescription:@"completionExpectation"];
+
+  FIRHeartbeatLoggerFake *heartbeatLoggerFake = [[FIRHeartbeatLoggerFake alloc] init];
+  heartbeatLoggerFake.onHeartbeatCodeForTodayHandler = ^FIRDailyHeartbeatCode {
+    XCTFail(@"heartbeatCodeForToday should not be called when data collection is disabled.");
+    return FIRDailyHeartbeatCodeSome;
+  };
+
+  FIRMessagingCheckinPreferences *checkinPreferences =
+      [self setCheckinPreferencesWithLastCheckinTime:0];
+
+  FIRMessagingTokenFetchOperation *operation =
+      [[FIRMessagingTokenFetchOperation alloc] initWithAuthorizedEntity:kAuthorizedEntity
+                                                                  scope:kScope
+                                                                options:nil
+                                                     checkinPreferences:checkinPreferences
+                                                             instanceID:self.instanceID
+                                                        heartbeatLogger:heartbeatLoggerFake];
+
+  NSURL *expectedRequestURL = [NSURL URLWithString:FIRMessagingTokenRegisterServer()];
+  NSHTTPURLResponse *expectedResponse = [[NSHTTPURLResponse alloc] initWithURL:expectedRequestURL
+                                                                    statusCode:200
+                                                                   HTTPVersion:@"HTTP/1.1"
+                                                                  headerFields:nil];
+
+  [FIRURLSessionOCMockStub
+      stubURLSessionDataTaskWithResponse:expectedResponse
+                                    body:[self dataForResponseWithValidToken:@""]
+                                   error:nil
+                          URLSessionMock:self.URLSessionMock
+                  requestValidationBlock:^BOOL(NSURLRequest *_Nonnull sentRequest) {
+                    XCTAssertNil(
+                        sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseUserAgentKey]);
+                    XCTAssertNil(
+                        sentRequest.allHTTPHeaderFields[kFIRMessagingFirebaseHeartbeatKey]);
                     [completionExpectation fulfill];
 
                     return YES;
