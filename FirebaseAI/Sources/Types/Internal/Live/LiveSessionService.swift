@@ -176,7 +176,7 @@ actor LiveSessionService {
             "The model sent a message before setup completed."
           )
           AILog.privateDebug(
-            code: .liveSessionUnexpectedResponse,
+            code: .liveSessionUnexpectedResponsePayload,
             "Unexpected pre-setup response: \(response)"
           )
         }
@@ -218,7 +218,7 @@ actor LiveSessionService {
             "Unexpected string response received from Live session WebSocket."
           )
           AILog.privateDebug(
-            code: .liveSessionUnexpectedResponse,
+            code: .liveSessionUnexpectedResponsePayload,
             "Unexpected string response: \(string)"
           )
         case let .data(data):
@@ -229,7 +229,7 @@ actor LiveSessionService {
             "Unknown message received from Live session WebSocket."
           )
           AILog.privateDebug(
-            code: .liveSessionUnexpectedResponse,
+            code: .liveSessionUnexpectedResponsePayload,
             "Unknown message received: \(message)"
           )
         }
@@ -386,8 +386,10 @@ actor LiveSessionService {
 
   /// Encodes a message from the client into `Data` that can be sent through a websocket data frame.
   ///
-  /// Will return `nil` if decoding fails, and log an error describing why.
-  private func encodeClientMessage(_ message: BidiGenerateContentClientMessage) -> Data? {
+  /// Will return `nil` if encoding fails, and log an error describing why.
+  ///
+  /// > Note: This method is `internal`, instead of `private`, to allow for unit testing.
+  func encodeClientMessage(_ message: BidiGenerateContentClientMessage) -> Data? {
     do {
       return try jsonEncoder.encode(message)
     } catch {

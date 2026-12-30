@@ -296,7 +296,8 @@ import XCTest
       }
       let logsWhenDisabled = capture.snapshot()
       XCTAssertTrue(logsWhenDisabled.contains {
-        $0.level == .error && $0.code == .loadRequestParseResponseFailedJSONError
+        $0.level == .error && $0.code == .loadRequestParseResponseFailedJSONError &&
+          $0.message.contains(AILog.enableArgumentKey)
       })
       XCTAssertFalse(logsWhenDisabled.contains { $0.code == .loadRequestParseResponseFailedJSON })
       XCTAssertFalse(logsWhenDisabled.contains { $0.message.contains("secret-model-output") })
@@ -371,6 +372,42 @@ import XCTest
       XCTAssertTrue(errorLogsEnabled.contains {
         $0.level == .debug && $0.code == .loadRequestStreamResponseErrorPayload &&
           $0.message.contains(errorSecret)
+      })
+    }
+
+    func testGenerateContentStream_emptyCandidates_responseGatedOnAdditionalLogging() async throws {
+      let secretModelVersion = "secret-model-version"
+      let emptyCandidatesJSON =
+        "{\"candidates\": [{\"content\": {}}], \"modelVersion\": \"\(secretModelVersion)\"}"
+      let sseBody = "data: \(emptyCandidatesJSON)\n\n"
+      let capture = LogCapture()
+      AILog.logInterceptor = { level, code, message in
+        capture.record(level: level, code: code, message: message)
+      }
+
+      try configureMockResponse(statusCode: 200, body: sseBody)
+      AILog.additionalLoggingOverride = false
+      await XCTAssertThrowsError {
+        let stream = try model.generateContentStream("test")
+        for try await _ in stream {}
+      }
+      let logsWhenDisabled = capture.snapshot()
+      XCTAssertFalse(logsWhenDisabled.contains {
+        $0.code == .generateContentResponseEmptyCandidates
+      })
+      XCTAssertFalse(logsWhenDisabled.contains { $0.message.contains(secretModelVersion) })
+
+      capture.clear()
+      try configureMockResponse(statusCode: 200, body: sseBody)
+      AILog.additionalLoggingOverride = true
+      await XCTAssertThrowsError {
+        let stream = try model.generateContentStream("test")
+        for try await _ in stream {}
+      }
+      let logsWhenEnabled = capture.snapshot()
+      XCTAssertTrue(logsWhenEnabled.contains {
+        $0.level == .debug && $0.code == .generateContentResponseEmptyCandidates &&
+          $0.message.contains(secretModelVersion)
       })
     }
 

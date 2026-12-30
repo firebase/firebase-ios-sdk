@@ -46,12 +46,10 @@ struct GenerativeAIService {
         code: .loadRequestResponseError,
         "The server responded with an error: \(response)"
       )
-      if let responseString = String(data: data, encoding: .utf8) {
-        AILog.privateDebug(
-          code: .loadRequestResponseErrorPayload,
-          "Response payload: \(responseString)"
-        )
-      }
+      AILog.privateDebug(
+        code: .loadRequestResponseErrorPayload,
+        "Response payload: \(String(decoding: data, as: UTF8.self))"
+      )
 
       throw parseError(responseData: data)
     }
@@ -217,12 +215,17 @@ struct GenerativeAIService {
     do {
       return try JSONDecoder().decode(type, from: data)
     } catch {
-      if let json = String(data: data, encoding: .utf8) {
-        AILog.privateDebug(code: .loadRequestParseResponseFailedJSON, "JSON response: \(json)")
-      }
+      AILog.privateDebug(
+        code: .loadRequestParseResponseFailedJSON,
+        "JSON response: \(String(decoding: data, as: UTF8.self))"
+      )
       AILog.error(
         code: .loadRequestParseResponseFailedJSONError,
-        "Error decoding server JSON: \(error)"
+        """
+        Error decoding server JSON: \(error)
+        To log the response body, run a debug build with the `\(AILog.enableArgumentKey)` launch \
+        argument.
+        """
       )
       throw error
     }
