@@ -154,7 +154,8 @@ jobs:
             xcode: Xcode_26.2
     runs-on: ${{ matrix.os }}
     env:
-      BRANCH_NAME: ${{ github.head_ref || github.ref_name || 'main' }}
+      # For PRs, `github.sha` is a temporary merge commit, so use the PR's head commit.
+      FIREBASE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       FIREBASE_APP_CHECK_BRANCH: main
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1

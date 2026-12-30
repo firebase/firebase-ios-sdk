@@ -29,7 +29,17 @@ if [[ $# -lt 1 ]]; then
 fi
 
 sample="${1}"
-branch_name="${BRANCH_NAME:-main}"
+
+# The firebase-ios-sdk commit to build with. Defaults to the `main` branch.
+#
+# CI sets this to a commit instead of a branch so that PRs from forks work. A
+# fork's commits can be fetched from firebase/firebase-ios-sdk through the PR's
+# ref (`refs/pull/<number>/head`), but its branches only exist in the fork.
+if [[ -n "${FIREBASE_REVISION:-}" ]]; then
+  firebase_requirement=(--revision "${FIREBASE_REVISION}")
+else
+  firebase_requirement=(--branch main)
+fi
 
 sample_dir="$(echo "${sample}" | tr '[:upper:]' '[:lower:]')"
 sample_xcodeproj="${sample_dir}/${sample}Example.xcodeproj"
@@ -57,7 +67,7 @@ fi
 # Execute updater script rather than sourcing to isolate state
 "${scripts_dir}/update_firebase_spm_dependency.sh" \
   "${sample_xcodeproj}" \
-  --branch "${branch_name}"
+  "${firebase_requirement[@]}"
 
 # Placeholder GoogleService-Info.plist good enough for build-only testing.
 cp ./mock-GoogleService-Info.plist "./${sample_dir}/GoogleService-Info.plist"
