@@ -8,6 +8,9 @@ platform :ios, '15.0'
 target 'CocoapodsIntegrationTest' do
   # Comment the next line if you don't want to use dynamic frameworks
   use_frameworks!
+
+  # List every Firebase pod, including transitive dependencies. Any that are
+  # missing come from SpecsStaging and may not match the local sources.
   pod 'FirebaseABTesting', :path => '../../'
   pod 'FirebaseAppDistribution', :path => '../../'
   pod 'FirebaseAppCheckInterop', :path => '../../'
@@ -20,12 +23,15 @@ target 'CocoapodsIntegrationTest' do
   pod 'FirebaseAuthInterop', :path => '../../'
   pod 'FirebaseDatabase', :path => '../../'
   pod 'FirebaseFirestore', :path => '../../'
+  pod 'FirebaseFirestoreInternal', :path => '../../'
   pod 'FirebaseFunctions', :path => '../../'
   pod 'FirebaseInAppMessaging', :path => '../../'
   pod 'FirebaseInstallations', :path => '../../'
   pod 'FirebaseMessaging', :path => '../../'
   pod 'FirebaseMessagingInterop', :path => '../../'
+  pod 'FirebaseRemoteConfig', :path => '../../'
   pod 'FirebaseRemoteConfigInterop', :path => '../../'
+  pod 'FirebaseSharedSwift', :path => '../../'
   pod 'FirebasePerformance', :path => '../../'
   pod 'FirebaseStorage', :path => '../../'
 end
