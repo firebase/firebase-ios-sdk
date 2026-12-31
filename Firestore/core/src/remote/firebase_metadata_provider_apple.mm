@@ -36,7 +36,7 @@ std::string GetUserAgent() {
   return MakeString([FIRApp firebaseUserAgent]);
 }
 
-std::string GetGmpAppId(FIRApp* _Nullable app) {
+std::string GetGmpAppId(FIRApp* app) {
   return MakeString(app.options.googleAppID);
 }
 
@@ -56,7 +56,7 @@ FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(
 std::map<std::string, std::string>
 FirebaseMetadataProviderApple::BuildMetadata() const {
   std::map<std::string, std::string> metadata;
-  if (!app_.isDataCollectionDefaultEnabled) {
+  if (!app_ || !app_.isDataCollectionDefaultEnabled) {
     return metadata;
   }
 

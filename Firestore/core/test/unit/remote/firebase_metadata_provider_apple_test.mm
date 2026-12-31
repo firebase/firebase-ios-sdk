@@ -68,15 +68,28 @@ namespace {
 using testutil::AppForUnitTesting;
 using util::MakeString;
 
-TEST(FirebaseMetadataProviderAppleTest, AttachesAllHeadersWhenEnabled) {
-  FIRApp* app = AppForUnitTesting();
-  app.dataCollectionDefaultEnabled = YES;
+class FirebaseMetadataProviderAppleTest : public testing::Test {
+ protected:
+  void TearDown() override {
+    // Setting `dataCollectionDefaultEnabled` saves it in `NSUserDefaults` under
+    // the app's name, and `AppForUnitTesting` uses the same names in every run.
+    // Deleting the app removes the saved value.
+    [app_ deleteApp:^(BOOL success) {
+      EXPECT_TRUE(success);
+    }];
+  }
+
+  FIRApp* app_ = AppForUnitTesting();
+};
+
+TEST_F(FirebaseMetadataProviderAppleTest, AttachesAllHeadersWhenEnabled) {
+  app_.dataCollectionDefaultEnabled = YES;
 
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
 
-  FirebaseMetadataProviderApple provider(app, heartbeat_logger);
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
   std::map<std::string, std::string> metadata = provider.BuildMetadata();
 
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
@@ -86,18 +99,17 @@ TEST(FirebaseMetadataProviderAppleTest, AttachesAllHeadersWhenEnabled) {
   EXPECT_EQ(metadata[FirebaseMetadataProvider::kXFirebaseClientLogTypeHeader],
             std::to_string(FIRDailyHeartbeatCodeSome));
   EXPECT_EQ(metadata[FirebaseMetadataProvider::kXFirebaseGmpIdHeader],
-            MakeString(app.options.googleAppID));
+            MakeString(app_.options.googleAppID));
 }
 
-TEST(FirebaseMetadataProviderAppleTest, OmitsHeartbeatHeaderWhenCodeIsNone) {
-  FIRApp* app = AppForUnitTesting();
-  app.dataCollectionDefaultEnabled = YES;
+TEST_F(FirebaseMetadataProviderAppleTest, OmitsHeartbeatHeaderWhenCodeIsNone) {
+  app_.dataCollectionDefaultEnabled = YES;
 
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeNone;
 
-  FirebaseMetadataProviderApple provider(app, heartbeat_logger);
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
   std::map<std::string, std::string> metadata = provider.BuildMetadata();
 
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
@@ -108,41 +120,39 @@ TEST(FirebaseMetadataProviderAppleTest, OmitsHeartbeatHeaderWhenCodeIsNone) {
       metadata.count(FirebaseMetadataProvider::kXFirebaseClientLogTypeHeader),
       0u);
   EXPECT_EQ(metadata[FirebaseMetadataProvider::kXFirebaseGmpIdHeader],
-            MakeString(app.options.googleAppID));
+            MakeString(app_.options.googleAppID));
 }
 
-TEST(FirebaseMetadataProviderAppleTest,
-     OmitsAllHeadersWhenDataCollectionDisabled) {
-  FIRApp* app = AppForUnitTesting();
-  app.dataCollectionDefaultEnabled = NO;
+TEST_F(FirebaseMetadataProviderAppleTest,
+       OmitsAllHeadersWhenDataCollectionDisabled) {
+  app_.dataCollectionDefaultEnabled = NO;
 
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
 
-  FirebaseMetadataProviderApple provider(app, heartbeat_logger);
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
   std::map<std::string, std::string> metadata = provider.BuildMetadata();
 
   EXPECT_TRUE(metadata.empty());
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 0);
 }
 
-TEST(FirebaseMetadataProviderAppleTest, RespectsDataCollectionToggling) {
-  FIRApp* app = AppForUnitTesting();
-  app.dataCollectionDefaultEnabled = NO;
+TEST_F(FirebaseMetadataProviderAppleTest, RespectsDataCollectionToggling) {
+  app_.dataCollectionDefaultEnabled = NO;
 
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
 
-  FirebaseMetadataProviderApple provider(app, heartbeat_logger);
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
 
   // Disabled initially: no headers and heartbeat logger not queried.
   EXPECT_TRUE(provider.BuildMetadata().empty());
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 0);
 
   // Re-enabled: all three headers attached and heartbeat logger queried.
-  app.dataCollectionDefaultEnabled = YES;
+  app_.dataCollectionDefaultEnabled = YES;
   std::map<std::string, std::string> enabled_metadata =
       provider.BuildMetadata();
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
@@ -153,15 +163,15 @@ TEST(FirebaseMetadataProviderAppleTest, RespectsDataCollectionToggling) {
       enabled_metadata[FirebaseMetadataProvider::kXFirebaseClientLogTypeHeader],
       std::to_string(FIRDailyHeartbeatCodeSome));
   EXPECT_EQ(enabled_metadata[FirebaseMetadataProvider::kXFirebaseGmpIdHeader],
-            MakeString(app.options.googleAppID));
+            MakeString(app_.options.googleAppID));
 
   // Disabled again: no headers and heartbeat logger not queried again.
-  app.dataCollectionDefaultEnabled = NO;
+  app_.dataCollectionDefaultEnabled = NO;
   EXPECT_TRUE(provider.BuildMetadata().empty());
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
 }
 
-TEST(FirebaseMetadataProviderAppleTest, OmitsAllHeadersWhenAppIsNil) {
+TEST_F(FirebaseMetadataProviderAppleTest, OmitsAllHeadersWhenAppIsNil) {
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
@@ -173,20 +183,20 @@ TEST(FirebaseMetadataProviderAppleTest, OmitsAllHeadersWhenAppIsNil) {
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 0);
 }
 
-TEST(FirebaseMetadataProviderAppleTest, UpdateMetadataPopulatesClientContext) {
-  FIRApp* app = AppForUnitTesting();
+TEST_F(FirebaseMetadataProviderAppleTest,
+       UpdateMetadataHonorsDataCollectionFlag) {
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
 
-  FirebaseMetadataProviderApple provider(app, heartbeat_logger);
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
 
-  app.dataCollectionDefaultEnabled = NO;
+  app_.dataCollectionDefaultEnabled = NO;
   grpc::ClientContext disabled_context;
   provider.UpdateMetadata(disabled_context);
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 0);
 
-  app.dataCollectionDefaultEnabled = YES;
+  app_.dataCollectionDefaultEnabled = YES;
   grpc::ClientContext enabled_context;
   provider.UpdateMetadata(enabled_context);
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
