@@ -6,6 +6,9 @@
 - [fixed] Fixed a `fatalError` crash when passing a database-less `Pipeline`
   (such as `Subcollection`) to `Pipeline.union(with:)`, delegating validation to
   the backend on `execute()`. (#17256)
+- [changed] Firestore's C++ code is now built with the runtime checks of the C++
+  standard library ("fast" hardening mode of libc++). An out-of-bounds access to
+  a container stops the app instead of reading or writing other memory.
 
 # 13.3.0
 

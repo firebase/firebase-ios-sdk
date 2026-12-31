@@ -52,6 +52,11 @@ if(CXX_CLANG OR CXX_GNU)
   set(
     cxx_flags
     -Wreorder -Werror=reorder
+
+    # Turn on the runtime checks of the C++ standard library (libstdc++ and
+    # libc++), to match the hardening setting in FirebaseFirestoreInternal.podspec.
+    -D_GLIBCXX_ASSERTIONS
+    -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
   )
 
   set(

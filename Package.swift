@@ -1732,6 +1732,9 @@ func firestoreTargets() -> [Target] {
           .define("PB_ENABLE_MALLOC", to: "1"),
           .define("FIRFirestore_VERSION", to: firebaseVersion),
         ],
+        cxxSettings: [
+          .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_FAST"),
+        ],
         linkerSettings: [
           .linkedFramework(
             "SystemConfiguration",
