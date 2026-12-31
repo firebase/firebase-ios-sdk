@@ -383,6 +383,19 @@
                      [namespaceKeepExpectation fulfill];
                    }];
   };
+  // This key value will be retained. Write it first: completion handlers run on a background queue,
+  // so the handler for `namespace_delete` can read the database before a later write is enqueued.
+  NSString *valueToRetain = @"valueToRetain";
+  NSString *keyToRetain = @"keyToRetain";
+  [_DBManager
+      replaceMainTableWithNamespace:namespaceToKeep
+                   bundleIdentifier:bundleIdentifier
+                         fromSource:RCNDBSourceActive
+                            entries:@{
+                              keyToRetain : [valueToRetain dataUsingEncoding:NSUTF8StringEncoding]
+                            }
+                  completionHandler:insertNamespace2Completion];
+
   // We will delete this key after storing in the database.
   NSString *valueToDelete = @"valueToDelete";
   NSString *keyToDelete = @"keyToDelete";
@@ -394,18 +407,6 @@
                               keyToDelete : [valueToDelete dataUsingEncoding:NSUTF8StringEncoding]
                             }
                   completionHandler:insertNamespace1Completion];
-
-  // This key value will be retained.
-  NSString *valueToRetain = @"valueToRetain";
-  NSString *keyToRetain = @"keyToRetain";
-  [_DBManager
-      replaceMainTableWithNamespace:namespaceToKeep
-                   bundleIdentifier:bundleIdentifier
-                         fromSource:RCNDBSourceActive
-                            entries:@{
-                              keyToRetain : [valueToRetain dataUsingEncoding:NSUTF8StringEncoding]
-                            }
-                  completionHandler:insertNamespace2Completion];
 
   [self waitForExpectationsWithTimeout:_expectionTimeout
                                handler:^(NSError *error) {
