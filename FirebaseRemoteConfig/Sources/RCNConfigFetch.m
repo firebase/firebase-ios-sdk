@@ -625,6 +625,10 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
                 !([strongSelf->_settings.lastETag isEqualToString:latestETag]) || isUpdate) {
               strongSelf->_settings.lastETag = latestETag;
             }
+          } else {
+            // The write failed, but the config is in memory. Record the update time so `activate`
+            // still applies it, and leave `lastETag` alone so the next fetch is a full UPDATE.
+            strongSelf->_settings.lastETagUpdateTime = [[NSDate date] timeIntervalSince1970];
           }
           // Compute config update after successful fetch
           NSString *templateVersionNumber;

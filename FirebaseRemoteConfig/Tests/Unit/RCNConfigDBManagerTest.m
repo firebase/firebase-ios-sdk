@@ -68,14 +68,17 @@
       [self expectationWithDescription:@"test v1 namespace migration to v2 namespace"];
   NSString *namespace_p = @"testNamespace";
   NSString *bundleIdentifier = [NSBundle mainBundle].bundleIdentifier;
-  __block int count = 0;
+  NSMutableDictionary<NSString *, NSData *> *entries = [NSMutableDictionary dictionary];
   for (int i = 0; i <= 100; ++i) {
-    // Check namespace is updated after database write is completed.
-    RCNDBCompletion insertCompletion = ^void(BOOL success,
-                                             NSDictionary<NSString *, NSString *> *result) {
-      count++;
-      XCTAssertTrue(success);
-      if (count == 100) {
+    NSString *value = [NSString stringWithFormat:@"value%d", i];
+    NSString *key = [NSString stringWithFormat:@"key%d", i];
+    entries[key] = [value dataUsingEncoding:NSUTF8StringEncoding];
+  }
+
+  // Check namespace is updated after database write is completed.
+  RCNDBCompletion insertCompletion =
+      ^void(BOOL success, NSDictionary<NSString *, NSString *> *result) {
+        XCTAssertTrue(success);
         // Migrate to the new namespace.
         [self->_DBManager createOrOpenDatabase];
         [self->_DBManager
@@ -96,16 +99,12 @@
                            [loadConfigContentExpectation fulfill];
                          }
                        }];
-      }
-    };
-    NSString *value = [NSString stringWithFormat:@"value%d", i];
-    NSString *key = [NSString stringWithFormat:@"key%d", i];
-    NSArray<id> *values =
-        @[ bundleIdentifier, namespace_p, key, [value dataUsingEncoding:NSUTF8StringEncoding] ];
-    [_DBManager insertMainTableWithValues:values
-                               fromSource:RCNDBSourceFetched
-                        completionHandler:insertCompletion];
-  }
+      };
+  [_DBManager replaceMainTableWithNamespace:namespace_p
+                           bundleIdentifier:bundleIdentifier
+                                 fromSource:RCNDBSourceFetched
+                                    entries:entries
+                          completionHandler:insertCompletion];
 
   [self waitForExpectationsWithTimeout:_expectionTimeout
                                handler:^(NSError *error) {
@@ -118,37 +117,36 @@
       [self expectationWithDescription:@"Write and read metadata in database serializedly"];
   NSString *namespace_p = @"namespace_1";
   NSString *bundleIdentifier = [NSBundle mainBundle].bundleIdentifier;
-  __block int count = 0;
+  NSMutableDictionary<NSString *, NSData *> *entries = [NSMutableDictionary dictionary];
   for (int i = 0; i <= 100; ++i) {
-    // check DB write correctly
-    RCNDBCompletion insertCompletion = ^void(BOOL success, NSDictionary *result) {
-      count++;
-      XCTAssertTrue(success);
-      if (count == 100) {
-        // check DB read correctly
-        [self->_DBManager
-            loadMainWithBundleIdentifier:bundleIdentifier
-                       completionHandler:^(BOOL success, NSDictionary *fetchedConfig,
-                                           NSDictionary *activeConfig, NSDictionary *defaultConfig,
-                                           NSDictionary *unusedRolloutMetadata) {
-                         NSMutableDictionary *res = [fetchedConfig mutableCopy];
-                         XCTAssertTrue(success);
-                         FIRRemoteConfigValue *value = res[namespace_p][@"key100"];
-                         XCTAssertEqualObjects(value.stringValue, @"value100");
-                         if (success) {
-                           [loadConfigContentExpectation fulfill];
-                         }
-                       }];
-      }
-    };
     NSString *value = [NSString stringWithFormat:@"value%d", i];
     NSString *key = [NSString stringWithFormat:@"key%d", i];
-    NSArray *values =
-        @[ bundleIdentifier, namespace_p, key, [value dataUsingEncoding:NSUTF8StringEncoding] ];
-    [_DBManager insertMainTableWithValues:values
-                               fromSource:RCNDBSourceFetched
-                        completionHandler:insertCompletion];
+    entries[key] = [value dataUsingEncoding:NSUTF8StringEncoding];
   }
+
+  // check DB write correctly
+  RCNDBCompletion insertCompletion = ^void(BOOL success, NSDictionary *result) {
+    XCTAssertTrue(success);
+    // check DB read correctly
+    [self->_DBManager
+        loadMainWithBundleIdentifier:bundleIdentifier
+                   completionHandler:^(BOOL success, NSDictionary *fetchedConfig,
+                                       NSDictionary *activeConfig, NSDictionary *defaultConfig,
+                                       NSDictionary *unusedRolloutMetadata) {
+                     NSMutableDictionary *res = [fetchedConfig mutableCopy];
+                     XCTAssertTrue(success);
+                     FIRRemoteConfigValue *value = res[namespace_p][@"key100"];
+                     XCTAssertEqualObjects(value.stringValue, @"value100");
+                     if (success) {
+                       [loadConfigContentExpectation fulfill];
+                     }
+                   }];
+  };
+  [_DBManager replaceMainTableWithNamespace:namespace_p
+                           bundleIdentifier:bundleIdentifier
+                                 fromSource:RCNDBSourceFetched
+                                    entries:entries
+                          completionHandler:insertCompletion];
 
   [self waitForExpectationsWithTimeout:_expectionTimeout
                                handler:^(NSError *error) {
@@ -343,9 +341,11 @@
     XCTAssertTrue(success);
 
     // Delete the key for given namespace.
-    [self->_DBManager deleteRecordFromMainTableWithNamespace:namespaceToDelete
-                                            bundleIdentifier:bundleIdentifier
-                                                  fromSource:RCNDBSourceActive];
+    [self->_DBManager replaceMainTableWithNamespace:namespaceToDelete
+                                   bundleIdentifier:bundleIdentifier
+                                         fromSource:RCNDBSourceActive
+                                            entries:@{}
+                                  completionHandler:nil];
 
     // Read from the database and verify expected values.
     [self->_DBManager
@@ -386,24 +386,26 @@
   // We will delete this key after storing in the database.
   NSString *valueToDelete = @"valueToDelete";
   NSString *keyToDelete = @"keyToDelete";
-  NSArray *items = @[
-    bundleIdentifier, namespaceToDelete, keyToDelete,
-    [valueToDelete dataUsingEncoding:NSUTF8StringEncoding]
-  ];
-  [_DBManager insertMainTableWithValues:items
-                             fromSource:RCNDBSourceActive
-                      completionHandler:insertNamespace1Completion];
+  [_DBManager
+      replaceMainTableWithNamespace:namespaceToDelete
+                   bundleIdentifier:bundleIdentifier
+                         fromSource:RCNDBSourceActive
+                            entries:@{
+                              keyToDelete : [valueToDelete dataUsingEncoding:NSUTF8StringEncoding]
+                            }
+                  completionHandler:insertNamespace1Completion];
 
   // This key value will be retained.
   NSString *valueToRetain = @"valueToRetain";
   NSString *keyToRetain = @"keyToRetain";
-  NSArray *items2 = @[
-    bundleIdentifier, namespaceToKeep, keyToRetain,
-    [valueToRetain dataUsingEncoding:NSUTF8StringEncoding]
-  ];
-  [_DBManager insertMainTableWithValues:items2
-                             fromSource:RCNDBSourceActive
-                      completionHandler:insertNamespace2Completion];
+  [_DBManager
+      replaceMainTableWithNamespace:namespaceToKeep
+                   bundleIdentifier:bundleIdentifier
+                         fromSource:RCNDBSourceActive
+                            entries:@{
+                              keyToRetain : [valueToRetain dataUsingEncoding:NSUTF8StringEncoding]
+                            }
+                  completionHandler:insertNamespace2Completion];
 
   [self waitForExpectationsWithTimeout:_expectionTimeout
                                handler:^(NSError *error) {
@@ -692,9 +694,8 @@
   XCTestExpectation *loadExpectation = [self expectationWithDescription:@"Skip corrupt rows"];
   NSString *bundleIdentifier = [NSBundle mainBundle].bundleIdentifier;
   NSString *namespace_p = @"namespace_1";
-  NSArray *values = @[
-    bundleIdentifier, namespace_p, @"valid_key", [@"value" dataUsingEncoding:NSUTF8StringEncoding]
-  ];
+  NSDictionary<NSString *, NSData *> *entries =
+      @{@"valid_key" : [@"value" dataUsingEncoding:NSUTF8StringEncoding]};
   RCNDBCompletion insertCompletion = ^(BOOL success, NSDictionary *result) {
     XCTAssertTrue(success);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -723,9 +724,11 @@
                      }];
     });
   };
-  [_DBManager insertMainTableWithValues:values
-                             fromSource:RCNDBSourceFetched
-                      completionHandler:insertCompletion];
+  [_DBManager replaceMainTableWithNamespace:namespace_p
+                           bundleIdentifier:bundleIdentifier
+                                 fromSource:RCNDBSourceFetched
+                                    entries:entries
+                          completionHandler:insertCompletion];
   [self waitForExpectationsWithTimeout:_expectionTimeout handler:nil];
 }
 

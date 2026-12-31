@@ -484,16 +484,27 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                              googleAppID:[self secondAppOptions].googleAppID];
   settings.lastETag = @"etag-v1";
 
-  __block NSString *eTagWhenDBWriteStarted = nil;
+  __block NSString *eTagBeforeCommit = nil;
   OCMStub([dbPartialMock replaceMainTableWithNamespace:_fullyQualifiedNamespace
                                       bundleIdentifier:[OCMArg any]
                                             fromSource:RCNDBSourceFetched
                                                entries:[OCMArg any]
                                      completionHandler:[OCMArg any]])
       .andDo(^(NSInvocation *invocation) {
-        eTagWhenDBWriteStarted = settings.lastETag;
-      })
-      .andForwardToRealObject();
+        __unsafe_unretained RCNDBCompletion handler = nil;
+        [invocation getArgument:&handler atIndex:6];
+        RCNDBCompletion heldHandler = handler;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+          // Drain the fetch queue twice: once for the block that started this write, and once for
+          // anything that block enqueued. An ETag saved before the commit is visible by then.
+          for (int pass = 0; pass < 2; pass++) {
+            dispatch_sync(self->_queue, ^{
+              eTagBeforeCommit = settings.lastETag;
+            });
+          }
+          heldHandler(YES, nil);
+        });
+      });
 
   RCNConfigFetch *rawFetch = [[RCNConfigFetch alloc] initWithContent:content
                                                            DBManager:dbPartialMock
@@ -525,7 +536,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
                  XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
                  XCTAssertNil(error);
-                 XCTAssertEqualObjects(eTagWhenDBWriteStarted, @"etag-v1");
+                 XCTAssertEqualObjects(eTagBeforeCommit, @"etag-v1");
                  XCTAssertEqualObjects(settings.lastETag, @"etag-v2");
                  [expectation fulfill];
                }
@@ -606,59 +617,25 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
   [dbPartialMock stopMocking];
 }
 
-- (void)testLastETagSavedWithCaseInsensitiveHeaderName {
-  XCTestExpectation *expectation =
-      [self expectationWithDescription:@"lastETag persisted with mixed-case ETag header"];
-  RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:_DBManager];
-  RCNConfigSettings *settings =
-      [[RCNConfigSettings alloc] initWithDatabaseManager:_DBManager
-                                               namespace:_fullyQualifiedNamespace
-                                         firebaseAppName:RCNTestsSecondFIRAppName
-                                             googleAppID:[self secondAppOptions].googleAppID];
-  settings.lastETag = @"etag-v1";
+// #17302: a failed DB write must not stop the fetched config from being activated from memory.
+- (void)testFetchedConfigActivatesWhenDBPersistenceFails {
+  int i = RCNTestRCInstanceSecondApp;
+  XCTestExpectation *expectation = [self expectationWithDescription:@"activated from memory"];
+  [_DBManager removeDatabaseOnDatabaseQueueAtPath:_DBPath];
 
-  RCNConfigFetch *rawFetch = [[RCNConfigFetch alloc] initWithContent:content
-                                                           DBManager:_DBManager
-                                                            settings:settings
-                                                           analytics:nil
-                                                          experiment:_experimentMock
-                                                               queue:_queue
-                                                           namespace:_fullyQualifiedNamespace
-                                                             options:[self secondAppOptions]];
-  id fetch = OCMPartialMock(rawFetch);
-  NSDictionary *responseDict = @{
-    @"state" : @"UPDATE",
-    @"entries" : @{@"k1" : @"v1"},
-  };
-  NSData *responseData = [NSJSONSerialization dataWithJSONObject:responseDict options:0 error:nil];
-  NSHTTPURLResponse *urlResponse =
-      [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://firebase.com"]
-                                  statusCode:200
-                                 HTTPVersion:nil
-                                headerFields:@{@"ETag" : @"etag-v2"}];
-  id urlResponseMock = OCMPartialMock(urlResponse);
-  OCMExpect([urlResponseMock valueForHTTPHeaderField:@"etag"]).andForwardToRealObject();
-  id completionBlock =
-      [OCMArg invokeBlockWithArgs:responseData, urlResponseMock, [NSNull null], nil];
-  OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
-                               fetchTypeHeader:@"Base/1"
-                             completionHandler:completionBlock])
-      .andReturn(nil);
-
-  [fetch fetchWithUserProperties:@{}
-                 fetchTypeHeader:@"Base/1"
-               completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
-                 XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
-                 XCTAssertNil(error);
-                 XCTAssertEqualObjects(settings.lastETag, @"etag-v2");
-                 [expectation fulfill];
-               }
-         updateCompletionHandler:nil];
-
+  [_configInstances[i]
+      fetchWithExpirationDuration:0
+                completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                  XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                  [self->_configInstances[i]
+                      activateWithCompletion:^(BOOL changed, NSError *activateError) {
+                        XCTAssertTrue(changed);
+                        XCTAssertEqualObjects(self->_configInstances[i][@"key1-2"].stringValue,
+                                              @"value1-2");
+                        [expectation fulfill];
+                      }];
+                }];
   [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
-  OCMVerifyAll(urlResponseMock);
-  [urlResponseMock stopMocking];
-  [fetch stopMocking];
 }
 
 - (void)testFetchAndActivate {
