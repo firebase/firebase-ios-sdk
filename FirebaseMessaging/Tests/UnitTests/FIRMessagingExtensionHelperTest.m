@@ -121,6 +121,42 @@ static NSString *FIRMessagingUTF8String(NSData *data) {
                                              transport:(GDTCORTransport *)transport;
 @end
 
+@interface FIRMessagingFakeDownloadTask : NSObject
+@property(nonatomic, copy) void (^onResume)(void);
+@end
+
+@implementation FIRMessagingFakeDownloadTask
+- (void)resume {
+  if (self.onResume) {
+    self.onResume();
+  }
+}
+@end
+
+@interface FIRMessagingFakeDownloadSession : NSObject
+@property(nonatomic, strong) NSURL *expectedURL;
+@property(nonatomic, strong) NSURL *tempFileURL;
+@property(nonatomic, strong) NSURLResponse *response;
+@end
+
+@implementation FIRMessagingFakeDownloadSession
+- (FIRMessagingFakeDownloadTask *)downloadTaskWithURL:(NSURL *)url
+                                    completionHandler:(void (^)(NSURL *location,
+                                                                NSURLResponse *response,
+                                                                NSError *error))handler {
+  FIRMessagingFakeDownloadTask *task = [[FIRMessagingFakeDownloadTask alloc] init];
+  if ([url isEqual:self.expectedURL]) {
+    NSURL *tempFileURL = self.tempFileURL;
+    NSURLResponse *response = self.response;
+    void (^handlerCopy)(NSURL *, NSURLResponse *, NSError *) = [handler copy];
+    task.onResume = ^{
+      handlerCopy(tempFileURL, response, nil);
+    };
+  }
+  return task;
+}
+@end
+
 @interface FIRMessagingExtensionHelperTest : XCTestCase {
   id _mockExtensionHelper;
   id _mockUtilClass;
@@ -144,23 +180,61 @@ static NSString *FIRMessagingUTF8String(NSData *data) {
   [_mockURLResponse stopMocking];
 }
 
-#ifdef COCOAPODS
-// This test requires internet access.
 - (void)testModifyNotificationWithValidPayloadData {
   XCTestExpectation *validPayloadExpectation =
       [self expectationWithDescription:@"Test payload is valid."];
+
+  // Minimal valid 1x1 PNG so `loadAttachmentForURL:completionHandler:` can exercise the full
+  // download, file-move, and `UNNotificationAttachment` creation path without network access.
+  static const unsigned char kPNGBytes[] = {
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+      0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+      0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+      0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+      0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+  NSData *pngData = [NSData dataWithBytes:kPNGBytes length:sizeof(kPNGBytes)];
+  NSString *tempPath =
+      [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
+  NSURL *tempURL = [NSURL fileURLWithPath:tempPath];
+  NSError *writeError = nil;
+  XCTAssertTrue([pngData writeToURL:tempURL options:NSDataWritingAtomic error:&writeError], @"%@",
+                writeError);
+  NSURL *movedURL = [NSURL fileURLWithPath:[tempPath stringByAppendingString:@".png"]];
+  [self addTeardownBlock:^{
+    [[NSFileManager defaultManager] removeItemAtURL:tempURL error:nil];
+    [[NSFileManager defaultManager] removeItemAtURL:movedURL error:nil];
+  }];
+
+  NSURL *expectedURL = [NSURL URLWithString:kValidImageURL];
+  NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:expectedURL
+                                                            statusCode:200
+                                                           HTTPVersion:@"HTTP/1.1"
+                                                          headerFields:@{
+                                                            @"Content-Type" : @"image/png",
+                                                          }];
+  FIRMessagingFakeDownloadSession *fakeSession = [[FIRMessagingFakeDownloadSession alloc] init];
+  fakeSession.expectedURL = expectedURL;
+  fakeSession.tempFileURL = tempURL;
+  fakeSession.response = response;
+
+  id mockSessionClass = OCMClassMock([NSURLSession class]);
+  [self addTeardownBlock:^{
+    [mockSessionClass stopMocking];
+  }];
+  OCMStub([mockSessionClass sessionWithConfiguration:[OCMArg any]]).andReturn(fakeSession);
+
   UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
   content.userInfo = @{kFCMPayloadOptionsName : @{kFCMPayloadOptionsImageURLName : kValidImageURL}};
-  FIRMessagingContentHandler handler = ^(UNNotificationContent *content) {
+  __block UNNotificationContent *deliveredContent = nil;
+  FIRMessagingContentHandler handler = ^(UNNotificationContent *modifiedContent) {
+    deliveredContent = modifiedContent;
     [validPayloadExpectation fulfill];
   };
   [_mockExtensionHelper populateNotificationContent:content withContentHandler:handler];
-  OCMVerify([_mockExtensionHelper loadAttachmentForURL:[OCMArg any]
-                                     completionHandler:[OCMArg any]]);
-  // Wait longer to accommodate increased network latency when running on CI.
+  OCMVerify([_mockExtensionHelper loadAttachmentForURL:expectedURL completionHandler:[OCMArg any]]);
   [self waitForExpectationsWithTimeout:5.0 handler:nil];
+  XCTAssertEqual(deliveredContent.attachments.count, 1u);
 }
-#endif  // COCOAPODS
 
 - (void)testModifyNotificationWithInvalidPayloadData {
   XCTestExpectation *validPayloadExpectation =

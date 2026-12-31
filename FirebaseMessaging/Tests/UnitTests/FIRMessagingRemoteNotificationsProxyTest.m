@@ -147,6 +147,24 @@
 #endif  // !TARGET_OS_TV
 @end
 
+#if !TARGET_OS_WATCH
+/// Minimal stand-in for `UIApplication`/`NSApplication` so `GULAppDelegateSwizzler` can swizzle
+/// delegates without an app host (for example under Swift Package Manager).
+@interface FakeGULApplication : NSObject
+@property(nonatomic, weak) id<GULApplicationDelegate> delegate;
+@end
+@implementation FakeGULApplication
++ (instancetype)sharedFakeApplication {
+  static FakeGULApplication *sharedInstance;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    sharedInstance = [[FakeGULApplication alloc] init];
+  });
+  return sharedInstance;
+}
+@end
+#endif  // !TARGET_OS_WATCH
+
 @interface GULAppDelegateSwizzler (FIRMessagingRemoteNotificationsProxyTest)
 + (void)resetProxyOriginalDelegateOnceToken;
 @end
@@ -160,6 +178,9 @@
 @property(nonatomic, strong) id mockMessaging;
 @property(nonatomic, strong) id mockUserNotificationCenter;
 @property(nonatomic, strong) UNUserNotificationCenter *currentNotificationCenter;
+#if !TARGET_OS_WATCH
+@property(nonatomic, strong) id mockApplicationClass;
+#endif  // !TARGET_OS_WATCH
 
 @end
 
@@ -169,6 +190,14 @@
   [super setUp];
 
   [GULAppDelegateSwizzler resetProxyOriginalDelegateOnceToken];
+
+#if !TARGET_OS_WATCH
+  if (![GULAppDelegateSwizzler sharedApplication]) {
+    _mockApplicationClass = OCMClassMock([GULApplication class]);
+    OCMStub([_mockApplicationClass sharedApplication])
+        .andReturn([FakeGULApplication sharedFakeApplication]);
+  }
+#endif  // !TARGET_OS_WATCH
 
   _mockMessaging = OCMClassMock([FIRMessaging class]);
   OCMStub([_mockMessaging messaging]).andReturn(_mockMessaging);
@@ -188,6 +217,14 @@
 }
 
 - (void)tearDown {
+#if !TARGET_OS_WATCH
+  if (_mockApplicationClass) {
+    [FakeGULApplication sharedFakeApplication].delegate = nil;
+    [_mockApplicationClass stopMocking];
+    _mockApplicationClass = nil;
+  }
+#endif  // !TARGET_OS_WATCH
+
   [_mockProxyClass stopMocking];
   _mockProxyClass = nil;
 
@@ -214,10 +251,6 @@
   [invalidAppDelegate application:[GULAppDelegateSwizzler sharedApplication]
       didReceiveRemoteNotification:@{}];
 }
-#endif  // !TARGET_OS_WATCH
-
-#if !SWIFT_PACKAGE
-// The tests below depend on a sharedApplication, which isn't available in the Swift PM test env.
 
 #if !TARGET_OS_OSX
 - (void)testSwizzledIncompleteAppDelegateRemoteNotificationMethod {
@@ -247,11 +280,11 @@
   [[GULAppDelegateSwizzler sharedApplication] setDelegate:incompleteAppDelegate];
   [self.proxy swizzleMethodsIfPossible];
 
-#if TARGET_OS_IOS || TARGET_OS_TV
+#if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   SEL remoteNotificationWithFetchHandler =
       @selector(application:didReceiveRemoteNotification:fetchCompletionHandler:);
   XCTAssertTrue([incompleteAppDelegate respondsToSelector:remoteNotificationWithFetchHandler]);
-#endif  // TARGET_OS_IOS || TARGET_OS_TV
+#endif  // TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
 
   SEL remoteNotification = @selector(application:didReceiveRemoteNotification:);
   XCTAssertFalse([incompleteAppDelegate respondsToSelector:remoteNotification]);
@@ -263,7 +296,7 @@
   [self.proxy swizzleMethodsIfPossible];
 
   // Test application:didReceiveRemoteNotification:fetchCompletionHandler:
-#if TARGET_OS_IOS || TARGET_OS_TV
+#if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   NSDictionary *notification = @{@"test" : @""};
   // Verify our swizzled method was called
   OCMExpect([self.mockMessaging appDidReceiveMessage:notification]);
@@ -278,7 +311,7 @@
   XCTAssertTrue(appDelegate.remoteNotificationWithFetchHandlerWasCalled);
 
   [self.mockMessaging verify];
-#endif  // TARGET_OS_IOS || TARGET_OS_TV
+#endif  // TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
 
   // Verify application:didRegisterForRemoteNotificationsWithDeviceToken:
   NSData *deviceToken = [NSData data];
@@ -311,7 +344,7 @@
   [self.proxy swizzleMethodsIfPossible];
 
   // Test application:didReceiveRemoteNotification:fetchCompletionHandler:
-#if TARGET_OS_IOS || TARGET_OS_TV
+#if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   NSDictionary *notification = @{@"test" : @""};
   OCMExpect([self.mockMessaging appDidReceiveMessage:notification]);
   XCTestExpectation *fetchCompletion = [self expectationWithDescription:@"fetch completion"];
@@ -327,7 +360,7 @@
   XCTAssertTrue(fallbackDelegate.remoteNotificationWithFetchHandlerWasCalled);
   [self.mockMessaging verify];
   [self waitForExpectations:@[ fetchCompletion ] timeout:1];
-#endif  // TARGET_OS_IOS || TARGET_OS_TV
+#endif  // TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
 
   // Test application:didRegisterForRemoteNotificationsWithDeviceToken:
   NSData *deviceToken = [@"token" dataUsingEncoding:NSUTF8StringEncoding];
@@ -347,7 +380,7 @@
 
   XCTAssertEqual(fallbackDelegate.registerForRemoteNotificationsError, error);
 }
-#endif  // !SWIFT_PACKAGE
+#endif  // !TARGET_OS_WATCH
 
 - (void)testListeningForDelegateChangesOnInvalidUserNotificationCenter {
   XCTSkip(@"https://github.com/firebase/firebase-ios-sdk/issues/14922");

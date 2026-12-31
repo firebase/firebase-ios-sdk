@@ -24,6 +24,7 @@
 
 // Analytics tracking is iOS only feature.
 #if TARGET_OS_IOS
+#import <UIKit/UIKit.h>
 static NSString *const kFIRParameterLabel = @"label";
 static NSString *const kReengagementSource = @"Firebase";
 static NSString *const kReengagementMedium = @"notification";
@@ -444,9 +445,14 @@ static FakeAnalyticsLogEventHandler _userPropertyHandler;
   }
 }
 
-#if !SWIFT_PACKAGE
-// This test depends on a sharedApplication which is not available in the Swift PM test env.
 - (void)testLogMessage {
+  id mockApplication = OCMClassMock([UIApplication class]);
+  [self addTeardownBlock:^{
+    [mockApplication stopMocking];
+  }];
+  OCMStub([mockApplication sharedApplication]).andReturn(mockApplication);
+  OCMStub([mockApplication applicationState]).andReturn(UIApplicationStateActive);
+
   NSDictionary *notification = @{
     @"google.c.a.e" : @"1",
     @"aps" : @{@"alert" : @"to check the reporting format"},
@@ -454,7 +460,6 @@ static FakeAnalyticsLogEventHandler _userPropertyHandler;
   [FIRMessagingAnalytics logMessage:notification toAnalytics:nil];
   OCMVerify([self.logClassMock logEvent:OCMOCK_ANY withNotification:notification toAnalytics:nil]);
 }
-#endif
 
 - (void)testLogOpenNotification {
   NSDictionary *notification = @{
