@@ -1,4 +1,0 @@
-# Tests that run with the FirebaseInstallations CocoaPods test specs but not
-# with SPM, and why. See scripts/reconcile_test_counts.sh.
-
-FIRInstallationsTests/testDeleteExistingIIDRemovesBothLegacyKeys  # needs an app host to create keychain keys; SPM skips it. #17114 moves it to the hosted FIRInstallationsIIDStoreKeychainTests.

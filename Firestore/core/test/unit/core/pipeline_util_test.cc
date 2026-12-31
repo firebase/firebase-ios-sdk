@@ -16,6 +16,7 @@
 
 #include "Firestore/core/src/core/pipeline_util.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -310,6 +311,29 @@ PipelineInputOutputVector QueryMatches(
   return result;
 }
 
+// Returns what `query` returns for `documents`: the matches in query order,
+// cut to the limit from the front or, for limit to last, from the back.
+PipelineInputOutputVector QueryResults(
+    const core::Query& query, const PipelineInputOutputVector& documents) {
+  PipelineInputOutputVector result = QueryMatches(query, documents);
+  model::DocumentComparator comparator = query.Comparator();
+  std::sort(result.begin(), result.end(),
+            [&](const model::MutableDocument& lhs,
+                const model::MutableDocument& rhs) {
+              return comparator.Compare(lhs, rhs) ==
+                     util::ComparisonResult::Ascending;
+            });
+  if (query.has_limit()) {
+    size_t limit = std::min(result.size(), static_cast<size_t>(query.limit()));
+    if (query.limit_type() == LimitType::First) {
+      result.erase(result.begin() + limit, result.end());
+    } else {
+      result.erase(result.begin(), result.end() - limit);
+    }
+  }
+  return result;
+}
+
 }  // namespace
 
 TEST(PipelineUtilTest, ToPipelineStagesInclusiveBoundsWithDocumentKeyCursor) {
@@ -400,6 +424,103 @@ TEST(PipelineUtilTest, ToPipelineStagesCursorsMatchQuerySemantics) {
     EXPECT_THAT(RunQueryAsPipeline(end_at, docs),
                 ReturnsDocs(QueryMatches(end_at, docs)))
         << end_at.ToString();
+  }
+}
+
+TEST(PipelineUtilTest, ToPipelineStagesCursorsOnDescendingOrder) {
+  PipelineInputOutputVector docs = CursorTestDocs();
+  // Query order is k/5, k/4, k/3, k/2, k/1.
+  core::Query query =
+      testutil::Query("k").AddingOrderBy(testutil::OrderBy("a", "desc"));
+
+  core::Query start_at = query.StartingAt(
+      Bound::FromValue(testutil::Array(2), /*inclusive=*/true));
+  EXPECT_THAT(RunQueryAsPipeline(start_at, docs),
+              ReturnsDocs(PipelineInputOutputVector{docs[3], docs[2], docs[1],
+                                                    docs[0]}));
+
+  core::Query start_after = query.StartingAt(
+      Bound::FromValue(testutil::Array(2), /*inclusive=*/false));
+  EXPECT_THAT(RunQueryAsPipeline(start_after, docs),
+              ReturnsDocs(PipelineInputOutputVector{docs[0]}));
+
+  core::Query end_at =
+      query.EndingAt(Bound::FromValue(testutil::Array(2), /*inclusive=*/true));
+  EXPECT_THAT(RunQueryAsPipeline(end_at, docs),
+              ReturnsDocs(PipelineInputOutputVector{docs[4], docs[3], docs[2],
+                                                    docs[1]}));
+
+  core::Query end_before =
+      query.EndingAt(Bound::FromValue(testutil::Array(2), /*inclusive=*/false));
+  EXPECT_THAT(RunQueryAsPipeline(end_before, docs),
+              ReturnsDocs(PipelineInputOutputVector{docs[4]}));
+}
+
+TEST(PipelineUtilTest, ToPipelineStagesDirectedCursorsMatchQuerySemantics) {
+  PipelineInputOutputVector docs = CursorTestDocs();
+  core::Query base = testutil::Query("k");
+  core::Query by_key_desc = base.AddingOrderBy(
+      testutil::OrderBy(FieldPath::kDocumentKeyPath, "desc"));
+  core::Query by_a_desc = base.AddingOrderBy(testutil::OrderBy("a", "desc"));
+
+  std::vector<std::pair<core::Query, std::vector<Bound>>> cases;
+  for (bool inclusive : {true, false}) {
+    cases.push_back(
+        {by_key_desc,
+         {Bound::FromValue(testutil::Array(KeyRef("k/3")), inclusive)}});
+    cases.push_back(
+        {by_a_desc,
+         {Bound::FromValue(testutil::Array(2), inclusive),
+          Bound::FromValue(testutil::Array(2, KeyRef("k/3")), inclusive)}});
+
+    // Two fields in every direction that includes a descending one.
+    for (const auto& directions :
+         std::vector<std::pair<std::string, std::string>>{
+             {"desc", "asc"}, {"asc", "desc"}, {"desc", "desc"}}) {
+      core::Query by_a_b =
+          base.AddingOrderBy(testutil::OrderBy("a", directions.first))
+              .AddingOrderBy(testutil::OrderBy("b", directions.second));
+      cases.push_back({by_a_b,
+                       {Bound::FromValue(testutil::Array(2), inclusive),
+                        Bound::FromValue(testutil::Array(2, 2), inclusive),
+                        Bound::FromValue(testutil::Array(2, 2, KeyRef("k/3")),
+                                         inclusive)}});
+    }
+  }
+
+  for (const auto& test_case : cases) {
+    for (const Bound& bound : test_case.second) {
+      core::Query start_at = test_case.first.StartingAt(bound);
+      EXPECT_THAT(RunQueryAsPipeline(start_at, docs),
+                  ReturnsDocs(QueryResults(start_at, docs)))
+          << start_at.ToString();
+
+      core::Query end_at = test_case.first.EndingAt(bound);
+      EXPECT_THAT(RunQueryAsPipeline(end_at, docs),
+                  ReturnsDocs(QueryResults(end_at, docs)))
+          << end_at.ToString();
+    }
+  }
+}
+
+TEST(PipelineUtilTest, ToPipelineStagesCursorsWithLimits) {
+  PipelineInputOutputVector docs = CursorTestDocs();
+
+  for (const char* direction : {"asc", "desc"}) {
+    core::Query query =
+        testutil::Query("k").AddingOrderBy(testutil::OrderBy("a", direction));
+    for (bool inclusive : {true, false}) {
+      Bound bound = Bound::FromValue(testutil::Array(2), inclusive);
+      for (const core::Query& limited :
+           {query.StartingAt(bound).WithLimitToFirst(2),
+            query.StartingAt(bound).WithLimitToLast(2),
+            query.EndingAt(bound).WithLimitToFirst(2),
+            query.EndingAt(bound).WithLimitToLast(2)}) {
+        EXPECT_THAT(RunQueryAsPipeline(limited, docs),
+                    ReturnsDocs(QueryResults(limited, docs)))
+            << limited.ToString();
+      }
+    }
   }
 }
 

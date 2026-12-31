@@ -16,6 +16,9 @@
 
 # Verifies changes to firebase-ios-sdk repo can continue to build the
 # product's SPM quickstart.
+#
+# `setup_quickstart.sh` picks the firebase-ios-sdk commit to build with. In a
+# local run, that's the current commit, which must be on GitHub.
 
 set -euo pipefail
 
@@ -29,10 +32,8 @@ if [[ $# -lt 1 ]]; then
 fi
 
 sample="${1}"
-branch_name="${BRANCH_NAME:-main}"
 
 sample_dir="$(echo "${sample}" | tr '[:upper:]' '[:lower:]')"
-sample_xcodeproj="${sample_dir}/${sample}Example.xcodeproj"
 
 scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -42,22 +43,10 @@ if ! command -v xcpretty >/dev/null 2>&1; then
   gem install --no-document xcpretty
 fi
 
-if [[ ! -d "quickstart-ios" ]]; then
-  git clone --depth 1 https://github.com/firebase/quickstart-ios.git
-fi
+# CI secrets aren't needed because the build uses a placeholder plist.
+BYPASS_SECRET_CHECK=true "${scripts_dir}/setup_quickstart.sh" "${sample_dir}"
 
-cd quickstart-ios
-
-if [[ ! -d "${sample_xcodeproj}" ]]; then
-  echo "Error: Project ${sample_xcodeproj} does not exist in quickstart-ios." \
-    >&2
-  exit 1
-fi
-
-# Execute updater script rather than sourcing to isolate state
-"${scripts_dir}/update_firebase_spm_dependency.sh" \
-  "${sample_xcodeproj}" \
-  --branch "${branch_name}"
+cd "${QUICKSTART_REPO:-quickstart-ios}"
 
 # Placeholder GoogleService-Info.plist good enough for build-only testing.
 cp ./mock-GoogleService-Info.plist "./${sample_dir}/GoogleService-Info.plist"

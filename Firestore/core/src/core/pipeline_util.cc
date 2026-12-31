@@ -641,10 +641,6 @@ std::shared_ptr<api::Expr> WhereConditionsFromCursor(
         std::make_shared<api::Constant>(model::DeepClone(pos->values[i])));
   }
 
-  std::string func_name = is_before ? "less_than" : "greater_than";
-  std::string func_inclusive_name =
-      is_before ? "less_than_or_equal" : "greater_than_or_equal";
-
   std::vector<std::shared_ptr<api::Expr>> or_conditions;
   for (size_t sub_end = 1; sub_end <= cursors.size(); ++sub_end) {
     std::vector<std::shared_ptr<api::Expr>> conditions;
@@ -653,14 +649,17 @@ std::shared_ptr<api::Expr> WhereConditionsFromCursor(
         conditions.push_back(std::make_shared<api::FunctionExpr>(
             "equal", std::vector<std::shared_ptr<api::Expr>>{
                          orderings[index].expr_shared(), cursors[index]}));
-      } else if (bound.inclusive() && sub_end == cursors.size()) {
+      } else {
+        // A descending component reverses which values come before the cursor.
+        bool descending = orderings[index].direction() ==
+                          api::Ordering::Direction::DESCENDING;
+        std::string func_name =
+            is_before != descending ? "less_than" : "greater_than";
         // For an inclusive bound, only the comparison on the last cursor
         // component may also match a value equal to the cursor.
-        conditions.push_back(std::make_shared<api::FunctionExpr>(
-            func_inclusive_name,
-            std::vector<std::shared_ptr<api::Expr>>{
-                orderings[index].expr_shared(), cursors[index]}));
-      } else {
+        if (bound.inclusive() && sub_end == cursors.size()) {
+          func_name += "_or_equal";
+        }
         conditions.push_back(std::make_shared<api::FunctionExpr>(
             func_name, std::vector<std::shared_ptr<api::Expr>>{
                            orderings[index].expr_shared(), cursors[index]}));

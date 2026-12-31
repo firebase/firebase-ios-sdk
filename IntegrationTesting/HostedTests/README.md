@@ -98,9 +98,13 @@ Run the scheme from the SDK's `sdk.<sdk>.yml` workflow, not from
 - Decrypt the secrets, then run the tests, for example:
 
   ```sh
+  mkdir -p IntegrationTesting/HostedTests/TestConfig/<SDK>HostedTests
   scripts/repo.sh decrypt --json scripts/secrets/<SDK>.json
   scripts/build.sh HostedTests-<SDK>HostedTests iOS
   ```
+
+  `scripts/repo.sh decrypt` doesn't create the destination folder, hence the
+  `mkdir`. `sdk.installations.yml`'s `hosted-tests` job is a complete example.
 
   `scripts/repo.sh decrypt` reads the passphrase from the `secrets_passphrase`
   environment variable.

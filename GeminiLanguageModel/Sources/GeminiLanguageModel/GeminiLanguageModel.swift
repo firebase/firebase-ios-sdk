@@ -114,6 +114,39 @@
     /// - Image files are read again for every request in the session, so a file must remain
     ///   available for as long as the session that references it is used.
     ///
+    /// ### Reasoning
+    ///
+    /// With the `reasoning` capability, you can configure Gemini's thinking depth using
+    /// `ContextOptions.reasoningLevel` or the `reasoningLevel(_:)` modifier of a
+    /// `LanguageModelSession.DynamicProfile`. When `reasoningLevel` is `nil`, no thinking
+    /// configuration is sent and Gemini uses the model's default. Otherwise, levels map to Gemini's
+    /// `thinkingLevel` as follows:
+    ///
+    /// - `.light` maps to `LOW`, `.moderate` maps to `MEDIUM`, and `.deep` maps to `HIGH`.
+    /// - `.custom(_:)` sends its value as the `thinkingLevel` after trimming surrounding whitespace
+    ///   and newlines and uppercasing it, so `.custom("minimal")` sends `MINIMAL` and
+    ///   `.custom("xhigh")` sends `XHIGH`. Empty or whitespace-only strings and
+    ///   `"THINKING_LEVEL_UNSPECIFIED"` (case-insensitive) are rejected locally with
+    ///   `LanguageModelError.unsupportedCapability`; all other normalized strings (including
+    ///   `"light"`, `"moderate"`, and `"deep"`, which aren't aliased to the standard cases) are
+    ///   forwarded for the backend to validate.
+    ///
+    /// When configuring defaults with `LanguageModelSession.DynamicProfile`, the innermost
+    /// `reasoningLevel(_:)` modifier wins, and passing `nil` clears an outer modifier. A non-`nil`
+    /// per-call `ContextOptions.reasoningLevel` overrides the profile's value, while `nil` (the
+    /// default) keeps it.
+    ///
+    /// Keep the following backend details in mind:
+    ///
+    /// - Supported `thinkingLevel` values vary by model, and models that don't support
+    ///   `thinkingLevel` reject any non-`nil` `reasoningLevel`. See the [thinking
+    ///   documentation](https://firebase.google.com/docs/ai-logic/thinking#supported-thinking-level-values)
+    ///   for model-specific support.
+    /// - `includeThoughts` and `thinkingBudget` are left unset, so thought summaries aren't
+    ///   requested and reasoning entries contain no summary text.
+    /// - If the backend rejects a reasoning level (such as an unrecognized value or one the chosen
+    ///   model doesn't support), the session throws ``GeminiLanguageModel/Error/apiError(_:)``.
+    ///
     /// ### Tool calling
     ///
     /// With the `toolCalling` capability, the model can call the tools that you provide to the

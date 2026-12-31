@@ -75,13 +75,6 @@ public class Pipeline: @unchecked Sendable {
   private(set) var stages: [Stage]
   let db: Firestore?
 
-  var pipelineBridge: __PipelineBridge {
-    guard let db else {
-      fatalError("pipelineBridge cannot be accessed on a pipeline created without a database.")
-    }
-    return __PipelineBridge(stages: stages.map { $0.bridge }, db: db)
-  }
-
   var errorMessage: String? {
     let errors = stages.compactMap { $0.errorMessage }
     return errors.isEmpty ? nil : errors.joined(separator: ", ")

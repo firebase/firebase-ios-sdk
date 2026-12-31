@@ -1490,6 +1490,7 @@ using firebase::firestore::util::TimerId;
 
 - (void)testRestartFirestoreLeadsToNewInstance {
   FIRApp *app = AppForUnitTesting(MakeString([FSTIntegrationTestCase projectID]));
+  [FSTIntegrationTestCase configureTestAuthOnApp:app];
   FIRFirestore *firestore = [FIRFirestore firestoreForApp:app
                                                  database:[FSTIntegrationTestCase databaseID]];
   FIRFirestore *sameInstance = [FIRFirestore firestoreForApp:app
@@ -1518,6 +1519,7 @@ using firebase::firestore::util::TimerId;
 
 - (void)testAppDeleteLeadsToFirestoreTermination {
   FIRApp *app = AppForUnitTesting(MakeString([FSTIntegrationTestCase projectID]));
+  [FSTIntegrationTestCase configureTestAuthOnApp:app];
   FIRFirestore *firestore = [FIRFirestore firestoreForApp:app
                                                  database:[FSTIntegrationTestCase databaseID]];
   firestore.settings = [FSTIntegrationTestCase settings];
@@ -1533,6 +1535,7 @@ using firebase::firestore::util::TimerId;
 // Ensures b/172958106 doesn't regress.
 - (void)testDeleteAppWorksWhenLastReferenceToFirestoreIsInListener {
   FIRApp *app = AppForUnitTesting(MakeString([FSTIntegrationTestCase projectID]));
+  [FSTIntegrationTestCase configureTestAuthOnApp:app];
   FIRFirestore *firestore = [FIRFirestore firestoreForApp:app
                                                  database:[FSTIntegrationTestCase databaseID]];
 
@@ -1553,6 +1556,7 @@ using firebase::firestore::util::TimerId;
 
 - (void)testTerminateCanBeCalledMultipleTimes {
   FIRApp *app = AppForUnitTesting(MakeString([FSTIntegrationTestCase projectID]));
+  [FSTIntegrationTestCase configureTestAuthOnApp:app];
   FIRFirestore *firestore = [FIRFirestore firestoreForApp:app
                                                  database:[FSTIntegrationTestCase databaseID]];
 
@@ -1571,6 +1575,7 @@ using firebase::firestore::util::TimerId;
 
 - (void)testCanRemoveListenerAfterTermination {
   FIRApp *app = AppForUnitTesting(MakeString([FSTIntegrationTestCase projectID]));
+  [FSTIntegrationTestCase configureTestAuthOnApp:app];
   FIRFirestore *firestore = [FIRFirestore firestoreForApp:app
                                                  database:[FSTIntegrationTestCase databaseID]];
   firestore.settings = [FSTIntegrationTestCase settings];

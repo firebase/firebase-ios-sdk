@@ -4,6 +4,14 @@
   `FunctionCallPart`, `ExecutableCodePart`, and `CodeExecutionResultPart` so
   opaque model thought signatures can be preserved and replayed verbatim in
   custom multi-turn `ModelContent` and `Chat` histories.
+- [feature] `GeminiLanguageModel` now forwards `ContextOptions.reasoningLevel`
+  (previously ignored) to Gemini's `thinkingLevel`, mapping both built-in and
+  custom levels. Previously ignored levels unsupported by the selected model now
+  fail with `GeminiLanguageModel.Error.apiError`. (#17246)
+- [fixed] Fixed `JSONValue.number` values being sent to the model as slightly
+  different numbers, such as `176225586.99999997952` instead of `176225587` in a
+  `FunctionResponsePart`. Encoding NaN or infinity now throws an `EncodingError`
+  instead of producing invalid JSON or crashing. (#17306)
 
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the
