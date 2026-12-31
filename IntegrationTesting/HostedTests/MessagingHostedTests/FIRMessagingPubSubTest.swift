@@ -23,27 +23,7 @@
   import FirebaseMessaging
   import XCTest
 
-  class FIRMessagingPubSubTest: XCTestCase {
-    var app: FirebaseApp!
-    var messaging: Messaging!
-
-    override class func setUp() {
-      if FirebaseApp.app() == nil {
-        FirebaseApp.configure()
-      }
-    }
-
-    override func setUpWithError() throws {
-      messaging = try XCTUnwrap(Messaging.messaging())
-      // fake APNS Token
-      messaging.apnsToken = "eb706b132b2f9270faac751e4ceab283f1803b729ac1dd399db3fd2a98bb101b"
-        .data(using: .utf8)
-    }
-
-    override func tearDown() {
-      messaging = nil
-    }
-
+  class FIRMessagingPubSubTest: MessagingIntegrationTestCase {
     func testSubscribeTopic() {
       let expectation = self.expectation(description: "Successfully subscribe topic")
       assertDefaultToken()
@@ -52,7 +32,7 @@
         XCTAssertNil(error)
         expectation.fulfill()
       }
-      wait(for: [expectation], timeout: 5)
+      wait(for: [expectation], timeout: Self.requestTimeout)
     }
 
     func testUnsubscribeTopic() {
@@ -63,17 +43,7 @@
         XCTAssertNil(error)
         expectation.fulfill()
       }
-      wait(for: [expectation], timeout: 5)
-    }
-
-    func assertDefaultToken() {
-      let expectation = self.expectation(description: "getToken")
-      (messaging as LegacyMessaging).token { token, error in
-        XCTAssertNil(error)
-        XCTAssertNotNil(token)
-        expectation.fulfill()
-      }
-      wait(for: [expectation], timeout: 5)
+      wait(for: [expectation], timeout: Self.requestTimeout)
     }
   }
 #endif // !os(OSX)

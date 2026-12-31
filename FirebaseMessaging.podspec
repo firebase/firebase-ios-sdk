@@ -87,16 +87,4 @@ device, and it is completely free.
     }
     unit_tests.dependency 'OCMock'
   end
-
-  s.test_spec 'integration' do |int_tests|
-    int_tests.scheme = { :code_coverage => true }
-    int_tests.platforms = {
-      :ios => ios_deployment_target,
-      :osx => osx_deployment_target,
-      :tvos => tvos_deployment_target
-    }
-    int_tests.source_files = 'FirebaseMessaging/Tests/IntegrationTests/*.swift'
-    int_tests.requires_app_host = true
-    int_tests.resources = 'FirebaseMessaging/Tests/IntegrationTests/Resources/GoogleService-Info.plist'
-  end
 end

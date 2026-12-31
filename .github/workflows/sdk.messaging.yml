@@ -13,6 +13,9 @@ on:
     - 'Interop/Analytics/Public/*.h'
     # Podspec
     - 'FirebaseMessaging.podspec'
+    # Hosted tests
+    - 'IntegrationTesting/HostedTests/**'
+    - 'scripts/secrets/Messaging.json'
     # This file
     - '.github/workflows/sdk.messaging.yml'
     # Re-usable workflows being used by this file.
@@ -60,22 +63,52 @@ jobs:
     with:
       product: ${{  matrix.product }}
 
-  # TODO(#12205) Update the build.sh script for this job from "test" instead of "build"
-  messaging-integration-tests:
-    if: github.event.pull_request.head.repo.fork == false
-    uses: ./.github/workflows/_build.yml
-    with:
-      product: Messaging
-      platform: all
-      method: xcodebuild
-      setup_command: |
-        scripts/configure_test_keychain.sh
-        gem install xcpretty
-        mkdir -p FirebaseMessaging/Tests/IntegrationTests/Resources
-        scripts/decrypt_gha_secret.sh scripts/gha-encrypted/messaging-sample-plist.gpg \
-          FirebaseMessaging/Tests/IntegrationTests/Resources/GoogleService-Info.plist "$plist_secret"
-    secrets:
-      plist_secret: ${{ secrets.GHASecretsGPGPassphrase1 }}
+  # The integration tests, in IntegrationTesting/HostedTests. They only run on iOS, to minimize
+  # flakes from the FCM backend.
+  hosted-tests:
+    # The tests need the encrypted GoogleService-Info.plist, which isn't available to pull requests
+    # from forks.
+    if: (github.repository == 'firebase/firebase-ios-sdk' && github.event_name == 'schedule') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    env:
+      secrets_passphrase: ${{ secrets.GHASecretsGPGPassphrase1 }}
+      # Fail, rather than skip, the tests if the plist is missing. xcodebuild passes variables with
+      # the TEST_RUNNER_ prefix to the tests, without the prefix.
+      TEST_RUNNER_FCM_INTEGRATION_TESTS_REQUIRED: 1
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
+      - name: Setup simulator
+        uses: ./.github/actions/setup_simulator
+        with:
+          platform: iOS
+      - name: Decrypt GoogleService-Info.plist
+        run: |
+          mkdir -p IntegrationTesting/HostedTests/TestConfig/MessagingHostedTests
+          scripts/repo.sh decrypt --json scripts/secrets/Messaging.json
+      - name: Run MessagingHostedTests
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          timeout_minutes: 15
+          max_attempts: 3
+          retry_wait_seconds: 120
+          command: scripts/build.sh HostedTests-MessagingHostedTests iOS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcodebuild-logs-MessagingHostedTests
+          path: xcodebuild-*.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ failure() }}
+        with:
+          name: xcresults-MessagingHostedTests
+          path: xcresults/*
+          # If the build failed, there is no xcresult. Warn for visibility.
+          if-no-files-found: warn
 
   quickstart:
     uses: ./.github/workflows/_quickstart.yml
