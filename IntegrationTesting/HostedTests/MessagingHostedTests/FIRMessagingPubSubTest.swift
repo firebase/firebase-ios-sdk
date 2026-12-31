@@ -19,6 +19,12 @@ import FirebaseMessaging
 import XCTest
 
 class FIRMessagingPubSubTest: MessagingIntegrationTestCase {
+  // TODO(#17322): Run these tests again when the FCM backend accepts topic requests after
+  // `Messaging.deleteData()` (b/601891884), which another test in this target calls.
+  override func setUpWithError() throws {
+    throw XCTSkip("Topic requests can fail after Messaging.deleteData(). See #17322.")
+  }
+
   func testSubscribeTopic() {
     let expectation = self.expectation(description: "Successfully subscribe topic")
     assertDefaultToken()
