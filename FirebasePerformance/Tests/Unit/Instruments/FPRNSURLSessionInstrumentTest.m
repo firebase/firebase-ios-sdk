@@ -14,8 +14,6 @@
 
 #pragma mark - Unswizzle based tests
 
-#ifndef SWIFT_PACKAGE
-
 #import "FirebasePerformance/Tests/Unit/Instruments/FPRNSURLSessionInstrumentTestDelegates.h"
 
 #import <XCTest/XCTest.h>
@@ -671,8 +669,12 @@
       [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  [NSURLSession sessionWithConfiguration:configuration delegate:proxyDelegate delegateQueue:nil];
-  [NSURLSession sessionWithConfiguration:configuration delegate:proxyDelegate delegateQueue:nil];
+  [NSURLSession sessionWithConfiguration:configuration
+                                delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                           delegateQueue:nil];
+  [NSURLSession sessionWithConfiguration:configuration
+                                delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                           delegateQueue:nil];
   XCTAssertEqual(instrument.delegateInstrument.classInstrumentors.count, 1);
   XCTAssertEqual(instrument.delegateInstrument.instrumentedClasses.count, 1);
   XCTAssertTrue(
@@ -690,8 +692,12 @@
       [[FPRNSURLSessionDelegateWeakProxy alloc] initWithDelegate:delegate];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  [NSURLSession sessionWithConfiguration:configuration delegate:proxyDelegate delegateQueue:nil];
-  [NSURLSession sessionWithConfiguration:configuration delegate:proxyDelegate delegateQueue:nil];
+  [NSURLSession sessionWithConfiguration:configuration
+                                delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                           delegateQueue:nil];
+  [NSURLSession sessionWithConfiguration:configuration
+                                delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                           delegateQueue:nil];
   XCTAssertEqual(instrument.delegateInstrument.classInstrumentors.count, 0);
   XCTAssertEqual(instrument.delegateInstrument.instrumentedClasses.count, 0);
   [instrument deregisterInstrumentors];
@@ -709,9 +715,10 @@
   NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://nonurl"]];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   NSURLSessionTask *task;
   @autoreleasepool {
     task = [session dataTaskWithRequest:request];
@@ -735,9 +742,10 @@
       [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testUpload"];
   NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:URL];
   request.HTTPMethod = @"POST";
@@ -772,9 +780,10 @@
       [NSURLSessionConfiguration defaultSessionConfiguration];
   NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testRedirect"];
   NSURLRequest *request = [NSURLRequest requestWithURL:URL];
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   NSURLSessionTask *task = [session dataTaskWithRequest:request];
   [task resume];
   XCTAssertNotNil([FPRNetworkTrace networkTraceFromObject:task]);
@@ -799,9 +808,10 @@
         [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
     NSURLSessionConfiguration *configuration =
         [NSURLSessionConfiguration defaultSessionConfiguration];
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                          delegate:proxyDelegate
-                                                     delegateQueue:nil];
+    NSURLSession *session =
+        [NSURLSession sessionWithConfiguration:configuration
+                                      delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                                 delegateQueue:nil];
     NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testBigDownload"];
     dataTask = [session dataTaskWithURL:URL];
     [dataTask resume];
@@ -825,9 +835,10 @@
       [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testDownload"];
   NSURLSessionDownloadTask *downloadTask = [session downloadTaskWithURL:URL];
   [downloadTask resume];
@@ -853,9 +864,10 @@
         [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
     NSURLSessionConfiguration *configuration =
         [NSURLSessionConfiguration defaultSessionConfiguration];
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                          delegate:proxyDelegate
-                                                     delegateQueue:nil];
+    NSURLSession *session =
+        [NSURLSession sessionWithConfiguration:configuration
+                                      delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                                 delegateQueue:nil];
     NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testBigDownload"];
     dataTask = [session dataTaskWithURL:URL];
     [dataTask resume];
@@ -880,9 +892,10 @@
       [[FPRNSURLSessionDelegateProxy alloc] initWithDelegate:delegate];
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   NSURL *URL = [self.testServer.serverURL URLByAppendingPathComponent:@"testBigDownload"];
   NSURLSessionDownloadTask *downloadTask = [session downloadTaskWithURL:URL];
   [downloadTask resume];
@@ -906,9 +919,10 @@
   NSURLSessionConfiguration *configuration =
       [NSURLSessionConfiguration defaultSessionConfiguration];
   XCTAssertFalse([delegate respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]);
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
-                                                        delegate:proxyDelegate
-                                                   delegateQueue:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:configuration
+                                    delegate:(id<NSURLSessionDelegate>)proxyDelegate
+                               delegateQueue:nil];
   XCTAssertTrue([delegate respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]);
   NSURLSessionDownloadTask *downloadTask = [session downloadTaskWithURL:self.testServer.serverURL];
   [downloadTask resume];
@@ -1208,5 +1222,3 @@
 }
 
 @end
-
-#endif  // SWIFT_PACKAGE

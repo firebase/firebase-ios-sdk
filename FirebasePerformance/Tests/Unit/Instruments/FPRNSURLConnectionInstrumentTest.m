@@ -14,8 +14,6 @@
 
 #pragma mark - Unswizzle based tests
 
-#if !SWIFT_PACKAGE
-
 #import "FirebasePerformance/Tests/Unit/Instruments/FPRNSURLConnectionInstrumentTestDelegates.h"
 
 #import <XCTest/XCTest.h>
@@ -29,6 +27,10 @@
 #import "FirebasePerformance/Tests/Unit/FPRTestCase.h"
 #import "FirebasePerformance/Tests/Unit/FPRTestUtils.h"
 #import "FirebasePerformance/Tests/Unit/Server/FPRHermeticTestServer.h"
+
+// This suite specifically tests instrumentation of deprecated NSURLConnection APIs.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
 @interface FPRNSURLConnectionInstrumentTest : FPRTestCase
 
@@ -520,4 +522,4 @@
 
 @end
 
-#endif  // SWIFT_PACKAGE
+#pragma clang diagnostic pop

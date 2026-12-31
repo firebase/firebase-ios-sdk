@@ -14,8 +14,6 @@
 
 #pragma mark - Unswizzle based tests
 
-#if !SWIFT_PACKAGE
-
 #import "FirebasePerformance/Sources/Instrumentation/UIKit/FPRUIViewControllerInstrument.h"
 
 #import <XCTest/XCTest.h>
@@ -58,8 +56,21 @@ static BOOL originalViewDidDisappearInvoked = NO;
  *  when a UIViewController's viewDidAppear: is invoked.
  */
 - (void)testViewDidAppearInvokesViewControllerDidAppearOnScreenTraceTracker {
+  UIWindow *testWindow = [[UIWindow alloc] init];
+  id mockWindow = OCMPartialMock(testWindow);
+  OCMStub([mockWindow isKeyWindow]).andReturn(YES);
+  id mockApplication = nil;
+  if (![UIApplication sharedApplication]) {
+    mockApplication = OCMClassMock([UIApplication class]);
+    OCMStub([mockApplication sharedApplication]).andReturn(mockApplication);
+  }
+  [self addTeardownBlock:^{
+    [mockApplication stopMocking];
+    [mockWindow stopMocking];
+  }];
+
   UIViewController *testViewController = [[UIViewController alloc] init];
-  [[UIApplication sharedApplication].keyWindow addSubview:[testViewController view]];
+  [testWindow addSubview:[testViewController view]];
 
   FPRUIViewControllerInstrument *instrument = [[FPRUIViewControllerInstrument alloc] init];
   [instrument registerInstrumentors];
@@ -172,5 +183,3 @@ static BOOL originalViewDidDisappearInvoked = NO;
 }
 
 @end
-
-#endif  // SWIFT_PACKAGE
