@@ -1,3 +1,10 @@
+# Unreleased
+- [changed] Firebase no longer depends on `GTMSessionFetcher`, and
+  `GTMSessionFetcher.xcframework` is no longer included in the Firebase zip and
+  Carthage distributions. Apps that use `GTMSessionFetcher` directly or rely on
+  it for another SDK, such as Google Sign-In, must add it separately.
+  (#17063, #17065, #17068)
+
 # Firebase 13.3.0
 - [fixed] Fixed a rare crash when several threads used the same
   `FirebaseOptions` (`FIROptions`) instance at the same time before its
