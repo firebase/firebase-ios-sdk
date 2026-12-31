@@ -1,5 +1,8 @@
 # Unreleased
 
+- [fixed] Stopped attaching the `x-firebase-client`,
+  `x-firebase-client-log-type`, and `x-firebase-gmpid` headers to Firestore
+  requests when `FirebaseApp.isDataCollectionDefaultEnabled` is `false`.
 - [fixed] Fixed `pipeline().create(from:)` returning the wrong documents for
   queries with cursors on a descending order, such as paginating from newest to
   oldest. (#16838)
