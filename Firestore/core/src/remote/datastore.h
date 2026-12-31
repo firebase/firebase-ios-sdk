@@ -92,6 +92,13 @@ class Datastore : public std::enable_shared_from_this<Datastore> {
   void Shutdown();
 
   /**
+   * Resets the underlying gRPC channel if it is currently in
+   * `GRPC_CHANNEL_TRANSIENT_FAILURE`, clearing any accumulated gRPC reconnect
+   * backoff so the next RPC attempts to connect immediately.
+   */
+  virtual void ResetChannelIfTransientFailure();
+
+  /**
    * Creates a new `WatchStream` that is still unstarted but uses a common
    * shared channel.
    */

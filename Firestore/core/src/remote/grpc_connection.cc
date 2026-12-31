@@ -184,6 +184,19 @@ void GrpcConnection::Shutdown() {
   }
 }
 
+void GrpcConnection::ResetChannelIfTransientFailure() {
+  worker_queue_->VerifyIsCurrentQueue();
+
+  if (grpc_channel_ && grpc_channel_->GetState(/*try_to_connect=*/false) ==
+                           GRPC_CHANNEL_TRANSIENT_FAILURE) {
+    LOG_DEBUG(
+        "gRPC channel is in TRANSIENT_FAILURE; resetting channel and stub "
+        "to clear reconnect backoff");
+    grpc_stub_.reset();
+    grpc_channel_.reset();
+  }
+}
+
 std::unique_ptr<grpc::ClientContext> GrpcConnection::CreateContext(
     const AuthToken& auth_token, const std::string& app_check_token) const {
   auto context = absl::make_unique<grpc::ClientContext>();
@@ -222,6 +235,7 @@ void GrpcConnection::EnsureActiveStub() {
   if (!grpc_channel_ || grpc_channel_->GetState(/*try_to_connect=*/false) ==
                             GRPC_CHANNEL_SHUTDOWN) {
     LOG_DEBUG("Creating Firestore stub.");
+    grpc_stub_.reset();
     grpc_channel_ = CreateChannel();
     grpc_stub_ = absl::make_unique<grpc::GenericStub>(grpc_channel_);
   }
@@ -246,6 +260,12 @@ std::shared_ptr<grpc::Channel> GrpcConnection::CreateChannel() const {
   // error details (e.g. grpc-status-details-bin with index creation URLs in
   // prod, or google.rpc.debuginfo-bin stack traces in staging/nightly).
   args.SetInt(GRPC_ARG_MAX_METADATA_SIZE, 1024 * 1024);
+
+  // Use a channel-local subchannel pool so resetting a channel always starts
+  // with fresh reconnect backoff. TLS channels already isolate subchannels via
+  // fresh per-channel verifiers; this ensures insecure channels (e.g. emulator)
+  // also isolate subchannels on reset and across instances.
+  args.SetInt(GRPC_ARG_USE_LOCAL_SUBCHANNEL_POOL, 1);
 
   // For the case when `Settings.set_ssl_enabled(false)`.
   if (InsecureHostsConfig().Contains(host)) {
@@ -318,6 +338,7 @@ void GrpcConnection::RegisterConnectivityMonitor() {
         // connection before eventually failing. Note that gRPC Objective-C
         // client does the same thing:
         // https://github.com/grpc/grpc/blob/fe11db09575f2dfbe1f88cd44bd417acc168e354/src/objective-c/GRPCClient/private/GRPCHost.m#L309-L314
+        grpc_stub_.reset();
         grpc_channel_.reset();
       });
 }

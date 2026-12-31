@@ -207,11 +207,13 @@ std::unique_ptr<ConnectivityMonitorApple> MakeMonitorAndWaitForInitialStatus(
   }
 
   XCTestExpectation* callbackExpectation =
-      [self expectationWithDescription:@"Callback invoked after foreground"];
-  std::atomic<bool> callback_invoked{false};
+      [self expectationWithDescription:@"Recovery callback invoked after foreground"];
+  std::atomic<bool> recovery_invoked{false};
+  std::atomic<int> coarse_callback_count{0};
   worker_queue->EnqueueBlocking([&]() {
-    monitor->AddCallback([&](NetworkStatus /*status*/) {
-      if (!callback_invoked.exchange(true)) {
+    monitor->AddCallback([&](NetworkStatus /*status*/) { coarse_callback_count.fetch_add(1); });
+    monitor->AddRecoveryCallback([&]() {
+      if (!recovery_invoked.exchange(true)) {
         [callbackExpectation fulfill];
       }
     });
@@ -222,7 +224,13 @@ std::unique_ptr<ConnectivityMonitorApple> MakeMonitorAndWaitForInitialStatus(
                     object:nil];
 
   [self waitForExpectations:@[ callbackExpectation ] timeout:5.0];
-  XCTAssertTrue(callback_invoked.load());
+  XCTAssertTrue(recovery_invoked.load());
+  // Drain worker_queue to ensure all foreground-triggered work has run before
+  // verifying destructive callbacks were not invoked.
+  worker_queue->EnqueueBlocking([]() {});
+  XCTAssertEqual(coarse_callback_count.load(), 0,
+                 @"Foreground notification should invoke recovery callbacks, "
+                 @"not destructive connectivity callbacks");
 
   DestroyOnQueue(monitor, worker_queue);
 }
@@ -284,5 +292,176 @@ std::unique_ptr<ConnectivityMonitorApple> MakeMonitorAndWaitForInitialStatus(
 }
 
 #endif  // TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
+
+#pragma mark - Path update transitions
+
+- (void)testHandlePathUpdateCoarseTransitionInvokesCallbackOnly {
+  auto worker_queue = MakeWorkerQueue("test_path_coarse");
+
+  int coarse_count = 0;
+  NetworkStatus last_status = NetworkStatus::Unavailable;
+  int recovery_count = 0;
+
+  // Run construction, updates, and destruction in a single serial queue block
+  // so real NWPathMonitor callbacks cannot interleave.
+  worker_queue->EnqueueBlocking([&]() {
+    ConnectivityMonitorApple monitor(worker_queue);
+    monitor.AddCallback([&](NetworkStatus status) {
+      ++coarse_count;
+      last_status = status;
+    });
+    monitor.AddRecoveryCallback([&]() { ++recovery_count; });
+
+    ConnectivityMonitorApple::PathSnapshot wifi_a;
+    wifi_a.status = NetworkStatus::Available;
+    wifi_a.has_ipv4 = true;
+    wifi_a.has_dns = true;
+    wifi_a.interfaces = {{1, static_cast<int>(nw_interface_type_wifi)}};
+    wifi_a.gateways = {"192.168.1.1"};
+
+    // Initial update sets status without invoking either callback.
+    monitor.HandlePathUpdate(wifi_a);
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 0);
+
+    // Coarse transition: Available -> Unavailable invokes coarse callback only.
+    ConnectivityMonitorApple::PathSnapshot offline;
+    offline.status = NetworkStatus::Unavailable;
+    monitor.HandlePathUpdate(offline);
+    XCTAssertEqual(coarse_count, 1);
+    XCTAssertEqual(last_status, NetworkStatus::Unavailable);
+    XCTAssertEqual(recovery_count, 0);
+
+    // Coarse transition: Unavailable -> Available invokes coarse callback only.
+    monitor.HandlePathUpdate(wifi_a);
+    XCTAssertEqual(coarse_count, 2);
+    XCTAssertEqual(last_status, NetworkStatus::Available);
+    XCTAssertEqual(recovery_count, 0);
+
+    // Coarse transition: Available -> AvailableViaCellular invokes coarse callback only.
+    ConnectivityMonitorApple::PathSnapshot cellular;
+    cellular.status = NetworkStatus::AvailableViaCellular;
+    cellular.has_ipv4 = true;
+    cellular.has_dns = true;
+    cellular.interfaces = {{2, static_cast<int>(nw_interface_type_cellular)}};
+    monitor.HandlePathUpdate(cellular);
+    XCTAssertEqual(coarse_count, 3);
+    XCTAssertEqual(last_status, NetworkStatus::AvailableViaCellular);
+    XCTAssertEqual(recovery_count, 0);
+  });
+
+  // Drain any expired NWPathMonitor lambdas queued during construction.
+  worker_queue->EnqueueBlocking([]() {});
+}
+
+- (void)testHandlePathUpdateSameStatusChangedPathInvokesRecoveryOnly {
+  auto worker_queue = MakeWorkerQueue("test_path_recovery");
+
+  int coarse_count = 0;
+  int recovery_count = 0;
+
+  worker_queue->EnqueueBlocking([&]() {
+    ConnectivityMonitorApple monitor(worker_queue);
+    monitor.AddCallback([&](NetworkStatus /*status*/) { ++coarse_count; });
+    monitor.AddRecoveryCallback([&]() { ++recovery_count; });
+
+    ConnectivityMonitorApple::PathSnapshot baseline;
+    baseline.status = NetworkStatus::Available;
+    baseline.has_ipv4 = true;
+    baseline.has_dns = true;
+    baseline.interfaces = {{1, static_cast<int>(nw_interface_type_wifi)}};
+    baseline.gateways = {"192.168.1.1"};
+
+    monitor.HandlePathUpdate(baseline);
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 0);
+
+    // Interface change (e.g., VPN tunnel added while still Available).
+    ConnectivityMonitorApple::PathSnapshot vpn_added = baseline;
+    vpn_added.interfaces.push_back({5, static_cast<int>(nw_interface_type_other)});
+    monitor.HandlePathUpdate(vpn_added);
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 1);
+
+    // Gateway change (e.g., switched Wi-Fi networks while still Available).
+    ConnectivityMonitorApple::PathSnapshot new_gateway = vpn_added;
+    new_gateway.gateways = {"10.0.0.1"};
+    monitor.HandlePathUpdate(new_gateway);
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 2);
+
+    // DNS availability change while still Available.
+    ConnectivityMonitorApple::PathSnapshot dns_changed = new_gateway;
+    dns_changed.has_dns = false;
+    monitor.HandlePathUpdate(dns_changed);
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 3);
+  });
+
+  worker_queue->EnqueueBlocking([]() {});
+}
+
+- (void)testHandlePathUpdateIdenticalSnapshotInvokesNeitherCallback {
+  auto worker_queue = MakeWorkerQueue("test_path_identical");
+
+  int coarse_count = 0;
+  int recovery_count = 0;
+
+  worker_queue->EnqueueBlocking([&]() {
+    ConnectivityMonitorApple monitor(worker_queue);
+    monitor.AddCallback([&](NetworkStatus /*status*/) { ++coarse_count; });
+    monitor.AddRecoveryCallback([&]() { ++recovery_count; });
+
+    ConnectivityMonitorApple::PathSnapshot snapshot;
+    snapshot.status = NetworkStatus::Available;
+    snapshot.has_ipv4 = true;
+    snapshot.has_ipv6 = true;
+    snapshot.has_dns = true;
+    snapshot.interfaces = {{1, static_cast<int>(nw_interface_type_wifi)}};
+    snapshot.gateways = {"192.168.1.1"};
+
+    monitor.HandlePathUpdate(snapshot);
+    monitor.HandlePathUpdate(snapshot);
+    monitor.HandlePathUpdate(snapshot);
+
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 0);
+  });
+
+  worker_queue->EnqueueBlocking([]() {});
+}
+
+- (void)testHandlePathUpdateUnavailableWithChangedFieldsInvokesNeitherCallback {
+  auto worker_queue = MakeWorkerQueue("test_path_unavailable_changed");
+
+  int coarse_count = 0;
+  int recovery_count = 0;
+
+  worker_queue->EnqueueBlocking([&]() {
+    ConnectivityMonitorApple monitor(worker_queue);
+    monitor.AddCallback([&](NetworkStatus /*status*/) { ++coarse_count; });
+    monitor.AddRecoveryCallback([&]() { ++recovery_count; });
+
+    ConnectivityMonitorApple::PathSnapshot offline_a;
+    offline_a.status = NetworkStatus::Unavailable;
+    offline_a.has_ipv4 = false;
+    offline_a.has_dns = false;
+
+    ConnectivityMonitorApple::PathSnapshot offline_b;
+    offline_b.status = NetworkStatus::Unavailable;
+    offline_b.has_ipv4 = true;
+    offline_b.has_dns = true;
+    offline_b.interfaces = {{1, static_cast<int>(nw_interface_type_wifi)}};
+    offline_b.gateways = {"192.168.1.1"};
+
+    monitor.HandlePathUpdate(offline_a);
+    monitor.HandlePathUpdate(offline_b);
+
+    XCTAssertEqual(coarse_count, 0);
+    XCTAssertEqual(recovery_count, 0);
+  });
+
+  worker_queue->EnqueueBlocking([]() {});
+}
 
 @end

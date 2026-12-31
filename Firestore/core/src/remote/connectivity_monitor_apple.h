@@ -17,10 +17,15 @@
 #ifndef FIRESTORE_CORE_SRC_REMOTE_CONNECTIVITY_MONITOR_APPLE_H_
 #define FIRESTORE_CORE_SRC_REMOTE_CONNECTIVITY_MONITOR_APPLE_H_
 
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "Firestore/core/src/remote/connectivity_monitor.h"
 #include "Firestore/core/src/util/hard_assert.h"
+#include "absl/types/optional.h"
 
 #if defined(__APPLE__)
 
@@ -67,6 +72,31 @@ namespace remote {
 // See FSTConnectivityMonitorTests for examples.
 class ConnectivityMonitorApple : public ConnectivityMonitor {
  public:
+  /**
+   * Pure-C++ snapshot of an `nw_path_t` extracted on `monitor_queue_` and
+   * passed by value onto the serial `AsyncQueue`. Comparing snapshots detects
+   * finer-grained route/interface/gateway/DNS changes while the coarse
+   * `NetworkStatus` remains satisfied.
+   */
+  struct PathSnapshot {
+    NetworkStatus status = NetworkStatus::Unavailable;
+    bool has_ipv4 = false;
+    bool has_ipv6 = false;
+    bool has_dns = false;
+    std::vector<std::pair<uint32_t, int>> interfaces;
+    std::vector<std::string> gateways;
+
+    bool operator==(const PathSnapshot& other) const {
+      return status == other.status && has_ipv4 == other.has_ipv4 &&
+             has_ipv6 == other.has_ipv6 && has_dns == other.has_dns &&
+             interfaces == other.interfaces && gateways == other.gateways;
+    }
+
+    bool operator!=(const PathSnapshot& other) const {
+      return !(*this == other);
+    }
+  };
+
   explicit ConnectivityMonitorApple(
       const std::shared_ptr<util::AsyncQueue>& worker_queue);
   ~ConnectivityMonitorApple() override;
@@ -77,6 +107,10 @@ class ConnectivityMonitorApple : public ConnectivityMonitor {
                 "GetCurrentStatus must be called on the AsyncQueue.");
     return current_status();
   }
+
+  // Processes a path update on the AsyncQueue. Exposed publicly for
+  // deterministic testing; must be called on the AsyncQueue.
+  void HandlePathUpdate(const PathSnapshot& snapshot);
 
  private:
   // Liveness token used by handler blocks to detect destruction.
@@ -94,6 +128,7 @@ class ConnectivityMonitorApple : public ConnectivityMonitor {
   nw_path_monitor_t monitor_ = nullptr;
   dispatch_queue_t monitor_queue_ = nullptr;
   std::shared_ptr<State> state_;
+  absl::optional<PathSnapshot> last_path_;
 #if TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
   id<NSObject> observer_ = nil;
 #endif

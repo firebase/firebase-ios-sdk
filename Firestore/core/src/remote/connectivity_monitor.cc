@@ -44,6 +44,12 @@ void ConnectivityMonitor::InvokeCallbacks(NetworkStatus new_status) {
   }
 }
 
+void ConnectivityMonitor::InvokeRecoveryCallbacks() {
+  for (auto& callback : recovery_callbacks_) {
+    callback();
+  }
+}
+
 }  // namespace remote
 }  // namespace firestore
 }  // namespace firebase

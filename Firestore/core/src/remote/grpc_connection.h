@@ -64,6 +64,20 @@ class GrpcConnection {
   void Shutdown();
 
   /**
+   * Resets the underlying gRPC channel and stub if the channel is currently in
+   * `GRPC_CHANNEL_TRANSIENT_FAILURE`, clearing any accumulated gRPC reconnect
+   * backoff so the next RPC attempts to connect immediately. Active calls are
+   * not cancelled; their `grpc::ClientContext`s retain references to the old
+   * channel until they finish.
+   */
+  void ResetChannelIfTransientFailure();
+
+  /** Test-only accessor for inspecting channel lifecycle and state. */
+  std::weak_ptr<grpc::Channel> channel_for_testing() const {
+    return grpc_channel_;
+  }
+
+  /**
    * Creates a stream to the given stream RPC endpoint. The resulting stream
    * needs to be `Start`ed before it can be used.
    */

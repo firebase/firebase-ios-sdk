@@ -22,6 +22,10 @@
 #import <UIKit/UIKit.h>
 #endif
 
+#include <cstdlib>
+
+#include <algorithm>
+
 #include "Firestore/core/src/util/hard_assert.h"
 #include "Firestore/core/src/util/log.h"
 #include "absl/memory/memory.h"
@@ -47,6 +51,36 @@ NetworkStatus ToNetworkStatus(nw_path_t path) {
   }
 #endif
   return NetworkStatus::Available;
+}
+
+ConnectivityMonitorApple::PathSnapshot ExtractPathSnapshot(nw_path_t path) {
+  ConnectivityMonitorApple::PathSnapshot snapshot;
+  snapshot.status = ToNetworkStatus(path);
+  snapshot.has_ipv4 = nw_path_has_ipv4(path);
+  snapshot.has_ipv6 = nw_path_has_ipv6(path);
+  snapshot.has_dns = nw_path_has_dns(path);
+
+  auto* interfaces = &snapshot.interfaces;
+  nw_path_enumerate_interfaces(path, ^bool(nw_interface_t interface) {
+    interfaces->emplace_back(
+        nw_interface_get_index(interface),
+        static_cast<int>(nw_interface_get_type(interface)));
+    return true;
+  });
+  std::sort(snapshot.interfaces.begin(), snapshot.interfaces.end());
+
+  auto* gateways = &snapshot.gateways;
+  nw_path_enumerate_gateways(path, ^bool(nw_endpoint_t endpoint) {
+    char* address = nw_endpoint_copy_address_string(endpoint);
+    if (address != nullptr) {
+      gateways->emplace_back(address);
+      std::free(address);
+    }
+    return true;
+  });
+  std::sort(snapshot.gateways.begin(), snapshot.gateways.end());
+
+  return snapshot;
 }
 
 }  // namespace
@@ -84,17 +118,13 @@ ConnectivityMonitorApple::ConnectivityMonitorApple(
     if (weak_state.expired()) return;
     auto q = weak_queue.lock();
     if (!q) return;
-    auto status = ToNetworkStatus(path);
-    q->Enqueue([raw_this = this, weak_state, status]() {
-      // Reliable because this lambda and the destructor run on the same serial
-      // AsyncQueue.
+    auto snapshot = ExtractPathSnapshot(path);
+    q->Enqueue([raw_this = this, weak_state, snapshot = std::move(snapshot)]() {
+      // Reliable because this lambda and the destructor run on the same
+      // serial AsyncQueue.
       if (weak_state.expired()) return;
 
-      if (!raw_this->current_status().has_value()) {
-        raw_this->SetInitialStatus(status);
-      } else {
-        raw_this->MaybeInvokeCallbacks(status);
-      }
+      raw_this->HandlePathUpdate(snapshot);
     });
   });
 
@@ -122,8 +152,7 @@ ConnectivityMonitorApple::ConnectivityMonitorApple(
                   if (raw_this->current_status().has_value() &&
                       raw_this->current_status().value() !=
                           NetworkStatus::Unavailable) {
-                    raw_this->InvokeCallbacks(
-                        raw_this->current_status().value());
+                    raw_this->InvokeRecoveryCallbacks();
                   }
                 });
               }];
@@ -151,6 +180,29 @@ ConnectivityMonitorApple::~ConnectivityMonitorApple() {
   state_.reset();
   monitor_ = nullptr;
   monitor_queue_ = nullptr;
+}
+
+void ConnectivityMonitorApple::HandlePathUpdate(const PathSnapshot& snapshot) {
+  HARD_ASSERT(this->queue()->IsCurrentQueue(),
+              "HandlePathUpdate must be called on the AsyncQueue.");
+
+  if (!current_status().has_value()) {
+    SetInitialStatus(snapshot.status);
+    last_path_ = snapshot;
+    return;
+  }
+
+  if (snapshot.status != current_status().value()) {
+    last_path_ = snapshot;
+    InvokeCallbacks(snapshot.status);
+    return;
+  }
+
+  if (snapshot.status != NetworkStatus::Unavailable &&
+      (!last_path_.has_value() || *last_path_ != snapshot)) {
+    last_path_ = snapshot;
+    InvokeRecoveryCallbacks();
+  }
 }
 
 std::unique_ptr<ConnectivityMonitor> ConnectivityMonitor::Create(

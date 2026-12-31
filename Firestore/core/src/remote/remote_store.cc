@@ -97,12 +97,30 @@ void RemoteStore::Start() {
           RestartNetwork();
         }
       });
+
+  connectivity_monitor_->AddRecoveryCallback([this]() {
+    if (online_state_tracker_.state() == OnlineState::Online) {
+      LOG_DEBUG(
+          "RemoteStore %x ignoring recovery callback because client is "
+          "already online",
+          this);
+      return;
+    }
+
+    if (CanUseNetwork()) {
+      LOG_DEBUG("RemoteStore %x restarting streams on network recovery signal",
+                this);
+      RestartNetwork();
+    }
+  });
 }
 
 void RemoteStore::EnableNetwork() {
   is_network_enabled_ = true;
 
   if (CanUseNetwork()) {
+    datastore_->ResetChannelIfTransientFailure();
+
     // Load any saved stream token from persistent storage
     write_stream_->set_last_stream_token(local_store_->GetLastStreamToken());
 

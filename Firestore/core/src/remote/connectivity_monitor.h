@@ -47,6 +47,7 @@ class ConnectivityMonitor {
   };
 
   using Callback = std::function<void(NetworkStatus)>;
+  using RecoveryCallback = std::function<void()>;
 
   /** Creates a platform-specific connectivity monitor. */
   static std::unique_ptr<ConnectivityMonitor> Create(
@@ -61,6 +62,16 @@ class ConnectivityMonitor {
 
   void AddCallback(Callback&& callback) {
     callbacks_.push_back(std::move(callback));
+  }
+
+  /**
+   * Registers a callback invoked on non-destructive network recovery signals
+   * (such as returning to the foreground or a route/interface change while
+   * network remains available). Unlike `AddCallback`, listeners should only
+   * act if the connection is not already healthy.
+   */
+  void AddRecoveryCallback(RecoveryCallback&& callback) {
+    recovery_callbacks_.push_back(std::move(callback));
   }
   // TODO(varconst): RemoveCallback.
 
@@ -78,6 +89,9 @@ class ConnectivityMonitor {
   // Invokes callbacks and sets net status to `new_status`.
   void InvokeCallbacks(NetworkStatus new_status);
 
+  // Invokes non-destructive recovery callbacks without changing `status_`.
+  void InvokeRecoveryCallbacks();
+
   const std::shared_ptr<util::AsyncQueue>& queue() const {
     return worker_queue_;
   }
@@ -85,6 +99,7 @@ class ConnectivityMonitor {
  private:
   std::shared_ptr<util::AsyncQueue> worker_queue_;
   std::vector<Callback> callbacks_;
+  std::vector<RecoveryCallback> recovery_callbacks_;
   absl::optional<NetworkStatus> status_;
 };
 

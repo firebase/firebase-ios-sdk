@@ -137,6 +137,12 @@ void Datastore::Shutdown() {
   rpc_executor_->ExecuteBlocking([] {});
 }
 
+void Datastore::ResetChannelIfTransientFailure() {
+  if (!is_shut_down_) {
+    grpc_connection_.ResetChannelIfTransientFailure();
+  }
+}
+
 void Datastore::PollGrpcQueue() {
   HARD_ASSERT(rpc_executor_->IsCurrentExecutor(),
               "PollGrpcQueue should only be called on the "
