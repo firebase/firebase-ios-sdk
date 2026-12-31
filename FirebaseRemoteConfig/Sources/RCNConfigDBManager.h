@@ -86,6 +86,18 @@ typedef void (^RCNDBLoadCompletion)(BOOL success,
 - (void)insertMainTableWithValues:(NSArray *)values
                        fromSource:(RCNDBSource)source
                 completionHandler:(RCNDBCompletion)handler;
+/// Atomically replace all records in the main table for the given namespace and bundle identifier
+/// within a single SQLite transaction.
+/// @param namespace_p      The namespace to replace.
+/// @param bundleIdentifier The bundle identifier to replace.
+/// @param source           The target config table source.
+/// @param entries          Map of config keys to UTF-8 encoded value data to insert.
+/// @param handler          Optional completion handler invoked after the transaction finishes.
+- (void)replaceMainTableWithNamespace:(NSString *)namespace_p
+                     bundleIdentifier:(NSString *)bundleIdentifier
+                           fromSource:(RCNDBSource)source
+                              entries:(NSDictionary<NSString *, NSData *> *)entries
+                    completionHandler:(RCNDBCompletion)handler;
 /// Insert experiment data in experiment table.
 /// @param key        The key of experiment data belongs to, which are defined in
 ///                   RCNConfigDefines.h.

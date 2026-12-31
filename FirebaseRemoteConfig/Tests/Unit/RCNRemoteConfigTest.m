@@ -471,6 +471,143 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
   [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
 }
 
+// #17302: lastETag must not be updated until the DB transaction replacing fetched config commits.
+- (void)testLastETagSavedOnlyAfterDBTransactionCommits {
+  XCTestExpectation *expectation =
+      [self expectationWithDescription:@"lastETag persisted only after DB commit"];
+  id dbPartialMock = OCMPartialMock(_DBManager);
+  RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:dbPartialMock];
+  RCNConfigSettings *settings =
+      [[RCNConfigSettings alloc] initWithDatabaseManager:dbPartialMock
+                                               namespace:_fullyQualifiedNamespace
+                                         firebaseAppName:RCNTestsSecondFIRAppName
+                                             googleAppID:[self secondAppOptions].googleAppID];
+  settings.lastETag = @"etag-v1";
+
+  __block NSString *eTagWhenDBWriteStarted = nil;
+  OCMStub([dbPartialMock replaceMainTableWithNamespace:_fullyQualifiedNamespace
+                                      bundleIdentifier:[OCMArg any]
+                                            fromSource:RCNDBSourceFetched
+                                               entries:[OCMArg any]
+                                     completionHandler:[OCMArg any]])
+      .andDo(^(NSInvocation *invocation) {
+        eTagWhenDBWriteStarted = settings.lastETag;
+      })
+      .andForwardToRealObject();
+
+  RCNConfigFetch *rawFetch = [[RCNConfigFetch alloc] initWithContent:content
+                                                           DBManager:dbPartialMock
+                                                            settings:settings
+                                                           analytics:nil
+                                                          experiment:_experimentMock
+                                                               queue:_queue
+                                                           namespace:_fullyQualifiedNamespace
+                                                             options:[self secondAppOptions]];
+  id fetch = OCMPartialMock(rawFetch);
+  NSDictionary *responseDict = @{
+    @"state" : @"UPDATE",
+    @"entries" : @{@"k1" : @"v1", @"k2" : @"v2"},
+  };
+  NSData *responseData = [NSJSONSerialization dataWithJSONObject:responseDict options:0 error:nil];
+  NSHTTPURLResponse *urlResponse =
+      [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://firebase.com"]
+                                  statusCode:200
+                                 HTTPVersion:nil
+                                headerFields:@{@"etag" : @"etag-v2"}];
+  id completionBlock =
+      [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
+  OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
+                               fetchTypeHeader:@"Base/1"
+                             completionHandler:completionBlock])
+      .andReturn(nil);
+
+  [fetch fetchWithUserProperties:@{}
+                 fetchTypeHeader:@"Base/1"
+               completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                 XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                 XCTAssertNil(error);
+                 XCTAssertEqualObjects(eTagWhenDBWriteStarted, @"etag-v1");
+                 XCTAssertEqualObjects(settings.lastETag, @"etag-v2");
+                 [expectation fulfill];
+               }
+         updateCompletionHandler:nil];
+
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+  [fetch stopMocking];
+  [dbPartialMock stopMocking];
+}
+
+// #17302: when the DB transaction fails, lastETag must remain at the previously committed ETag so
+// subsequent fetches request a full UPDATE rather than receiving NO_CHANGE.
+- (void)testLastETagNotUpdatedWhenDBPersistenceFails {
+  XCTestExpectation *expectation =
+      [self expectationWithDescription:@"lastETag unchanged when DB write fails"];
+  id dbPartialMock = OCMPartialMock(_DBManager);
+  RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:dbPartialMock];
+  RCNConfigSettings *settings =
+      [[RCNConfigSettings alloc] initWithDatabaseManager:dbPartialMock
+                                               namespace:_fullyQualifiedNamespace
+                                         firebaseAppName:RCNTestsSecondFIRAppName
+                                             googleAppID:[self secondAppOptions].googleAppID];
+  settings.lastETag = @"etag-v1";
+
+  OCMStub([dbPartialMock replaceMainTableWithNamespace:_fullyQualifiedNamespace
+                                      bundleIdentifier:[OCMArg any]
+                                            fromSource:RCNDBSourceFetched
+                                               entries:[OCMArg any]
+                                     completionHandler:[OCMArg any]])
+      .andDo(^(NSInvocation *invocation) {
+        __unsafe_unretained RCNDBCompletion handler = nil;
+        [invocation getArgument:&handler atIndex:6];
+        if (handler) {
+          RCNDBCompletion strongHandler = handler;
+          dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            strongHandler(NO, nil);
+          });
+        }
+      });
+
+  RCNConfigFetch *rawFetch = [[RCNConfigFetch alloc] initWithContent:content
+                                                           DBManager:dbPartialMock
+                                                            settings:settings
+                                                           analytics:nil
+                                                          experiment:_experimentMock
+                                                               queue:_queue
+                                                           namespace:_fullyQualifiedNamespace
+                                                             options:[self secondAppOptions]];
+  id fetch = OCMPartialMock(rawFetch);
+  NSDictionary *responseDict = @{
+    @"state" : @"UPDATE",
+    @"entries" : @{@"k1" : @"v1"},
+  };
+  NSData *responseData = [NSJSONSerialization dataWithJSONObject:responseDict options:0 error:nil];
+  NSHTTPURLResponse *urlResponse =
+      [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://firebase.com"]
+                                  statusCode:200
+                                 HTTPVersion:nil
+                                headerFields:@{@"etag" : @"etag-v2"}];
+  id completionBlock =
+      [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
+  OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
+                               fetchTypeHeader:@"Base/1"
+                             completionHandler:completionBlock])
+      .andReturn(nil);
+
+  [fetch fetchWithUserProperties:@{}
+                 fetchTypeHeader:@"Base/1"
+               completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                 XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                 XCTAssertNil(error);
+                 XCTAssertEqualObjects(settings.lastETag, @"etag-v1");
+                 [expectation fulfill];
+               }
+         updateCompletionHandler:nil];
+
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+  [fetch stopMocking];
+  [dbPartialMock stopMocking];
+}
+
 - (void)testFetchAndActivate {
   NSMutableArray<XCTestExpectation *> *expectations =
       [[NSMutableArray alloc] initWithCapacity:RCNTestRCNumTotalInstances];
