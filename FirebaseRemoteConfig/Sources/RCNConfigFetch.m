@@ -617,7 +617,8 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
           // ETag paired with missing/partial config (#17302). Also update if the server sent a full
           // UPDATE, so that activate applies the new values (#15764).
           if (configPersisted) {
-            NSString *latestETag = ((NSHTTPURLResponse *)response).allHeaderFields[kETagHeaderName];
+            NSString *latestETag =
+                [((NSHTTPURLResponse *)response) valueForHTTPHeaderField:kETagHeaderName];
             BOOL isUpdate = [fetchedConfig[RCNFetchResponseKeyState]
                 isEqualToString:RCNFetchResponseKeyStateUpdate];
             if (!strongSelf->_settings.lastETag ||

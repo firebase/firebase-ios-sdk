@@ -514,8 +514,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                   statusCode:200
                                  HTTPVersion:nil
                                 headerFields:@{@"etag" : @"etag-v2"}];
-  id completionBlock =
-      [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
+  id completionBlock = [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
   OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
                                fetchTypeHeader:@"Base/1"
                              completionHandler:completionBlock])
@@ -586,8 +585,7 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
                                   statusCode:200
                                  HTTPVersion:nil
                                 headerFields:@{@"etag" : @"etag-v2"}];
-  id completionBlock =
-      [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
+  id completionBlock = [OCMArg invokeBlockWithArgs:responseData, urlResponse, [NSNull null], nil];
   OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
                                fetchTypeHeader:@"Base/1"
                              completionHandler:completionBlock])
@@ -606,6 +604,61 @@ typedef NS_ENUM(NSInteger, RCNTestRCInstance) {
   [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
   [fetch stopMocking];
   [dbPartialMock stopMocking];
+}
+
+- (void)testLastETagSavedWithCaseInsensitiveHeaderName {
+  XCTestExpectation *expectation =
+      [self expectationWithDescription:@"lastETag persisted with mixed-case ETag header"];
+  RCNConfigContent *content = [[RCNConfigContent alloc] initWithDBManager:_DBManager];
+  RCNConfigSettings *settings =
+      [[RCNConfigSettings alloc] initWithDatabaseManager:_DBManager
+                                               namespace:_fullyQualifiedNamespace
+                                         firebaseAppName:RCNTestsSecondFIRAppName
+                                             googleAppID:[self secondAppOptions].googleAppID];
+  settings.lastETag = @"etag-v1";
+
+  RCNConfigFetch *rawFetch = [[RCNConfigFetch alloc] initWithContent:content
+                                                           DBManager:_DBManager
+                                                            settings:settings
+                                                           analytics:nil
+                                                          experiment:_experimentMock
+                                                               queue:_queue
+                                                           namespace:_fullyQualifiedNamespace
+                                                             options:[self secondAppOptions]];
+  id fetch = OCMPartialMock(rawFetch);
+  NSDictionary *responseDict = @{
+    @"state" : @"UPDATE",
+    @"entries" : @{@"k1" : @"v1"},
+  };
+  NSData *responseData = [NSJSONSerialization dataWithJSONObject:responseDict options:0 error:nil];
+  NSHTTPURLResponse *urlResponse =
+      [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://firebase.com"]
+                                  statusCode:200
+                                 HTTPVersion:nil
+                                headerFields:@{@"ETag" : @"etag-v2"}];
+  id urlResponseMock = OCMPartialMock(urlResponse);
+  OCMExpect([urlResponseMock valueForHTTPHeaderField:@"etag"]).andForwardToRealObject();
+  id completionBlock =
+      [OCMArg invokeBlockWithArgs:responseData, urlResponseMock, [NSNull null], nil];
+  OCMStub([fetch URLSessionDataTaskWithContent:[OCMArg any]
+                               fetchTypeHeader:@"Base/1"
+                             completionHandler:completionBlock])
+      .andReturn(nil);
+
+  [fetch fetchWithUserProperties:@{}
+                 fetchTypeHeader:@"Base/1"
+               completionHandler:^(FIRRemoteConfigFetchStatus status, NSError *error) {
+                 XCTAssertEqual(status, FIRRemoteConfigFetchStatusSuccess);
+                 XCTAssertNil(error);
+                 XCTAssertEqualObjects(settings.lastETag, @"etag-v2");
+                 [expectation fulfill];
+               }
+         updateCompletionHandler:nil];
+
+  [self waitForExpectationsWithTimeout:_expectationTimeout handler:nil];
+  OCMVerifyAll(urlResponseMock);
+  [urlResponseMock stopMocking];
+  [fetch stopMocking];
 }
 
 - (void)testFetchAndActivate {
