@@ -14,36 +14,30 @@
  * limitations under the License.
  */
 
-// macOS requests a user password when accessing the Keychain for the first time,
-// so the tests may fail. Disable integration tests on macOS so far.
-// TODO: Configure the tests to run on macOS without requesting the keychain password.
-#if !os(OSX)
+import FirebaseCore
+import FirebaseMessaging
+import XCTest
 
-  import FirebaseCore
-  import FirebaseMessaging
-  import XCTest
+class FIRMessagingPubSubTest: MessagingIntegrationTestCase {
+  func testSubscribeTopic() {
+    let expectation = self.expectation(description: "Successfully subscribe topic")
+    assertDefaultToken()
 
-  class FIRMessagingPubSubTest: MessagingIntegrationTestCase {
-    func testSubscribeTopic() {
-      let expectation = self.expectation(description: "Successfully subscribe topic")
-      assertDefaultToken()
-
-      messaging.subscribe(toTopic: "cat_video") { error in
-        XCTAssertNil(error)
-        expectation.fulfill()
-      }
-      wait(for: [expectation], timeout: Self.requestTimeout)
+    messaging.subscribe(toTopic: "cat_video") { error in
+      XCTAssertNil(error)
+      expectation.fulfill()
     }
-
-    func testUnsubscribeTopic() {
-      let expectation = self.expectation(description: "Successfully unsubscribe topic")
-      assertDefaultToken()
-
-      messaging.unsubscribe(fromTopic: "cat_video") { error in
-        XCTAssertNil(error)
-        expectation.fulfill()
-      }
-      wait(for: [expectation], timeout: Self.requestTimeout)
-    }
+    wait(for: [expectation], timeout: Self.requestTimeout)
   }
-#endif // !os(OSX)
+
+  func testUnsubscribeTopic() {
+    let expectation = self.expectation(description: "Successfully unsubscribe topic")
+    assertDefaultToken()
+
+    messaging.unsubscribe(fromTopic: "cat_video") { error in
+      XCTAssertNil(error)
+      expectation.fulfill()
+    }
+    wait(for: [expectation], timeout: Self.requestTimeout)
+  }
+}

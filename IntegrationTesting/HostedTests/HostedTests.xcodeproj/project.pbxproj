@@ -10,7 +10,7 @@
 		B05700000000000000000131 /* FirebaseInstallations in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000130 /* FirebaseInstallations */; };
 		B05700000000000000000127 /* FIRInstallationsItem+Tests.m in Sources */ = {isa = PBXBuildFile; fileRef = B05700000000000000000126 /* FIRInstallationsItem+Tests.m */; };
 		B05700000000000000000031 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000030 /* FirebaseCore */; };
-		B05700000000000000000231 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000230 /* FirebaseMessaging */; };
+		B05700000000000000000431 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = B05700000000000000000430 /* FirebaseMessaging */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -28,7 +28,7 @@
 			remoteGlobalIDString = B05700000000000000000010;
 			remoteInfo = FirebaseTestHost;
 		};
-		B05700000000000000000250 /* PBXContainerItemProxy */ = {
+		B05700000000000000000450 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = B05700000000000000000001 /* Project object */;
 			proxyType = 1;
@@ -42,7 +42,7 @@
 		B05700000000000000000013 /* HostSmokeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HostSmokeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B05700000000000000000126 /* FIRInstallationsItem+Tests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "FIRInstallationsItem+Tests.m"; path = "../../FirebaseInstallations/Source/Tests/Utils/FIRInstallationsItem+Tests.m"; sourceTree = SOURCE_ROOT; };
 		B05700000000000000000113 /* InstallationsHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InstallationsHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		B05700000000000000000213 /* MessagingHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MessagingHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B05700000000000000000413 /* MessagingHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MessagingHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -61,7 +61,7 @@
 			path = InstallationsHostedTests;
 			sourceTree = "<group>";
 		};
-		B05700000000000000000205 /* MessagingHostedTests */ = {
+		B05700000000000000000405 /* MessagingHostedTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = MessagingHostedTests;
 			sourceTree = "<group>";
@@ -92,11 +92,11 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B05700000000000000000244 /* Frameworks */ = {
+		B05700000000000000000444 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B05700000000000000000231 /* FirebaseMessaging in Frameworks */,
+				B05700000000000000000431 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -110,7 +110,7 @@
 				B05700000000000000000005 /* HostSmokeTests */,
 				B05700000000000000000105 /* InstallationsHostedTests */,
 				B05700000000000000000106 /* Shared Installations test utilities */,
-				B05700000000000000000205 /* MessagingHostedTests */,
+				B05700000000000000000405 /* MessagingHostedTests */,
 				B05700000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -121,7 +121,7 @@
 				B05700000000000000000012 /* FirebaseTestHost.app */,
 				B05700000000000000000013 /* HostSmokeTests.xctest */,
 				B05700000000000000000113 /* InstallationsHostedTests.xctest */,
-				B05700000000000000000213 /* MessagingHostedTests.xctest */,
+				B05700000000000000000413 /* MessagingHostedTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -207,29 +207,29 @@
 			productReference = B05700000000000000000113 /* InstallationsHostedTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		B05700000000000000000211 /* MessagingHostedTests */ = {
+		B05700000000000000000411 /* MessagingHostedTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = B05700000000000000000262 /* Build configuration list for PBXNativeTarget "MessagingHostedTests" */;
+			buildConfigurationList = B05700000000000000000462 /* Build configuration list for PBXNativeTarget "MessagingHostedTests" */;
 			buildPhases = (
-				B05700000000000000000243 /* Sources */,
-				B05700000000000000000244 /* Frameworks */,
-				B05700000000000000000245 /* Resources */,
-				B05700000000000000000246 /* Copy GoogleService-Info.plist */,
+				B05700000000000000000443 /* Sources */,
+				B05700000000000000000444 /* Frameworks */,
+				B05700000000000000000445 /* Resources */,
+				B05700000000000000000446 /* Copy GoogleService-Info.plist */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				B05700000000000000000251 /* PBXTargetDependency */,
+				B05700000000000000000451 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				B05700000000000000000205 /* MessagingHostedTests */,
+				B05700000000000000000405 /* MessagingHostedTests */,
 			);
 			name = MessagingHostedTests;
 			packageProductDependencies = (
-				B05700000000000000000230 /* FirebaseMessaging */,
+				B05700000000000000000430 /* FirebaseMessaging */,
 			);
 			productName = MessagingHostedTests;
-			productReference = B05700000000000000000213 /* MessagingHostedTests.xctest */;
+			productReference = B05700000000000000000413 /* MessagingHostedTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -253,7 +253,7 @@
 						CreatedOnToolsVersion = 27.2;
 						TestTargetID = B05700000000000000000010;
 					};
-					B05700000000000000000211 = {
+					B05700000000000000000411 = {
 						CreatedOnToolsVersion = 27.2;
 						TestTargetID = B05700000000000000000010;
 					};
@@ -279,7 +279,7 @@
 				B05700000000000000000010 /* FirebaseTestHost */,
 				B05700000000000000000011 /* HostSmokeTests */,
 				B05700000000000000000111 /* InstallationsHostedTests */,
-				B05700000000000000000211 /* MessagingHostedTests */,
+				B05700000000000000000411 /* MessagingHostedTests */,
 			);
 		};
 /* End PBXProject section */
@@ -306,7 +306,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B05700000000000000000245 /* Resources */ = {
+		B05700000000000000000445 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -354,7 +354,7 @@
 			shellPath = /bin/sh;
 			shellScript = "# Copies TestConfig/<target>/GoogleService-Info.plist into this test bundle, not the host app,\n# so each test target has its own plist. Secret plists aren't checked in: CI decrypts them there\n# with `scripts/repo.sh decrypt`. Without one, remove any copy that an earlier build left in the\n# test bundle.\nplist=\"${SRCROOT}/TestConfig/${TARGET_NAME}/GoogleService-Info.plist\"\nbundled_plist=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\nif [ -f \"${plist}\" ]; then\n  cp \"${plist}\" \"${bundled_plist}\"\nelse\n  rm -f \"${bundled_plist}\"\nfi\n";
 		};
-		B05700000000000000000246 /* Copy GoogleService-Info.plist */ = {
+		B05700000000000000000446 /* Copy GoogleService-Info.plist */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -398,7 +398,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B05700000000000000000243 /* Sources */ = {
+		B05700000000000000000443 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -418,10 +418,10 @@
 			target = B05700000000000000000010 /* FirebaseTestHost */;
 			targetProxy = B05700000000000000000150 /* PBXContainerItemProxy */;
 		};
-		B05700000000000000000251 /* PBXTargetDependency */ = {
+		B05700000000000000000451 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = B05700000000000000000010 /* FirebaseTestHost */;
-			targetProxy = B05700000000000000000250 /* PBXContainerItemProxy */;
+			targetProxy = B05700000000000000000450 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -639,7 +639,7 @@
 			};
 			name = Release;
 		};
-		B05700000000000000000274 /* Debug */ = {
+		B05700000000000000000474 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
@@ -655,7 +655,7 @@
 			};
 			name = Debug;
 		};
-		B05700000000000000000275 /* Release */ = {
+		B05700000000000000000475 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
@@ -710,11 +710,11 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		B05700000000000000000262 /* Build configuration list for PBXNativeTarget "MessagingHostedTests" */ = {
+		B05700000000000000000462 /* Build configuration list for PBXNativeTarget "MessagingHostedTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				B05700000000000000000274 /* Debug */,
-				B05700000000000000000275 /* Release */,
+				B05700000000000000000474 /* Debug */,
+				B05700000000000000000475 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -737,7 +737,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = FirebaseInstallations;
 		};
-		B05700000000000000000230 /* FirebaseMessaging */ = {
+		B05700000000000000000430 /* FirebaseMessaging */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FirebaseMessaging;
 		};

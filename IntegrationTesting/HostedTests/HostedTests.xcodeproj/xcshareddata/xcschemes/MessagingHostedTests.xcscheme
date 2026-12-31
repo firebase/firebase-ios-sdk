@@ -28,7 +28,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B05700000000000000000211"
+               BlueprintIdentifier = "B05700000000000000000411"
                BuildableName = "MessagingHostedTests.xctest"
                BlueprintName = "MessagingHostedTests"
                ReferencedContainer = "container:HostedTests.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B05700000000000000000211"
+               BlueprintIdentifier = "B05700000000000000000411"
                BuildableName = "MessagingHostedTests.xctest"
                BlueprintName = "MessagingHostedTests"
                ReferencedContainer = "container:HostedTests.xcodeproj">

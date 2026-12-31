@@ -60,10 +60,13 @@ class MessagingIntegrationTestCase: XCTestCase {
   /// request to delete its token with HTTP 404, even after it has accepted another one. CI starts
   /// with a new device, and `Messaging.deleteData()` makes the next test start with one, so retry
   /// until the backend has caught up.
-  func assertDeleteSucceeds(_ delete: (@escaping @Sendable (Error?) -> Void) -> Void) {
+  ///
+  /// - Returns: `true` if `delete` succeeded, or `false` if it failed or timed out.
+  func assertDeleteSucceeds(_ delete: (@escaping @Sendable (Error?) -> Void) -> Void) -> Bool {
     let deadline = Date(timeIntervalSinceNow: Self.requestTimeout)
     while true {
       let finished = XCTestExpectation(description: "Delete finished")
+      let succeeded = XCTestExpectation(description: "Delete succeeded")
       let shouldRetry = XCTestExpectation(description: "Delete should be retried")
       let canRetry = Date() < deadline
       delete { error in
@@ -72,11 +75,16 @@ class MessagingIntegrationTestCase: XCTestCase {
           shouldRetry.fulfill()
         } else {
           XCTAssertNil(error)
+          if error == nil {
+            succeeded.fulfill()
+          }
         }
         finished.fulfill()
       }
       wait(for: [finished], timeout: Self.requestTimeout)
-      guard XCTWaiter().wait(for: [shouldRetry], timeout: 0) == .completed else { return }
+      guard XCTWaiter().wait(for: [shouldRetry], timeout: 0) == .completed else {
+        return XCTWaiter().wait(for: [succeeded], timeout: 0) == .completed
+      }
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
     }
   }

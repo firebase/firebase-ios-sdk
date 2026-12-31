@@ -14,109 +14,103 @@
  * limitations under the License.
  */
 
-// macOS requests a user password when accessing the Keychain for the first time,
-// so the tests may fail. Disable integration tests on macOS so far.
-// TODO: Configure the tests to run on macOS without requesting the keychain password.
-#if !os(OSX)
-  import FirebaseCore
-  import FirebaseMessaging
-  import XCTest
+import FirebaseCore
+import FirebaseMessaging
+import XCTest
 
-  // This class should be only used once to ensure the test is independent
-  class fakeAppDelegate: NSObject, MessagingDelegate {
-    var messaging = Messaging.messaging()
-    var delegateIsCalled = false
+// This class should be only used once to ensure the test is independent
+class FakeAppDelegate: NSObject, MessagingDelegate {
+  var delegateIsCalled = false
 
-    func messaging(_: Messaging, didReceiveRegistrationToken _: String?) {
-      delegateIsCalled = true
-    }
+  func messaging(_: Messaging, didReceiveRegistrationToken _: String?) {
+    delegateIsCalled = true
+  }
+}
+
+class FIRMessagingTokenRefreshTests: MessagingIntegrationTestCase {
+  func testDeleteTokenWithTokenRefreshDelegatesAndNotifications() {
+    assertTokenWithAuthorizedEntity()
+
+    let notificationExpectation = expectation(
+      forNotification: tokenRefreshedNotification,
+      object: nil,
+      handler: nil
+    )
+
+    let testDelegate = FakeAppDelegate()
+    messaging.delegate = testDelegate
+    testDelegate.delegateIsCalled = false
+
+    guard assertDeleteSucceeds({ completion in
+      (messaging as LegacyMessaging).deleteFCMToken(
+        forSenderID: tokenAuthorizedEntity(),
+        completion: completion
+      )
+    }) else { return }
+    wait(for: [notificationExpectation], timeout: Self.requestTimeout)
+    XCTAssertTrue(testDelegate.delegateIsCalled)
   }
 
-  class FIRMessagingTokenRefreshTests: MessagingIntegrationTestCase {
-    func testDeleteTokenWithTokenRefreshDelegatesAndNotifications() {
-      assertTokenWithAuthorizedEntity()
+  func testDeleteDefaultTokenWithTokenRefreshDelegatesAndNotifications() {
+    assertDefaultToken()
 
-      let notificationExpectation = expectation(
-        forNotification: tokenRefreshedNotification,
-        object: nil,
-        handler: nil
-      )
+    let notificationExpectation = expectation(
+      forNotification: tokenRefreshedNotification,
+      object: nil,
+      handler: nil
+    )
 
-      let testDelegate = fakeAppDelegate()
-      messaging.delegate = testDelegate
-      testDelegate.delegateIsCalled = false
-
-      assertDeleteSucceeds { completion in
-        (messaging as LegacyMessaging).deleteFCMToken(
-          forSenderID: tokenAuthorizedEntity(),
-          completion: completion
-        )
-      }
-      wait(for: [notificationExpectation], timeout: Self.requestTimeout)
-      XCTAssertTrue(testDelegate.delegateIsCalled)
-    }
-
-    func testDeleteDefaultTokenWithTokenRefreshDelegatesAndNotifications() {
-      assertDefaultToken()
-
-      let notificationExpectation = expectation(
-        forNotification: tokenRefreshedNotification,
-        object: nil,
-        handler: nil
-      )
-
-      let testDelegate = fakeAppDelegate()
-      messaging.delegate = testDelegate
-      testDelegate.delegateIsCalled = false
-      assertDeleteSucceeds { completion in
-        (messaging as LegacyMessaging).deleteToken(completion: completion)
-      }
-      wait(for: [notificationExpectation], timeout: Self.requestTimeout)
-      XCTAssertTrue(testDelegate.delegateIsCalled)
-    }
-
-    func testDeleteDataWithTokenRefreshDelegatesAndNotifications() {
-      assertDefaultToken()
-
-      let notificationExpectation = expectation(
-        forNotification: tokenRefreshedNotification,
-        object: nil,
-        handler: nil
-      )
-
-      let testDelegate = fakeAppDelegate()
-      messaging.delegate = testDelegate
-      testDelegate.delegateIsCalled = false
-
-      assertDeleteSucceeds { completion in
-        messaging.deleteData(completion: completion)
-      }
-      wait(for: [notificationExpectation], timeout: Self.requestTimeout)
-      XCTAssertTrue(testDelegate.delegateIsCalled)
-    }
-
-    // pragma mark - Helpers
-    var tokenRefreshedNotification: Notification.Name {
-      return (Messaging.self as LegacyMessaging.Type).registrationTokenRefreshed
-    }
-
-    func assertTokenWithAuthorizedEntity() {
-      let expectation = self.expectation(description: "tokenWithAuthorizedEntity")
-
-      (messaging as LegacyMessaging)
-        .retrieveFCMToken(forSenderID: tokenAuthorizedEntity()) { token, error in
-          XCTAssertNil(error)
-          XCTAssertNotNil(token)
-          expectation.fulfill()
-        }
-      wait(for: [expectation], timeout: Self.requestTimeout)
-    }
-
-    func tokenAuthorizedEntity() -> String {
-      guard let app = FirebaseApp.app() else {
-        return ""
-      }
-      return app.options.gcmSenderID
-    }
+    let testDelegate = FakeAppDelegate()
+    messaging.delegate = testDelegate
+    testDelegate.delegateIsCalled = false
+    guard assertDeleteSucceeds({ completion in
+      (messaging as LegacyMessaging).deleteToken(completion: completion)
+    }) else { return }
+    wait(for: [notificationExpectation], timeout: Self.requestTimeout)
+    XCTAssertTrue(testDelegate.delegateIsCalled)
   }
-#endif // !os(OSX)
+
+  func testDeleteDataWithTokenRefreshDelegatesAndNotifications() {
+    assertDefaultToken()
+
+    let notificationExpectation = expectation(
+      forNotification: tokenRefreshedNotification,
+      object: nil,
+      handler: nil
+    )
+
+    let testDelegate = FakeAppDelegate()
+    messaging.delegate = testDelegate
+    testDelegate.delegateIsCalled = false
+
+    guard assertDeleteSucceeds({ completion in
+      messaging.deleteData(completion: completion)
+    }) else { return }
+    wait(for: [notificationExpectation], timeout: Self.requestTimeout)
+    XCTAssertTrue(testDelegate.delegateIsCalled)
+  }
+
+  // pragma mark - Helpers
+  var tokenRefreshedNotification: Notification.Name {
+    return (Messaging.self as LegacyMessaging.Type).registrationTokenRefreshed
+  }
+
+  func assertTokenWithAuthorizedEntity() {
+    let expectation = self.expectation(description: "tokenWithAuthorizedEntity")
+
+    (messaging as LegacyMessaging)
+      .retrieveFCMToken(forSenderID: tokenAuthorizedEntity()) { token, error in
+        XCTAssertNil(error)
+        XCTAssertNotNil(token)
+        expectation.fulfill()
+      }
+    wait(for: [expectation], timeout: Self.requestTimeout)
+  }
+
+  func tokenAuthorizedEntity() -> String {
+    guard let app = FirebaseApp.app() else {
+      return ""
+    }
+    return app.options.gcmSenderID
+  }
+}
