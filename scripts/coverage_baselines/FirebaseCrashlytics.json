@@ -1,0 +1,425 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "FirebaseCrashlyticsUnit"
+    ],
+    "sources": [
+      "Crashlytics/Crashlytics",
+      "Crashlytics/Shared"
+    ]
+  },
+  "files": {
+    "Crashlytics/Crashlytics/Components/FIRCLSApplication.m": {
+      "covered": 50,
+      "lines": 104,
+      "percent": 48.08
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSBinaryImage.m": {
+      "covered": 235,
+      "lines": 348,
+      "percent": 67.53
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSContext.m": {
+      "covered": 326,
+      "lines": 378,
+      "percent": 86.24
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSCrashedMarkerFile.c": {
+      "covered": 0,
+      "lines": 9,
+      "percent": 0.0
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSHost.m": {
+      "covered": 62,
+      "lines": 89,
+      "percent": 69.66
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSProcess.c": {
+      "covered": 15,
+      "lines": 438,
+      "percent": 3.42
+    },
+    "Crashlytics/Crashlytics/Components/FIRCLSUserLogging.m": {
+      "covered": 350,
+      "lines": 427,
+      "percent": 81.97
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSAnalyticsManager.m": {
+      "covered": 21,
+      "lines": 66,
+      "percent": 31.82
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSContextManager.m": {
+      "covered": 26,
+      "lines": 30,
+      "percent": 86.67
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSExistingReportManager.m": {
+      "covered": 188,
+      "lines": 194,
+      "percent": 96.91
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSManagerData.m": {
+      "covered": 23,
+      "lines": 25,
+      "percent": 92.0
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSNotificationManager.m": {
+      "covered": 18,
+      "lines": 22,
+      "percent": 81.82
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSReportManager.m": {
+      "covered": 272,
+      "lines": 308,
+      "percent": 88.31
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSReportUploader.m": {
+      "covered": 161,
+      "lines": 178,
+      "percent": 90.45
+    },
+    "Crashlytics/Crashlytics/Controllers/FIRCLSRolloutsPersistenceManager.m": {
+      "covered": 41,
+      "lines": 56,
+      "percent": 73.21
+    },
+    "Crashlytics/Crashlytics/DataCollection/FIRCLSDataCollectionArbiter.m": {
+      "covered": 67,
+      "lines": 67,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/DataCollection/FIRCLSDataCollectionToken.m": {
+      "covered": 5,
+      "lines": 5,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/FIRCLSUserDefaults/FIRCLSUserDefaults.m": {
+      "covered": 261,
+      "lines": 280,
+      "percent": 93.21
+    },
+    "Crashlytics/Crashlytics/FIRCrashlytics.m": {
+      "covered": 328,
+      "lines": 442,
+      "percent": 74.21
+    },
+    "Crashlytics/Crashlytics/FIRCrashlyticsReport.m": {
+      "covered": 82,
+      "lines": 108,
+      "percent": 75.93
+    },
+    "Crashlytics/Crashlytics/FIRExceptionModel.m": {
+      "covered": 10,
+      "lines": 12,
+      "percent": 83.33
+    },
+    "Crashlytics/Crashlytics/FIRStackFrame.m": {
+      "covered": 31,
+      "lines": 40,
+      "percent": 77.5
+    },
+    "Crashlytics/Crashlytics/Handlers/FIRCLSException.mm": {
+      "covered": 79,
+      "lines": 332,
+      "percent": 23.8
+    },
+    "Crashlytics/Crashlytics/Handlers/FIRCLSHandler.m": {
+      "covered": 0,
+      "lines": 17,
+      "percent": 0.0
+    },
+    "Crashlytics/Crashlytics/Handlers/FIRCLSMachException.c": {
+      "covered": 29,
+      "lines": 411,
+      "percent": 7.06
+    },
+    "Crashlytics/Crashlytics/Handlers/FIRCLSSignal.c": {
+      "covered": 52,
+      "lines": 267,
+      "percent": 19.48
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSAllocate.c": {
+      "covered": 78,
+      "lines": 139,
+      "percent": 56.12
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSContextInitGate.m": {
+      "covered": 89,
+      "lines": 96,
+      "percent": 92.71
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSFile.m": {
+      "covered": 395,
+      "lines": 441,
+      "percent": 89.57
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSInternalLogging.c": {
+      "covered": 56,
+      "lines": 82,
+      "percent": 68.29
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSLogger.m": {
+      "covered": 23,
+      "lines": 23,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSThreadState.c": {
+      "covered": 0,
+      "lines": 48,
+      "percent": 0.0
+    },
+    "Crashlytics/Crashlytics/Helpers/FIRCLSUtility.m": {
+      "covered": 92,
+      "lines": 172,
+      "percent": 53.49
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSExecutionIdentifierModel.m": {
+      "covered": 7,
+      "lines": 9,
+      "percent": 77.78
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSFileManager.m": {
+      "covered": 136,
+      "lines": 183,
+      "percent": 74.32
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSInstallIdentifierModel.m": {
+      "covered": 103,
+      "lines": 107,
+      "percent": 96.26
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSInternalReport.m": {
+      "covered": 102,
+      "lines": 151,
+      "percent": 67.55
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSLaunchMarkerModel.m": {
+      "covered": 32,
+      "lines": 36,
+      "percent": 88.89
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSNonFatalError.m": {
+      "covered": 17,
+      "lines": 19,
+      "percent": 89.47
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSOnDemandModel.m": {
+      "covered": 162,
+      "lines": 184,
+      "percent": 88.04
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSSettings.m": {
+      "covered": 251,
+      "lines": 263,
+      "percent": 95.44
+    },
+    "Crashlytics/Crashlytics/Models/FIRCLSSymbolResolver.m": {
+      "covered": 49,
+      "lines": 123,
+      "percent": 39.84
+    },
+    "Crashlytics/Crashlytics/Models/Record/FIRCLSRecordApplication.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Models/Record/FIRCLSRecordBase.m": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Models/Record/FIRCLSRecordHost.m": {
+      "covered": 7,
+      "lines": 7,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Models/Record/FIRCLSRecordIdentity.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Models/Record/FIRCLSReportAdapter.m": {
+      "covered": 150,
+      "lines": 166,
+      "percent": 90.36
+    },
+    "Crashlytics/Crashlytics/Operations/FIRCLSAsyncOperation.m": {
+      "covered": 0,
+      "lines": 93,
+      "percent": 0.0
+    },
+    "Crashlytics/Crashlytics/Operations/Reports/FIRCLSProcessReportOperation.m": {
+      "covered": 63,
+      "lines": 67,
+      "percent": 94.03
+    },
+    "Crashlytics/Crashlytics/Operations/Symbolication/FIRCLSDemangleOperation.mm": {
+      "covered": 55,
+      "lines": 57,
+      "percent": 96.49
+    },
+    "Crashlytics/Crashlytics/Operations/Symbolication/FIRCLSSerializeSymbolicatedFramesOperation.m": {
+      "covered": 24,
+      "lines": 27,
+      "percent": 88.89
+    },
+    "Crashlytics/Crashlytics/Operations/Symbolication/FIRCLSSymbolicationOperation.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Operations/Symbolication/FIRCLSThreadArrayOperation.m": {
+      "covered": 8,
+      "lines": 10,
+      "percent": 80.0
+    },
+    "Crashlytics/Crashlytics/Rollouts/CrashlyticsRemoteConfigManager.swift": {
+      "covered": 95,
+      "lines": 111,
+      "percent": 85.59
+    },
+    "Crashlytics/Crashlytics/Rollouts/EncodedRolloutAssignment.swift": {
+      "covered": 12,
+      "lines": 12,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Rollouts/StringToHexConverter.swift": {
+      "covered": 19,
+      "lines": 19,
+      "percent": 100.0
+    },
+    "Crashlytics/Crashlytics/Settings/FIRCLSSettingsManager.m": {
+      "covered": 62,
+      "lines": 69,
+      "percent": 89.86
+    },
+    "Crashlytics/Crashlytics/Settings/Models/FIRCLSApplicationIdentifierModel.m": {
+      "covered": 89,
+      "lines": 98,
+      "percent": 90.82
+    },
+    "Crashlytics/Crashlytics/Settings/Operations/FIRCLSDownloadAndSaveSettingsOperation.m": {
+      "covered": 68,
+      "lines": 83,
+      "percent": 81.93
+    },
+    "Crashlytics/Crashlytics/Settings/Operations/FIRCLSNetworkOperation.m": {
+      "covered": 42,
+      "lines": 47,
+      "percent": 89.36
+    },
+    "Crashlytics/Crashlytics/Unwind/Compact/FIRCLSCompactUnwind.c": {
+      "covered": 141,
+      "lines": 247,
+      "percent": 57.09
+    },
+    "Crashlytics/Crashlytics/Unwind/Dwarf/FIRCLSDataParsing.c": {
+      "covered": 93,
+      "lines": 150,
+      "percent": 62.0
+    },
+    "Crashlytics/Crashlytics/Unwind/Dwarf/FIRCLSDwarfExpressionMachine.c": {
+      "covered": 81,
+      "lines": 298,
+      "percent": 27.18
+    },
+    "Crashlytics/Crashlytics/Unwind/Dwarf/FIRCLSDwarfUnwind.c": {
+      "covered": 144,
+      "lines": 660,
+      "percent": 21.82
+    },
+    "Crashlytics/Crashlytics/Unwind/FIRCLSUnwind.c": {
+      "covered": 10,
+      "lines": 154,
+      "percent": 6.49
+    },
+    "Crashlytics/Crashlytics/Unwind/FIRCLSUnwind_x86.c": {
+      "covered": 30,
+      "lines": 337,
+      "percent": 8.9
+    },
+    "Crashlytics/Shared/FIRCLSByteUtility.m": {
+      "covered": 46,
+      "lines": 67,
+      "percent": 68.66
+    },
+    "Crashlytics/Shared/FIRCLSConstants.m": {
+      "covered": 6,
+      "lines": 6,
+      "percent": 100.0
+    },
+    "Crashlytics/Shared/FIRCLSFABHost.m": {
+      "covered": 22,
+      "lines": 26,
+      "percent": 84.62
+    },
+    "Crashlytics/Shared/FIRCLSMachO/FIRCLSCodeMapping.m": {
+      "covered": 0,
+      "lines": 11,
+      "percent": 0.0
+    },
+    "Crashlytics/Shared/FIRCLSMachO/FIRCLSMachO.m": {
+      "covered": 258,
+      "lines": 359,
+      "percent": 71.87
+    },
+    "Crashlytics/Shared/FIRCLSMachO/FIRCLSMachOBinary.m": {
+      "covered": 60,
+      "lines": 71,
+      "percent": 84.51
+    },
+    "Crashlytics/Shared/FIRCLSMachO/FIRCLSMachOSlice.m": {
+      "covered": 69,
+      "lines": 69,
+      "percent": 100.0
+    },
+    "Crashlytics/Shared/FIRCLSMachO/FIRCLSdSYM.m": {
+      "covered": 40,
+      "lines": 58,
+      "percent": 68.97
+    },
+    "Crashlytics/Shared/FIRCLSNetworking/FIRCLSFABNetworkClient.m": {
+      "covered": 120,
+      "lines": 346,
+      "percent": 34.68
+    },
+    "Crashlytics/Shared/FIRCLSNetworking/FIRCLSNetworkResponseHandler.m": {
+      "covered": 93,
+      "lines": 230,
+      "percent": 40.43
+    },
+    "Crashlytics/Shared/FIRCLSNetworking/FIRCLSURLBuilder.m": {
+      "covered": 44,
+      "lines": 51,
+      "percent": 86.27
+    },
+    "Crashlytics/Shared/FIRCLSOperation/FIRCLSCompoundOperation.m": {
+      "covered": 118,
+      "lines": 130,
+      "percent": 90.77
+    },
+    "Crashlytics/Shared/FIRCLSOperation/FIRCLSFABAsyncOperation.m": {
+      "covered": 94,
+      "lines": 100,
+      "percent": 94.0
+    },
+    "Crashlytics/Shared/FIRCLSUUID.m": {
+      "covered": 12,
+      "lines": 12,
+      "percent": 100.0
+    }
+  },
+  "total": {
+    "covered": 6526,
+    "lines": 11004,
+    "percent": 59.31
+  },
+  "unmeasured": [
+    "Crashlytics/Crashlytics/Helpers/FIRCLSContextInitData.m",
+    "Crashlytics/Crashlytics/Unwind/FIRCLSUnwind_arm.c"
+  ],
+  "xcode": "Xcode 26.4.1 (17E202)"
+}

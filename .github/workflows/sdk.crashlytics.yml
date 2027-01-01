@@ -11,13 +11,11 @@ on:
     - 'FirebaseCrashlytics.podspec'
     - '.github/workflows/sdk.crashlytics.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseCrashlytics.json'
     - '.github/workflows/_spm_analyze.yml'
-    - '.github/workflows/_cocoapods.yml'
-    - '.github/workflows/_catalyst.yml'
     - '.github/workflows/_quickstart.yml'
-    - '.github/workflows/_cocoapods.cron.yml'
     - 'Interop/Analytics/Public/*.h'
-    - 'Gemfile*'
     - '!**/CHANGELOG.md'
   schedule:
     # Run every day at 11pm (PDT) / 2am (EDT) - cron uses UTC times
@@ -33,12 +31,8 @@ jobs:
     with:
       target: FirebaseCrashlyticsUnit
       is_nightly: ${{ github.event_name == 'schedule' }}
-
-  catalyst:
-    uses: ./.github/workflows/_catalyst.yml
-    with:
-      product: FirebaseCrashlytics
-      target: FirebaseCrashlytics-Unit-unit
+      coverage_baseline: scripts/coverage_baselines/FirebaseCrashlytics.json
+      xcode27_required: true
 
   # Replaces the `--analyze` step of `pod lib lint`.
   spm-analyze:
@@ -46,13 +40,6 @@ jobs:
     with:
       scheme: FirebaseCrashlytics
       source_paths: Crashlytics
-
-  pod_lib_lint:
-    uses: ./.github/workflows/_cocoapods.yml
-    with:
-      product: FirebaseCrashlytics
-      buildonly_platforms: tvOS, macOS, watchOS
-      timeout_minutes: 30
 
   quickstart:
     uses: ./.github/workflows/_quickstart.yml
@@ -63,12 +50,3 @@ jobs:
       plist_dst_path: quickstart-ios/crashlytics/GoogleService-Info.plist
     secrets:
       plist_secret: ${{ secrets.GHASecretsGPGPassphrase1 }}
-
-
-  crashlytics-cron-only:
-    needs: pod_lib_lint
-    uses: ./.github/workflows/_cocoapods.cron.yml
-    with:
-      product: FirebaseCrashlytics
-      platforms: '[ "ios", "tvos", "macos", "watchos --skip-tests" ]'
-      flags: '[ "--use-static-frameworks", "--use-modular-headers --skip-tests" ]'
