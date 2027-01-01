@@ -1,0 +1,148 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "FirebaseSessionsUnit"
+    ],
+    "sources": [
+      "FirebaseSessions/Sources",
+      "FirebaseSessions/SourcesObjC"
+    ]
+  },
+  "files": {
+    "FirebaseSessions/Sources/ApplicationInfo.swift": {
+      "covered": 20,
+      "lines": 42,
+      "percent": 47.62
+    },
+    "FirebaseSessions/Sources/Development/DevEventConsoleLogger.swift": {
+      "covered": 0,
+      "lines": 50,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/Development/NanoPB+CustomStringConvertible.swift": {
+      "covered": 0,
+      "lines": 79,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/EventGDTLogger.swift": {
+      "covered": 0,
+      "lines": 16,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/FirebaseSessions.swift": {
+      "covered": 305,
+      "lines": 437,
+      "percent": 69.79
+    },
+    "FirebaseSessions/Sources/GoogleDataTransport+GoogleDataTransportProtocol.swift": {
+      "covered": 0,
+      "lines": 26,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/Installations+InstallationsProtocol.swift": {
+      "covered": 56,
+      "lines": 58,
+      "percent": 96.55
+    },
+    "FirebaseSessions/Sources/Logger.swift": {
+      "covered": 24,
+      "lines": 32,
+      "percent": 75.0
+    },
+    "FirebaseSessions/Sources/NetworkInfo.swift": {
+      "covered": 0,
+      "lines": 6,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/Public/SessionsDependencies.swift": {
+      "covered": 19,
+      "lines": 19,
+      "percent": 100.0
+    },
+    "FirebaseSessions/Sources/Public/SessionsSubscriber.swift": {
+      "covered": 13,
+      "lines": 14,
+      "percent": 92.86
+    },
+    "FirebaseSessions/Sources/SessionCoordinator.swift": {
+      "covered": 86,
+      "lines": 86,
+      "percent": 100.0
+    },
+    "FirebaseSessions/Sources/SessionGenerator.swift": {
+      "covered": 52,
+      "lines": 52,
+      "percent": 100.0
+    },
+    "FirebaseSessions/Sources/SessionInitiator.swift": {
+      "covered": 40,
+      "lines": 47,
+      "percent": 85.11
+    },
+    "FirebaseSessions/Sources/SessionStartEvent.swift": {
+      "covered": 213,
+      "lines": 227,
+      "percent": 93.83
+    },
+    "FirebaseSessions/Sources/SessionsState.swift": {
+      "covered": 45,
+      "lines": 45,
+      "percent": 100.0
+    },
+    "FirebaseSessions/Sources/Settings/LocalOverrideSettings.swift": {
+      "covered": 15,
+      "lines": 22,
+      "percent": 68.18
+    },
+    "FirebaseSessions/Sources/Settings/RemoteSettings.swift": {
+      "covered": 77,
+      "lines": 87,
+      "percent": 88.51
+    },
+    "FirebaseSessions/Sources/Settings/SDKDefaultSettings.swift": {
+      "covered": 16,
+      "lines": 19,
+      "percent": 84.21
+    },
+    "FirebaseSessions/Sources/Settings/SessionsSettings.swift": {
+      "covered": 31,
+      "lines": 49,
+      "percent": 63.27
+    },
+    "FirebaseSessions/Sources/Settings/SettingsCacheClient.swift": {
+      "covered": 158,
+      "lines": 160,
+      "percent": 98.75
+    },
+    "FirebaseSessions/Sources/Settings/SettingsDownloadClient.swift": {
+      "covered": 0,
+      "lines": 97,
+      "percent": 0.0
+    },
+    "FirebaseSessions/Sources/Time.swift": {
+      "covered": 7,
+      "lines": 7,
+      "percent": 100.0
+    },
+    "FirebaseSessions/SourcesObjC/NanoPB/FIRSESNanoPBHelpers.m": {
+      "covered": 49,
+      "lines": 123,
+      "percent": 39.84
+    }
+  },
+  "total": {
+    "covered": 1226,
+    "lines": 1800,
+    "percent": 68.11
+  },
+  "unmeasured": [
+    "FirebaseSessions/Sources/FirebaseSessionsError.swift",
+    "FirebaseSessions/Sources/Public/SessionsProvider.swift",
+    "FirebaseSessions/Sources/Settings/SettingsProtocol.swift",
+    "FirebaseSessions/Sources/Settings/SettingsProvider.swift",
+    "FirebaseSessions/SourcesObjC/Protogen/nanopb/sessions.nanopb.c"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}
