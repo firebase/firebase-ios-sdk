@@ -17,6 +17,16 @@ import FirebaseCoreInternal
 import Foundation
 import XCTest
 
+func makeTestAuthKeychainStorage() -> AuthKeychainStorage {
+  #if FIREBASE_AUTH_TESTING_USE_FAKE_KEYCHAIN
+    return FakeAuthKeychainStorage()
+  #elseif os(macOS) && !FIREBASE_AUTH_TESTING_USE_MACOS_KEYCHAIN
+    return FakeAuthKeychainStorage()
+  #else
+    return AuthKeychainStorageReal.shared
+  #endif
+}
+
 /// The utility class to update the real keychain
 final class FakeAuthKeychainStorage: AuthKeychainStorage {
   // Fake Keychain. It's a dictionary, keyed by service name, for each key-value store dictionary

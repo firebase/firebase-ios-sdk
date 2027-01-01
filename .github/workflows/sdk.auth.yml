@@ -16,6 +16,8 @@ on:
     - 'FirebaseCore/Internal/Sources/Networking/**'
     - '.github/workflows/sdk.auth.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseAuth.json'
     - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
@@ -41,6 +43,8 @@ jobs:
     with:
       target: AuthUnit
       buildonly_platforms: macOS
+      coverage_baseline: scripts/coverage_baselines/FirebaseAuth.json
+      coverage_platform: iOS
       # The unit tests cover deprecated APIs such as `updateEmail(to:)`.
       ignore_deprecation_warnings: true
 
