@@ -119,6 +119,16 @@ if [[ -n "${SANITIZERS:-}" ]]; then
   done
 fi
 
+if [[ "$method" == "cmake" && "$system" == "Linux" && -n "${SANITIZERS:-}" ]]; then
+  # Linking multiple Debug + sanitizer test binaries concurrently can exhaust
+  # memory on ubuntu-24.04 CI runners (exit code 143 / SIGTERM). Cap parallel
+  # Ninja link jobs while keeping compilation fully parallel.
+  cmake_options+=(
+    -DCMAKE_JOB_POOLS:STRING=link=2
+    -DCMAKE_JOB_POOL_LINK:STRING=link
+  )
+fi
+
 case "$product-$platform-$method" in
   Firestore-*-xcodebuild | FirestoreEnterprise-*-xcodebuild)
       if [[ "$product" == "FirestoreEnterprise" ]]; then
@@ -200,9 +210,6 @@ case "$product-$platform-$method" in
       ;;
 
   Firestore-macOS-cmake | Firestore-Linux-cmake)
-    "${firestore_emulator}" start
-    trap '"${firestore_emulator}" stop' ERR EXIT
-
     (
       mkdir -p build
       cd build
@@ -212,6 +219,15 @@ case "$product-$platform-$method" in
 
       echo "Building cmake build ..."
       ninja -k 10 all
+    )
+
+    # Start the emulator after building so its JVM does not consume memory
+    # during parallel C++ compilation and linking.
+    "${firestore_emulator}" start
+    trap '"${firestore_emulator}" stop' ERR EXIT
+
+    (
+      cd build
       ctest --verbose
     )
     ;;
