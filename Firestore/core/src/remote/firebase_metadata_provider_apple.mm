@@ -36,10 +36,6 @@ std::string GetUserAgent() {
   return MakeString([FIRApp firebaseUserAgent]);
 }
 
-FIRDailyHeartbeatCode GetHeartbeat(FIRApp* app) {
-  return [app.heartbeatLogger heartbeatCodeForToday];
-}
-
 std::string GetGmpAppId(FIRApp* app) {
   return MakeString(app.options.googleAppID);
 }
@@ -47,25 +43,43 @@ std::string GetGmpAppId(FIRApp* app) {
 }  // namespace
 
 FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(FIRApp* app)
-    : app_(app) {
+    : FirebaseMetadataProviderApple(app, app.heartbeatLogger) {
 }
 
-void FirebaseMetadataProviderApple::UpdateMetadata(
-    grpc::ClientContext& context) {
-  FIRDailyHeartbeatCode heartbeat = GetHeartbeat(app_);
+FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(
+    FIRApp* app, id<FIRHeartbeatLoggerProtocol> heartbeat_logger)
+    : app_(app), heartbeat_logger_(heartbeat_logger) {
+}
+
+std::map<std::string, std::string>
+FirebaseMetadataProviderApple::BuildMetadata() const {
+  std::map<std::string, std::string> metadata;
+  if (!app_.isDataCollectionDefaultEnabled) {
+    return metadata;
+  }
+
+  FIRDailyHeartbeatCode heartbeat = [heartbeat_logger_ heartbeatCodeForToday];
   // TODO(ncooke3): If support for notifying a heartbeat logger when a
   // request fails is implemented, we will need to change the below
   // code to place the heartbeat data back into heartbeat storage.
   if (heartbeat != FIRDailyHeartbeatCodeNone) {
-    context.AddMetadata(kXFirebaseClientLogTypeHeader,
-                        std::to_string(heartbeat));
+    metadata.emplace(kXFirebaseClientLogTypeHeader, std::to_string(heartbeat));
   }
 
-  context.AddMetadata(kXFirebaseClientHeader, GetUserAgent());
+  metadata.emplace(kXFirebaseClientHeader, GetUserAgent());
 
   std::string gmp_app_id = GetGmpAppId(app_);
   if (!gmp_app_id.empty()) {
-    context.AddMetadata(kXFirebaseGmpIdHeader, gmp_app_id);
+    metadata.emplace(kXFirebaseGmpIdHeader, gmp_app_id);
+  }
+
+  return metadata;
+}
+
+void FirebaseMetadataProviderApple::UpdateMetadata(
+    grpc::ClientContext& context) {
+  for (const auto& entry : BuildMetadata()) {
+    context.AddMetadata(entry.first, entry.second);
   }
 }
 
