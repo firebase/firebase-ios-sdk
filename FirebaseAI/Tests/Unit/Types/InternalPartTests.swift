@@ -675,6 +675,134 @@ final class InternalPartTests: XCTestCase {
     """)
   }
 
+  func testEncodeTextPartWithThoughtSignature() throws {
+    let part = InternalPart(.text("hello"), isThought: nil, thoughtSignature: "sig")
+
+    let jsonData = try encoder.encode(part)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "text" : "hello",
+      "thoughtSignature" : "sig"
+    }
+    """)
+  }
+
+  func testEncodeTextPart_nilThoughtSignatureOmitted() throws {
+    let part = InternalPart(.text("hello"), isThought: nil, thoughtSignature: nil)
+
+    let jsonData = try encoder.encode(part)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "text" : "hello"
+    }
+    """)
+  }
+
+  func testDecodeAndEncodeTextPart_nullThoughtSignatureOmitted() throws {
+    let json = """
+    {
+      "text": "hello",
+      "thoughtSignature": null
+    }
+    """
+    let jsonData = try XCTUnwrap(json.data(using: .utf8))
+
+    let part = try decoder.decode(InternalPart.self, from: jsonData)
+    let encodedData = try encoder.encode(part)
+
+    XCTAssertNil(part.thoughtSignature)
+    XCTAssertNil(part.isThought)
+    let encodedJSON = try XCTUnwrap(String(data: encodedData, encoding: .utf8))
+    XCTAssertEqual(encodedJSON, """
+    {
+      "text" : "hello"
+    }
+    """)
+  }
+
+  func testEncodeAndDecodeTextPart_emptyThoughtSignaturePreservedVerbatim() throws {
+    let part = InternalPart(.text("hello"), isThought: nil, thoughtSignature: "")
+
+    let encodedData = try encoder.encode(part)
+    let decoded = try decoder.decode(InternalPart.self, from: encodedData)
+
+    let encodedJSON = try XCTUnwrap(String(data: encodedData, encoding: .utf8))
+    XCTAssertEqual(encodedJSON, """
+    {
+      "text" : "hello",
+      "thoughtSignature" : ""
+    }
+    """)
+    XCTAssertEqual(decoded.thoughtSignature, "")
+    XCTAssertNil(decoded.isThought)
+  }
+
+  func testEncodeCodeExecutionResultPart_nilOutputWithThoughtSignature() throws {
+    let part = InternalPart(
+      .codeExecutionResult(CodeExecutionResult(outcome: .init(kind: .ok), output: nil)),
+      isThought: nil,
+      thoughtSignature: "sig"
+    )
+
+    let jsonData = try encoder.encode(part)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "codeExecutionResult" : {
+        "outcome" : "OUTCOME_OK"
+      },
+      "thoughtSignature" : "sig"
+    }
+    """)
+  }
+
+  func testModelContent_functionCallWithThoughtSignature_wireRoundTrip() throws {
+    let content = ModelContent(
+      role: "model",
+      parts: [
+        FunctionCallPart(
+          name: "someFunction",
+          args: ["arg1": .string("value1")],
+          id: "call-1",
+          thoughtSignature: "some_signature"
+        ),
+      ]
+    )
+
+    let jsonData = try encoder.encode(content)
+    let decodedContent = try decoder.decode(ModelContent.self, from: jsonData)
+
+    let json = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(json, """
+    {
+      "parts" : [
+        {
+          "functionCall" : {
+            "args" : {
+              "arg1" : "value1"
+            },
+            "id" : "call-1",
+            "name" : "someFunction"
+          },
+          "thoughtSignature" : "some_signature"
+        }
+      ],
+      "role" : "model"
+    }
+    """)
+    let part = try XCTUnwrap(decodedContent.parts.first as? FunctionCallPart)
+    XCTAssertEqual(part.name, "someFunction")
+    XCTAssertEqual(part.args, ["arg1": .string("value1")])
+    XCTAssertEqual(part.functionId, "call-1")
+    XCTAssertEqual(part.thoughtSignature, "some_signature")
+    XCTAssertFalse(part.isThought)
+  }
+
   func testEncodeUnsupportedPart_doesNotCrash() throws {
     let json = """
     {

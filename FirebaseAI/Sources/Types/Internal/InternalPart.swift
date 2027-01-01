@@ -103,7 +103,7 @@ struct CodeExecutionResult: Codable, Equatable, Sendable {
   let outcome: Outcome?
   let output: String?
 
-  init(outcome: Outcome, output: String) {
+  init(outcome: Outcome, output: String?) {
     self.outcome = outcome
     self.output = output
   }

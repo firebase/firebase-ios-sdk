@@ -257,6 +257,35 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(part3.speechMetadata, SpeechMetadata(speaker: "Jane", style: "calm"))
   }
 
+  func testAggregatedChunks_thoughtSignature_notCombined() throws {
+    let history = History(history: [])
+    let chunk1 = ModelContent(role: "model", parts: [TextPart("Regular text A")])
+    let chunk2 = ModelContent(role: "model", parts: [TextPart("Signed 1", thoughtSignature: "sig")])
+    let chunk3 = ModelContent(role: "model", parts: [TextPart("Empty sig", thoughtSignature: "")])
+    let chunk4 = ModelContent(role: "model", parts: [TextPart("Signed 2", thoughtSignature: "sig")])
+    let chunk5 = ModelContent(role: "model", parts: [TextPart("Regular text B")])
+    let chunk6 = ModelContent(role: "model", parts: [TextPart(" and C")])
+
+    let result = history.aggregatedChunks([chunk1, chunk2, chunk3, chunk4, chunk5, chunk6])
+
+    XCTAssertEqual(result.parts.count, 5)
+    let part1 = try XCTUnwrap(result.parts[0] as? TextPart)
+    XCTAssertEqual(part1.text, "Regular text A")
+    XCTAssertNil(part1.thoughtSignature)
+    let part2 = try XCTUnwrap(result.parts[1] as? TextPart)
+    XCTAssertEqual(part2.text, "Signed 1")
+    XCTAssertEqual(part2.thoughtSignature, "sig")
+    let part3 = try XCTUnwrap(result.parts[2] as? TextPart)
+    XCTAssertEqual(part3.text, "Empty sig")
+    XCTAssertEqual(part3.thoughtSignature, "")
+    let part4 = try XCTUnwrap(result.parts[3] as? TextPart)
+    XCTAssertEqual(part4.text, "Signed 2")
+    XCTAssertEqual(part4.thoughtSignature, "sig")
+    let part5 = try XCTUnwrap(result.parts[4] as? TextPart)
+    XCTAssertEqual(part5.text, "Regular text B and C")
+    XCTAssertNil(part5.thoughtSignature)
+  }
+
   func testSendMessage_unary_codeExecution_appendsHistory() async throws {
     MockURLProtocol.requestHandler = try GenerativeModelTestUtil.httpRequestHandler(
       forResource: "unary-success-code-execution",

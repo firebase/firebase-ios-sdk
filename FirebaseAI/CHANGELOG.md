@@ -1,4 +1,9 @@
 # Unreleased
+- [feature] Added `thoughtSignature` to `Part` and a `thoughtSignature`
+  parameter to the initializers of `TextPart`, `InlineDataPart`, `FileDataPart`,
+  `FunctionCallPart`, `ExecutableCodePart`, and `CodeExecutionResultPart` so
+  opaque model thought signatures can be preserved and replayed verbatim in
+  custom multi-turn `ModelContent` and `Chat` histories.
 - [feature] `GeminiLanguageModel` now forwards `ContextOptions.reasoningLevel`
   (previously ignored) to Gemini's `thinkingLevel`, mapping both built-in and
   custom levels. Previously ignored levels unsupported by the selected model now

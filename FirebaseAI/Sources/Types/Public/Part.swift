@@ -24,6 +24,14 @@ public protocol Part: PartsRepresentable, Codable, Sendable, Equatable {
   /// more "thought" parts that provide insight into how it reasoned through the prompt to arrive
   /// at the final answer. These parts will have `isThought` set to `true`.
   var isThought: Bool { get }
+
+  /// Opaque signature from the model. Send it back unchanged in later turns.
+  ///
+  /// Gemini 3 and later models may attach a thought signature to generated parts, especially
+  /// ``FunctionCallPart`` and other multi-turn outputs. When reconstructing ``ModelContent`` or
+  /// ``Chat`` history outside the SDK, preserve and replay this value verbatim on the same part to
+  /// maintain reasoning continuity and avoid HTTP 400 errors.
+  var thoughtSignature: String? { get }
 }
 
 /// A text part containing a string value.
@@ -36,19 +44,32 @@ public struct TextPart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  let thoughtSignature: String?
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  public let thoughtSignature: String?
 
   let _isThought: Bool?
 
-  /// Creates a text part with a string value.
+  /// Creates a text part with a string value and optional thought signature.
   ///
-  /// - Parameter text: The text string. For speech generation, this represents the verbatim
-  ///   transcript to be synthesized.
-  public init(_ text: String) {
-    self.init(text, speechMetadata: nil, isThought: nil, thoughtSignature: nil)
+  /// When reconstructing ``ModelContent`` or ``Chat`` history outside the SDK from a previous
+  /// response produced by Gemini 3 or later models, pass the model's ``thoughtSignature`` back
+  /// verbatim on the same part to maintain reasoning continuity and avoid HTTP 400 errors.
+  ///
+  /// > Note: Parts created with this initializer are never marked as thought summaries
+  /// > (``isThought`` is `false`). To replay a thought summary returned by the model, reuse the
+  /// > original ``TextPart`` from the response instead.
+  ///
+  /// - Parameters:
+  ///   - text: The text string. For speech generation, this represents the verbatim transcript
+  ///     to be synthesized.
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(_ text: String, thoughtSignature: String? = nil) {
+    self.init(text, speechMetadata: nil, isThought: nil, thoughtSignature: thoughtSignature)
   }
 
-  /// **[Public Preview]** Creates a text part with a string value and optional speech metadata.
+  /// **[Public Preview]** Creates a text part with a string value, speech metadata, and optional
+  /// thought signature.
   ///
   /// > Warning: The `speechMetadata` parameter is in public preview and may be subject to change.
   ///
@@ -59,6 +80,9 @@ public struct TextPart: Part {
   /// > `speaker` is required on every ``TextPart``. Omitting `speaker` in a multi-speaker request
   /// > causes the request to fail.
   ///
+  /// > Note: Parts created with this initializer are never marked as thought summaries
+  /// > (``isThought`` is `false`).
+  ///
   /// For more details, see the
   /// [Text-to-speech guide](https://firebase.google.com/docs/ai-logic/generate-speech).
   ///
@@ -66,9 +90,18 @@ public struct TextPart: Part {
   ///   - text: The text string. For speech generation, this represents the verbatim transcript
   ///     to be synthesized.
   ///   - speechMetadata: Optional ``SpeechMetadata`` configuring the speaker and delivery style for
-  ///     text-to-speech generation. Defaults to `nil`.
-  public init(_ text: String, speechMetadata: SpeechMetadata? = nil) {
-    self.init(text, speechMetadata: speechMetadata, isThought: nil, thoughtSignature: nil)
+  ///     text-to-speech generation.
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(_ text: String,
+              speechMetadata: SpeechMetadata?,
+              thoughtSignature: String? = nil) {
+    self.init(
+      text,
+      speechMetadata: speechMetadata,
+      isThought: nil,
+      thoughtSignature: thoughtSignature
+    )
   }
 
   init(_ text: String, speechMetadata: SpeechMetadata? = nil, isThought: Bool?,
@@ -103,13 +136,14 @@ public struct InlineDataPart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  let thoughtSignature: String?
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  public let thoughtSignature: String?
 
-  /// Creates an inline data part from data and a MIME type.
+  /// Creates an inline data part from data, a MIME type, and an optional thought signature.
   ///
-  /// > Important: Supported input types depend on the model on the model being used; see [input
-  ///  files and requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements)
-  ///  for more details.
+  /// > Important: Supported input types depend on the model being used; see [input files and
+  /// > requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for more
+  /// > details.
   ///
   /// - Parameters:
   ///   - data: The data representation of an image, video, audio or document; see [input files and
@@ -119,8 +153,14 @@ public struct InlineDataPart: Part {
   ///     `"video/mp4"`; see [input files and
   ///     requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for
   ///     supported values.
-  public init(data: Data, mimeType: String) {
-    self.init(InlineData(data: data, mimeType: mimeType), isThought: nil, thoughtSignature: nil)
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(data: Data, mimeType: String, thoughtSignature: String? = nil) {
+    self.init(
+      InlineData(data: data, mimeType: mimeType),
+      isThought: nil,
+      thoughtSignature: thoughtSignature
+    )
   }
 
   init(_ inlineData: InlineData, isThought: Bool?, thoughtSignature: String?) {
@@ -134,7 +174,9 @@ public struct InlineDataPart: Part {
 public struct FileDataPart: Part {
   let fileData: FileData
   let _isThought: Bool?
-  let thoughtSignature: String?
+
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  public let thoughtSignature: String?
 
   public var uri: String { fileData.fileURI }
   public var mimeType: String { fileData.mimeType }
@@ -149,8 +191,14 @@ public struct FileDataPart: Part {
   ///     or `"video/mp4"`; see [supported input files and
   ///     requirements](https://firebase.google.com/docs/ai-logic/input-file-requirements) for
   ///     supported values.
-  public init(uri: String, mimeType: String) {
-    self.init(FileData(fileURI: uri, mimeType: mimeType), isThought: nil, thoughtSignature: nil)
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(uri: String, mimeType: String, thoughtSignature: String? = nil) {
+    self.init(
+      FileData(fileURI: uri, mimeType: mimeType),
+      isThought: nil,
+      thoughtSignature: thoughtSignature
+    )
   }
 
   init(_ fileData: FileData, isThought: Bool?, thoughtSignature: String?) {
@@ -164,7 +212,11 @@ public struct FileDataPart: Part {
 public struct FunctionCallPart: Part {
   let functionCall: FunctionCall
   let _isThought: Bool?
-  let thoughtSignature: String?
+
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  ///
+  /// When reconstructing this part, pass ``functionId`` to the `id:` initializer parameter.
+  public let thoughtSignature: String?
 
   /// The name of the function to call.
   public var name: String { functionCall.name }
@@ -182,27 +234,30 @@ public struct FunctionCallPart: Part {
   /// Constructs a new function call part.
   ///
   /// > Note: A `FunctionCallPart` is typically received from the model, rather than created
-  /// manually.
+  /// > manually.
+  ///
+  /// When reconstructing ``ModelContent`` or ``Chat`` history outside the SDK from a previous
+  /// response produced by Gemini 3 or later models, pass the model's ``thoughtSignature`` back
+  /// verbatim on the same part (and pass ``functionId`` to the `id:` parameter) to maintain
+  /// reasoning continuity and avoid HTTP 400 errors.
   ///
   /// - Parameters:
   ///   - name: The name of the function to call.
   ///   - args: The function parameters and values.
-  public init(name: String, args: JSONObject) {
-    self.init(FunctionCall(name: name, args: args, id: nil), isThought: nil, thoughtSignature: nil)
-  }
-
-  /// Constructs a new function call part.
-  ///
-  /// > Note: A `FunctionCallPart` is typically received from the model, rather than created
-  /// manually.
-  ///
-  /// - Parameters:
-  ///   - name: The name of the function to call.
-  ///   - args: The function parameters and values.
-  ///   - id: Unique id of the function call. If present, the returned ``FunctionResponsePart``
-  ///     should have a matching ``FunctionResponsePart/functionId`` field.
-  public init(name: String, args: JSONObject, id: String? = nil) {
-    self.init(FunctionCall(name: name, args: args, id: id), isThought: nil, thoughtSignature: nil)
+  ///   - id: Unique id of the function call (exposed as ``functionId``). If present, the returned
+  ///     ``FunctionResponsePart`` should have a matching ``FunctionResponsePart/functionId``
+  ///     field. Defaults to `nil`.
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(name: String,
+              args: JSONObject,
+              id: String? = nil,
+              thoughtSignature: String? = nil) {
+    self.init(
+      FunctionCall(name: name, args: args, id: id),
+      isThought: nil,
+      thoughtSignature: thoughtSignature
+    )
   }
 
   init(_ functionCall: FunctionCall, isThought: Bool? = nil, thoughtSignature: String? = nil) {
@@ -220,7 +275,12 @@ public struct FunctionCallPart: Part {
 public struct FunctionResponsePart: Part {
   let functionResponse: FunctionResponse
   let _isThought: Bool?
-  let thoughtSignature: String?
+
+  /// Opaque signature from the model, if any; see ``Part/thoughtSignature``.
+  ///
+  /// Function responses originate from the client rather than the model, so this value is
+  /// typically `nil`.
+  public let thoughtSignature: String?
 
   /// Matching ``FunctionCallPart/functionId`` for a ``FunctionCallPart``, if one was provided.
   public var functionId: String? { functionResponse.id }
@@ -284,7 +344,9 @@ public struct ExecutableCodePart: Part {
 
   let executableCode: ExecutableCode
   let _isThought: Bool?
-  let thoughtSignature: String?
+
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  public let thoughtSignature: String?
 
   /// The language of the code.
   public var language: ExecutableCodePart.Language {
@@ -305,11 +367,20 @@ public struct ExecutableCodePart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  public init(language: ExecutableCodePart.Language, code: String) {
+  /// Constructs a new executable code part.
+  ///
+  /// - Parameters:
+  ///   - language: The language of the code.
+  ///   - code: The code that was executed.
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(language: ExecutableCodePart.Language,
+              code: String,
+              thoughtSignature: String? = nil) {
     self.init(
       ExecutableCode(language: language.internalLanguage, code: code),
       isThought: nil,
-      thoughtSignature: nil
+      thoughtSignature: thoughtSignature
     )
   }
 
@@ -346,7 +417,9 @@ public struct CodeExecutionResultPart: Part {
 
   let codeExecutionResult: CodeExecutionResult
   let _isThought: Bool?
-  let thoughtSignature: String?
+
+  /// Opaque signature from the model; see ``Part/thoughtSignature``.
+  public let thoughtSignature: String?
 
   /// The outcome of the code execution.
   public var outcome: CodeExecutionResultPart.Outcome {
@@ -364,11 +437,20 @@ public struct CodeExecutionResultPart: Part {
 
   public var isThought: Bool { _isThought ?? false }
 
-  public init(outcome: CodeExecutionResultPart.Outcome, output: String) {
+  /// Constructs a new code execution result part.
+  ///
+  /// - Parameters:
+  ///   - outcome: The outcome of the code execution.
+  ///   - output: The output of the code execution, or `nil` if no output was produced.
+  ///   - thoughtSignature: Opaque signature from the model. Send it back unchanged in later turns.
+  ///     Defaults to `nil`.
+  public init(outcome: CodeExecutionResultPart.Outcome,
+              output: String?,
+              thoughtSignature: String? = nil) {
     self.init(
       codeExecutionResult: CodeExecutionResult(outcome: outcome.internalOutcome, output: output),
       isThought: nil,
-      thoughtSignature: nil
+      thoughtSignature: thoughtSignature
     )
   }
 
