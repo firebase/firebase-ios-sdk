@@ -1,4 +1,8 @@
 # Unreleased
+- [fixed] Remote Config no longer gets stuck with missing parameters when the
+  app is terminated while a newly fetched template is being saved. Previously,
+  later fetches succeeded without restoring the missing values until a new
+  template was published or the app was reinstalled. (#17302)
 - [fixed] Remote Config fetches back off again when the backend responds with
   HTTP 429, 500, 503, or 504 after an earlier successful fetch. Fetches during
   the backoff period fail with `RemoteConfigError.throttled`

@@ -610,11 +610,48 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
                               updateCompletionHandler:updateCompletionHandler];
       }
 
+      void (^finalizeFetch)(BOOL) = ^(BOOL configPersisted) {
+        dispatch_async(strongSelf->_lockQueue, ^{
+          // We had a successful fetch. Update the current eTag in settings only after the fetched
+          // config transaction commits, so an interrupted or failed DB write cannot leave a newer
+          // ETag paired with missing/partial config (#17302). Also update if the server sent a full
+          // UPDATE, so that activate applies the new values (#15764).
+          if (configPersisted) {
+            NSString *latestETag =
+                [((NSHTTPURLResponse *)response) valueForHTTPHeaderField:kETagHeaderName];
+            BOOL isUpdate = [fetchedConfig[RCNFetchResponseKeyState]
+                isEqualToString:RCNFetchResponseKeyStateUpdate];
+            if (!strongSelf->_settings.lastETag ||
+                !([strongSelf->_settings.lastETag isEqualToString:latestETag]) || isUpdate) {
+              strongSelf->_settings.lastETag = latestETag;
+            }
+          } else {
+            // The write failed, but the config is in memory. Record the update time so `activate`
+            // still applies it, and leave `lastETag` alone so the next fetch is a full UPDATE.
+            strongSelf->_settings.lastETagUpdateTime = [[NSDate date] timeIntervalSince1970];
+          }
+          // Compute config update after successful fetch
+          NSString *templateVersionNumber;
+          @synchronized(strongSelf) {
+            templateVersionNumber = strongSelf->_templateVersionNumber;
+          }
+          [strongSelf->_content
+              getConfigUpdateForNamespace:strongSelf->_FIRNamespace
+                        completionHandler:^(FIRRemoteConfigUpdate *update) {
+                          [strongSelf->_settings
+                              updateMetadataWithFetchSuccessStatus:YES
+                                                   templateVersion:templateVersionNumber];
+                          [strongSelf reportCompletionWithStatus:FIRRemoteConfigFetchStatusSuccess
+                                                      withUpdate:update
+                                                       withError:nil
+                                               completionHandler:completionHandler
+                                         updateCompletionHandler:updateCompletionHandler];
+                        }];
+        });
+      };
+
       // Add the fetched config to the database.
       if (fetchedConfig) {
-        // Update config content to cache and DB.
-        [strongSelf->_content updateConfigContentWithResponse:fetchedConfig
-                                                 forNamespace:strongSelf->_FIRNamespace];
         // Update experiments only for 3p namespace
         NSString *namespace = [strongSelf->_FIRNamespace
             substringToIndex:[strongSelf->_FIRNamespace rangeOfString:@":"].location];
@@ -626,37 +663,20 @@ static NSInteger const kRCNFetchResponseHTTPStatusCodeGatewayTimeout = 504;
         @synchronized(strongSelf) {
           strongSelf->_templateVersionNumber = [strongSelf getTemplateVersionNumber:fetchedConfig];
         }
+
+        // Update config content to cache and DB; persist ETag only after DB commit succeeds.
+        if (strongSelf->_content) {
+          [strongSelf->_content updateConfigContentWithResponse:fetchedConfig
+                                                   forNamespace:strongSelf->_FIRNamespace
+                                              completionHandler:finalizeFetch];
+        } else {
+          finalizeFetch(NO);
+        }
       } else {
         FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000063",
                     @"Empty response with no fetched config.");
+        finalizeFetch(YES);
       }
-
-      // We had a successful fetch. Update the current eTag in settings if different, or if the
-      // server sent a full UPDATE, so that activate applies the new values (#15764).
-      NSString *latestETag = ((NSHTTPURLResponse *)response).allHeaderFields[kETagHeaderName];
-      BOOL isUpdate =
-          [fetchedConfig[RCNFetchResponseKeyState] isEqualToString:RCNFetchResponseKeyStateUpdate];
-      if (!strongSelf->_settings.lastETag ||
-          !([strongSelf->_settings.lastETag isEqualToString:latestETag]) || isUpdate) {
-        strongSelf->_settings.lastETag = latestETag;
-      }
-      // Compute config update after successful fetch
-      NSString *templateVersionNumber;
-      @synchronized(strongSelf) {
-        templateVersionNumber = strongSelf->_templateVersionNumber;
-      }
-      [strongSelf->_content
-          getConfigUpdateForNamespace:strongSelf->_FIRNamespace
-                    completionHandler:^(FIRRemoteConfigUpdate *update) {
-                      [strongSelf->_settings
-                          updateMetadataWithFetchSuccessStatus:YES
-                                               templateVersion:templateVersionNumber];
-                      [strongSelf reportCompletionWithStatus:FIRRemoteConfigFetchStatusSuccess
-                                                  withUpdate:update
-                                                   withError:nil
-                                           completionHandler:completionHandler
-                                     updateCompletionHandler:updateCompletionHandler];
-                    }];
     });
   };
 

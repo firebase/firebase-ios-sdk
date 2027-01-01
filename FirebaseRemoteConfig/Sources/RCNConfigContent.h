@@ -54,6 +54,12 @@ typedef NS_ENUM(NSInteger, RCNDBSource) {
 - (void)updateConfigContentWithResponse:(NSDictionary *)response
                            forNamespace:(NSString *)FIRNamespace;
 
+/// Update config content from fetch response in JSON format and invoke completionHandler after
+/// any database persistence finishes.
+- (void)updateConfigContentWithResponse:(NSDictionary *)response
+                           forNamespace:(NSString *)FIRNamespace
+                      completionHandler:(void (^)(BOOL success))completionHandler;
+
 /// Copy from a given dictionary to one of the data source.
 /// @param fromDictionary The data to copy from.
 /// @param source       The data source to copy to(pending/active/default).

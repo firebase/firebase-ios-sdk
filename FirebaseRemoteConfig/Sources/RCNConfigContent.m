@@ -153,13 +153,6 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
       }];
 }
 
-/// Update the current config result to main table.
-/// @param values Values in a row to write to the table.
-/// @param source The source the config data is coming from. It determines which table to write to.
-- (void)updateMainTableWithValues:(NSArray *)values fromSource:(RCNDBSource)source {
-  [_DBManager insertMainTableWithValues:values fromSource:source completionHandler:nil];
-}
-
 #pragma mark - update
 /// This function is for copying dictionary when user set up a default config or when user clicks
 /// activate. For now the DBSource can only be Active or Default.
@@ -196,13 +189,10 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
       break;
   }
 
-  // Completely wipe out DB first.
-  [_DBManager deleteRecordFromMainTableWithNamespace:FIRNamespace
-                                    bundleIdentifier:_bundleIdentifier
-                                          fromSource:DBSource];
-
   toDict[FIRNamespace] = [[NSMutableDictionary alloc] init];
   NSDictionary *config = fromDict[FIRNamespace];
+  NSMutableDictionary<NSString *, NSData *> *entriesToStore =
+      [[NSMutableDictionary alloc] initWithCapacity:config.count];
   for (NSString *key in config) {
     if (DBSource == RCNDBSourceDefault) {
       NSObject *value = config[key];
@@ -244,20 +234,31 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
       }
       toDict[FIRNamespace][key] = [[FIRRemoteConfigValue alloc] initWithData:valueData
                                                                       source:source];
-      NSArray *values = @[ _bundleIdentifier, FIRNamespace, key, valueData ];
-      [self updateMainTableWithValues:values fromSource:DBSource];
+      entriesToStore[key] = valueData;
     } else {
       FIRRemoteConfigValue *value = config[key];
       toDict[FIRNamespace][key] = [[FIRRemoteConfigValue alloc] initWithData:value.dataValue
                                                                       source:source];
-      NSArray *values = @[ _bundleIdentifier, FIRNamespace, key, value.dataValue ];
-      [self updateMainTableWithValues:values fromSource:DBSource];
+      entriesToStore[key] = value.dataValue;
     }
   }
+  [_DBManager replaceMainTableWithNamespace:FIRNamespace
+                           bundleIdentifier:_bundleIdentifier
+                                 fromSource:DBSource
+                                    entries:entriesToStore
+                          completionHandler:nil];
 }
 
 - (void)updateConfigContentWithResponse:(NSDictionary *)response
                            forNamespace:(NSString *)currentNamespace {
+  [self updateConfigContentWithResponse:response
+                           forNamespace:currentNamespace
+                      completionHandler:nil];
+}
+
+- (void)updateConfigContentWithResponse:(NSDictionary *)response
+                           forNamespace:(NSString *)currentNamespace
+                      completionHandler:(void (^)(BOOL success))completionHandler {
   // Make sure database load has completed.
   [self checkAndWaitForInitialDatabaseLoad];
   NSString *state = response[RCNFetchResponseKeyState];
@@ -265,6 +266,9 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   if (![state isKindOfClass:[NSString class]]) {
     FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000049",
                 @"State field in fetch response is missing or not a string.");
+    if (completionHandler) {
+      completionHandler(YES);
+    }
     return;
   }
   FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000059",
@@ -273,28 +277,38 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
 
   if ([state isEqualToString:RCNFetchResponseKeyStateNoChange]) {
     [self handleNoChangeStateForConfigNamespace:currentNamespace];
+    if (completionHandler) {
+      completionHandler(YES);
+    }
     return;
   }
 
   /// Handle empty config state
   if ([state isEqualToString:RCNFetchResponseKeyStateEmptyConfig]) {
-    [self handleEmptyConfigStateForConfigNamespace:currentNamespace];
+    [self handleEmptyConfigStateForConfigNamespace:currentNamespace
+                                 completionHandler:completionHandler];
     return;
   }
 
   /// Handle no template state.
   if ([state isEqualToString:RCNFetchResponseKeyStateNoTemplate]) {
-    [self handleNoTemplateStateForConfigNamespace:currentNamespace];
+    [self handleNoTemplateStateForConfigNamespace:currentNamespace
+                                completionHandler:completionHandler];
     return;
   }
 
   /// Handle update state
   if ([state isEqualToString:RCNFetchResponseKeyStateUpdate]) {
-    [self handleUpdateStateForConfigNamespace:currentNamespace
-                                  withEntries:response[RCNFetchResponseKeyEntries]];
     [self handleUpdatePersonalization:response[RCNFetchResponseKeyPersonalizationMetadata]];
     [self handleUpdateRolloutFetchedMetadata:response[RCNFetchResponseKeyRolloutMetadata]];
+    [self handleUpdateStateForConfigNamespace:currentNamespace
+                                  withEntries:response[RCNFetchResponseKeyEntries]
+                            completionHandler:completionHandler];
     return;
+  }
+
+  if (completionHandler) {
+    completionHandler(YES);
   }
 }
 
@@ -324,29 +338,57 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   }
 }
 
-- (void)handleEmptyConfigStateForConfigNamespace:(NSString *)currentNamespace {
-  if (_fetchedConfig[currentNamespace]) {
-    [_fetchedConfig[currentNamespace] removeAllObjects];
-  } else {
-    // If namespace has empty status and it doesn't exist in _fetchedConfig, we will
-    // still add an entry for that namespace. Even if it will not be persisted in database.
-    // TODO: Add generics for all collection types.
-    _fetchedConfig[currentNamespace] = [[NSMutableDictionary alloc] init];
+- (void)handleEmptyConfigStateForConfigNamespace:(NSString *)currentNamespace
+                               completionHandler:(void (^)(BOOL success))completionHandler {
+  @synchronized(self) {
+    if (_fetchedConfig[currentNamespace]) {
+      [_fetchedConfig[currentNamespace] removeAllObjects];
+    } else {
+      // If namespace has empty status and it doesn't exist in _fetchedConfig, we will
+      // still add an entry for that namespace. Even if it will not be persisted in database.
+      // TODO: Add generics for all collection types.
+      _fetchedConfig[currentNamespace] = [[NSMutableDictionary alloc] init];
+    }
   }
-  [_DBManager deleteRecordFromMainTableWithNamespace:currentNamespace
-                                    bundleIdentifier:_bundleIdentifier
-                                          fromSource:RCNDBSourceFetched];
+  if (_DBManager) {
+    [_DBManager replaceMainTableWithNamespace:currentNamespace
+                             bundleIdentifier:_bundleIdentifier
+                                   fromSource:RCNDBSourceFetched
+                                      entries:@{}
+                            completionHandler:^(BOOL success, NSDictionary *result) {
+                              if (completionHandler) {
+                                completionHandler(success);
+                              }
+                            }];
+  } else if (completionHandler) {
+    completionHandler(YES);
+  }
 }
 
-- (void)handleNoTemplateStateForConfigNamespace:(NSString *)currentNamespace {
+- (void)handleNoTemplateStateForConfigNamespace:(NSString *)currentNamespace
+                              completionHandler:(void (^)(BOOL success))completionHandler {
   // Remove the namespace.
-  [_fetchedConfig removeObjectForKey:currentNamespace];
-  [_DBManager deleteRecordFromMainTableWithNamespace:currentNamespace
-                                    bundleIdentifier:_bundleIdentifier
-                                          fromSource:RCNDBSourceFetched];
+  @synchronized(self) {
+    [_fetchedConfig removeObjectForKey:currentNamespace];
+  }
+  if (_DBManager) {
+    [_DBManager replaceMainTableWithNamespace:currentNamespace
+                             bundleIdentifier:_bundleIdentifier
+                                   fromSource:RCNDBSourceFetched
+                                      entries:@{}
+                            completionHandler:^(BOOL success, NSDictionary *result) {
+                              if (completionHandler) {
+                                completionHandler(success);
+                              }
+                            }];
+  } else if (completionHandler) {
+    completionHandler(YES);
+  }
 }
+
 - (void)handleUpdateStateForConfigNamespace:(NSString *)currentNamespace
-                                withEntries:(NSDictionary *)entries {
+                                withEntries:(NSDictionary *)entries
+                          completionHandler:(void (^)(BOOL success))completionHandler {
   FIRLogDebug(kFIRLoggerRemoteConfig, @"I-RCN000058", @"Update config in DB for namespace:%@",
               currentNamespace);
   // A missing `entries` is a valid empty config; only a present value with the wrong type is
@@ -354,12 +396,14 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
   if (entries && ![entries isKindOfClass:[NSDictionary class]]) {
     FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000079",
                 @"Entries field in fetch response is not a dictionary. Update dropped.");
+    if (completionHandler) {
+      completionHandler(NO);
+    }
     return;
   }
-  // Clear before updating
-  [_DBManager deleteRecordFromMainTableWithNamespace:currentNamespace
-                                    bundleIdentifier:_bundleIdentifier
-                                          fromSource:RCNDBSourceFetched];
+
+  NSMutableDictionary<NSString *, NSData *> *entriesToStore =
+      [[NSMutableDictionary alloc] initWithCapacity:entries.count];
 
   @synchronized(self) {
     if ([_fetchedConfig objectForKey:currentNamespace]) {
@@ -382,9 +426,22 @@ const NSTimeInterval kDatabaseLoadTimeoutSecs = 30.0;
       }
       _fetchedConfig[currentNamespace][key] =
           [[FIRRemoteConfigValue alloc] initWithData:valueData source:FIRRemoteConfigSourceRemote];
-      NSArray *values = @[ _bundleIdentifier, currentNamespace, key, valueData ];
-      [self updateMainTableWithValues:values fromSource:RCNDBSourceFetched];
+      entriesToStore[key] = valueData;
     }
+  }
+
+  if (_DBManager) {
+    [_DBManager replaceMainTableWithNamespace:currentNamespace
+                             bundleIdentifier:_bundleIdentifier
+                                   fromSource:RCNDBSourceFetched
+                                      entries:entriesToStore
+                            completionHandler:^(BOOL success, NSDictionary *result) {
+                              if (completionHandler) {
+                                completionHandler(success);
+                              }
+                            }];
+  } else if (completionHandler) {
+    completionHandler(YES);
   }
 }
 

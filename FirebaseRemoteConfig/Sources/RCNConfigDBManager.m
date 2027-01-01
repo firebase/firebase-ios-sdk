@@ -347,10 +347,11 @@ static NSArray *RemoteConfigMetadataTableColumnsInOrder(void) {
 #pragma mark - execute
 - (BOOL)executeQuery:(const char *)SQL {
   RCN_MUST_NOT_BE_MAIN_THREAD();
-  char *error;
+  char *error = NULL;
   if (sqlite3_exec(_database, SQL, nil, nil, &error) != SQLITE_OK) {
     FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000012", @"Failed to execute query with error %s.",
-                error);
+                error ? error : "unknown");
+    sqlite3_free(error);
     return NO;
   }
   return YES;
@@ -421,65 +422,110 @@ static NSArray *RemoteConfigMetadataTableColumnsInOrder(void) {
   return YES;
 }
 
-- (void)insertMainTableWithValues:(NSArray *)values
-                       fromSource:(RCNDBSource)source
-                completionHandler:(RCNDBCompletion)handler {
+- (void)replaceMainTableWithNamespace:(NSString *)namespace_p
+                     bundleIdentifier:(NSString *)bundleIdentifier
+                           fromSource:(RCNDBSource)source
+                              entries:(NSDictionary<NSString *, NSData *> *)entries
+                    completionHandler:(RCNDBCompletion)handler {
+  NSString *namespaceCopy = [namespace_p copy];
+  NSString *bundleIdentifierCopy = [bundleIdentifier copy];
+  NSDictionary<NSString *, NSData *> *entriesCopy = [entries copy];
   __weak RCNConfigDBManager *weakSelf = self;
   dispatch_async(_databaseOperationQueue, ^{
-    BOOL success = [weakSelf insertMainTableWithValues:values fromSource:source];
+    RCNConfigDBManager *strongSelf = weakSelf;
+    BOOL success = NO;
+    if (strongSelf) {
+      success = [strongSelf replaceMainTableWithNamespace:namespaceCopy
+                                         bundleIdentifier:bundleIdentifierCopy
+                                               fromSource:source
+                                                  entries:entriesCopy];
+    }
     if (handler) {
-      dispatch_async(dispatch_get_main_queue(), ^{
+      dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         handler(success, nil);
       });
     }
   });
 }
 
-- (BOOL)insertMainTableWithValues:(NSArray *)values fromSource:(RCNDBSource)source {
+- (BOOL)replaceMainTableWithNamespace:(NSString *)namespace_p
+                     bundleIdentifier:(NSString *)bundleIdentifier
+                           fromSource:(RCNDBSource)source
+                              entries:(NSDictionary<NSString *, NSData *> *)entries {
   RCN_MUST_NOT_BE_MAIN_THREAD();
-  if (values.count != 4) {
-    FIRLogError(kFIRLoggerRemoteConfig, @"I-RCN000013",
-                @"Failed to insert config record. Wrong number of give parameters, current "
-                @"number is %ld, correct number is 4.",
-                (long)values.count);
+  if (!_database || !bundleIdentifier || !namespace_p) {
     return NO;
   }
-  const char *SQL = "INSERT INTO " RCNTableNameMain
-                    " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
+
+  const char *deleteSQL =
+      "DELETE FROM " RCNTableNameMain " WHERE bundle_identifier = ? and namespace = ?";
+  const char *insertSQL = "INSERT INTO " RCNTableNameMain
+                          " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
   if (source == RCNDBSourceDefault) {
-    SQL = "INSERT INTO " RCNTableNameMainDefault
-          " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
+    deleteSQL =
+        "DELETE FROM " RCNTableNameMainDefault " WHERE bundle_identifier = ? and namespace = ?";
+    insertSQL = "INSERT INTO " RCNTableNameMainDefault
+                " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
   } else if (source == RCNDBSourceActive) {
-    SQL = "INSERT INTO " RCNTableNameMainActive
-          " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
+    deleteSQL =
+        "DELETE FROM " RCNTableNameMainActive " WHERE bundle_identifier = ? and namespace = ?";
+    insertSQL = "INSERT INTO " RCNTableNameMainActive
+                " (bundle_identifier, namespace, key, value) values (?, ?, ?, ?)";
   }
 
-  sqlite3_stmt *statement = [self prepareSQL:SQL];
-  if (!statement) {
+  if (![self executeQuery:"BEGIN IMMEDIATE TRANSACTION"]) {
     return NO;
   }
 
-  NSString *aString = values[0];
-  if (![self bindStringToStatement:statement index:1 string:aString]) {
-    return [self logErrorWithSQL:SQL finalizeStatement:statement returnValue:NO];
+  BOOL success = [self executeQuery:deleteSQL withParams:@[ bundleIdentifier, namespace_p ]];
+  if (success && entries.count > 0) {
+    sqlite3_stmt *statement = [self prepareSQL:insertSQL];
+    if (!statement) {
+      success = NO;
+    } else {
+      const char *bundleIDUTF8 = [bundleIdentifier UTF8String];
+      const char *namespaceUTF8 = [namespace_p UTF8String];
+      for (NSString *key in entries) {
+        NSData *blobData = entries[key];
+        if (![key isKindOfClass:[NSString class]] || ![blobData isKindOfClass:[NSData class]]) {
+          success = NO;
+          break;
+        }
+        const void *blobBytes = blobData.length > 0 ? blobData.bytes : "";
+        if (sqlite3_bind_text(statement, 1, bundleIDUTF8, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_text(statement, 2, namespaceUTF8, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_text(statement, 3, [key UTF8String], -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_blob(statement, 4, blobBytes, (int)blobData.length, SQLITE_TRANSIENT) !=
+                SQLITE_OK ||
+            sqlite3_step(statement) != SQLITE_DONE) {
+          [self logErrorWithSQL:insertSQL finalizeStatement:statement returnValue:NO];
+          statement = NULL;
+          success = NO;
+          break;
+        }
+        sqlite3_reset(statement);
+        sqlite3_clear_bindings(statement);
+      }
+      if (statement) {
+        sqlite3_finalize(statement);
+      }
+    }
   }
-  aString = values[1];
-  if (![self bindStringToStatement:statement index:2 string:aString]) {
-    return [self logErrorWithSQL:SQL finalizeStatement:statement returnValue:NO];
+
+  if (success) {
+    if (![self executeQuery:"COMMIT TRANSACTION"]) {
+      if (sqlite3_get_autocommit(_database) == 0) {
+        [self executeQuery:"ROLLBACK TRANSACTION"];
+      }
+      return NO;
+    }
+    return YES;
   }
-  aString = values[2];
-  if (![self bindStringToStatement:statement index:3 string:aString]) {
-    return [self logErrorWithSQL:SQL finalizeStatement:statement returnValue:NO];
+
+  if (sqlite3_get_autocommit(_database) == 0) {
+    [self executeQuery:"ROLLBACK TRANSACTION"];
   }
-  NSData *blobData = values[3];
-  if (sqlite3_bind_blob(statement, 4, blobData.bytes, (int)blobData.length, NULL) != SQLITE_OK) {
-    return [self logErrorWithSQL:SQL finalizeStatement:statement returnValue:NO];
-  }
-  if (sqlite3_step(statement) != SQLITE_DONE) {
-    return [self logErrorWithSQL:SQL finalizeStatement:statement returnValue:NO];
-  }
-  sqlite3_finalize(statement);
-  return YES;
+  return NO;
 }
 
 - (void)insertExperimentTableWithKey:(NSString *)key
@@ -1105,27 +1151,6 @@ static NSArray *RemoteConfigMetadataTableColumnsInOrder(void) {
 }
 
 #pragma mark - delete
-- (void)deleteRecordFromMainTableWithNamespace:(NSString *)namespace_p
-                              bundleIdentifier:(NSString *)bundleIdentifier
-                                    fromSource:(RCNDBSource)source {
-  __weak RCNConfigDBManager *weakSelf = self;
-  dispatch_async(_databaseOperationQueue, ^{
-    RCNConfigDBManager *strongSelf = weakSelf;
-    if (!strongSelf) {
-      return;
-    }
-    NSArray *params = @[ bundleIdentifier, namespace_p ];
-    const char *SQL =
-        "DELETE FROM " RCNTableNameMain " WHERE bundle_identifier = ? and namespace = ?";
-    if (source == RCNDBSourceDefault) {
-      SQL = "DELETE FROM " RCNTableNameMainDefault " WHERE bundle_identifier = ? and namespace = ?";
-    } else if (source == RCNDBSourceActive) {
-      SQL = "DELETE FROM " RCNTableNameMainActive " WHERE bundle_identifier = ? and namespace = ?";
-    }
-    [strongSelf executeQuery:SQL withParams:params];
-  });
-}
-
 - (void)deleteRecordWithBundleIdentifier:(NSString *)bundleIdentifier
                                namespace:(NSString *)namespace {
   __weak RCNConfigDBManager *weakSelf = self;
