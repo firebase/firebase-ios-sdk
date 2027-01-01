@@ -1383,6 +1383,32 @@ class UserTests: RPCBaseTests {
     waitForExpectations(timeout: 5)
   }
 
+  /** @fn testReauthenticateWithEmailLinkCredentialNotASignInLink
+      @brief Tests that @c reauthenticateWithCredential:completion: fails with an error, and sends
+          no request, when the credential's link is not an email sign-in link.
+   */
+  func testReauthenticateWithEmailLinkCredentialNotASignInLink() {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    signInWithEmailPasswordReturnFakeUser { user in
+      self.rpcIssuer.request = nil
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: "https://www.example.com/?apiKey=testAPIKey"
+      )
+      user.reauthenticate(with: emailCredential) { reauthenticatedAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(reauthenticatedAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        XCTAssertNil(self.rpcIssuer.request)
+        // User is still signed in.
+        XCTAssertEqual(self.auth?.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
   /** @fn testLinkAndRetrieveDataSuccess (and old testLinkCredentialSuccess)
       @brief Tests the flow of a successful @c linkWithCredential call.
    */
@@ -1636,6 +1662,66 @@ class UserTests: RPCBaseTests {
         XCTAssertNil(error)
         XCTAssertEqual(auth.currentUser, user)
         XCTAssertEqual(user, linkAuthResult?.user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
+  /** @fn testLinkWithEmailLinkCredentialWithEmptyCode
+      @brief Tests that linking with an email link credential fails with an error, and sends no
+          request, when the code in the link is empty.
+   */
+  func testLinkWithEmailLinkCredentialWithEmptyCode() throws {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    let auth = try XCTUnwrap(auth)
+    signInWithFacebookCredential { user in
+      self.rpcIssuer.request = nil
+      // No request is expected. If one is sent, fail, and answer it so that the test can finish.
+      self.rpcIssuer.respondBlock = {
+        XCTFail("A request was sent for a link with an empty code.")
+        return try self.rpcIssuer.respond(serverErrorMessage: "INVALID_OOB_CODE")
+      }
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: "https://www.example.com/?apiKey=testAPIKey&mode=signIn&oobCode="
+      )
+      user.link(with: emailCredential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        XCTAssertNil(self.rpcIssuer.request)
+        // The user is still signed in.
+        XCTAssertEqual(auth.currentUser, user)
+        expectation.fulfill()
+      }
+    }
+    waitForExpectations(timeout: 5)
+  }
+
+  /** @fn testLinkWithEmailLinkCredentialWithoutCode
+      @brief Tests that linking with an email link credential fails with an error, and sends no
+          request, when the link has no code.
+   */
+  func testLinkWithEmailLinkCredentialWithoutCode() throws {
+    setFakeGetAccountProvider()
+    let expectation = self.expectation(description: #function)
+    let auth = try XCTUnwrap(auth)
+    signInWithFacebookCredential { user in
+      XCTAssertNotNil(user)
+      self.rpcIssuer.request = nil
+      let emailCredential = EmailAuthProvider.credential(
+        withEmail: self.kEmail,
+        link: "https://www.example.com/?apiKey=testAPIKey&mode=signIn"
+      )
+      user.link(with: emailCredential) { linkAuthResult, error in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(linkAuthResult)
+        XCTAssertEqual((error as? NSError)?.code, AuthErrorCode.invalidActionCode.rawValue)
+        XCTAssertNil(self.rpcIssuer.request)
+        // The user is still signed in.
+        XCTAssertEqual(auth.currentUser, user)
         expectation.fulfill()
       }
     }
