@@ -66,10 +66,12 @@ NSString *const kFIRMessagingFirebaseHeartbeatKey = @"X-firebase-client-log-type
   if ([checkinVersionInfo isKindOfClass:[NSString class]]) {
     [request setValue:checkinVersionInfo forHTTPHeaderField:@"info"];
   }
-  [request setValue:[FIRApp firebaseUserAgent]
-      forHTTPHeaderField:kFIRMessagingFirebaseUserAgentKey];
-  [request setValue:@([self.heartbeatLogger heartbeatCodeForToday]).stringValue
-      forHTTPHeaderField:kFIRMessagingFirebaseHeartbeatKey];
+  if ([[FIRApp defaultApp] isDataCollectionDefaultEnabled]) {
+    [request setValue:[FIRApp firebaseUserAgent]
+        forHTTPHeaderField:kFIRMessagingFirebaseUserAgentKey];
+    [request setValue:@([self.heartbeatLogger heartbeatCodeForToday]).stringValue
+        forHTTPHeaderField:kFIRMessagingFirebaseHeartbeatKey];
+  }
 
   // Build form-encoded body
   NSString *deviceAuthID = self.checkinPreferences.deviceID;

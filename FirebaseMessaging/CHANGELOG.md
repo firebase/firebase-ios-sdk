@@ -1,4 +1,7 @@
 # Unreleased
+- [fixed] Messaging no longer sends the Firebase user agent and heartbeat
+  headers when it requests an FCM token while
+  `FirebaseApp.isDataCollectionDefaultEnabled` is `false`. (#17319)
 - [fixed] Fixed duplicate detection for `content-available` messages whose
   `gcm.message_id` contains non-ASCII characters. Two different messages could
   be treated as the same one, so Messaging skipped its own handling of the
