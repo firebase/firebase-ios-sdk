@@ -26,5 +26,5 @@
  The password.
  */
 
-#define KUSER_NAME $KUSER_NAME
-#define KPASSWORD $KPASSWORD
+#define KUSER_NAME @""
+#define KPASSWORD @""
