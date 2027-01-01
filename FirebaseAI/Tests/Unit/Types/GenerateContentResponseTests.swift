@@ -108,6 +108,59 @@ final class GenerateContentResponseTests: XCTestCase {
     )
   }
 
+  func testGenerateContentResponse_audioTranscriptionParts_excludesThoughtsAndTextStaysNil() {
+    let thoughtTranscription = AudioTranscriptionPart(
+      AudioTranscription(text: "Internal reasoning", speakerLabel: "Speaker 1"),
+      isThought: true,
+      thoughtSignature: nil
+    )
+    let transcriptPart = AudioTranscriptionPart(
+      text: "Hello there.",
+      speakerLabel: "Speaker 1",
+      words: [WordTimestamp(word: "Hello", startOffset: 0.16, endOffset: 0.48)]
+    )
+    let secondCandidatePart = AudioTranscriptionPart(text: "Second candidate", speakerLabel: "S2")
+    let firstCandidate = Candidate(
+      content: ModelContent(parts: [thoughtTranscription, transcriptPart]),
+      safetyRatings: [],
+      finishReason: .stop,
+      citationMetadata: nil
+    )
+    let secondCandidate = Candidate(
+      content: ModelContent(parts: [secondCandidatePart]),
+      safetyRatings: [],
+      finishReason: .stop,
+      citationMetadata: nil
+    )
+    let response = GenerateContentResponse(candidates: [firstCandidate, secondCandidate])
+    var loggedCodes: [AILog.MessageCode] = []
+    AILog.logInterceptor = { _, code, _ in
+      loggedCodes.append(code)
+    }
+    defer { AILog.logInterceptor = nil }
+
+    let transcriptionParts = response.audioTranscriptionParts
+    let text = response.text
+
+    XCTAssertEqual(transcriptionParts, [transcriptPart])
+    XCTAssertNil(text)
+    XCTAssertEqual(loggedCodes, [.generateContentResponseNoText])
+  }
+
+  func testGenerateContentResponse_audioTranscriptionParts_noCandidatesLogsError() {
+    var loggedCodes: [AILog.MessageCode] = []
+    AILog.logInterceptor = { _, code, _ in
+      loggedCodes.append(code)
+    }
+    defer { AILog.logInterceptor = nil }
+    let response = GenerateContentResponse(candidates: [])
+
+    let transcriptionParts = response.audioTranscriptionParts
+
+    XCTAssertTrue(transcriptionParts.isEmpty)
+    XCTAssertEqual(loggedCodes, [.generateContentResponseNoCandidates])
+  }
+
   func testGenerateContentResponse_noCandidates_logging() throws {
     var loggedCodes: [AILog.MessageCode] = []
     AILog.logInterceptor = { level, code, message in

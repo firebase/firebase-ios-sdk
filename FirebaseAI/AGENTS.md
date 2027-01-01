@@ -57,10 +57,14 @@ Data types used in the FirebaseAI library.
 
 - **`Backend.swift`**: Used to configure the backend API (Agent Platform Gemini API or Gemini Developer API).
 - **`ImageConfig.swift`**: Defines the `ImageConfig` struct, used for configuring generated image properties like aspect ratio and size.
-- **`Part.swift`**: Defines the `Part` protocol and conforming structs (Text, InlineData, FunctionCall, etc.).
+- **`Part.swift`**: Defines the `Part` protocol and conforming structs (Text,
+  InlineData, FunctionCall, AudioTranscription, etc.) as well as
+  `WordTimestamp`.
 - **`ResponseModality.swift`**: Represents types of data a model can produce (text, image, audio).
 - **`Schema.swift`**: Allows definition of input and output data types for function calling.
 - **`ThinkingConfig.swift`**: Controls the "thinking" behavior of compatible Gemini models.
+- **`TranslationConfig.swift`**: Configures speech-to-speech translation for
+  Gemini Live API sessions (`targetLanguageCode`, `echoTargetLanguage`).
 - **`URLContextMetadata.swift`**: Metadata related to the `GenerativeModel.Tool.urlContext()` tool.
 - **`URLMetadata.swift`**: Metadata for a single URL retrieved by the `GenerativeModel.Tool.urlContext()` tool.
 
@@ -73,7 +77,9 @@ Data types used in the FirebaseAI library.
 
 #### Sources/Types/Public/Live/
 
-- **`AudioTranscriptionConfig.swift`**: Used to enable and configure audio transcriptions for Gemini Live.
+- **`AudioTranscriptionConfig.swift`**: Defines `TranscriptionMode` and
+  `AudioTranscriptionConfig` for configuring unary (`GenerationConfig`) and
+  Gemini Live (`LiveGenerationConfig`) audio transcriptions.
 - **`FunctionResponseScheduling.swift`**: Configures when a Live API model
   incorporates the result of a non-blocking function call.
 - **`InteractionStatus.swift`**: Non-exhaustive enum representing the overall
@@ -111,6 +117,19 @@ Data types used in the FirebaseAI library.
 #### Sources/Types/Internal/Requests/
 
 - **`CountTokensRequest.swift`**: Request structure for the `countTokens` API endpoint.
+
+#### Sources/Types/Internal/Shared/
+
+- **`ProtoAudioTranscriptionConfig.swift`**: Wire representation of unary
+  `AudioTranscriptionConfig` for `GenerationConfig` (watchOS-available).
+- **`ProtoMultiSpeakerVoiceConfig.swift`**: Wire representation of
+  multi-speaker voice configuration.
+- **`ProtoSpeakerVoiceConfig.swift`**: Wire representation of a single speaker
+  voice entry.
+- **`ProtoSpeechConfig.swift`**: Wire representation of speech generation
+  configuration shared across unary and Live APIs.
+- **`ProtoVoiceConfig.swift`**: Wire representation of prebuilt voice
+  configuration.
 
 #### Sources/Types/Internal/Live/
 

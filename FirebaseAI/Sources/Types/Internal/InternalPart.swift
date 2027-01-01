@@ -135,6 +135,94 @@ struct CodeExecutionResult: Codable, Equatable, Sendable {
   }
 }
 
+/// Wire representation of a single transcribed word and its timing offsets.
+struct WordInfo: Codable, Sendable, Equatable, Hashable {
+  /// The transcribed word text.
+  let word: String
+
+  /// The start offset of the word in seconds, if provided.
+  let startOffset: TimeInterval?
+
+  /// The end offset of the word in seconds, if provided.
+  let endOffset: TimeInterval?
+
+  private enum CodingKeys: String, CodingKey {
+    case word
+    case startOffset
+    case endOffset
+  }
+
+  /// Creates a wire representation of a word timing entry.
+  init(word: String, startOffset: TimeInterval? = nil, endOffset: TimeInterval? = nil) {
+    self.word = word
+    self.startOffset = startOffset
+    self.endOffset = endOffset
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    word = try container.decodeIfPresent(String.self, forKey: .word) ?? ""
+    startOffset = (try? container.decodeIfPresent(ProtoDuration.self, forKey: .startOffset))?
+      .timeInterval
+    endOffset = (try? container.decodeIfPresent(ProtoDuration.self, forKey: .endOffset))?
+      .timeInterval
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(word, forKey: .word)
+    try container.encodeIfPresent(
+      startOffset.flatMap(ProtoDuration.encodedString(from:)),
+      forKey: .startOffset
+    )
+    try container.encodeIfPresent(
+      endOffset.flatMap(ProtoDuration.encodedString(from:)),
+      forKey: .endOffset
+    )
+  }
+}
+
+/// Wire representation of a structured unary audio transcription part.
+struct AudioTranscription: Codable, Sendable, Equatable, Hashable {
+  /// The transcribed text for this segment.
+  let text: String
+
+  /// The speaker label assigned to this segment, if diarization was enabled.
+  let speakerLabel: String?
+
+  /// Per-word timing metadata for this segment.
+  let words: [WordInfo]
+
+  private enum CodingKeys: String, CodingKey {
+    case text
+    case speakerLabel
+    case words
+  }
+
+  /// Creates a wire representation of a structured audio transcription segment.
+  init(text: String, speakerLabel: String? = nil, words: [WordInfo] = []) {
+    self.text = text
+    self.speakerLabel = speakerLabel
+    self.words = words
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+    speakerLabel = try container.decodeIfPresent(String.self, forKey: .speakerLabel)
+    words = try container.decodeIfPresent([WordInfo].self, forKey: .words) ?? []
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(text, forKey: .text)
+    try container.encodeIfPresent(speakerLabel, forKey: .speakerLabel)
+    if !words.isEmpty {
+      try container.encode(words, forKey: .words)
+    }
+  }
+}
+
 struct ErrorPart: Part, Error {
   let error: Error
 

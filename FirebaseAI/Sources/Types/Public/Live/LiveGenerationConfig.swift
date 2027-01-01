@@ -91,10 +91,12 @@ public struct LiveGenerationConfig: Sendable {
         presencePenalty: presencePenalty,
         frequencyPenalty: frequencyPenalty,
         responseModalities: responseModalities,
-        speechConfig: speech?.speechConfig
+        speechConfig: speech?.speechConfig,
+        thinkingConfig: nil,
+        translationConfig: nil
       ),
-      inputAudioTranscription: inputAudioTranscription?.audioTranscriptionConfig,
-      outputAudioTranscription: outputAudioTranscription?.audioTranscriptionConfig,
+      inputAudioTranscription: inputAudioTranscription?.bidiAudioTranscriptionConfig,
+      outputAudioTranscription: outputAudioTranscription?.bidiAudioTranscriptionConfig,
       contextWindowCompression: contextWindowCompression?.bidiContextWindowCompressionConfig,
       realtimeInputConfig: realtimeInputConfig?.bidiRealtimeInputConfig
     )
@@ -125,15 +127,19 @@ public struct LiveGenerationConfig: Sendable {
   ///     the model.
   ///
   ///     Input transcripts are the model's interpretation of audio data sent to it, and they are
-  ///     populated in model responses via ``LiveServerContent/inputAudioTranscription``. When this
-  ///     field is set to `nil`, input transcripts are not populated in model responses.
+  ///     populated in model responses via ``LiveServerContent/inputAudioTranscription`` (with
+  ///     optional interim updates via ``LiveServerContent/interimInputAudioTranscription``). When
+  ///     this field is set to `nil`, input transcripts are not populated in model responses.
+  ///     Unary-only options (`diarization` and `wordTimestamp`) on ``AudioTranscriptionConfig``
+  ///     are omitted from Live setup messages.
   ///   - outputAudioTranscription: Configures (and enables) output transcriptions when streaming to
   ///     the model.
   ///
   ///     Output transcripts are text representations of the audio the model is sending to the
   ///     client, and they are populated in model responses via
-  ///     ``LiveServerContent/outputAudioTranscription``. When this
-  ///     field is set to `nil`, output transcripts are not populated in model responses.
+  ///     ``LiveServerContent/outputAudioTranscription``. When this field is set to `nil`, output
+  ///     transcripts are not populated in model responses. Unary-only options (`diarization` and
+  ///     `wordTimestamp`) on ``AudioTranscriptionConfig`` are omitted from Live setup messages.
   ///
   ///     > Important: Transcripts are independent to the model turn. This means transcripts may
   ///     > come earlier or later than when the model sends the corresponding audio responses.
@@ -157,6 +163,20 @@ public struct LiveGenerationConfig: Sendable {
   ///     > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models),
   ///     > [thinking docs](https://firebase.google.com/docs/ai-logic/thinking), and
   ///     > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
+  ///   - translationConfig: **[Public Preview]** Configures real-time speech-to-speech translation;
+  ///     see ``TranslationConfig`` for more details.
+  ///
+  ///     > Warning: Speech-to-speech translation is a **Public Preview** feature, which means that
+  ///     > it is not subject to any SLA or deprecation policy and could change in
+  ///     > backwards-incompatible ways.
+  ///
+  ///     > Important: Speech-to-speech translation requires ``ResponseModality/audio`` in
+  ///     > `responseModalities`, is required by Live translation models on the Agent Platform
+  ///     > Gemini API, and requires a supported Live translation model and backend location
+  ///     > (such as `"global"` on the Agent Platform Gemini API). Omitting `translationConfig`
+  ///     > when required or using unsupported modalities or locations closes the session. See the
+  ///     > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models)
+  ///     > and [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
   public init(maxOutputTokens: Int? = nil,
               responseModalities: [ResponseModality]? = nil,
               speech: SpeechConfig? = nil,
@@ -164,7 +184,8 @@ public struct LiveGenerationConfig: Sendable {
               outputAudioTranscription: AudioTranscriptionConfig? = nil,
               contextWindowCompression: ContextWindowCompressionConfig? = nil,
               realtimeInputConfig: RealtimeInputConfig? = nil,
-              thinkingConfig: ThinkingConfig? = nil) {
+              thinkingConfig: ThinkingConfig? = nil,
+              translationConfig: TranslationConfig? = nil) {
     self.init(
       BidiGenerationConfig(
         temperature: nil,
@@ -176,10 +197,11 @@ public struct LiveGenerationConfig: Sendable {
         frequencyPenalty: nil,
         responseModalities: responseModalities,
         speechConfig: speech?.speechConfig,
-        thinkingConfig: thinkingConfig
+        thinkingConfig: thinkingConfig,
+        translationConfig: translationConfig?.bidiTranslationConfig
       ),
-      inputAudioTranscription: inputAudioTranscription?.audioTranscriptionConfig,
-      outputAudioTranscription: outputAudioTranscription?.audioTranscriptionConfig,
+      inputAudioTranscription: inputAudioTranscription?.bidiAudioTranscriptionConfig,
+      outputAudioTranscription: outputAudioTranscription?.bidiAudioTranscriptionConfig,
       contextWindowCompression: contextWindowCompression?.bidiContextWindowCompressionConfig,
       realtimeInputConfig: realtimeInputConfig?.bidiRealtimeInputConfig
     )

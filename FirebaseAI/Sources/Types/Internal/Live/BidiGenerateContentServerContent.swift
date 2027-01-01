@@ -72,4 +72,7 @@ struct BidiGenerateContentServerContent: Decodable, Sendable {
 
   /// The overall state of the current interaction, if reported by the server.
   let interactionStatus: InteractionStatus?
+
+  /// An interim (unfinalized) transcription of the client's input audio, if reported by the server.
+  let interimInputTranscription: BidiGenerateContentTranscription?
 }

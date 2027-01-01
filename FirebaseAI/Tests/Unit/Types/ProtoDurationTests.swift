@@ -114,4 +114,37 @@ final class ProtoDurationTests: XCTestCase {
       XCTAssertContains(error.debugDescription, "Invalid proto duration nanoseconds")
     }
   }
+
+  func testEncodedString_validDurations() {
+    XCTAssertEqual(ProtoDuration.encodedString(from: 0.0), "0.000000000s")
+    XCTAssertEqual(ProtoDuration.encodedString(from: -0.0), "0.000000000s")
+    XCTAssertEqual(ProtoDuration.encodedString(from: 0.16), "0.160000000s")
+    XCTAssertEqual(ProtoDuration.encodedString(from: 120.000000123), "120.000000123s")
+    XCTAssertEqual(ProtoDuration.encodedString(from: 0.999_999_999_9), "1.000000000s")
+    XCTAssertEqual(
+      ProtoDuration.encodedString(from: Double(ProtoDuration.maxSeconds)),
+      "315576000000.000000000s"
+    )
+  }
+
+  func testEncodedString_outOfBoundsAndInvalidValues_returnNil() {
+    XCTAssertNil(ProtoDuration.encodedString(from: -0.001))
+    XCTAssertNil(ProtoDuration.encodedString(from: -1.0))
+    XCTAssertNil(ProtoDuration.encodedString(from: .nan))
+    XCTAssertNil(ProtoDuration.encodedString(from: .infinity))
+    XCTAssertNil(ProtoDuration.encodedString(from: -.infinity))
+    XCTAssertNil(ProtoDuration.encodedString(from: Double(ProtoDuration.maxSeconds) + 1.0))
+    XCTAssertNil(ProtoDuration.encodedString(from: Double(Int64.max)))
+    XCTAssertNil(ProtoDuration.encodedString(from: Double.greatestFiniteMagnitude))
+  }
+
+  func testEquatableAndHashable() {
+    let first = ProtoDuration(seconds: 1, nanos: 160_000_000)
+    let equal = ProtoDuration(seconds: 1, nanos: 160_000_000)
+    let different = ProtoDuration(seconds: 1, nanos: 480_000_000)
+
+    XCTAssertEqual(first, equal)
+    XCTAssertNotEqual(first, different)
+    XCTAssertEqual(Set([first, equal, different]).count, 2)
+  }
 }

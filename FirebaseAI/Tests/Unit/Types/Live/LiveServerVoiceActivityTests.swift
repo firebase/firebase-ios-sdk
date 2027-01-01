@@ -186,6 +186,7 @@ final class LiveServerVoiceActivityTests: XCTestCase {
     XCTAssertNil(content.groundingMetadata)
     XCTAssertNil(content.inputAudioTranscription)
     XCTAssertNil(content.outputAudioTranscription)
+    XCTAssertNil(content.interimInputAudioTranscription)
     XCTAssertNil(content.interactionStatus)
   }
 
