@@ -1,0 +1,184 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "MessagingUnit"
+    ],
+    "sources": [
+      "FirebaseMessaging/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseMessaging/Sources/FIRMessaging+ExtensionHelper.m": {
+      "covered": 10,
+      "lines": 12,
+      "percent": 83.33
+    },
+    "FirebaseMessaging/Sources/FIRMessaging.m": {
+      "covered": 838,
+      "lines": 1247,
+      "percent": 67.2
+    },
+    "FirebaseMessaging/Sources/FIRMessagingAnalytics.m": {
+      "covered": 103,
+      "lines": 141,
+      "percent": 73.05
+    },
+    "FirebaseMessaging/Sources/FIRMessagingContextManagerService.m": {
+      "covered": 143,
+      "lines": 161,
+      "percent": 88.82
+    },
+    "FirebaseMessaging/Sources/FIRMessagingExtensionHelper.m": {
+      "covered": 207,
+      "lines": 249,
+      "percent": 83.13
+    },
+    "FirebaseMessaging/Sources/FIRMessagingLogger.m": {
+      "covered": 41,
+      "lines": 47,
+      "percent": 87.23
+    },
+    "FirebaseMessaging/Sources/FIRMessagingPendingTopicsList.m": {
+      "covered": 244,
+      "lines": 252,
+      "percent": 96.83
+    },
+    "FirebaseMessaging/Sources/FIRMessagingPersistentSyncMessage.m": {
+      "covered": 8,
+      "lines": 20,
+      "percent": 40.0
+    },
+    "FirebaseMessaging/Sources/FIRMessagingPubSub.m": {
+      "covered": 194,
+      "lines": 236,
+      "percent": 82.2
+    },
+    "FirebaseMessaging/Sources/FIRMessagingRemoteNotificationsProxy.m": {
+      "covered": 262,
+      "lines": 381,
+      "percent": 68.77
+    },
+    "FirebaseMessaging/Sources/FIRMessagingRmqManager.m": {
+      "covered": 437,
+      "lines": 555,
+      "percent": 78.74
+    },
+    "FirebaseMessaging/Sources/FIRMessagingSyncMessageManager.m": {
+      "covered": 34,
+      "lines": 41,
+      "percent": 82.93
+    },
+    "FirebaseMessaging/Sources/FIRMessagingTopicOperation.m": {
+      "covered": 288,
+      "lines": 408,
+      "percent": 70.59
+    },
+    "FirebaseMessaging/Sources/FIRMessagingUtilities.m": {
+      "covered": 140,
+      "lines": 250,
+      "percent": 56.0
+    },
+    "FirebaseMessaging/Sources/NSDictionary+FIRMessaging.m": {
+      "covered": 9,
+      "lines": 35,
+      "percent": 25.71
+    },
+    "FirebaseMessaging/Sources/NSError+FIRMessaging.m": {
+      "covered": 5,
+      "lines": 7,
+      "percent": 71.43
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingAPNSInfo.m": {
+      "covered": 48,
+      "lines": 50,
+      "percent": 96.0
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingAuthKeychain.m": {
+      "covered": 133,
+      "lines": 150,
+      "percent": 88.67
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingAuthService.m": {
+      "covered": 253,
+      "lines": 275,
+      "percent": 92.0
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingBackupExcludedPlist.m": {
+      "covered": 56,
+      "lines": 66,
+      "percent": 84.85
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingCheckinPreferences.m": {
+      "covered": 94,
+      "lines": 100,
+      "percent": 94.0
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingCheckinService.m": {
+      "covered": 308,
+      "lines": 333,
+      "percent": 92.49
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingCheckinStore.m": {
+      "covered": 116,
+      "lines": 135,
+      "percent": 85.93
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingFIDRegisterOperation.m": {
+      "covered": 223,
+      "lines": 284,
+      "percent": 78.52
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingFIDUnregisterOperation.m": {
+      "covered": 163,
+      "lines": 211,
+      "percent": 77.25
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingKeychain.m": {
+      "covered": 43,
+      "lines": 117,
+      "percent": 36.75
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenDeleteOperation.m": {
+      "covered": 0,
+      "lines": 73,
+      "percent": 0.0
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenFetchOperation.m": {
+      "covered": 113,
+      "lines": 145,
+      "percent": 77.93
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenInfo.m": {
+      "covered": 131,
+      "lines": 163,
+      "percent": 80.37
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenManager.m": {
+      "covered": 679,
+      "lines": 972,
+      "percent": 69.86
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenOperation.m": {
+      "covered": 131,
+      "lines": 136,
+      "percent": 96.32
+    },
+    "FirebaseMessaging/Sources/Token/FIRMessagingTokenStore.m": {
+      "covered": 147,
+      "lines": 204,
+      "percent": 72.06
+    }
+  },
+  "total": {
+    "covered": 5601,
+    "lines": 7456,
+    "percent": 75.12
+  },
+  "unmeasured": [
+    "FirebaseMessaging/Sources/FIRMessagingConstants.m",
+    "FirebaseMessaging/Sources/Protogen/nanopb/me.nanopb.c"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

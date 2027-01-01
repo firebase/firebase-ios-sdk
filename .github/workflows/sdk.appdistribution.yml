@@ -10,6 +10,8 @@ on:
     - 'FirebaseAppDistribution**'
     - '.github/workflows/sdk.appdistribution.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseAppDistribution.json'
     - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
@@ -30,6 +32,8 @@ jobs:
     with:
       target: AppDistributionUnit
       platforms: '["iOS", "catalyst"]'
+      coverage_baseline: scripts/coverage_baselines/FirebaseAppDistribution.json
+      coverage_platform: iOS
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml

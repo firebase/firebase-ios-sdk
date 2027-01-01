@@ -1,0 +1,253 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "FirebaseInAppMessagingUnit"
+    ],
+    "sources": [
+      "FirebaseInAppMessaging/Sources",
+      "FirebaseInAppMessaging/Swift/Source"
+    ]
+  },
+  "files": {
+    "FirebaseInAppMessaging/Sources/Analytics/FIRIAMAnalyticsEventLoggerImpl.m": {
+      "covered": 51,
+      "lines": 83,
+      "percent": 61.45
+    },
+    "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutHttpRequestSender.m": {
+      "covered": 34,
+      "lines": 140,
+      "percent": 24.29
+    },
+    "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutLogStorage.m": {
+      "covered": 99,
+      "lines": 146,
+      "percent": 67.81
+    },
+    "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutLogger.m": {
+      "covered": 94,
+      "lines": 150,
+      "percent": 62.67
+    },
+    "FirebaseInAppMessaging/Sources/Analytics/FIRIAMClearcutUploader.m": {
+      "covered": 152,
+      "lines": 167,
+      "percent": 91.02
+    },
+    "FirebaseInAppMessaging/Sources/Data/FIRIAMFetchResponseParser.m": {
+      "covered": 297,
+      "lines": 326,
+      "percent": 91.1
+    },
+    "FirebaseInAppMessaging/Sources/Data/FIRIAMMessageContentDataWithImageURL.m": {
+      "covered": 164,
+      "lines": 199,
+      "percent": 82.41
+    },
+    "FirebaseInAppMessaging/Sources/Data/FIRIAMMessageDefinition.m": {
+      "covered": 60,
+      "lines": 60,
+      "percent": 100.0
+    },
+    "FirebaseInAppMessaging/Sources/Data/FIRIAMRenderingEffectSetting.m": {
+      "covered": 9,
+      "lines": 9,
+      "percent": 100.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/Banner/FIRIAMBannerViewController.m": {
+      "covered": 0,
+      "lines": 209,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/Banner/FIRIAMBannerViewUIWindow.m": {
+      "covered": 0,
+      "lines": 6,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/Card/FIRIAMCardViewController.m": {
+      "covered": 0,
+      "lines": 90,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/FIRIAMBaseRenderingViewController.m": {
+      "covered": 0,
+      "lines": 96,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/FIRIAMDefaultDisplayImpl.m": {
+      "covered": 5,
+      "lines": 364,
+      "percent": 1.37
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/FIRIAMRenderingWindowHelper.m": {
+      "covered": 0,
+      "lines": 41,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/ImageOnly/FIRIAMImageOnlyViewController.m": {
+      "covered": 0,
+      "lines": 125,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DefaultUI/Modal/FIRIAMModalViewController.m": {
+      "covered": 0,
+      "lines": 281,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/DisplayTrigger/FIRIAMDisplayTriggerDefinition.m": {
+      "covered": 13,
+      "lines": 19,
+      "percent": 68.42
+    },
+    "FirebaseInAppMessaging/Sources/FIRInAppMessaging.m": {
+      "covered": 9,
+      "lines": 99,
+      "percent": 9.09
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMActivityLogger.m": {
+      "covered": 103,
+      "lines": 167,
+      "percent": 61.68
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMBookKeeper.m": {
+      "covered": 159,
+      "lines": 175,
+      "percent": 90.86
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMClientInfoFetcher.m": {
+      "covered": 74,
+      "lines": 117,
+      "percent": 63.25
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMDisplayCheckOnAnalyticEventsFlow.m": {
+      "covered": 0,
+      "lines": 27,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMDisplayCheckOnAppForegroundFlow.m": {
+      "covered": 0,
+      "lines": 31,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMDisplayCheckOnFetchDoneNotificationFlow.m": {
+      "covered": 0,
+      "lines": 32,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMDisplayCheckTriggerFlow.m": {
+      "covered": 0,
+      "lines": 10,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMDisplayExecutor.m": {
+      "covered": 454,
+      "lines": 670,
+      "percent": 67.76
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMFetchFlow.m": {
+      "covered": 183,
+      "lines": 228,
+      "percent": 80.26
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMFetchOnAppForegroundFlow.m": {
+      "covered": 0,
+      "lines": 27,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMMessageClientCache.m": {
+      "covered": 163,
+      "lines": 171,
+      "percent": 95.32
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMMsgFetcherUsingRestful.m": {
+      "covered": 253,
+      "lines": 292,
+      "percent": 86.64
+    },
+    "FirebaseInAppMessaging/Sources/Flows/FIRIAMServerMsgFetchStorage.m": {
+      "covered": 0,
+      "lines": 62,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/RenderingObjects/FIRInAppMessagingRenderingDataClasses.m": {
+      "covered": 179,
+      "lines": 190,
+      "percent": 94.21
+    },
+    "FirebaseInAppMessaging/Sources/Runtime/FIRIAMActionURLFollower.m": {
+      "covered": 115,
+      "lines": 203,
+      "percent": 56.65
+    },
+    "FirebaseInAppMessaging/Sources/Runtime/FIRIAMRuntimeManager.m": {
+      "covered": 0,
+      "lines": 347,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Runtime/FIRIAMSDKModeManager.m": {
+      "covered": 55,
+      "lines": 59,
+      "percent": 93.22
+    },
+    "FirebaseInAppMessaging/Sources/Runtime/FIRIAMSDKSettings.m": {
+      "covered": 0,
+      "lines": 14,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Runtime/FIRInAppMessaging+Bootstrap.m": {
+      "covered": 0,
+      "lines": 80,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Util/FIRIAMElapsedTimeTracker.m": {
+      "covered": 21,
+      "lines": 23,
+      "percent": 91.3
+    },
+    "FirebaseInAppMessaging/Sources/Util/FIRIAMTimeFetcher.m": {
+      "covered": 0,
+      "lines": 3,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Util/NSString+FIRInterlaceStrings.m": {
+      "covered": 17,
+      "lines": 19,
+      "percent": 89.47
+    },
+    "FirebaseInAppMessaging/Sources/Util/UIApplication+FIRForegroundWindowScene.m": {
+      "covered": 0,
+      "lines": 11,
+      "percent": 0.0
+    },
+    "FirebaseInAppMessaging/Sources/Util/UIColor+FIRIAMHexString.m": {
+      "covered": 15,
+      "lines": 17,
+      "percent": 88.24
+    },
+    "FirebaseInAppMessaging/Swift/Source/CustomInAppMessageDisplayViewModifier.swift": {
+      "covered": 30,
+      "lines": 95,
+      "percent": 31.58
+    },
+    "FirebaseInAppMessaging/Swift/Source/SwiftUIPreviewHelpers.swift": {
+      "covered": 0,
+      "lines": 94,
+      "percent": 0.0
+    }
+  },
+  "total": {
+    "covered": 2808,
+    "lines": 5774,
+    "percent": 48.63
+  },
+  "unmeasured": [
+    "FirebaseInAppMessaging/Sources/Analytics/Protogen/nanopb/fiam.nanopb.c",
+    "FirebaseInAppMessaging/Sources/DefaultUI/FIRCore+InAppMessagingDisplay.m",
+    "FirebaseInAppMessaging/Sources/FIRCore+InAppMessaging.m",
+    "FirebaseInAppMessaging/Sources/FIRInAppMessagingErrors.m",
+    "FirebaseInAppMessaging/Swift/Source/SPMSwiftHeaderWorkaround.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

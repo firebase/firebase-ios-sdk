@@ -11,6 +11,8 @@ on:
     - 'Interop/Analytics/Public/*.h'
     - '.github/workflows/sdk.inappmessaging.yml'
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseInAppMessaging.json'
     - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_quickstart.yml'
@@ -31,6 +33,8 @@ jobs:
     with:
       target: FirebaseInAppMessagingUnit
       platforms: '["iOS", "tvOS"]'
+      coverage_baseline: scripts/coverage_baselines/FirebaseInAppMessaging.json
+      coverage_platform: iOS
 
   # Replaces the `--analyze` step of `pod lib lint`.
   spm-analyze:

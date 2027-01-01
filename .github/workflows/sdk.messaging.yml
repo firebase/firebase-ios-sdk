@@ -17,6 +17,8 @@ on:
     - '.github/workflows/sdk.messaging.yml'
     # Re-usable workflows being used by this file.
     - '.github/workflows/_spm.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseMessaging.json'
     - '.github/workflows/_spm_analyze.yml'
     - '.github/workflows/_cocoapods.yml'
     - '.github/workflows/_catalyst.yml'
@@ -38,6 +40,8 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: MessagingUnit
+      coverage_baseline: scripts/coverage_baselines/FirebaseMessaging.json
+      coverage_platform: iOS
 
   catalyst:
     uses: ./.github/workflows/_catalyst.yml
