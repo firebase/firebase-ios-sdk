@@ -101,8 +101,7 @@ jobs:
     with:
       product: RemoteConfigSample
       platform: iOS
-      method: xcodebuild
-      setup_command: scripts/install_prereqs.sh RemoteConfigSample iOS
+      method: spm
 
   remoteconfig-cron-only:
     needs: pod_lib_lint

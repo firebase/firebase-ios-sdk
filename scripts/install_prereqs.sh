@@ -114,11 +114,6 @@ case "$project-$platform-$method" in
     bundle exec pod install --project-directory=FirebaseMessaging/Apps/SampleStandaloneWatchApp --repo-update
     ;;
 
-  RemoteConfigSample-*)
-    install_xcpretty
-    bundle exec pod install --project-directory=FirebaseRemoteConfig/Tests/Sample --repo-update
-    ;;
-
   WatchOSSample-*)
     install_xcpretty
     bundle exec pod install --project-directory=Example/watchOSSample --repo-update

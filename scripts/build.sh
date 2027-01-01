@@ -278,10 +278,10 @@ case "$product-$platform-$method" in
 
   RemoteConfigSample-*-*)
     RunXcodebuild \
-      -workspace 'FirebaseRemoteConfig/Tests/Sample/RemoteConfigSampleApp.xcworkspace' \
+      -project 'FirebaseRemoteConfig/Tests/Sample/RemoteConfigSampleApp.xcodeproj' \
       -scheme "RemoteConfigSampleApp" \
       "${xcb_flags[@]}" \
-      build
+      build-for-testing
     ;;
 
   FirebaseAIIntegration-*-build)
