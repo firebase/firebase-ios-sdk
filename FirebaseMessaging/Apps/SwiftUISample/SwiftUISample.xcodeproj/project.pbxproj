@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 55;
+	objectVersion = 56;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -15,12 +15,12 @@
 		5134F860277EAEC600AEE915 /* SwiftUISampleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5134F85F277EAEC600AEE915 /* SwiftUISampleApp.swift */; };
 		5134F867277EAEC900AEE915 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5134F866277EAEC900AEE915 /* Preview Assets.xcassets */; };
 		5134F86E277EAEF800AEE915 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 5134F86D277EAEF800AEE915 /* GoogleService-Info.plist */; };
-		CD7B98AE712C5BD92A57F49B /* Pods_SwiftUISample.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 23CD43CFCEE7C6924EB885EB /* Pods_SwiftUISample.framework */; };
+		F1C200000000000000000031 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1C200000000000000000030 /* FirebaseCore */; };
+		F1C200000000000000000033 /* FirebaseInstallations in Frameworks */ = {isa = PBXBuildFile; productRef = F1C200000000000000000032 /* FirebaseInstallations */; };
+		F1C200000000000000000035 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = F1C200000000000000000034 /* FirebaseMessaging */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		06DCB10835EADC7F2DB36057 /* Pods-SwiftUISample.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SwiftUISample.debug.xcconfig"; path = "Target Support Files/Pods-SwiftUISample/Pods-SwiftUISample.debug.xcconfig"; sourceTree = "<group>"; };
-		23CD43CFCEE7C6924EB885EB /* Pods_SwiftUISample.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_SwiftUISample.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		5104EF052787BC590026A7C4 /* Identity.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = Identity.swift; path = ../../Shared/Identity.swift; sourceTree = "<group>"; };
 		5104EF062787BC590026A7C4 /* ContentView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = ContentView.swift; path = ../../Shared/ContentView.swift; sourceTree = "<group>"; };
 		5104EF072787BC590026A7C4 /* UserSettings.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = UserSettings.swift; path = ../../Shared/UserSettings.swift; sourceTree = "<group>"; };
@@ -32,7 +32,6 @@
 		5134F86D277EAEF800AEE915 /* GoogleService-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "../../Shared/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		5134F86F277EAF0A00AEE915 /* SwiftUISample.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SwiftUISample.entitlements; sourceTree = "<group>"; };
 		5134F870277EAF1600AEE915 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		79C933138349C96A477A368A /* Pods-SwiftUISample.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SwiftUISample.release.xcconfig"; path = "Target Support Files/Pods-SwiftUISample/Pods-SwiftUISample.release.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -40,28 +39,20 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CD7B98AE712C5BD92A57F49B /* Pods_SwiftUISample.framework in Frameworks */,
+				F1C200000000000000000031 /* FirebaseCore in Frameworks */,
+				F1C200000000000000000033 /* FirebaseInstallations in Frameworks */,
+				F1C200000000000000000035 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		4B9D6C361383C06EE523D776 /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				23CD43CFCEE7C6924EB885EB /* Pods_SwiftUISample.framework */,
-			);
-			name = Frameworks;
-			sourceTree = "<group>";
-		};
 		5134F853277EAEC600AEE915 = {
 			isa = PBXGroup;
 			children = (
 				5134F85E277EAEC600AEE915 /* SwiftUISample */,
 				5134F85D277EAEC600AEE915 /* Products */,
-				A18B84A7C0849ACD661DA216 /* Pods */,
-				4B9D6C361383C06EE523D776 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -98,15 +89,6 @@
 			path = "Preview Content";
 			sourceTree = "<group>";
 		};
-		A18B84A7C0849ACD661DA216 /* Pods */ = {
-			isa = PBXGroup;
-			children = (
-				06DCB10835EADC7F2DB36057 /* Pods-SwiftUISample.debug.xcconfig */,
-				79C933138349C96A477A368A /* Pods-SwiftUISample.release.xcconfig */,
-			);
-			path = Pods;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -114,17 +96,20 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 5134F86A277EAEC900AEE915 /* Build configuration list for PBXNativeTarget "SwiftUISample" */;
 			buildPhases = (
-				FB277254786D33A1256CB1E5 /* [CP] Check Pods Manifest.lock */,
 				5134F858277EAEC600AEE915 /* Sources */,
 				5134F859277EAEC600AEE915 /* Frameworks */,
 				5134F85A277EAEC600AEE915 /* Resources */,
-				87E3D238B4B412EC4E446F6E /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = SwiftUISample;
+			packageProductDependencies = (
+				F1C200000000000000000030 /* FirebaseCore */,
+				F1C200000000000000000032 /* FirebaseInstallations */,
+				F1C200000000000000000034 /* FirebaseMessaging */,
+			);
 			productName = SwiftUISample;
 			productReference = 5134F85C277EAEC600AEE915 /* SwiftUISample.app */;
 			productType = "com.apple.product-type.application";
@@ -153,6 +138,9 @@
 				Base,
 			);
 			mainGroup = 5134F853277EAEC600AEE915;
+			packageReferences = (
+				F1C200000000000000000080 /* XCLocalSwiftPackageReference "../../.." */,
+			);
 			productRefGroup = 5134F85D277EAEC600AEE915 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -174,48 +162,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		87E3D238B4B412EC4E446F6E /* [CP] Embed Pods Frameworks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-SwiftUISample/Pods-SwiftUISample-frameworks-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Embed Pods Frameworks";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-SwiftUISample/Pods-SwiftUISample-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-SwiftUISample/Pods-SwiftUISample-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		FB277254786D33A1256CB1E5 /* [CP] Check Pods Manifest.lock */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
-				"${PODS_ROOT}/Manifest.lock",
-			);
-			name = "[CP] Check Pods Manifest.lock";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/Pods-SwiftUISample-checkManifestLockResult.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-			showEnvVarsInLog = 0;
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		5134F858277EAEC600AEE915 /* Sources */ = {
@@ -351,7 +297,6 @@
 		};
 		5134F86B277EAEC900AEE915 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 06DCB10835EADC7F2DB36057 /* Pods-SwiftUISample.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -386,7 +331,6 @@
 		};
 		5134F86C277EAEC900AEE915 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 79C933138349C96A477A368A /* Pods-SwiftUISample.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -441,6 +385,28 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		F1C200000000000000000080 /* XCLocalSwiftPackageReference "../../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F1C200000000000000000030 /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseCore;
+		};
+		F1C200000000000000000032 /* FirebaseInstallations */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseInstallations;
+		};
+		F1C200000000000000000034 /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseMessaging;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 5134F854277EAEC600AEE915 /* Project object */;
 }

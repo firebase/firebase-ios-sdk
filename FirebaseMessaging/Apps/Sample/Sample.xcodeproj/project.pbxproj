@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 51;
+	objectVersion = 56;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -19,6 +19,10 @@
 		51A1F3E32588406A0025932B /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A1F3E02588406A0025932B /* ContentView.swift */; };
 		51C24C5225894EDB00236F25 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 51C24C5025894EDB00236F25 /* LaunchScreen.storyboard */; };
 		51C24C742589614800236F25 /* logo.png in Resources */ = {isa = PBXBuildFile; fileRef = 51C24C732589614800236F25 /* logo.png */; };
+		F1C100000000000000000031 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = F1C100000000000000000030 /* FirebaseAnalytics */; };
+		F1C100000000000000000033 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1C100000000000000000032 /* FirebaseCore */; };
+		F1C100000000000000000035 /* FirebaseInstallations in Frameworks */ = {isa = PBXBuildFile; productRef = F1C100000000000000000034 /* FirebaseInstallations */; };
+		F1C100000000000000000037 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = F1C100000000000000000036 /* FirebaseMessaging */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,25 +48,21 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F1C100000000000000000031 /* FirebaseAnalytics in Frameworks */,
+				F1C100000000000000000033 /* FirebaseCore in Frameworks */,
+				F1C100000000000000000035 /* FirebaseInstallations in Frameworks */,
+				F1C100000000000000000037 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		06211DE6118DB67F2425BF9B /* Pods */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Pods;
-			sourceTree = "<group>";
-		};
 		5125CC902437F471006CA5D0 = {
 			isa = PBXGroup;
 			children = (
 				5125CC9B2437F471006CA5D0 /* Sample */,
 				5125CC9A2437F471006CA5D0 /* Products */,
-				06211DE6118DB67F2425BF9B /* Pods */,
 			);
 			sourceTree = "<group>";
 		};
@@ -119,6 +119,12 @@
 			dependencies = (
 			);
 			name = Sample;
+			packageProductDependencies = (
+				F1C100000000000000000030 /* FirebaseAnalytics */,
+				F1C100000000000000000032 /* FirebaseCore */,
+				F1C100000000000000000034 /* FirebaseInstallations */,
+				F1C100000000000000000036 /* FirebaseMessaging */,
+			);
 			productName = Sample;
 			productReference = 5125CC992437F471006CA5D0 /* Sample.app */;
 			productType = "com.apple.product-type.application";
@@ -148,6 +154,9 @@
 				Base,
 			);
 			mainGroup = 5125CC902437F471006CA5D0;
+			packageReferences = (
+				F1C100000000000000000080 /* XCLocalSwiftPackageReference "../../.." */,
+			);
 			productRefGroup = 5125CC9A2437F471006CA5D0 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -399,6 +408,32 @@
 			versionGroupType = wrapper.xcdatamodel;
 		};
 /* End XCVersionGroup section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		F1C100000000000000000080 /* XCLocalSwiftPackageReference "../../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F1C100000000000000000030 /* FirebaseAnalytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseAnalytics;
+		};
+		F1C100000000000000000032 /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseCore;
+		};
+		F1C100000000000000000034 /* FirebaseInstallations */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseInstallations;
+		};
+		F1C100000000000000000036 /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FirebaseMessaging;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 5125CC912437F471006CA5D0 /* Project object */;
 }
