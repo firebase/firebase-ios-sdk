@@ -166,6 +166,16 @@ struct FunctionsError: CustomNSError, @unchecked Sendable {
     errorUserInfo = userInfo ?? [NSLocalizedDescriptionKey: Self.errorDescription(from: code)]
   }
 
+  init(_ code: FunctionsErrorCode, underlyingError: any Error) {
+    self.init(
+      code,
+      userInfo: [
+        NSLocalizedDescriptionKey: Self.errorDescription(from: code),
+        NSUnderlyingErrorKey: underlyingError,
+      ]
+    )
+  }
+
   /// Initializes a `FunctionsError` from the HTTP status code and response body.
   ///
   /// - Parameters:

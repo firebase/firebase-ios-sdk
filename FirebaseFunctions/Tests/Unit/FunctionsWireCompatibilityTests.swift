@@ -164,8 +164,38 @@ import XCTest
       XCTAssertEqual(HTTPWireRecorder.requests.count, 1)
     }
 
-    func testTransportErrorIsThrownUnchanged() async throws {
-      HTTPWireRecorder.reset(replies: [.failure(.notConnectedToInternet)])
+    /// Transport failures other than timeouts and cancellations are wrapped in
+    /// `FunctionsError(.unavailable)` with the original `URLError` under `NSUnderlyingErrorKey`,
+    /// matching streaming calls (#17262). Previously, non-timeout `NSURLErrorDomain` errors were
+    /// thrown unchanged.
+    func testTransportErrorThrowsUnavailableWithUnderlyingURLError() async throws {
+      for code in [
+        URLError.Code.notConnectedToInternet,
+        .cannotConnectToHost,
+        .networkConnectionLost,
+      ] {
+        HTTPWireRecorder.reset(replies: [.failure(code)])
+
+        do {
+          _ = try await makeFunctions().httpsCallable("echo").call()
+          XCTFail("Expected an error for \(code)")
+        } catch {
+          let functionsError = error as NSError
+          XCTAssertEqual(functionsError.domain, FunctionsErrorDomain, "\(code)")
+          XCTAssertEqual(functionsError.code, FunctionsErrorCode.unavailable.rawValue, "\(code)")
+          XCTAssertEqual(functionsError.localizedDescription, "UNAVAILABLE", "\(code)")
+          let underlying = try XCTUnwrap(
+            functionsError.userInfo[NSUnderlyingErrorKey] as? URLError,
+            "\(code)"
+          )
+          XCTAssertEqual(underlying.code, code)
+        }
+        XCTAssertEqual(HTTPWireRecorder.requests.count, 1, "\(code)")
+      }
+    }
+
+    func testCancelledTransportErrorIsThrownUnchanged() async throws {
+      HTTPWireRecorder.reset(replies: [.failure(.cancelled)])
 
       do {
         _ = try await makeFunctions().httpsCallable("echo").call()
@@ -173,7 +203,7 @@ import XCTest
       } catch {
         let transportError = error as NSError
         XCTAssertEqual(transportError.domain, NSURLErrorDomain)
-        XCTAssertEqual(transportError.code, NSURLErrorNotConnectedToInternet)
+        XCTAssertEqual(transportError.code, NSURLErrorCancelled)
       }
       XCTAssertEqual(HTTPWireRecorder.requests.count, 1)
     }

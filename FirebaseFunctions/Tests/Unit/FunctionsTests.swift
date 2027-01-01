@@ -561,6 +561,60 @@ class FunctionsTests: XCTestCase {
     }
     XCTAssertEqual(spyAppCheck.limitedUseTokenCallCount, 1)
   }
+
+  func testTransportErrorThrowsUnavailableWithUnderlyingURLError() async throws {
+    let functions = try XCTUnwrap(self.functions)
+    for code in [
+      URLError.Code.notConnectedToInternet,
+      .cannotConnectToHost,
+      .networkConnectionLost,
+    ] {
+      transport.handler = { _ in throw URLError(code) }
+
+      do {
+        _ = try await functions.httpsCallable("fake_func").call()
+        XCTFail("Expected an error for \(code)")
+      } catch {
+        let functionsError = error as NSError
+        XCTAssertEqual(functionsError.domain, FunctionsErrorDomain, "\(code)")
+        XCTAssertEqual(functionsError.code, FunctionsErrorCode.unavailable.rawValue, "\(code)")
+        XCTAssertEqual(functionsError.localizedDescription, "UNAVAILABLE", "\(code)")
+        let underlying = try XCTUnwrap(
+          functionsError.userInfo[NSUnderlyingErrorKey] as? URLError,
+          "\(code)"
+        )
+        XCTAssertEqual(underlying.code, code)
+      }
+    }
+  }
+
+  func testTimedOutTransportErrorThrowsDeadlineExceeded() async throws {
+    let functions = try XCTUnwrap(self.functions)
+    transport.handler = { _ in throw URLError(.timedOut) }
+
+    do {
+      _ = try await functions.httpsCallable("fake_func").call()
+      XCTFail("Expected an error")
+    } catch {
+      let functionsError = error as NSError
+      XCTAssertEqual(functionsError.domain, FunctionsErrorDomain)
+      XCTAssertEqual(functionsError.code, FunctionsErrorCode.deadlineExceeded.rawValue)
+    }
+  }
+
+  func testCancelledTransportErrorIsThrownUnchanged() async throws {
+    let functions = try XCTUnwrap(self.functions)
+    transport.handler = { _ in throw URLError(.cancelled) }
+
+    do {
+      _ = try await functions.httpsCallable("fake_func").call()
+      XCTFail("Expected an error")
+    } catch {
+      let transportError = error as NSError
+      XCTAssertEqual(transportError.domain, NSURLErrorDomain)
+      XCTAssertEqual(transportError.code, NSURLErrorCancelled)
+    }
+  }
 }
 
 /// Answers each request with `handler` instead of sending it.

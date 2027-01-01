@@ -41,6 +41,19 @@ final class FunctionsErrorTests: XCTestCase {
     XCTAssertEqual(nsError.userInfo["TEST_Key"] as? String, "TEST_Value")
   }
 
+  func testInitWithCodeAndUnderlyingError() throws {
+    let underlying = URLError(.notConnectedToInternet)
+    let error = FunctionsError(.unavailable, underlyingError: underlying)
+
+    let nsError = error as NSError
+    XCTAssertEqual(nsError.domain, FunctionsErrorDomain)
+    XCTAssertEqual(nsError.code, FunctionsErrorCode.unavailable.rawValue)
+    XCTAssertEqual(nsError.localizedDescription, "UNAVAILABLE")
+    XCTAssertEqual(nsError.userInfo.count, 2)
+    let wrapped = try XCTUnwrap(nsError.userInfo[NSUnderlyingErrorKey] as? URLError)
+    XCTAssertEqual(wrapped.code, .notConnectedToInternet)
+  }
+
   func testInitWithOKStatusCodeAndNoErrorBody() {
     // The error should be `nil`.
     let error = FunctionsError(

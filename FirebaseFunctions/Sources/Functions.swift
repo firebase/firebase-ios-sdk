@@ -655,17 +655,24 @@ enum FunctionsConstants {
 
   private func processedError(fromResponseError error: any Error,
                               endpointURL url: URL) -> any Error {
-    let error = error as NSError
-    let localError: (any Error)? = if error.domain == HTTPStatusError.domain {
+    let nsError = error as NSError
+    let localError: (any Error)? = if nsError.domain == HTTPStatusError.domain {
       FunctionsError(
-        httpStatusCode: error.code,
+        httpStatusCode: nsError.code,
         region: region,
         url: url,
-        body: error.userInfo[HTTPStatusError.dataKey] as? Data,
+        body: nsError.userInfo[HTTPStatusError.dataKey] as? Data,
         serializer: serializer
       )
-    } else if error.domain == NSURLErrorDomain, error.code == NSURLErrorTimedOut {
-      FunctionsError(.deadlineExceeded)
+    } else if nsError.domain == NSURLErrorDomain {
+      switch nsError.code {
+      case NSURLErrorTimedOut:
+        FunctionsError(.deadlineExceeded)
+      case NSURLErrorCancelled:
+        nil
+      default:
+        FunctionsError(.unavailable, underlyingError: error)
+      }
     } else { nil }
 
     return localError ?? error
