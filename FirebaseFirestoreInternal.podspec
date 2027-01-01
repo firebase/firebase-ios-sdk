@@ -120,6 +120,7 @@ Google Cloud Firestore is a NoSQL document database built for automatic scaling,
   s.pod_target_xcconfig = {
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
     'CLANG_CXX_LIBRARY' => 'libc++',
+    'CLANG_CXX_STANDARD_LIBRARY_HARDENING' => 'fast',
     'GCC_PREPROCESSOR_DEFINITIONS' =>
       "FIRFirestore_VERSION=#{s.version} " +
       # The nanopb pod sets these defs, so we must too. (We *do* require 16bit
