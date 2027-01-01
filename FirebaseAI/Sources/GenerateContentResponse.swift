@@ -571,12 +571,14 @@ extension GenerateContentResponse.UsageMetadata: Decodable {
     case promptTokenCount
     case cachedContentTokenCount
     case candidatesTokenCount
+    case responseTokenCount // Gemini Developer API (Live API only)
     case toolUsePromptTokenCount
     case thoughtsTokenCount
     case totalTokenCount
     case promptTokensDetails
     case cacheTokensDetails
     case candidatesTokensDetails
+    case responseTokensDetails // Gemini Developer API (Live API only)
     case toolUsePromptTokensDetails
   }
 
@@ -587,8 +589,9 @@ extension GenerateContentResponse.UsageMetadata: Decodable {
       Int.self,
       forKey: .cachedContentTokenCount
     ) ?? 0
-    candidatesTokenCount =
-      try container.decodeIfPresent(Int.self, forKey: .candidatesTokenCount) ?? 0
+    candidatesTokenCount = try container.decodeIfPresent(Int.self, forKey: .candidatesTokenCount)
+      ?? container.decodeIfPresent(Int.self, forKey: .responseTokenCount)
+      ?? 0
     toolUsePromptTokenCount =
       try container.decodeIfPresent(Int.self, forKey: .toolUsePromptTokenCount) ?? 0
     thoughtsTokenCount = try container.decodeIfPresent(Int.self, forKey: .thoughtsTokenCount) ?? 0
@@ -600,6 +603,9 @@ extension GenerateContentResponse.UsageMetadata: Decodable {
     candidatesTokensDetails = try container.decodeIfPresent(
       [ModalityTokenCount].self,
       forKey: .candidatesTokensDetails
+    ) ?? container.decodeIfPresent(
+      [ModalityTokenCount].self,
+      forKey: .responseTokensDetails
     ) ?? []
     toolUsePromptTokensDetails = try container.decodeIfPresent(
       [ModalityTokenCount].self, forKey: .toolUsePromptTokensDetails

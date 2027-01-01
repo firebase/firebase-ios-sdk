@@ -7,6 +7,9 @@
   different numbers, such as `176225586.99999997952` instead of `176225587` in a
   `FunctionResponsePart`. Encoding NaN or infinity now throws an `EncodingError`
   instead of producing invalid JSON or crashing. (#17306)
+- [fixed] Fixed `LiveServerMessage.usageMetadata` reporting `0` for
+  `candidatesTokenCount` and an empty `candidatesTokensDetails` when using the
+  Gemini Developer API. (#17312)
 
 # 13.3.0
 - [feature] `GeminiLanguageModel` now sends image attachment labels to the

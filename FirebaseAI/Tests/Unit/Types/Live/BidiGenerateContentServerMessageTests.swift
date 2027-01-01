@@ -111,6 +111,118 @@ final class BidiGenerateContentServerMessageTests: XCTestCase {
     XCTAssertEqual(outputTranscription.text, "Today is friday")
   }
 
+  func testLiveServerMessage_usageMetadata_geminiDeveloperAPI() throws {
+    // The Gemini Developer API reports the output tokens as `responseTokenCount` and
+    // `responseTokensDetails` in Live API messages.
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 1120,
+        "responseTokenCount" : 31,
+        "totalTokenCount" : 1151,
+        "promptTokensDetails" : [
+          { "modality" : "TEXT", "tokenCount" : 1120 }
+        ],
+        "responseTokensDetails" : [
+          { "modality" : "AUDIO", "tokenCount" : 31 }
+        ]
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.promptTokenCount, 1120)
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 31)
+    XCTAssertEqual(usageMetadata.totalTokenCount, 1151)
+    XCTAssertEqual(usageMetadata.promptTokensDetails.map(\.modality), [.text])
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.modality), [.audio])
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.tokenCount), [31])
+  }
+
+  func testLiveServerMessage_usageMetadata_agentPlatform() throws {
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 6,
+        "candidatesTokenCount" : 22,
+        "totalTokenCount" : 28,
+        "candidatesTokensDetails" : [
+          { "modality" : "AUDIO", "tokenCount" : 22 }
+        ]
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.promptTokenCount, 6)
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 22)
+    XCTAssertEqual(usageMetadata.totalTokenCount, 28)
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.modality), [.audio])
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.tokenCount), [22])
+  }
+
+  func testLiveServerMessage_usageMetadata_explicitZeroIsKept() throws {
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 10,
+        "candidatesTokenCount" : 0,
+        "responseTokenCount" : 31,
+        "totalTokenCount" : 10
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 0)
+  }
+
+  func testLiveServerMessage_usageMetadata_nullFallsBackToResponseTokens() throws {
+    let json = """
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      },
+      "usageMetadata" : {
+        "promptTokenCount" : 10,
+        "candidatesTokenCount" : null,
+        "responseTokenCount" : 31,
+        "totalTokenCount" : 41,
+        "candidatesTokensDetails" : null,
+        "responseTokensDetails" : [
+          { "modality" : "AUDIO", "tokenCount" : 31 }
+        ]
+      }
+    }
+    """
+
+    let usageMetadata = try decodeLiveUsageMetadata(json)
+
+    XCTAssertEqual(usageMetadata.candidatesTokenCount, 31)
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.modality), [.audio])
+    XCTAssertEqual(usageMetadata.candidatesTokensDetails.map(\.tokenCount), [31])
+  }
+
+  private func decodeLiveUsageMetadata(_ json: String) throws
+    -> GenerateContentResponse.UsageMetadata {
+    let jsonData = try XCTUnwrap(json.data(using: .utf8))
+    let serverMessage = try decoder.decode(BidiGenerateContentServerMessage.self, from: jsonData)
+    let liveServerMessage = try XCTUnwrap(LiveServerMessage(from: serverMessage))
+    return try XCTUnwrap(liveServerMessage.usageMetadata)
+  }
+
   func testDecodeBidiGenerateContentServerMessage_toolCall() throws {
     let json = """
     {
