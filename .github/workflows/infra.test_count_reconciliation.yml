@@ -18,8 +18,8 @@ name: infra.test_count_reconciliation
 # Package Manager, using scripts/reconcile_test_counts.sh. Run it manually for
 # an SDK before removing that SDK's CocoaPods CI jobs.
 #
-# Pull requests that change the tool run it for FirebaseInstallations on macOS
-# as a self-test.
+# Pull requests that change the tool run it for FirebaseAILogic on macOS (with
+# scripts/update_vertexai_responses.sh) as a self-test.
 
 permissions:
   contents: read
@@ -49,6 +49,17 @@ on:
         description: 'Comma-separated SPM test schemes from scripts/spm_test_schemes'
         required: true
         type: string
+      setup_command:
+        description: 'Optional setup script to run before reconciling tests'
+        required: false
+        type: choice
+        options:
+          - none
+          - scripts/update_vertexai_responses.sh
+          - scripts/configure_test_keychain.sh
+          - scripts/run_database_emulator.sh start
+          - FirebaseFunctions/Backend/start.sh synchronous
+        default: none
   pull_request:
     paths:
     - '.github/workflows/infra.test_count_reconciliation.yml'
@@ -57,7 +68,7 @@ on:
     - 'scripts/test_count_allowlists/**'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}-${{ inputs.pod }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 env:
@@ -69,10 +80,11 @@ jobs:
     timeout-minutes: 90
     env:
       # Pull requests run the self-test; manual runs use the inputs.
-      POD: ${{ inputs.pod || 'FirebaseInstallations' }}
+      POD: ${{ inputs.pod || 'FirebaseAILogic' }}
       PLATFORM: ${{ inputs.platform || 'macOS' }}
       TEST_SPECS: ${{ inputs.test_specs || 'unit' }}
-      SPM_SCHEMES: ${{ inputs.spm_schemes || 'InstallationsUnit' }}
+      SPM_SCHEMES: ${{ inputs.spm_schemes || 'FirebaseAILogicUnit' }}
+      SETUP_COMMAND: ${{ github.event_name == 'pull_request' && 'scripts/update_vertexai_responses.sh' || inputs.setup_command || 'none' }}
     steps:
     - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
       with:
@@ -89,6 +101,27 @@ jobs:
       run: sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
     - name: Initialize xcodebuild
       run: scripts/setup_spm_tests.sh
+    - name: Run setup command, if needed
+      if: env.SETUP_COMMAND != 'none'
+      run: |
+        case "$SETUP_COMMAND" in
+          'scripts/update_vertexai_responses.sh')
+            scripts/update_vertexai_responses.sh
+            ;;
+          'scripts/configure_test_keychain.sh')
+            scripts/configure_test_keychain.sh
+            ;;
+          'scripts/run_database_emulator.sh start')
+            scripts/run_database_emulator.sh start
+            ;;
+          'FirebaseFunctions/Backend/start.sh synchronous')
+            FirebaseFunctions/Backend/start.sh synchronous
+            ;;
+          *)
+            echo "Unsupported setup_command: $SETUP_COMMAND" >&2
+            exit 1
+            ;;
+        esac
     - name: Reconcile test counts
       env:
         OUTPUT_DIR: ${{ runner.temp }}/reconcile-test-counts
