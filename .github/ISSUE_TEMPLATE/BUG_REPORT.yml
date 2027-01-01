@@ -85,6 +85,7 @@ body:
         - Messaging
         - Performance
         - Remote Config
+        - SQL
         - Storage
         - All
         - Infrastructure

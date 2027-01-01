@@ -43,6 +43,7 @@ PRODUCTS = {
     'FirebaseFunctions/CHANGELOG.md': '{{cloud_functions}}',
     'FirebaseRemoteConfig/CHANGELOG.md': '{{remote_config}}',
     'FirebasePerformance/CHANGELOG.md': '{{perfmon}}',
+    'FirebaseSQL/CHANGELOG.md': 'Firebase SQL',
 
     # Assumes firebase-ios-sdk and data-connect-ios-sdk are cloned to the same
     # directory.
