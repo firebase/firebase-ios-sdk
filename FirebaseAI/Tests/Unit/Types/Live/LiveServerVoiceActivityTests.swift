@@ -186,6 +186,7 @@ final class LiveServerVoiceActivityTests: XCTestCase {
     XCTAssertNil(content.groundingMetadata)
     XCTAssertNil(content.inputAudioTranscription)
     XCTAssertNil(content.outputAudioTranscription)
+    XCTAssertNil(content.interactionStatus)
   }
 
   func testLiveServerMessage_serverContent_hasNoVoiceActivity() throws {

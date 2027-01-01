@@ -20,6 +20,13 @@ import Foundation
 /// This `FunctionDeclaration` is a representation of a block of code that can be used as a
 /// ``GenerativeModel/Tool`` by the model and executed by the client.
 public struct FunctionDeclaration: Sendable {
+  /// Wire representation of ``LiveFunctionBehavior`` available on all platforms including
+  /// `watchOS`.
+  enum Behavior: String, Encodable, Sendable {
+    case blocking = "BLOCKING"
+    case nonBlocking = "NON_BLOCKING"
+  }
+
   /// The name of the function.
   let name: String
 
@@ -28,6 +35,9 @@ public struct FunctionDeclaration: Sendable {
 
   /// Describes the parameters to this function; must be of type `DataType.object`.
   let parameters: Schema
+
+  /// The wire value for the function's Live API execution behavior, if specified.
+  let behavior: Behavior?
 
   /// Constructs a new `FunctionDeclaration`.
   ///
@@ -47,6 +57,45 @@ public struct FunctionDeclaration: Sendable {
       optionalProperties: optionalParameters,
       nullable: false
     )
+    behavior = nil
+  }
+
+  /// **[Public Preview]** Constructs a new `FunctionDeclaration` with optional Live API execution
+  /// behavior.
+  ///
+  /// > Warning: The `behavior` parameter is a **Public Preview** feature, which means that it is
+  /// > not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// > Important: `behavior` is intended for Live API sessions. If set on a declaration passed to
+  /// > non-Live ``GenerativeModel`` requests, it is still encoded and may be rejected by non-Live
+  /// > endpoints; server prompt template tools ignore `behavior`. Some Live API models only support
+  /// > ``LiveFunctionBehavior/nonBlocking`` and close the session if
+  /// > ``LiveFunctionBehavior/blocking`` is explicitly specified (omitting `behavior` uses the
+  /// > model's default behavior); see the
+  /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+  /// > model-specific requirements.
+  ///
+  /// - Parameters:
+  ///   - name: The name of the function; must be a-z, A-Z, 0-9, or contain underscores and dashes,
+  ///     with a maximum length of 63.
+  ///   - description: A brief description of the function.
+  ///   - parameters: Describes the parameters to this function.
+  ///   - optionalParameters: The names of parameters that may be omitted by the model in function
+  ///     calls; by default, all parameters are considered required.
+  ///   - behavior: The execution behavior for this function in Live API sessions, or `nil` to omit
+  ///     it and use the server's default behavior (blocking on most models).
+  @available(watchOS, unavailable)
+  public init(name: String, description: String, parameters: [String: Schema],
+              optionalParameters: [String] = [], behavior: LiveFunctionBehavior?) {
+    self.name = name
+    self.description = description
+    self.parameters = Schema.object(
+      properties: parameters,
+      optionalProperties: optionalParameters,
+      nullable: false
+    )
+    self.behavior = behavior.flatMap { Behavior(rawValue: $0.rawValue) }
   }
 }
 
@@ -280,6 +329,7 @@ extension FunctionDeclaration: Encodable {
     case name
     case description
     case parameters
+    case behavior
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -287,6 +337,7 @@ extension FunctionDeclaration: Encodable {
     try container.encode(name, forKey: .name)
     try container.encode(description, forKey: .description)
     try container.encodeIfPresent(parameters, forKey: .parameters)
+    try container.encodeIfPresent(behavior, forKey: .behavior)
   }
 }
 

@@ -31,7 +31,12 @@ public struct LiveServerContent: Sendable {
 
   /// The model has finished sending data in the current turn.
   ///
-  /// Generation will only start in response to additional client messages.
+  /// For standard single-step turns, generation only starts again in response to additional client
+  /// messages. In multi-step asynchronous interactions (such as extended thinking or
+  /// ``LiveFunctionBehavior/nonBlocking`` tool calls), `isTurnComplete` can be `true` while
+  /// ``interactionStatus`` (**Public Preview**) is ``InteractionStatus/inProgress``, indicating an
+  /// intermediate turn completed and additional server updates may follow before a final message
+  /// reports ``InteractionStatus/idle``.
   ///
   /// Can be set alongside ``modelTurn``, indicating that the content is the last in the turn.
   public var isTurnComplete: Bool { serverContent.turnComplete ?? false }
@@ -47,9 +52,12 @@ public struct LiveServerContent: Sendable {
   /// For realtime playback, there will be a delay between when the model finishes generating
   /// content and the client has finished playing back the generated content.
   /// ``LiveServerContent/isGenerationComplete`` indicates that the model is done generating data,
-  /// while ``LiveServerContent/isTurnComplete`` indicates the model is waiting for additional
-  /// client messages. Sending a message during this delay may cause a
-  /// ``LiveServerContent/wasInterrupted`` message to be sent.
+  /// while ``LiveServerContent/isTurnComplete`` indicates the current turn has ended (for standard
+  /// single-step turns, waiting for additional client messages; for multi-step asynchronous
+  /// interactions, ``interactionStatus`` (**Public Preview**) may remain
+  /// ``InteractionStatus/inProgress`` until a final message reports ``InteractionStatus/idle``).
+  /// Sending a message during this delay may cause a ``LiveServerContent/wasInterrupted`` message
+  /// to be sent.
   ///
   /// > Important: If the model ``LiveServerContent/wasInterrupted``, this will not be set. The
   /// > model will go from ``LiveServerContent/wasInterrupted`` ->
@@ -89,6 +97,26 @@ public struct LiveServerContent: Sendable {
     bidiVoiceActivity.map { LiveServerVoiceActivity($0) }
   }
 
+  /// **[Public Preview]** The overall state of the current interaction, if reported by the server.
+  ///
+  /// > Warning: `interactionStatus` is a **Public Preview** feature, which means that it is not
+  /// > subject to any SLA or deprecation policy and could change in backwards-incompatible ways.
+  ///
+  /// During multi-step asynchronous interactions, the server may report ``isTurnComplete`` as
+  /// `true` while `interactionStatus` is ``InteractionStatus/inProgress``, followed later by a
+  /// message reporting ``InteractionStatus/idle``.
+  public var interactionStatus: InteractionStatus? {
+    guard let status = serverContent.interactionStatus else { return nil }
+    switch BidiGenerateContentServerContent.InteractionStatus.Kind(rawValue: status.rawValue) {
+    case .inProgress:
+      return .inProgress
+    case .idle:
+      return .idle
+    case .unspecified, .requiresAction, nil:
+      return .unspecified
+    }
+  }
+
   init(_ serverContent: BidiGenerateContentServerContent) {
     self.serverContent = serverContent
     bidiVoiceActivity = nil
@@ -102,7 +130,8 @@ public struct LiveServerContent: Sendable {
       generationComplete: nil,
       groundingMetadata: nil,
       inputTranscription: nil,
-      outputTranscription: nil
+      outputTranscription: nil,
+      interactionStatus: nil
     )
     bidiVoiceActivity = voiceActivity
   }

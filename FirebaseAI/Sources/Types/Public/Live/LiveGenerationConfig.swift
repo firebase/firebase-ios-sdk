@@ -143,13 +143,28 @@ public struct LiveGenerationConfig: Sendable {
   ///     This mechanism prevents the context from exceeding a given length.
   ///   - realtimeInputConfig: Configures model input behavior when generating content via the
   ///     realtime supported methods
+  ///   - thinkingConfig: **[Public Preview]** Configures the "thinking" behavior of compatible Live
+  ///     API models.
+  ///
+  ///     > Warning: Configuring `thinkingConfig` in the Live API is a **Public Preview** feature,
+  ///     > which means that it is not subject to any SLA or deprecation policy and could change in
+  ///     > backwards-incompatible ways.
+  ///
+  ///     > Important: Support for `thinkingConfig` depends on the Live API model, response
+  ///     > modalities, and backend location. Compatible models may require specific response
+  ///     > modalities and thinking levels, while models without extended thinking reject
+  ///     > `thinkingConfig`; unsupported configurations or locations close the session. See the
+  ///     > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models),
+  ///     > [thinking docs](https://firebase.google.com/docs/ai-logic/thinking), and
+  ///     > [locations docs](https://firebase.google.com/docs/ai-logic/locations) for details.
   public init(maxOutputTokens: Int? = nil,
               responseModalities: [ResponseModality]? = nil,
               speech: SpeechConfig? = nil,
               inputAudioTranscription: AudioTranscriptionConfig? = nil,
               outputAudioTranscription: AudioTranscriptionConfig? = nil,
               contextWindowCompression: ContextWindowCompressionConfig? = nil,
-              realtimeInputConfig: RealtimeInputConfig? = nil) {
+              realtimeInputConfig: RealtimeInputConfig? = nil,
+              thinkingConfig: ThinkingConfig? = nil) {
     self.init(
       BidiGenerationConfig(
         temperature: nil,
@@ -160,7 +175,8 @@ public struct LiveGenerationConfig: Sendable {
         presencePenalty: nil,
         frequencyPenalty: nil,
         responseModalities: responseModalities,
-        speechConfig: speech?.speechConfig
+        speechConfig: speech?.speechConfig,
+        thinkingConfig: thinkingConfig
       ),
       inputAudioTranscription: inputAudioTranscription?.audioTranscriptionConfig,
       outputAudioTranscription: outputAudioTranscription?.audioTranscriptionConfig,

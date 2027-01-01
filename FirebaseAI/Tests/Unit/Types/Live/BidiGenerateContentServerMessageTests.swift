@@ -269,4 +269,110 @@ final class BidiGenerateContentServerMessageTests: XCTestCase {
       )
     }
   }
+
+  func testDecodeBidiGenerateContentServerMessage_interactionStatus_omittedIsNil() throws {
+    let serverContent = try decodeServerContent("""
+    {
+      "serverContent" : {
+        "turnComplete" : true
+      }
+    }
+    """)
+
+    let content = LiveServerContent(serverContent)
+
+    XCTAssertNil(content.interactionStatus)
+  }
+
+  func testDecodeBidiGenerateContentServerMessage_interactionStatus_knownValues() throws {
+    let testCases: [(String, InteractionStatus)] = [
+      ("IN_PROGRESS", .inProgress),
+      ("IDLE", .idle),
+      ("INTERACTION_STATUS_UNSPECIFIED", .unspecified),
+    ]
+
+    for (rawStatus, expectedStatus) in testCases {
+      let serverContent = try decodeServerContent("""
+      {
+        "serverContent" : {
+          "turnComplete" : true,
+          "interactionStatus" : "\(rawStatus)"
+        }
+      }
+      """)
+
+      let content = LiveServerContent(serverContent)
+
+      XCTAssertEqual(content.interactionStatus, expectedStatus)
+    }
+  }
+
+  func testDecodeBidiGenerateContentServerMessage_interactionStatus_requiresAction_isSilent()
+    throws {
+    #if DEBUG
+      var loggedCodes = [AILog.MessageCode]()
+      var errorCodes = [AILog.MessageCode]()
+      AILog.logInterceptor = { level, code, _ in
+        loggedCodes.append(code)
+        if level == .error {
+          errorCodes.append(code)
+        }
+      }
+      defer { AILog.logInterceptor = nil }
+    #endif
+    let json = """
+    {
+      "serverContent" : {
+        "interactionStatus" : "REQUIRES_ACTION"
+      }
+    }
+    """
+
+    let content = try LiveServerContent(decodeServerContent(json))
+
+    XCTAssertEqual(content.interactionStatus, .unspecified)
+    #if DEBUG
+      XCTAssertTrue(loggedCodes.isEmpty)
+      XCTAssertTrue(errorCodes.isEmpty)
+    #endif
+  }
+
+  func testDecodeBidiGenerateContentServerMessage_interactionStatus_unknown_logsError() throws {
+    #if DEBUG
+      var errorCodes = [AILog.MessageCode]()
+      AILog.logInterceptor = { level, code, _ in
+        if level == .error {
+          errorCodes.append(code)
+        }
+      }
+      defer { AILog.logInterceptor = nil }
+    #endif
+    let json = """
+    {
+      "serverContent" : {
+        "interactionStatus" : "FUTURE_STATUS"
+      }
+    }
+    """
+
+    let content = try LiveServerContent(decodeServerContent(json))
+
+    XCTAssertEqual(content.interactionStatus, .unspecified)
+    #if DEBUG
+      XCTAssertEqual(errorCodes, [.liveSessionUnrecognizedInteractionStatus])
+    #endif
+  }
+
+  private func decodeServerContent(_ json: String) throws -> BidiGenerateContentServerContent {
+    let jsonData = try XCTUnwrap(json.data(using: .utf8))
+    let serverMessage = try decoder.decode(BidiGenerateContentServerMessage.self, from: jsonData)
+    guard case let .serverContent(serverContent) = serverMessage.messageType else {
+      return try XCTUnwrap(
+        nil,
+        "Expected a serverContent message, but got \(serverMessage.messageType) instead."
+      )
+    }
+
+    return serverContent
+  }
 }

@@ -103,4 +103,75 @@ final class ToolTests: XCTestCase {
     }
     """)
   }
+
+  @available(watchOS, unavailable)
+  func testEncodeTool_functionDeclarations_nonBlocking() throws {
+    let functionDecl = FunctionDeclaration(
+      name: "test_function",
+      description: "A test function.",
+      parameters: ["param1": .string()],
+      behavior: .nonBlocking
+    )
+    let tool = GenerativeModel.Tool.functionDeclarations([functionDecl])
+
+    let jsonData = try encoder.encode(tool)
+
+    let jsonString = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertEqual(jsonString, """
+    {
+      "functionDeclarations" : [
+        {
+          "behavior" : "NON_BLOCKING",
+          "description" : "A test function.",
+          "name" : "test_function",
+          "parameters" : {
+            "nullable" : false,
+            "properties" : {
+              "param1" : {
+                "nullable" : false,
+                "type" : "STRING"
+              }
+            },
+            "required" : [
+              "param1"
+            ],
+            "type" : "OBJECT"
+          }
+        }
+      ]
+    }
+    """)
+  }
+
+  @available(watchOS, unavailable)
+  func testEncodeTool_functionDeclarations_blocking() throws {
+    let functionDecl = FunctionDeclaration(
+      name: "test_function",
+      description: "A test function.",
+      parameters: ["param1": .string()],
+      behavior: .blocking
+    )
+    let tool = GenerativeModel.Tool.functionDeclarations([functionDecl])
+
+    let jsonData = try encoder.encode(tool)
+
+    let jsonString = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertTrue(jsonString.contains(#""behavior" : "BLOCKING""#))
+  }
+
+  @available(watchOS, unavailable)
+  func testEncodeTool_functionDeclarations_nilBehavior_omitsBehavior() throws {
+    let functionDecl = FunctionDeclaration(
+      name: "test_function",
+      description: "A test function.",
+      parameters: ["param1": .string()],
+      behavior: nil
+    )
+    let tool = GenerativeModel.Tool.functionDeclarations([functionDecl])
+
+    let jsonData = try encoder.encode(tool)
+
+    let jsonString = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+    XCTAssertFalse(jsonString.contains("behavior"))
+  }
 }

@@ -231,6 +231,20 @@ public struct FunctionResponsePart: Part {
   /// The function's response or return value.
   public var response: JSONObject { functionResponse.response }
 
+  /// **[Public Preview]** Controls when the model incorporates this response in a Live API session,
+  /// or `nil` if unset or unrecognized.
+  ///
+  /// > Warning: Scheduling function responses is a **Public Preview** feature, which means that it
+  /// > is not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// This property applies only to ``LiveFunctionBehavior/nonBlocking`` function calls. When `nil`,
+  /// the server defaults to ``FunctionResponseScheduling/whenIdle``.
+  @available(watchOS, unavailable)
+  public var scheduling: FunctionResponseScheduling? {
+    functionResponse.scheduling.map(FunctionResponseScheduling.init(kind:))
+  }
+
   public var isThought: Bool { _isThought ?? false }
 
   /// Constructs a new `FunctionResponse`.
@@ -254,6 +268,44 @@ public struct FunctionResponsePart: Part {
   public init(name: String, response: JSONObject, functionId: String? = nil) {
     self.init(
       FunctionResponse(name: name, response: response, id: functionId),
+      isThought: nil,
+      thoughtSignature: nil
+    )
+  }
+
+  /// **[Public Preview]** Constructs a new `FunctionResponse` with optional Live API scheduling.
+  ///
+  /// > Warning: The `scheduling` parameter is a **Public Preview** feature, which means that it is
+  /// > not subject to any SLA or deprecation policy and could change in backwards-incompatible
+  /// > ways.
+  ///
+  /// `scheduling` applies only to ``LiveFunctionBehavior/nonBlocking`` function calls in a Live API
+  /// session. When `nil`, `scheduling` is omitted from the request and the server defaults to
+  /// ``FunctionResponseScheduling/whenIdle``. If set on a part passed to non-Live
+  /// ``GenerativeModel`` requests, it is still encoded and may be rejected by non-Live endpoints.
+  ///
+  /// > Important: Some Live API models do not support explicit response scheduling and close the
+  /// > session if a non-`nil` value is provided; see the
+  /// > [Live API docs](https://firebase.google.com/docs/ai-logic/live-api#supported-models) for
+  /// > model-specific requirements.
+  ///
+  /// - Parameters:
+  ///   - name: The name of the function that was called.
+  ///   - response: The function's response.
+  ///   - functionId: Matching ``FunctionCallPart/functionId`` for a ``FunctionCallPart``, if one
+  ///     was provided.
+  ///   - scheduling: When the model should incorporate the response, or `nil` to omit it and use
+  ///     the server default (``FunctionResponseScheduling/whenIdle``).
+  @available(watchOS, unavailable)
+  public init(name: String, response: JSONObject, functionId: String? = nil,
+              scheduling: FunctionResponseScheduling?) {
+    self.init(
+      FunctionResponse(
+        name: name,
+        response: response,
+        id: functionId,
+        scheduling: scheduling.flatMap { FunctionResponse.Scheduling(rawValue: $0.rawValue) }
+      ),
       isThought: nil,
       thoughtSignature: nil
     )

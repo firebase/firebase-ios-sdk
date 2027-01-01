@@ -32,5 +32,6 @@ public enum ModelNames {
   public static let gemini3_8_FlashTTS = "gemini-3.8-flash-tts"
   public static let gemini3_8_FlashLiteTTS = "gemini-3.8-flash-lite-tts"
   public static let gemini3_8_Live = "gemini-3.8-live"
+  public static let gemini3_8_LiveExtendedThinking = "gemini-3.8-live-extended-thinking"
   public static let gemma4_31B = "gemma-4-31b-it"
 }
