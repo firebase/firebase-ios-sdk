@@ -39,21 +39,22 @@ namespace remote {
 
 class FirebaseMetadataProviderApple : public FirebaseMetadataProvider {
  public:
-  explicit FirebaseMetadataProviderApple(FIRApp* _Nullable app);
+  explicit FirebaseMetadataProviderApple(FIRApp* app);
   FirebaseMetadataProviderApple(
-      FIRApp* _Nullable app,
-      id<FIRHeartbeatLoggerProtocol> _Nullable heartbeat_logger);
+      FIRApp* app, id<FIRHeartbeatLoggerProtocol> heartbeat_logger);
 
   void UpdateMetadata(grpc::ClientContext& context) override;
 
   // Returns the Firebase platform-logging headers that `UpdateMetadata`
   // attaches to `grpc::ClientContext`, or an empty map when data collection is
-  // disabled. Exposed for unit testing.
+  // disabled. This isn't a pure getter: when data collection is enabled, it
+  // consumes today's heartbeat, so the next call won't include it. Exposed for
+  // unit testing.
   std::map<std::string, std::string> BuildMetadata() const;
 
  private:
-  FIRApp* _Nullable app_;
-  id<FIRHeartbeatLoggerProtocol> _Nullable heartbeat_logger_;
+  FIRApp* app_;
+  id<FIRHeartbeatLoggerProtocol> heartbeat_logger_;
 };
 
 }  // namespace remote

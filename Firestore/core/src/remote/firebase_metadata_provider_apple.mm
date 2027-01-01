@@ -42,27 +42,23 @@ std::string GetGmpAppId(FIRApp* app) {
 
 }  // namespace
 
-FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(
-    FIRApp* _Nullable app)
-    : FirebaseMetadataProviderApple(app, nil) {
+FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(FIRApp* app)
+    : FirebaseMetadataProviderApple(app, app.heartbeatLogger) {
 }
 
 FirebaseMetadataProviderApple::FirebaseMetadataProviderApple(
-    FIRApp* _Nullable app,
-    id<FIRHeartbeatLoggerProtocol> _Nullable heartbeat_logger)
+    FIRApp* app, id<FIRHeartbeatLoggerProtocol> heartbeat_logger)
     : app_(app), heartbeat_logger_(heartbeat_logger) {
 }
 
 std::map<std::string, std::string>
 FirebaseMetadataProviderApple::BuildMetadata() const {
   std::map<std::string, std::string> metadata;
-  if (!app_ || !app_.isDataCollectionDefaultEnabled) {
+  if (!app_.isDataCollectionDefaultEnabled) {
     return metadata;
   }
 
-  id<FIRHeartbeatLoggerProtocol> heartbeat_logger =
-      heartbeat_logger_ ?: app_.heartbeatLogger;
-  FIRDailyHeartbeatCode heartbeat = [heartbeat_logger heartbeatCodeForToday];
+  FIRDailyHeartbeatCode heartbeat = [heartbeat_logger_ heartbeatCodeForToday];
   // TODO(ncooke3): If support for notifying a heartbeat logger when a
   // request fails is implemented, we will need to change the below
   // code to place the heartbeat data back into heartbeat storage.

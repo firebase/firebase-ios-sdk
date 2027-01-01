@@ -32,6 +32,13 @@
 #include "grpcpp/client_context.h"
 #include "gtest/gtest.h"
 
+// Builds from gRPC's source (CMake) have this header, but the gRPC-C++ pod that
+// the Xcode tests use doesn't.
+#if __has_include("grpcpp/test/client_context_test_peer.h")
+#include "grpcpp/test/client_context_test_peer.h"
+#define HAS_CLIENT_CONTEXT_TEST_PEER
+#endif
+
 @interface FSTHeartbeatLoggerFake : NSObject <FIRHeartbeatLoggerProtocol>
 @property(nonatomic, assign) FIRDailyHeartbeatCode heartbeatCode;
 @property(nonatomic, assign) NSInteger heartbeatCodeCallCount;
@@ -171,16 +178,25 @@ TEST_F(FirebaseMetadataProviderAppleTest, RespectsDataCollectionToggling) {
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
 }
 
-TEST_F(FirebaseMetadataProviderAppleTest, OmitsAllHeadersWhenAppIsNil) {
+TEST_F(FirebaseMetadataProviderAppleTest, UsesHeartbeatLoggerOfAppByDefault) {
   FSTHeartbeatLoggerFake* heartbeat_logger =
       [[FSTHeartbeatLoggerFake alloc] init];
   heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
+  // The property is read-only, so this sets its instance variable.
+  [app_ setValue:heartbeat_logger forKey:@"heartbeatLogger"];
 
-  FirebaseMetadataProviderApple provider(nil, heartbeat_logger);
-  std::map<std::string, std::string> metadata = provider.BuildMetadata();
+  FirebaseMetadataProviderApple provider(app_);
 
-  EXPECT_TRUE(metadata.empty());
+  app_.dataCollectionDefaultEnabled = NO;
+  EXPECT_TRUE(provider.BuildMetadata().empty());
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 0);
+
+  app_.dataCollectionDefaultEnabled = YES;
+  std::map<std::string, std::string> metadata = provider.BuildMetadata();
+  EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
+  EXPECT_EQ(metadata.size(), 3u);
+  EXPECT_EQ(metadata[FirebaseMetadataProvider::kXFirebaseClientLogTypeHeader],
+            std::to_string(FIRDailyHeartbeatCodeSome));
 }
 
 TEST_F(FirebaseMetadataProviderAppleTest,
@@ -201,6 +217,41 @@ TEST_F(FirebaseMetadataProviderAppleTest,
   provider.UpdateMetadata(enabled_context);
   EXPECT_EQ(heartbeat_logger.heartbeatCodeCallCount, 1);
 }
+
+#ifdef HAS_CLIENT_CONTEXT_TEST_PEER
+
+TEST_F(FirebaseMetadataProviderAppleTest, UpdateMetadataAddsHeadersToContext) {
+  using grpc::testing::ClientContextTestPeer;
+
+  FSTHeartbeatLoggerFake* heartbeat_logger =
+      [[FSTHeartbeatLoggerFake alloc] init];
+  heartbeat_logger.heartbeatCode = FIRDailyHeartbeatCodeSome;
+
+  FirebaseMetadataProviderApple provider(app_, heartbeat_logger);
+
+  app_.dataCollectionDefaultEnabled = NO;
+  grpc::ClientContext disabled_context;
+  provider.UpdateMetadata(disabled_context);
+  EXPECT_TRUE(ClientContextTestPeer(&disabled_context)
+                  .GetSendInitialMetadata()
+                  .empty());
+
+  app_.dataCollectionDefaultEnabled = YES;
+  grpc::ClientContext enabled_context;
+  provider.UpdateMetadata(enabled_context);
+  std::multimap<std::string, std::string> expected = {
+      {FirebaseMetadataProvider::kXFirebaseClientHeader,
+       MakeString([FIRApp firebaseUserAgent])},
+      {FirebaseMetadataProvider::kXFirebaseClientLogTypeHeader,
+       std::to_string(FIRDailyHeartbeatCodeSome)},
+      {FirebaseMetadataProvider::kXFirebaseGmpIdHeader,
+       MakeString(app_.options.googleAppID)},
+  };
+  EXPECT_EQ(ClientContextTestPeer(&enabled_context).GetSendInitialMetadata(),
+            expected);
+}
+
+#endif  // HAS_CLIENT_CONTEXT_TEST_PEER
 
 }  // namespace
 }  // namespace remote
