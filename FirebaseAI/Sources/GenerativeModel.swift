@@ -343,8 +343,7 @@ public final class GenerativeModel: Sendable {
             // Skip returning the response if all candidates are empty (i.e., they contain no
             // information that a developer could act on).
             if response.candidates.allSatisfy({ $0.isEmpty }) {
-              AILog.log(
-                level: .debug,
+              AILog.privateDebug(
                 code: .generateContentResponseEmptyCandidates,
                 "Skipped response with all empty candidates: \(response)"
               )

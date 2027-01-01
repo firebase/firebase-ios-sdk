@@ -75,6 +75,7 @@ enum AILog {
     case decodedInvalidProtoDurationSeconds = 3029
     case decodedInvalidProtoDurationNanoseconds = 3030
     case liveSessionUnrecognizedVoiceActivityType = 3031
+    case liveSessionUnexpectedResponsePayload = 3032
 
     // SDK State Errors
     case generateContentResponseNoCandidates = 4000
@@ -113,6 +114,12 @@ enum AILog {
     /// dependencies.
     nonisolated(unsafe) static var logInterceptor: ((FirebaseLoggerLevel, MessageCode, String)
       -> Void)?
+
+    /// Overrides the return value of `additionalLoggingEnabled()` during unit testing.
+    ///
+    /// This property is only available in debug builds to facilitate testing without mutating
+    /// process launch arguments.
+    nonisolated(unsafe) static var additionalLoggingOverride: Bool?
   #endif
 
   static func log(level: FirebaseLoggerLevel, code: MessageCode, _ message: String) {
@@ -149,6 +156,21 @@ enum AILog {
     log(level: .debug, code: code, message)
   }
 
+  /// Logs a payload at debug level only in `DEBUG` builds when additional logging
+  /// (`-FIRDebugEnabled`) is enabled, marking the payload as private in the unified log.
+  static func privateDebug(code: MessageCode, _ message: @autoclosure () -> String) {
+    #if DEBUG
+      guard additionalLoggingEnabled() else { return }
+      let evaluatedMessage = message()
+      logInterceptor?(.debug, code, evaluatedMessage)
+      let messageCode = String(format: "I-VTX%06d", code.rawValue)
+      os_log(.debug, log: AILog.logObject, """
+      \(AILog.service, privacy: .public) [\(messageCode, privacy: .public)] \
+      \(evaluatedMessage, privacy: .private)
+      """)
+    #endif
+  }
+
   static func makeInternalError(message: String, code: MessageCode) -> GenerateContentError {
     let error = GenerateContentError.internalError(underlying: NSError(
       domain: "\(Constants.baseErrorDomain).Internal",
@@ -161,6 +183,11 @@ enum AILog {
 
   /// Returns `true` if additional logging has been enabled via a launch argument.
   static func additionalLoggingEnabled() -> Bool {
+    #if DEBUG
+      if let additionalLoggingOverride {
+        return additionalLoggingOverride
+      }
+    #endif
     return ProcessInfo.processInfo.arguments.contains(enableArgumentKey)
   }
 

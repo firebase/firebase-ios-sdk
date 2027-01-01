@@ -1,4 +1,8 @@
 # Unreleased
+- [changed] Raw server response payloads, including the bodies of failed
+  requests, and Live session message bodies are no longer logged by default. To
+  see them, run a debug build with the `-FIRDebugEnabled` launch argument.
+  (#17318)
 - [feature] `GeminiLanguageModel` now forwards `ContextOptions.reasoningLevel`
   (previously ignored) to Gemini's `thinkingLevel`, mapping both built-in and
   custom levels. Previously ignored levels unsupported by the selected model now

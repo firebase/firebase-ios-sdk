@@ -69,6 +69,41 @@ final class LiveSessionServiceTests: XCTestCase {
     XCTAssertContains(warning.message, "someFutureMessage")
   }
 
+  func testDecodeServerMessage_unsupportedPayload_gatedOnAdditionalLogging() async throws {
+    var entries = [(level: FirebaseLoggerLevel, code: AILog.MessageCode, message: String)]()
+    AILog.logInterceptor = { level, code, message in
+      entries.append((level, code, message))
+    }
+    defer {
+      AILog.logInterceptor = nil
+      AILog.additionalLoggingOverride = nil
+    }
+    let service = makeLiveSessionService()
+    let payload = try jsonData("""
+    {
+      "someFutureMessage" : {
+        "secretField" : "secretValue"
+      }
+    }
+    """)
+
+    AILog.additionalLoggingOverride = false
+    _ = try await service.decodeServerMessage(payload)
+    XCTAssertTrue(entries.contains {
+      $0.level == .warning && $0.code == .liveSessionUnsupportedMessage
+    })
+    XCTAssertFalse(entries.contains { $0.code == .liveSessionUnsupportedMessagePayload })
+    XCTAssertFalse(entries.contains { $0.message.contains("secretValue") })
+
+    entries.removeAll()
+    AILog.additionalLoggingOverride = true
+    _ = try await service.decodeServerMessage(payload)
+    XCTAssertTrue(entries.contains {
+      $0.level == .debug && $0.code == .liveSessionUnsupportedMessagePayload &&
+        $0.message.contains("secretValue")
+    })
+  }
+
   func testDecodeServerMessage_invalidJSON_throws() async throws {
     let service = makeLiveSessionService()
     let data = try jsonData("This is not JSON.")
@@ -100,6 +135,40 @@ final class LiveSessionServiceTests: XCTestCase {
         "Expected LiveSessionUnsupportedMessageError, but got \(error) instead."
       )
     }
+  }
+
+  func testEncodeClientMessage_failure_payloadGatedOnAdditionalLogging() async throws {
+    var entries = [(level: FirebaseLoggerLevel, code: AILog.MessageCode, message: String)]()
+    AILog.logInterceptor = { level, code, message in
+      entries.append((level, code, message))
+    }
+    defer {
+      AILog.logInterceptor = nil
+      AILog.additionalLoggingOverride = nil
+    }
+    let service = makeLiveSessionService()
+    // JSON has no representation for NaN, so encoding this message fails.
+    let message = BidiGenerateContentClientMessage.toolResponse(BidiGenerateContentToolResponse(
+      functionResponses: [FunctionResponse(name: "secretName", response: ["value": .number(.nan)])]
+    ))
+
+    AILog.additionalLoggingOverride = false
+    let dataWhenDisabled = await service.encodeClientMessage(message)
+    XCTAssertNil(dataWhenDisabled)
+    XCTAssertTrue(entries.contains {
+      $0.level == .error && $0.code == .liveSessionFailedToEncodeClientMessage
+    })
+    XCTAssertFalse(entries.contains { $0.code == .liveSessionFailedToEncodeClientMessagePayload })
+    XCTAssertFalse(entries.contains { $0.message.contains("secretName") })
+
+    entries.removeAll()
+    AILog.additionalLoggingOverride = true
+    let dataWhenEnabled = await service.encodeClientMessage(message)
+    XCTAssertNil(dataWhenEnabled)
+    XCTAssertTrue(entries.contains {
+      $0.level == .debug && $0.code == .liveSessionFailedToEncodeClientMessagePayload &&
+        $0.message.contains("secretName")
+    })
   }
 
   // MARK: - Helpers

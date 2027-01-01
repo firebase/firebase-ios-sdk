@@ -173,7 +173,11 @@ actor LiveSessionService {
         } else {
           AILog.error(
             code: .liveSessionUnexpectedResponse,
-            "The model sent us a message that wasn't a setup complete: \(response)"
+            "The model sent a message before setup completed."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponsePayload,
+            "Unexpected pre-setup response: \(response)"
           )
         }
       }
@@ -209,11 +213,25 @@ actor LiveSessionService {
       return stream.compactMap { message in
         switch message {
         case let .string(string):
-          AILog.error(code: .liveSessionUnexpectedResponse, "Unexpected string response: \(string)")
+          AILog.error(
+            code: .liveSessionUnexpectedResponse,
+            "Unexpected string response received from Live session WebSocket."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponsePayload,
+            "Unexpected string response: \(string)"
+          )
         case let .data(data):
           return data
         @unknown default:
-          AILog.error(code: .liveSessionUnexpectedResponse, "Unknown message received: \(message)")
+          AILog.error(
+            code: .liveSessionUnexpectedResponse,
+            "Unknown message received from Live session WebSocket."
+          )
+          AILog.privateDebug(
+            code: .liveSessionUnexpectedResponsePayload,
+            "Unknown message received: \(message)"
+          )
         }
         return nil
       }
@@ -356,7 +374,7 @@ actor LiveSessionService {
         https://firebase.google.com/support/release-notes/ios
         """
       )
-      AILog.debug(
+      AILog.privateDebug(
         code: .liveSessionUnsupportedMessagePayload,
         message.encodeToJsonString() ?? "\(message)"
       )
@@ -368,13 +386,15 @@ actor LiveSessionService {
 
   /// Encodes a message from the client into `Data` that can be sent through a websocket data frame.
   ///
-  /// Will return `nil` if decoding fails, and log an error describing why.
-  private func encodeClientMessage(_ message: BidiGenerateContentClientMessage) -> Data? {
+  /// Will return `nil` if encoding fails, and log an error describing why.
+  ///
+  /// > Note: This method is `internal`, instead of `private`, to allow for unit testing.
+  func encodeClientMessage(_ message: BidiGenerateContentClientMessage) -> Data? {
     do {
       return try jsonEncoder.encode(message)
     } catch {
       AILog.error(code: .liveSessionFailedToEncodeClientMessage, error.localizedDescription)
-      AILog.debug(
+      AILog.privateDebug(
         code: .liveSessionFailedToEncodeClientMessagePayload,
         String(describing: message)
       )
