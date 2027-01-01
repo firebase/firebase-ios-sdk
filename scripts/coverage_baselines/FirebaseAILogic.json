@@ -1,0 +1,455 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "iOS",
+    "schemes": [
+      "FirebaseAILogicUnit"
+    ],
+    "sources": [
+      "FirebaseAI/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseAI/Sources/AILog.swift": {
+      "covered": 35,
+      "lines": 47,
+      "percent": 74.47
+    },
+    "FirebaseAI/Sources/Chat.swift": {
+      "covered": 138,
+      "lines": 149,
+      "percent": 92.62
+    },
+    "FirebaseAI/Sources/Errors.swift": {
+      "covered": 29,
+      "lines": 35,
+      "percent": 82.86
+    },
+    "FirebaseAI/Sources/Extensions/Internal/FirebaseInfo+Headers.swift": {
+      "covered": 71,
+      "lines": 72,
+      "percent": 98.61
+    },
+    "FirebaseAI/Sources/Extensions/Internal/JSONSerialization+prettyString.swift": {
+      "covered": 0,
+      "lines": 10,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/FirebaseAI.swift": {
+      "covered": 121,
+      "lines": 174,
+      "percent": 69.54
+    },
+    "FirebaseAI/Sources/FirebaseInfo.swift": {
+      "covered": 9,
+      "lines": 9,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/GenAIURLSession.swift": {
+      "covered": 11,
+      "lines": 13,
+      "percent": 84.62
+    },
+    "FirebaseAI/Sources/GenerateContentRequest.swift": {
+      "covered": 29,
+      "lines": 34,
+      "percent": 85.29
+    },
+    "FirebaseAI/Sources/GenerateContentResponse.swift": {
+      "covered": 388,
+      "lines": 400,
+      "percent": 97.0
+    },
+    "FirebaseAI/Sources/GenerationConfig.swift": {
+      "covered": 61,
+      "lines": 80,
+      "percent": 76.25
+    },
+    "FirebaseAI/Sources/GenerativeAIRequest.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/GenerativeAIService.swift": {
+      "covered": 313,
+      "lines": 348,
+      "percent": 89.94
+    },
+    "FirebaseAI/Sources/GenerativeModel.swift": {
+      "covered": 310,
+      "lines": 346,
+      "percent": 89.6
+    },
+    "FirebaseAI/Sources/History.swift": {
+      "covered": 80,
+      "lines": 90,
+      "percent": 88.89
+    },
+    "FirebaseAI/Sources/JSONValue.swift": {
+      "covered": 60,
+      "lines": 64,
+      "percent": 93.75
+    },
+    "FirebaseAI/Sources/ModalityTokenCount.swift": {
+      "covered": 6,
+      "lines": 6,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/ModelContent.swift": {
+      "covered": 240,
+      "lines": 262,
+      "percent": 91.6
+    },
+    "FirebaseAI/Sources/PartsRepresentable+Image.swift": {
+      "covered": 44,
+      "lines": 48,
+      "percent": 91.67
+    },
+    "FirebaseAI/Sources/PartsRepresentable.swift": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Protocols/Internal/CodableProtoEnum.swift": {
+      "covered": 25,
+      "lines": 25,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Safety.swift": {
+      "covered": 35,
+      "lines": 35,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/TemplateChat.swift": {
+      "covered": 139,
+      "lines": 147,
+      "percent": 94.56
+    },
+    "FirebaseAI/Sources/TemplateGenerateContentRequest.swift": {
+      "covered": 30,
+      "lines": 34,
+      "percent": 88.24
+    },
+    "FirebaseAI/Sources/TemplateGenerativeModel.swift": {
+      "covered": 70,
+      "lines": 70,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/TemplateInput.swift": {
+      "covered": 84,
+      "lines": 98,
+      "percent": 85.71
+    },
+    "FirebaseAI/Sources/Tool.swift": {
+      "covered": 51,
+      "lines": 68,
+      "percent": 75.0
+    },
+    "FirebaseAI/Sources/Types/Internal/APIConfig.swift": {
+      "covered": 12,
+      "lines": 12,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/AppCheck.swift": {
+      "covered": 61,
+      "lines": 71,
+      "percent": 85.92
+    },
+    "FirebaseAI/Sources/Types/Internal/Errors/BackendError.swift": {
+      "covered": 34,
+      "lines": 50,
+      "percent": 68.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Errors/EmptyContentError.swift": {
+      "covered": 1,
+      "lines": 1,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/InternalPart.swift": {
+      "covered": 53,
+      "lines": 58,
+      "percent": 91.38
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/AsyncWebSocket.swift": {
+      "covered": 0,
+      "lines": 122,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiActivityDetectionConfig.swift": {
+      "covered": 0,
+      "lines": 7,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentClientMessage.swift": {
+      "covered": 0,
+      "lines": 13,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentRealtimeInput.swift": {
+      "covered": 0,
+      "lines": 8,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentServerMessage.swift": {
+      "covered": 48,
+      "lines": 49,
+      "percent": 97.96
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentSetup.swift": {
+      "covered": 0,
+      "lines": 12,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerationConfig.swift": {
+      "covered": 11,
+      "lines": 11,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/BidiRealtimeInputConfig.swift": {
+      "covered": 0,
+      "lines": 5,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Live/LiveSessionService.swift": {
+      "covered": 68,
+      "lines": 361,
+      "percent": 18.84
+    },
+    "FirebaseAI/Sources/Types/Internal/ProtoDate.swift": {
+      "covered": 43,
+      "lines": 63,
+      "percent": 68.25
+    },
+    "FirebaseAI/Sources/Types/Internal/ProtoDuration.swift": {
+      "covered": 70,
+      "lines": 70,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Requests/CountTokensRequest.swift": {
+      "covered": 40,
+      "lines": 42,
+      "percent": 95.24
+    },
+    "FirebaseAI/Sources/Types/Internal/Shared/ProtoMultiSpeakerVoiceConfig.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Shared/ProtoSpeakerVoiceConfig.swift": {
+      "covered": 4,
+      "lines": 4,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Shared/ProtoSpeechConfig.swift": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Shared/ProtoVoiceConfig.swift": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Tools/TemplateFunction.swift": {
+      "covered": 4,
+      "lines": 8,
+      "percent": 50.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Tools/TemplateTool+Internal.swift": {
+      "covered": 7,
+      "lines": 7,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Internal/Tools/URLContext.swift": {
+      "covered": 1,
+      "lines": 1,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Backend.swift": {
+      "covered": 19,
+      "lines": 19,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/ImageConfig.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/ActivityDetectionConfig.swift": {
+      "covered": 0,
+      "lines": 48,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/AudioTranscriptionConfig.swift": {
+      "covered": 0,
+      "lines": 6,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/ContextWindowCompressionConfig.swift": {
+      "covered": 0,
+      "lines": 17,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveAudioTranscription.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveGenerationConfig.swift": {
+      "covered": 26,
+      "lines": 45,
+      "percent": 57.78
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveGenerativeModel.swift": {
+      "covered": 0,
+      "lines": 28,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerContent.swift": {
+      "covered": 34,
+      "lines": 36,
+      "percent": 94.44
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerGoingAwayNotice.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerMessage.swift": {
+      "covered": 23,
+      "lines": 30,
+      "percent": 76.67
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerToolCall.swift": {
+      "covered": 0,
+      "lines": 7,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerToolCallCancellation.swift": {
+      "covered": 0,
+      "lines": 4,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveServerVoiceActivity.swift": {
+      "covered": 12,
+      "lines": 12,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveSession.swift": {
+      "covered": 0,
+      "lines": 60,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveSessionErrors.swift": {
+      "covered": 9,
+      "lines": 36,
+      "percent": 25.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/LiveSessionResumptionUpdate.swift": {
+      "covered": 0,
+      "lines": 9,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/RealtimeInputConfig.swift": {
+      "covered": 0,
+      "lines": 25,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/Live/SessionResumptionConfig.swift": {
+      "covered": 0,
+      "lines": 9,
+      "percent": 0.0
+    },
+    "FirebaseAI/Sources/Types/Public/MultiSpeakerVoiceConfig.swift": {
+      "covered": 11,
+      "lines": 11,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Part.swift": {
+      "covered": 105,
+      "lines": 135,
+      "percent": 77.78
+    },
+    "FirebaseAI/Sources/Types/Public/Schema.swift": {
+      "covered": 229,
+      "lines": 239,
+      "percent": 95.82
+    },
+    "FirebaseAI/Sources/Types/Public/SpeakerVoiceConfig.swift": {
+      "covered": 11,
+      "lines": 11,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/SpeechConfig.swift": {
+      "covered": 19,
+      "lines": 19,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/SpeechMetadata.swift": {
+      "covered": 4,
+      "lines": 4,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/ThinkingConfig.swift": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Tools/CodeExecution.swift": {
+      "covered": 1,
+      "lines": 1,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Tools/GoogleMaps.swift": {
+      "covered": 9,
+      "lines": 9,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Tools/TemplateTool.swift": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/Tools/TemplateToolConfig.swift": {
+      "covered": 3,
+      "lines": 3,
+      "percent": 100.0
+    },
+    "FirebaseAI/Sources/Types/Public/URLContextMetadata.swift": {
+      "covered": 4,
+      "lines": 5,
+      "percent": 80.0
+    },
+    "FirebaseAI/Sources/Types/Public/URLMetadata.swift": {
+      "covered": 17,
+      "lines": 17,
+      "percent": 100.0
+    }
+  },
+  "total": {
+    "covered": 3433,
+    "lines": 4557,
+    "percent": 75.33
+  },
+  "unmeasured": [
+    "FirebaseAI/Sources/Constants.swift",
+    "FirebaseAI/Sources/Extensions/Internal/GeminiLanguageModel+Firebase.swift",
+    "FirebaseAI/Sources/Extensions/Public/FirebaseAI+GeminiLanguageModel.swift",
+    "FirebaseAI/Sources/GenerateContentError.swift",
+    "FirebaseAI/Sources/TaskLocals.swift",
+    "FirebaseAI/Sources/Types/Internal/DataType.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiContextWindowCompressionConfig.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentClientContent.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentServerContent.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentSetupComplete.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentToolCall.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentToolCallCancellation.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentToolResponse.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiGenerateContentTranscription.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiSessionResumptionUpdate.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/BidiVoiceActivity.swift",
+    "FirebaseAI/Sources/Types/Internal/Live/GoAway.swift",
+    "FirebaseAI/Sources/Types/Public/ResponseModality.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

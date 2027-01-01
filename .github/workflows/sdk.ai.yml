@@ -7,7 +7,8 @@ on:
     - 'GeminiLanguageModel**'
     - '.github/workflows/sdk.ai.yml'
     - '.github/workflows/_spm.yml'
-    - '.github/workflows/_cocoapods.yml'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseAILogic.json'
     - 'scripts/build.sh'
     - 'scripts/build_common.sh'
     - 'scripts/quickstart_build_spm.sh'
@@ -39,6 +40,9 @@ jobs:
     with:
       target: ${{  matrix.target }}
       setup_command: scripts/update_vertexai_responses.sh
+      coverage_baseline: scripts/coverage_baselines/FirebaseAILogic.json
+      coverage_platform: iOS
+      xcode27_required: true
       env_vars: '{"FIREBASE_APP_CHECK_BRANCH": "main"}'
 
   testapp-integration:
@@ -132,16 +136,6 @@ jobs:
         name: xcodebuild-gemini-language-model-iOS-xcode-27-Xcode_27.0.log
         path: xcodebuild-*.log
         retention-days: 2
-
-  pod_lib_lint:
-    strategy:
-      matrix:
-        product: [FirebaseAILogic]
-    uses: ./.github/workflows/_cocoapods.yml
-    with:
-      product: ${{  matrix.product }}
-      supports_swift6: true
-      setup_command: scripts/update_vertexai_responses.sh
 
   quickstart:
     if: (github.repository == 'Firebase/firebase-ios-sdk' && github.event_name == 'schedule') || github.event_name == 'pull_request'
