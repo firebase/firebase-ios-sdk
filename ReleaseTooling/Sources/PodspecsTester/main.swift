@@ -62,8 +62,12 @@ struct PodspecsTester: ParsableCommand {
         return "--\(key)"
       }
     }.joined(separator: " ")
+    // When several sources have the same version of a pod, CocoaPods uses the first source listed.
+    // SpecsTesting must come before SpecsStaging because `InitializeSpecTesting` copies this
+    // checkout's podspecs into the local clone of SpecsTesting. Otherwise, once a version is
+    // staged, dependencies are built from its release tag instead of from this checkout.
     let command =
-      "pod spec lint \(spec) \(arguments) --sources=https://github.com/firebase/SpecsStaging.git,https://github.com/firebase/SpecsTesting,https://cdn.cocoapods.org/"
+      "pod spec lint \(spec) \(arguments) --sources=https://github.com/firebase/SpecsTesting,https://github.com/firebase/SpecsStaging.git,https://cdn.cocoapods.org/"
     print(command)
     let result = Shell.executeCommandFromScript(
       command,
