@@ -1,0 +1,28 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "FirebaseSharedSwiftTests"
+    ],
+    "sources": [
+      "FirebaseSharedSwift/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseSharedSwift/Sources/third_party/FirebaseDataEncoder/FirebaseDataEncoder.swift": {
+      "covered": 1371,
+      "lines": 1954,
+      "percent": 70.16
+    }
+  },
+  "total": {
+    "covered": 1371,
+    "lines": 1954,
+    "percent": 70.16
+  },
+  "unmeasured": [
+    "FirebaseSharedSwift/Sources/FirebaseRemoteConfigValueDecoding.swift"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}

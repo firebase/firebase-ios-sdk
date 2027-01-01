@@ -10,8 +10,8 @@ on:
     - 'FirebaseSharedSwift**'
     - '.github/workflows/sdk.sharedswift.yml'
     - '.github/workflows/_spm.yml'
-    - '.github/workflows/_cocoapods.yml'
-    - 'Gemfile*'
+    - 'scripts/coverage.py'
+    - 'scripts/coverage_baselines/FirebaseSharedSwift.json'
     - '!**/CHANGELOG.md'
 
   schedule:
@@ -27,9 +27,5 @@ jobs:
     uses: ./.github/workflows/_spm.yml
     with:
       target: FirebaseSharedSwiftTests
-
-  pod_lib_lint:
-    uses: ./.github/workflows/_cocoapods.yml
-    with:
-      product: FirebaseSharedSwift
-      supports_swift6: true
+      coverage_baseline: scripts/coverage_baselines/FirebaseSharedSwift.json
+      xcode27_required: true
