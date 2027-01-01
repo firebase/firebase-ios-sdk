@@ -22,6 +22,8 @@
 		DE8FD4732A7D660B00B6831A /* GoogleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD46C2A7D660B00B6831A /* GoogleTests.swift */; };
 		DE8FD4742A7D660B00B6831A /* TestsBase.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD46D2A7D660B00B6831A /* TestsBase.swift */; };
 		DE8FD4752A7D660B00B6831A /* AnonymousTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD46E2A7D660B00B6831A /* AnonymousTests.swift */; };
+		DE17203B2FA9000100E1A1C0 /* EmailLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE17203A2FA9000100E1A1C0 /* EmailLinkTests.swift */; };
+		DE17203D2FA9000100E1A1C0 /* AccessToken.json in Resources */ = {isa = PBXBuildFile; fileRef = DE17203C2FA9000100E1A1C0 /* AccessToken.json */; };
 		DE8FD4862A7D990900B6831A /* CustomAuthTests.m in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD4832A7D990900B6831A /* CustomAuthTests.m */; };
 		DE8FD4872A7D990900B6831A /* EmailPasswordAuthTests.m in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD4842A7D990900B6831A /* EmailPasswordAuthTests.m */; };
 		DE8FD4882A7D990900B6831A /* FacebookAuthTests.m in Sources */ = {isa = PBXBuildFile; fileRef = DE8FD4852A7D990900B6831A /* FacebookAuthTests.m */; };
@@ -98,6 +100,8 @@
 		DE8FD46C2A7D660B00B6831A /* GoogleTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GoogleTests.swift; sourceTree = "<group>"; };
 		DE8FD46D2A7D660B00B6831A /* TestsBase.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TestsBase.swift; sourceTree = "<group>"; };
 		DE8FD46E2A7D660B00B6831A /* AnonymousTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AnonymousTests.swift; sourceTree = "<group>"; };
+		DE17203A2FA9000100E1A1C0 /* EmailLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailLinkTests.swift; sourceTree = "<group>"; };
+		DE17203C2FA9000100E1A1C0 /* AccessToken.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = AccessToken.json; sourceTree = "<group>"; };
 		DE8FD47A2A7D96B900B6831A /* ObjCApiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ObjCApiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE8FD4832A7D990900B6831A /* CustomAuthTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = CustomAuthTests.m; sourceTree = "<group>"; };
 		DE8FD4842A7D990900B6831A /* EmailPasswordAuthTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = EmailPasswordAuthTests.m; sourceTree = "<group>"; };
@@ -330,9 +334,11 @@
 			children = (
 				DE4EABA12F6B84A1005615C8 /* UserThreadSafetyTests.swift */,
 				DE8FD4912A7D9D9E00B6831A /* PhoneMultiFactorTests.swift */,
+				DE17203C2FA9000100E1A1C0 /* AccessToken.json */,
 				DE8FD4692A7D660A00B6831A /* AccountInfoTests.swift */,
 				DE8FD46E2A7D660B00B6831A /* AnonymousTests.swift */,
 				DE8FD4682A7D660A00B6831A /* Credentials.swift */,
+				DE17203A2FA9000100E1A1C0 /* EmailLinkTests.swift */,
 				DE8FD46B2A7D660B00B6831A /* EmailPasswordTests.swift */,
 				DE8FD46A2A7D660A00B6831A /* FacebookTests.swift */,
 				DE8FD46C2A7D660B00B6831A /* GoogleTests.swift */,
@@ -517,6 +523,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DE17203D2FA9000100E1A1C0 /* AccessToken.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -582,6 +589,7 @@
 				DE8FD4752A7D660B00B6831A /* AnonymousTests.swift in Sources */,
 				DE8FD4732A7D660B00B6831A /* GoogleTests.swift in Sources */,
 				DE8FD46F2A7D660B00B6831A /* Credentials.swift in Sources */,
+				DE17203B2FA9000100E1A1C0 /* EmailLinkTests.swift in Sources */,
 				DE8FD4722A7D660B00B6831A /* EmailPasswordTests.swift in Sources */,
 				DE8FD4702A7D660B00B6831A /* AccountInfoTests.swift in Sources */,
 				DE4EABA22F6B84A1005615C8 /* UserThreadSafetyTests.swift in Sources */,
