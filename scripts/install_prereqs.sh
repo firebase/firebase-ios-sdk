@@ -89,11 +89,6 @@ case "$project-$platform-$method" in
   Storage-*)
     ;;
 
-  InAppMessaging-*-xcodebuild)
-    install_xcpretty
-    bundle exec pod install --project-directory=FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp --no-repo-update
-    ;;
-
   SymbolCollision-*-*)
     install_xcpretty
     bundle exec pod install --project-directory=SymbolCollisionTest --repo-update

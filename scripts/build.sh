@@ -151,13 +151,13 @@ case "$product-$platform-$method" in
       build
     ;;
 
-  # TODO(#14760): s/build/test after addressing UI test flakes on CI.
-  InAppMessaging-*-xcodebuild)
+  # TODO(#14760): s/build-for-testing/test after addressing UI test flakes on CI.
+  InAppMessaging-*-xcodebuild | InAppMessaging-*-spm)
     RunXcodebuild \
-        -workspace 'FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp/InAppMessagingDisplay-Sample.xcworkspace' \
+        -project 'FirebaseInAppMessaging/Tests/Integration/DefaultUITestApp/InAppMessagingDisplay-Sample.xcodeproj' \
         -scheme 'FiamDisplaySwiftExample' \
         "${xcb_flags[@]}" \
-        build
+        build-for-testing
     ;;
 
   SymbolCollision-*-*)
