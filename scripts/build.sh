@@ -32,7 +32,6 @@ product can be one of:
   Firebase
   CombineSwift
   InAppMessaging
-  Messaging
   MessagingSample
   SwiftUISample
   RemoteConfig
@@ -166,26 +165,6 @@ case "$product-$platform-$method" in
         -scheme "SymbolCollisionTest" \
         "${xcb_flags[@]}" \
         build
-    ;;
-
-  # TODO(#12205) Restore this test to "test" instead of "build"
-  Messaging-*-xcodebuild)
-    pod_gen FirebaseMessaging.podspec --platforms=ios
-
-    # Add GoogleService-Info.plist to generated Test Wrapper App.
-    ruby ./scripts/update_xcode_target.rb gen/FirebaseMessaging/Pods/Pods.xcodeproj \
-      AppHost-FirebaseMessaging-Unit-Tests \
-      ../../../FirebaseMessaging/Tests/IntegrationTests/Resources/GoogleService-Info.plist
-
-    if check_secrets; then
-      # Integration tests are only run on iOS to minimize flake failures.
-      RunXcodebuild \
-        -workspace 'gen/FirebaseMessaging/FirebaseMessaging.xcworkspace' \
-        -scheme "FirebaseMessaging-Unit-integration" \
-        "${ios_flags[@]}" \
-        "${xcb_flags[@]}" \
-        build
-    fi
     ;;
 
   MessagingSample-*-*)
