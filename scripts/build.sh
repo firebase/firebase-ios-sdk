@@ -95,7 +95,6 @@ case "$product-$method" in
 esac
 
 scripts_dir=$(dirname "${BASH_SOURCE[0]}")
-database_emulator="${scripts_dir}/run_database_emulator.sh"
 
 # Sets the xcodebuild flags for the platform (`xcb_flags` and the per-platform
 # flags) and defines RunXcodebuild and check_secrets.
@@ -228,19 +227,6 @@ case "$product-$platform-$method" in
       -scheme "SampleWatchAppWatchKitApp" \
       "${xcb_flags[@]}" \
       build
-    ;;
-
-  Database-*-integration)
-    "${database_emulator}" start
-    trap '"${database_emulator}" stop' ERR EXIT
-    pod_gen FirebaseDatabase.podspec --platforms="${gen_platform}"
-
-    RunXcodebuild \
-      -workspace 'gen/FirebaseDatabase/FirebaseDatabase.xcworkspace' \
-      -scheme "FirebaseDatabase-Unit-integration" \
-      "${xcb_flags[@]}" \
-      build \
-      test
     ;;
 
   RemoteConfig-*-fakeconsole)

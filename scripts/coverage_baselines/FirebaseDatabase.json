@@ -1,0 +1,541 @@
+{
+  "config": {
+    "exclude": [],
+    "platform": "macOS",
+    "schemes": [
+      "DatabaseUnit"
+    ],
+    "sources": [
+      "FirebaseDatabase/Sources"
+    ]
+  },
+  "files": {
+    "FirebaseDatabase/Sources/Api/FIRDataSnapshot.m": {
+      "covered": 61,
+      "lines": 67,
+      "percent": 91.04
+    },
+    "FirebaseDatabase/Sources/Api/FIRDatabase.m": {
+      "covered": 33,
+      "lines": 201,
+      "percent": 16.42
+    },
+    "FirebaseDatabase/Sources/Api/FIRDatabaseComponent.m": {
+      "covered": 16,
+      "lines": 99,
+      "percent": 16.16
+    },
+    "FirebaseDatabase/Sources/Api/FIRDatabaseConfig.m": {
+      "covered": 34,
+      "lines": 50,
+      "percent": 68.0
+    },
+    "FirebaseDatabase/Sources/Api/FIRDatabaseQuery.m": {
+      "covered": 120,
+      "lines": 598,
+      "percent": 20.07
+    },
+    "FirebaseDatabase/Sources/Api/FIRMutableData.m": {
+      "covered": 74,
+      "lines": 98,
+      "percent": 75.51
+    },
+    "FirebaseDatabase/Sources/Api/FIRServerValue.m": {
+      "covered": 3,
+      "lines": 10,
+      "percent": 30.0
+    },
+    "FirebaseDatabase/Sources/Api/FIRTransactionResult.m": {
+      "covered": 5,
+      "lines": 10,
+      "percent": 50.0
+    },
+    "FirebaseDatabase/Sources/Core/FCompoundHash.m": {
+      "covered": 163,
+      "lines": 167,
+      "percent": 97.6
+    },
+    "FirebaseDatabase/Sources/Core/FPersistentConnection.m": {
+      "covered": 638,
+      "lines": 1297,
+      "percent": 49.19
+    },
+    "FirebaseDatabase/Sources/Core/FQueryParams.m": {
+      "covered": 244,
+      "lines": 253,
+      "percent": 96.44
+    },
+    "FirebaseDatabase/Sources/Core/FQuerySpec.m": {
+      "covered": 38,
+      "lines": 44,
+      "percent": 86.36
+    },
+    "FirebaseDatabase/Sources/Core/FRangeMerge.m": {
+      "covered": 94,
+      "lines": 100,
+      "percent": 94.0
+    },
+    "FirebaseDatabase/Sources/Core/FRepo.m": {
+      "covered": 865,
+      "lines": 1495,
+      "percent": 57.86
+    },
+    "FirebaseDatabase/Sources/Core/FRepoInfo.m": {
+      "covered": 123,
+      "lines": 141,
+      "percent": 87.23
+    },
+    "FirebaseDatabase/Sources/Core/FRepoManager.m": {
+      "covered": 73,
+      "lines": 160,
+      "percent": 45.62
+    },
+    "FirebaseDatabase/Sources/Core/FServerValues.m": {
+      "covered": 157,
+      "lines": 186,
+      "percent": 84.41
+    },
+    "FirebaseDatabase/Sources/Core/FSnapshotHolder.m": {
+      "covered": 14,
+      "lines": 14,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Core/FSparseSnapshotTree.m": {
+      "covered": 103,
+      "lines": 104,
+      "percent": 99.04
+    },
+    "FirebaseDatabase/Sources/Core/FSyncPoint.m": {
+      "covered": 235,
+      "lines": 237,
+      "percent": 99.16
+    },
+    "FirebaseDatabase/Sources/Core/FSyncTree.m": {
+      "covered": 783,
+      "lines": 875,
+      "percent": 89.49
+    },
+    "FirebaseDatabase/Sources/Core/FWriteRecord.m": {
+      "covered": 39,
+      "lines": 88,
+      "percent": 44.32
+    },
+    "FirebaseDatabase/Sources/Core/FWriteTree.m": {
+      "covered": 379,
+      "lines": 445,
+      "percent": 85.17
+    },
+    "FirebaseDatabase/Sources/Core/FWriteTreeRef.m": {
+      "covered": 45,
+      "lines": 45,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Core/Operation/FAckUserWrite.m": {
+      "covered": 30,
+      "lines": 36,
+      "percent": 83.33
+    },
+    "FirebaseDatabase/Sources/Core/Operation/FMerge.m": {
+      "covered": 33,
+      "lines": 38,
+      "percent": 86.84
+    },
+    "FirebaseDatabase/Sources/Core/Operation/FOperationSource.m": {
+      "covered": 45,
+      "lines": 51,
+      "percent": 88.24
+    },
+    "FirebaseDatabase/Sources/Core/Operation/FOverwrite.m": {
+      "covered": 22,
+      "lines": 27,
+      "percent": 81.48
+    },
+    "FirebaseDatabase/Sources/Core/Utilities/FIRRetryHelper.m": {
+      "covered": 70,
+      "lines": 79,
+      "percent": 88.61
+    },
+    "FirebaseDatabase/Sources/Core/Utilities/FImmutableTree.m": {
+      "covered": 351,
+      "lines": 404,
+      "percent": 86.88
+    },
+    "FirebaseDatabase/Sources/Core/Utilities/FPath.m": {
+      "covered": 210,
+      "lines": 222,
+      "percent": 94.59
+    },
+    "FirebaseDatabase/Sources/Core/Utilities/FTree.m": {
+      "covered": 84,
+      "lines": 144,
+      "percent": 58.33
+    },
+    "FirebaseDatabase/Sources/Core/Utilities/FTreeNode.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Core/View/FCacheNode.m": {
+      "covered": 24,
+      "lines": 24,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Core/View/FCancelEvent.m": {
+      "covered": 0,
+      "lines": 17,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Core/View/FChange.m": {
+      "covered": 28,
+      "lines": 32,
+      "percent": 87.5
+    },
+    "FirebaseDatabase/Sources/Core/View/FChildEventRegistration.m": {
+      "covered": 0,
+      "lines": 69,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Core/View/FDataEvent.m": {
+      "covered": 20,
+      "lines": 32,
+      "percent": 62.5
+    },
+    "FirebaseDatabase/Sources/Core/View/FEventRaiser.m": {
+      "covered": 18,
+      "lines": 29,
+      "percent": 62.07
+    },
+    "FirebaseDatabase/Sources/Core/View/FKeepSyncedEventRegistration.m": {
+      "covered": 18,
+      "lines": 30,
+      "percent": 60.0
+    },
+    "FirebaseDatabase/Sources/Core/View/FValueEventRegistration.m": {
+      "covered": 43,
+      "lines": 62,
+      "percent": 69.35
+    },
+    "FirebaseDatabase/Sources/Core/View/FView.m": {
+      "covered": 165,
+      "lines": 186,
+      "percent": 88.71
+    },
+    "FirebaseDatabase/Sources/Core/View/FViewCache.m": {
+      "covered": 31,
+      "lines": 31,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Core/View/Filter/FChildChangeAccumulator.m": {
+      "covered": 45,
+      "lines": 69,
+      "percent": 65.22
+    },
+    "FirebaseDatabase/Sources/Core/View/Filter/FIndexedFilter.m": {
+      "covered": 132,
+      "lines": 137,
+      "percent": 96.35
+    },
+    "FirebaseDatabase/Sources/Core/View/Filter/FLimitedFilter.m": {
+      "covered": 211,
+      "lines": 217,
+      "percent": 97.24
+    },
+    "FirebaseDatabase/Sources/FClock.m": {
+      "covered": 24,
+      "lines": 24,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/FEventGenerator.m": {
+      "covered": 103,
+      "lines": 107,
+      "percent": 96.26
+    },
+    "FirebaseDatabase/Sources/FIRDatabaseReference.m": {
+      "covered": 83,
+      "lines": 370,
+      "percent": 22.43
+    },
+    "FirebaseDatabase/Sources/FIndex.m": {
+      "covered": 11,
+      "lines": 12,
+      "percent": 91.67
+    },
+    "FirebaseDatabase/Sources/FKeyIndex.m": {
+      "covered": 51,
+      "lines": 68,
+      "percent": 75.0
+    },
+    "FirebaseDatabase/Sources/FListenComplete.m": {
+      "covered": 18,
+      "lines": 24,
+      "percent": 75.0
+    },
+    "FirebaseDatabase/Sources/FMaxNode.m": {
+      "covered": 18,
+      "lines": 31,
+      "percent": 58.06
+    },
+    "FirebaseDatabase/Sources/FNamedNode.m": {
+      "covered": 42,
+      "lines": 67,
+      "percent": 62.69
+    },
+    "FirebaseDatabase/Sources/FPathIndex.m": {
+      "covered": 71,
+      "lines": 80,
+      "percent": 88.75
+    },
+    "FirebaseDatabase/Sources/FPriorityIndex.m": {
+      "covered": 65,
+      "lines": 74,
+      "percent": 87.84
+    },
+    "FirebaseDatabase/Sources/FRangedFilter.m": {
+      "covered": 73,
+      "lines": 78,
+      "percent": 93.59
+    },
+    "FirebaseDatabase/Sources/FTransformedEnumerator.m": {
+      "covered": 15,
+      "lines": 15,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/FValueIndex.m": {
+      "covered": 32,
+      "lines": 66,
+      "percent": 48.48
+    },
+    "FirebaseDatabase/Sources/FViewProcessor.m": {
+      "covered": 650,
+      "lines": 686,
+      "percent": 94.75
+    },
+    "FirebaseDatabase/Sources/FViewProcessorResult.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Login/FIRDatabaseConnectionContextProvider.m": {
+      "covered": 144,
+      "lines": 149,
+      "percent": 96.64
+    },
+    "FirebaseDatabase/Sources/Persistence/FCachePolicy.m": {
+      "covered": 15,
+      "lines": 32,
+      "percent": 46.88
+    },
+    "FirebaseDatabase/Sources/Persistence/FLevelDBStorageEngine.m": {
+      "covered": 728,
+      "lines": 1016,
+      "percent": 71.65
+    },
+    "FirebaseDatabase/Sources/Persistence/FPendingPut.m": {
+      "covered": 0,
+      "lines": 66,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Persistence/FPersistenceManager.m": {
+      "covered": 106,
+      "lines": 149,
+      "percent": 71.14
+    },
+    "FirebaseDatabase/Sources/Persistence/FPruneForest.m": {
+      "covered": 143,
+      "lines": 154,
+      "percent": 92.86
+    },
+    "FirebaseDatabase/Sources/Persistence/FTrackedQuery.m": {
+      "covered": 47,
+      "lines": 63,
+      "percent": 74.6
+    },
+    "FirebaseDatabase/Sources/Persistence/FTrackedQueryManager.m": {
+      "covered": 355,
+      "lines": 393,
+      "percent": 90.33
+    },
+    "FirebaseDatabase/Sources/Realtime/FConnection.m": {
+      "covered": 136,
+      "lines": 184,
+      "percent": 73.91
+    },
+    "FirebaseDatabase/Sources/Realtime/FWebSocketConnection.m": {
+      "covered": 209,
+      "lines": 286,
+      "percent": 73.08
+    },
+    "FirebaseDatabase/Sources/Snapshot/FChildrenNode.m": {
+      "covered": 352,
+      "lines": 384,
+      "percent": 91.67
+    },
+    "FirebaseDatabase/Sources/Snapshot/FCompoundWrite.m": {
+      "covered": 232,
+      "lines": 253,
+      "percent": 91.7
+    },
+    "FirebaseDatabase/Sources/Snapshot/FEmptyNode.m": {
+      "covered": 10,
+      "lines": 10,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Snapshot/FIndexedNode.m": {
+      "covered": 163,
+      "lines": 168,
+      "percent": 97.02
+    },
+    "FirebaseDatabase/Sources/Snapshot/FLeafNode.m": {
+      "covered": 160,
+      "lines": 182,
+      "percent": 87.91
+    },
+    "FirebaseDatabase/Sources/Snapshot/FSnapshotUtilities.m": {
+      "covered": 189,
+      "lines": 306,
+      "percent": 61.76
+    },
+    "FirebaseDatabase/Sources/Utilities/FAtomicNumber.m": {
+      "covered": 16,
+      "lines": 16,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Utilities/FEventEmitter.m": {
+      "covered": 0,
+      "lines": 91,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Utilities/FNextPushId.m": {
+      "covered": 172,
+      "lines": 204,
+      "percent": 84.31
+    },
+    "FirebaseDatabase/Sources/Utilities/FStringUtilities.m": {
+      "covered": 26,
+      "lines": 33,
+      "percent": 78.79
+    },
+    "FirebaseDatabase/Sources/Utilities/FUtilities.m": {
+      "covered": 258,
+      "lines": 350,
+      "percent": 73.71
+    },
+    "FirebaseDatabase/Sources/Utilities/FValidation.m": {
+      "covered": 113,
+      "lines": 380,
+      "percent": 29.74
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleNodePath.m": {
+      "covered": 0,
+      "lines": 8,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleObjectNode.m": {
+      "covered": 0,
+      "lines": 8,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTuplePathValue.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleRemovedQueriesEvents.m": {
+      "covered": 8,
+      "lines": 8,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleSetIdPath.m": {
+      "covered": 0,
+      "lines": 8,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleStringNode.m": {
+      "covered": 0,
+      "lines": 8,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleTransaction.m": {
+      "covered": 4,
+      "lines": 9,
+      "percent": 44.44
+    },
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleUserCallback.m": {
+      "covered": 0,
+      "lines": 7,
+      "percent": 0.0
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FArraySortedDictionary.m": {
+      "covered": 189,
+      "lines": 194,
+      "percent": 97.42
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FImmutableSortedDictionary.m": {
+      "covered": 36,
+      "lines": 99,
+      "percent": 36.36
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FImmutableSortedSet.m": {
+      "covered": 45,
+      "lines": 80,
+      "percent": 56.25
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FLLRBEmptyNode.m": {
+      "covered": 34,
+      "lines": 45,
+      "percent": 75.56
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FLLRBValueNode.m": {
+      "covered": 151,
+      "lines": 176,
+      "percent": 85.8
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FTreeSortedDictionary.m": {
+      "covered": 242,
+      "lines": 252,
+      "percent": 96.03
+    },
+    "FirebaseDatabase/Sources/third_party/FImmutableSortedDictionary/FImmutableSortedDictionary/FTreeSortedDictionaryEnumerator.m": {
+      "covered": 58,
+      "lines": 58,
+      "percent": 100.0
+    },
+    "FirebaseDatabase/Sources/third_party/SocketRocket/FSRWebSocket.m": {
+      "covered": 593,
+      "lines": 1343,
+      "percent": 44.15
+    },
+    "FirebaseDatabase/Sources/third_party/SocketRocket/NSData+SRB64Additions.m": {
+      "covered": 8,
+      "lines": 10,
+      "percent": 80.0
+    },
+    "FirebaseDatabase/Sources/third_party/SocketRocket/fbase64.c": {
+      "covered": 40,
+      "lines": 125,
+      "percent": 32.0
+    },
+    "FirebaseDatabase/Sources/third_party/Wrap-leveldb/APLevelDB.mm": {
+      "covered": 186,
+      "lines": 288,
+      "percent": 64.58
+    }
+  },
+  "total": {
+    "covered": 12367,
+    "lines": 18041,
+    "percent": 68.55
+  },
+  "unmeasured": [
+    "FirebaseDatabase/Sources/Constants/FConstants.m",
+    "FirebaseDatabase/Sources/Core/FListenProvider.m",
+    "FirebaseDatabase/Sources/Utilities/FParsedUrl.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleBoolBlock.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleCallbackStatus.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleFirebase.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleObjects.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleOnDisconnect.m",
+    "FirebaseDatabase/Sources/Utilities/Tuples/FTupleTSN.m"
+  ],
+  "xcode": "Xcode 26.5 (17F42)"
+}
