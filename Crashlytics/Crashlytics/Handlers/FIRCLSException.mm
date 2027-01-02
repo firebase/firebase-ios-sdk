@@ -42,22 +42,24 @@
 #include <string>
 #include <typeinfo>
 
-#if !TARGET_OS_IPHONE
+#if CLS_TARGET_OS_OSX
 #import <AppKit/NSApplication.h>
+#endif
+
+#if CLS_APPKIT_EXCEPTION_HANDLING
 #import <objc/runtime.h>
 #endif
 
 #pragma mark Prototypes
 static void FIRCLSTerminateHandler(void);
-#if !TARGET_OS_IPHONE
-void FIRCLSNSApplicationReportException(id self, SEL cmd, NSException *exception);
-
+#if CLS_APPKIT_EXCEPTION_HANDLING
 typedef void (*NSApplicationReportExceptionFunction)(id, SEL, NSException *);
 
 static BOOL FIRCLSIsNSApplicationCrashOnExceptionsEnabled(void);
+static BOOL FIRCLSShouldSwizzleNSApplicationReportException(void);
 static NSApplicationReportExceptionFunction FIRCLSOriginalNSExceptionReportExceptionFunction(void);
 static Method FIRCLSGetNSApplicationReportExceptionMethod(void);
-
+static void FIRCLSExceptionRecordNSExceptionOnce(NSException *exception);
 #endif
 
 #pragma mark - API
@@ -69,17 +71,28 @@ void FIRCLSExceptionInitialize(FIRCLSExceptionReadOnlyContext *roContext,
 
   roContext->originalTerminateHandler = std::set_terminate(FIRCLSTerminateHandler);
 
-#if !TARGET_OS_IPHONE
-  // If FIRCLSApplicationSharedInstance is null, we don't need this
-  if (FIRCLSIsNSApplicationCrashOnExceptionsEnabled() && FIRCLSApplicationSharedInstance()) {
+#if CLS_APPKIT_EXCEPTION_HANDLING
+  if (FIRCLSShouldSwizzleNSApplicationReportException()) {
     Method m = FIRCLSGetNSApplicationReportExceptionMethod();
-
-    roContext->originalNSApplicationReportException =
-        (void *)method_setImplementation(m, (IMP)FIRCLSNSApplicationReportException);
+    if (m != NULL) {
+      static IMP sOriginalNSApplicationReportException = NULL;
+      IMP currentImp = method_getImplementation(m);
+      if (currentImp != (IMP)FIRCLSNSApplicationReportException) {
+        IMP previousImp = method_setImplementation(m, (IMP)FIRCLSNSApplicationReportException);
+        if (previousImp != (IMP)FIRCLSNSApplicationReportException) {
+          __atomic_store_n(&sOriginalNSApplicationReportException, previousImp, __ATOMIC_RELEASE);
+        }
+      }
+      roContext->originalNSApplicationReportException =
+          (void *)__atomic_load_n(&sOriginalNSApplicationReportException, __ATOMIC_ACQUIRE);
+    }
   }
 #endif
 
   rwContext->customExceptionCount = 0;
+#if CLS_APPKIT_EXCEPTION_HANDLING
+  rwContext->lastRecordedException = NULL;
+#endif
 }
 
 void FIRCLSExceptionRecordModel(FIRExceptionModel *exceptionModel, NSString *rolloutsInfoJSON) {
@@ -400,7 +413,11 @@ static void FIRCLSCatchAndRecordActiveException(std::type_info *typeInfo) {
       throw;
     } @catch (NSException *exception) {
 #if TARGET_OS_IPHONE
+#if CLS_APPKIT_EXCEPTION_HANDLING
+      FIRCLSExceptionRecordNSExceptionOnce(exception);
+#else
       FIRCLSExceptionRecordNSException(exception);
+#endif
 #else
       // There's no need to record this here, because we're going to get
       // the value forward to us by AppKit
@@ -470,7 +487,7 @@ static void FIRCLSTerminateHandler(void) {
 }
 
 void FIRCLSExceptionCheckHandlers(void *delegate) {
-#if !TARGET_OS_IPHONE
+#if CLS_TARGET_OS_OSX
   // Check this on OS X all the time, even if the debugger is attached. This is a common
   // source of errors, so we want to be extra verbose in this case.
   if (FIRCLSApplicationSharedInstance()) {
@@ -501,13 +518,15 @@ void FIRCLSExceptionCheckHandlers(void *delegate) {
       FIRCLSWarningLog(@"Warning: NSUncaughtExceptionHandler is '%s' in '%s'", name, lib);
     });
   }
-#else
-  if (FIRCLSApplicationSharedInstance() && FIRCLSIsNSApplicationCrashOnExceptionsEnabled()) {
+#endif
+
+#if CLS_APPKIT_EXCEPTION_HANDLING
+  if (FIRCLSShouldSwizzleNSApplicationReportException()) {
     // In this case, we *might* be able to intercept exceptions. But, verify we've still
     // swizzled the method.
     Method m = FIRCLSGetNSApplicationReportExceptionMethod();
 
-    if (method_getImplementation(m) != (IMP)FIRCLSNSApplicationReportException) {
+    if (m != NULL && method_getImplementation(m) != (IMP)FIRCLSNSApplicationReportException) {
       FIRCLSWarningLog(
           @"Warning: top-level NSApplication-reported exceptions cannot be intercepted");
     }
@@ -516,25 +535,66 @@ void FIRCLSExceptionCheckHandlers(void *delegate) {
 }
 
 #pragma mark - AppKit Handling
-#if !TARGET_OS_IPHONE
+#if CLS_APPKIT_EXCEPTION_HANDLING
 static BOOL FIRCLSIsNSApplicationCrashOnExceptionsEnabled(void) {
   return [[NSUserDefaults standardUserDefaults] boolForKey:@"NSApplicationCrashOnExceptions"];
 }
 
+static BOOL FIRCLSShouldSwizzleNSApplicationReportException(void) {
+#if TARGET_OS_IPHONE
+  NSProcessInfo *processInfo = [NSProcessInfo processInfo];
+  if (!processInfo.isiOSAppOnMac && !processInfo.isMacCatalystApp) {
+    return NO;
+  }
+  if (FIRCLSApplicationIsExtension()) {
+    return NO;
+  }
+  return FIRCLSIsNSApplicationCrashOnExceptionsEnabled();
+#else
+  // If FIRCLSApplicationSharedInstance is null, we don't need this
+  return FIRCLSIsNSApplicationCrashOnExceptionsEnabled() &&
+         FIRCLSApplicationSharedInstance() != nil;
+#endif
+}
+
 static Method FIRCLSGetNSApplicationReportExceptionMethod(void) {
-  return class_getInstanceMethod(NSClassFromString(@"NSApplication"), @selector(reportException:));
+  Class nsApplicationClass = NSClassFromString(@"NSApplication");
+  if (!nsApplicationClass) {
+    return NULL;
+  }
+  return class_getInstanceMethod(nsApplicationClass, NSSelectorFromString(@"reportException:"));
 }
 
 static NSApplicationReportExceptionFunction FIRCLSOriginalNSExceptionReportExceptionFunction(void) {
+  if (!FIRCLSIsValidPointer(_firclsContext.readonly)) {
+    return NULL;
+  }
   return (NSApplicationReportExceptionFunction)
       _firclsContext.readonly->exception.originalNSApplicationReportException;
 }
 
-void FIRCLSNSApplicationReportException(id self, SEL cmd, NSException *exception) {
+static void FIRCLSExceptionRecordNSExceptionOnce(NSException *exception) {
+  if (FIRCLSContextIsInitialized() && exception != nil) {
+    const void *excPtr = (__bridge const void *)exception;
+    const void *previous = __atomic_exchange_n(
+        &_firclsContext.writable->exception.lastRecordedException, excPtr, __ATOMIC_ACQ_REL);
+    if (previous == excPtr) {
+      FIRCLSSDKLog("Skipping duplicate NSException recording\n");
+      return;
+    }
+  }
   FIRCLSExceptionRecordNSException(exception);
+}
+
+void FIRCLSNSApplicationReportException(id self, SEL cmd, NSException *exception) {
+  FIRCLSExceptionRecordNSExceptionOnce(exception);
 
   // Call the original implementation
-  FIRCLSOriginalNSExceptionReportExceptionFunction()(self, cmd, exception);
+  NSApplicationReportExceptionFunction original =
+      FIRCLSOriginalNSExceptionReportExceptionFunction();
+  if (original != NULL && original != FIRCLSNSApplicationReportException) {
+    original(self, cmd, exception);
+  }
 }
 
 #endif

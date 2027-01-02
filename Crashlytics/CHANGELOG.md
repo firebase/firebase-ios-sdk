@@ -1,3 +1,8 @@
+# Unreleased
+- [fixed] Fixed an issue where uncaught main-thread `NSException`s in iOS apps running on Mac
+  ("Designed for iPad") and Mac Catalyst apps with `NSApplicationCrashOnExceptions` enabled were
+  reported without their exception name, reason, or stack trace. (#17234)
+
 # 13.3.0
 - [fixed] Crash reports include the message of a system `abort()` or `assert()` again on
   iOS 26, macOS 26 and later, where system libraries write it in a version 7 crash info record.
