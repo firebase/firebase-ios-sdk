@@ -24,7 +24,7 @@ if(TARGET leveldb)
   return()
 endif()
 
-set(version 1.22)
+set(version 1.23)
 
 ExternalProject_Get_property(snappy SOURCE_DIR)
 set(snappy_source_dir "${SOURCE_DIR}")

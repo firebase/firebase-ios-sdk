@@ -18,7 +18,7 @@ if(TARGET benchmark OR NOT DOWNLOAD_BENCHMARK)
   return()
 endif()
 
-set(version v1.5.0)
+set(version v1.10.0)
 
 ExternalProject_Add(
   benchmark
@@ -26,7 +26,7 @@ ExternalProject_Add(
   DOWNLOAD_DIR ${FIREBASE_DOWNLOAD_DIR}
   DOWNLOAD_NAME benchmark-${version}.tar.gz
   URL https://github.com/google/benchmark/archive/${version}.tar.gz
-  URL_HASH SHA256=3c6a165b6ecc948967a1ead710d4a181d7b0fbcaa183ef7ea84604994966221a
+  URL_HASH SHA256=acc5c7c0fbed855c4aaa2d7c3c36fb82b0c15c28f4e151e3f679c2fc0aa404af
 
   PREFIX ${PROJECT_BINARY_DIR}
 
