@@ -17,6 +17,8 @@
 #include <stdint.h>
 #include <sys/cdefs.h>
 
+#include "Crashlytics/Crashlytics/Helpers/FIRCLSDefines.h"
+
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 @class FIRStackFrame;
@@ -24,6 +26,7 @@
 #endif
 
 #define CLS_EXCEPTION_STRING_LENGTH_MAX (1024 * 16)
+#define CLS_APPKIT_EXCEPTION_HANDLING (CLS_TARGET_OS_OSX || TARGET_OS_IOS)
 
 typedef enum {
   FIRCLSExceptionTypeUnknown = 0,
@@ -35,12 +38,12 @@ typedef enum {
 } FIRCLSExceptionType;
 
 typedef struct {
-  const char* path;
+  const char *path;
 
   void (*originalTerminateHandler)(void);
 
-#if !TARGET_OS_IPHONE
-  void* originalNSApplicationReportException;
+#if CLS_APPKIT_EXCEPTION_HANDLING
+  void *originalNSApplicationReportException;
 #endif
 
   uint32_t maxCustomExceptions;
@@ -48,33 +51,39 @@ typedef struct {
 
 typedef struct {
   uint32_t customExceptionCount;
+#if CLS_APPKIT_EXCEPTION_HANDLING
+  const void *lastRecordedException;
+#endif
 } FIRCLSExceptionWritableContext;
 
 __BEGIN_DECLS
 
-void FIRCLSExceptionInitialize(FIRCLSExceptionReadOnlyContext* roContext,
-                               FIRCLSExceptionWritableContext* rwContext);
-void FIRCLSExceptionCheckHandlers(void* delegate);
+void FIRCLSExceptionInitialize(FIRCLSExceptionReadOnlyContext *roContext,
+                               FIRCLSExceptionWritableContext *rwContext);
+void FIRCLSExceptionCheckHandlers(void *delegate);
 
 void FIRCLSExceptionRaiseTestObjCException(void) __attribute((noreturn));
 void FIRCLSExceptionRaiseTestCppException(void) __attribute((noreturn));
 
 #ifdef __OBJC__
-void FIRCLSExceptionRecordModel(FIRExceptionModel* exceptionModel, NSString* rolloutsInfoJSON);
-NSString* FIRCLSExceptionRecordOnDemandModel(FIRExceptionModel* exceptionModel,
+#if CLS_APPKIT_EXCEPTION_HANDLING
+void FIRCLSNSApplicationReportException(id self, SEL cmd, NSException *exception);
+#endif
+void FIRCLSExceptionRecordModel(FIRExceptionModel *exceptionModel, NSString *rolloutsInfoJSON);
+NSString *FIRCLSExceptionRecordOnDemandModel(FIRExceptionModel *exceptionModel,
                                              int previousRecordedOnDemandExceptions,
                                              int previousDroppedOnDemandExceptions,
                                              BOOL shouldSuspendThread);
-void FIRCLSExceptionRecordNSException(NSException* exception);
+void FIRCLSExceptionRecordNSException(NSException *exception);
 void FIRCLSExceptionRecord(FIRCLSExceptionType type,
-                           const char* name,
-                           const char* reason,
-                           NSArray<FIRStackFrame*>* frames,
-                           NSString* rolloutsInfoJSON);
-NSString* FIRCLSExceptionRecordOnDemand(FIRCLSExceptionType type,
-                                        const char* name,
-                                        const char* reason,
-                                        NSArray<FIRStackFrame*>* frames,
+                           const char *name,
+                           const char *reason,
+                           NSArray<FIRStackFrame *> *frames,
+                           NSString *rolloutsInfoJSON);
+NSString *FIRCLSExceptionRecordOnDemand(FIRCLSExceptionType type,
+                                        const char *name,
+                                        const char *reason,
+                                        NSArray<FIRStackFrame *> *frames,
                                         BOOL fatal,
                                         int previousRecordedOnDemandExceptions,
                                         int previousDroppedOnDemandExceptions,
