@@ -1280,6 +1280,13 @@ func packageTargets() -> [Target] {
       ],
       path: "FirebaseSQL/Tests/Unit"
     ),
+    .testTarget(
+      name: "FirebaseSQLIntegration",
+      dependencies: ["FirebaseSQL"],
+      path: "FirebaseSQL/Tests/Integration",
+      exclude: ["README.md"],
+      resources: [.copy("Resources/GoogleService-Info.plist")]
+    ),
 
     // MARK: - Firebase Storage
 
